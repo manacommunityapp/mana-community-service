@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -32,8 +33,30 @@ public class AccountingEngine {
 
     @Transactional
     public JournalEntry createAndPostJournalEntry(JournalEntryRequest request) {
-        FiscalYear fy = fiscalYearRepository.findByIsCurrentTrue()
-                .orElseThrow(() -> new CfbosException("No active fiscal year found"));
+        // Idempotency: if this source document was already posted, return the existing entry.
+        if (request.getSourceModule() != null && request.getSourceDocumentType() != null
+                && request.getSourceDocumentId() != null) {
+            Optional<JournalEntry> existing = journalEntryRepository
+                    .findBySourceModuleAndSourceDocumentTypeAndSourceDocumentId(
+                            request.getSourceModule(),
+                            request.getSourceDocumentType(),
+                            request.getSourceDocumentId());
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+
+        // Prefer community-scoped fiscal year; fall back to global for legacy/unscoped books.
+        FiscalYear fy;
+        if (request.getCommunityId() != null) {
+            fy = fiscalYearRepository.findByIsCurrentTrueAndCommunityId(request.getCommunityId())
+                    .orElseGet(() -> fiscalYearRepository.findByIsCurrentTrue()
+                            .orElseThrow(() -> new CfbosException("No active fiscal year found for community "
+                                    + request.getCommunityId())));
+        } else {
+            fy = fiscalYearRepository.findByIsCurrentTrue()
+                    .orElseThrow(() -> new CfbosException("No active fiscal year found"));
+        }
 
         validateBalance(request.getLines());
 
@@ -70,7 +93,13 @@ public class AccountingEngine {
         BigDecimal totalCredit = BigDecimal.ZERO;
 
         for (JournalEntryRequest.LineRequest lineReq : request.getLines()) {
-            Account account = accountRepository.findByCode(lineReq.getAccountCode())
+            // Prefer community-scoped account lookup; fall back to global code lookup.
+            Account account = (request.getCommunityId() != null)
+                    ? accountRepository.findByCommunityIdAndCode(request.getCommunityId(), lineReq.getAccountCode())
+                            .orElseGet(() -> accountRepository.findByCode(lineReq.getAccountCode())
+                                    .orElseThrow(() -> new CfbosResourceNotFoundException(
+                                            "Account " + lineReq.getAccountCode(), 0L)))
+                    : accountRepository.findByCode(lineReq.getAccountCode())
                     .orElseThrow(() -> new CfbosResourceNotFoundException(
                             "Account " + lineReq.getAccountCode(), 0L));
 

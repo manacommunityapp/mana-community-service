@@ -50,6 +50,16 @@ public class BillingEngine {
                 billingRuleRepository.findByBillingScheduleIdAndIsActiveTrue(schedule.getId()) :
                 billingRuleRepository.findActiveRulesForDate(request.getBillingPeriodStart());
 
+        // Idempotency: return an existing run for the same schedule + period + type rather
+        // than generating duplicate charges on a retry.
+        String idempotencyKey = (schedule != null ? schedule.getId() : "noscheduled")
+                + "_" + request.getBillingPeriodStart()
+                + "_" + (request.getRunType() != null ? request.getRunType() : "REGULAR");
+        Optional<BillingRun> existing = billingRunRepository.findByIdempotencyKey(idempotencyKey);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+
         // Load configured GST defaults once — only used when a rule has no explicit taxRateId.
         TaxConfig taxConfig = taxConfigRepository.findAll().stream().findFirst().orElse(null);
         BigDecimal configCgst = taxConfig != null ? taxConfig.getDefaultCgstRate() : new BigDecimal("9.00");
@@ -60,6 +70,7 @@ public class BillingEngine {
 
         BillingRun run = BillingRun.builder()
                 .runNumber(runNumber)
+                .idempotencyKey(idempotencyKey)
                 .billingPeriodStart(request.getBillingPeriodStart())
                 .billingPeriodEnd(request.getBillingPeriodEnd())
                 .billingSchedule(schedule)
