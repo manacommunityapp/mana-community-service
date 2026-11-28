@@ -12,6 +12,10 @@ import com.manacommunity.api.cfbos.shared.exception.CfbosException;
 import com.manacommunity.api.cfbos.shared.sequence.service.DocumentSequenceService;
 import com.manacommunity.api.cfbos.tax.dto.GstCalculationResult;
 import com.manacommunity.api.cfbos.tax.engine.TaxEngine;
+import com.manacommunity.api.cfbos.tax.entity.TaxConfig;
+import com.manacommunity.api.cfbos.tax.entity.TaxRate;
+import com.manacommunity.api.cfbos.tax.repository.TaxConfigRepository;
+import com.manacommunity.api.cfbos.tax.repository.TaxRateRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,10 +34,9 @@ public class BillingEngine {
     private final BillingRunLineRepository billingRunLineRepository;
     private final ChargeCalculationEngine chargeCalculationEngine;
     private final TaxEngine taxEngine;
+    private final TaxRateRepository taxRateRepository;
+    private final TaxConfigRepository taxConfigRepository;
     private final DocumentSequenceService documentSequenceService;
-
-    private static final BigDecimal DEFAULT_CGST_RATE = new BigDecimal("9.00");
-    private static final BigDecimal DEFAULT_SGST_RATE = new BigDecimal("9.00");
 
     @Transactional
     public BillingRun executeBillingRun(BillingRunRequest request, List<PropertyContext> properties) {
@@ -46,6 +49,11 @@ public class BillingEngine {
         List<BillingRule> activeRules = schedule != null ?
                 billingRuleRepository.findByBillingScheduleIdAndIsActiveTrue(schedule.getId()) :
                 billingRuleRepository.findActiveRulesForDate(request.getBillingPeriodStart());
+
+        // Load configured GST defaults once — only used when a rule has no explicit taxRateId.
+        TaxConfig taxConfig = taxConfigRepository.findAll().stream().findFirst().orElse(null);
+        BigDecimal configCgst = taxConfig != null ? taxConfig.getDefaultCgstRate() : new BigDecimal("9.00");
+        BigDecimal configSgst = taxConfig != null ? taxConfig.getDefaultSgstRate() : new BigDecimal("9.00");
 
         String fiscalYear = String.valueOf(request.getBillingPeriodStart().getYear());
         String runNumber = documentSequenceService.nextNumber(DocumentType.BILLING_RUN, fiscalYear);
@@ -87,7 +95,16 @@ public class BillingEngine {
                 BigDecimal lineTax = BigDecimal.ZERO;
 
                 if (Boolean.TRUE.equals(rule.getIsTaxable())) {
-                    GstCalculationResult gst = taxEngine.calculateGst(lineAmount, DEFAULT_CGST_RATE, DEFAULT_SGST_RATE);
+                    BigDecimal cgst = configCgst;
+                    BigDecimal sgst = configSgst;
+                    if (rule.getTaxRateId() != null) {
+                        Optional<TaxRate> ruleRate = taxRateRepository.findById(rule.getTaxRateId());
+                        if (ruleRate.isPresent() && Boolean.TRUE.equals(ruleRate.get().getIsActive())) {
+                            cgst = ruleRate.get().getCgstRate();
+                            sgst = ruleRate.get().getSgstRate();
+                        }
+                    }
+                    GstCalculationResult gst = taxEngine.calculateGst(lineAmount, cgst, sgst);
                     lineTax = gst.getTotalTax();
                 }
 
