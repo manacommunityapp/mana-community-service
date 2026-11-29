@@ -1,4 +1,4 @@
-package com.manacommunity.api.visitor.service;
+﻿package com.manacommunity.api.visitor.service;
 
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
@@ -9,6 +9,9 @@ import com.manacommunity.api.model.NotificationCategory;
 import com.manacommunity.api.model.ReferenceType;
 import com.manacommunity.api.model.NotificationPriority;
 import com.manacommunity.api.exception.InvalidStateTransitionException;
+import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
+import com.manacommunity.api.notification.orchestrator.event.DomainEvent;
+import com.manacommunity.api.notification.orchestrator.event.DomainEventType;
 import com.manacommunity.api.visitor.dto.VisitorPassRequest;
 import com.manacommunity.api.visitor.dto.VisitorPassResponse;
 import com.manacommunity.api.visitor.entity.VisitorPass;
@@ -62,6 +65,9 @@ public class VisitorPassService {
 
     @Autowired(required = false)
     private com.manacommunity.api.delivery.repository.ResidentDeliveryPreferenceRepository deliveryPreferenceRepo;
+
+    @Autowired(required = false)
+    private UnifiedNotificationService unifiedNotificationService;
 
     @Transactional(readOnly = true)
     public List<VisitorPassResponse> getCommunityPasses(Long communityId) {
@@ -619,6 +625,33 @@ public class VisitorPassService {
                     "VisitorCheckedIn", payload, saved.getCommunity() != null ? saved.getCommunity().getId() : null);
         } catch (Exception ex) {
             log.warn("Failed to publish outbox event for visitor check-in: {}", ex.getMessage());
+        }
+
+        // Route arrival through the unified notification pipeline (push → WhatsApp → SMS fallback cascade)
+        if (unifiedNotificationService != null && saved.getResident() != null) {
+            try {
+                Map<String, Object> arrivalPayload = new HashMap<>();
+                arrivalPayload.put("passId", saved.getId());
+                arrivalPayload.put("visitorName", saved.getVisitorName() != null ? saved.getVisitorName() : "");
+                arrivalPayload.put("flatNumber", saved.getFlatNumber() != null ? saved.getFlatNumber() : "");
+                arrivalPayload.put("gateIn", saved.getGateIn() != null ? saved.getGateIn() : "");
+                arrivalPayload.put("checkedInAt", formatTimeOnly(saved.getCheckedInAt()));
+
+                DomainEvent arrivalEvent = DomainEvent.builder()
+                        .eventType(DomainEventType.VISITOR_ARRIVED)
+                        .aggregateType("VISITOR_PASS")
+                        .aggregateId(String.valueOf(saved.getId()))
+                        .communityId(saved.getCommunity() != null ? saved.getCommunity().getId() : null)
+                        .directRecipientUserId(saved.getResident().getId())
+                        .targetType("DIRECT_USER")
+                        .payload(arrivalPayload)
+                        .build();
+
+                unifiedNotificationService.handleDomainEvent(arrivalEvent);
+            } catch (Exception ex) {
+                log.warn("Failed to dispatch VISITOR_ARRIVED unified notification for pass {}: {}",
+                        saved.getId(), ex.getMessage());
+            }
         }
 
         return toResponse(saved);

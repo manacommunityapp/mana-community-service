@@ -6,5 +6,7 @@ import java.util.Optional;
 
 public interface FiscalYearRepository extends JpaRepository<FiscalYear, Long> {
     Optional<FiscalYear> findByIsCurrentTrue();
+    Optional<FiscalYear> findByIsCurrentTrueAndCommunityId(Long communityId);
     Optional<FiscalYear> findByName(String name);
+    Optional<FiscalYear> findByCommunityIdAndName(Long communityId, String name);
 }

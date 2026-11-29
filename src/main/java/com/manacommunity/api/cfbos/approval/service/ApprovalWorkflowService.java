@@ -10,7 +10,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,19 +29,9 @@ public class ApprovalWorkflowService {
                 .orElse(null);
 
         if (workflow == null || workflow.getSteps() == null || workflow.getSteps().isEmpty()) {
-            ApprovalRequest autoApproved = ApprovalRequest.builder()
-                    .workflow(workflow)
-                    .entityType(request.getEntityType())
-                    .entityId(request.getEntityId())
-                    .amount(request.getAmount())
-                    .submittedBy(request.getSubmittedBy() != null ? request.getSubmittedBy() : 1L)
-                    .submittedAt(LocalDateTime.now())
-                    .status(ApprovalState.APPROVED)
-                    .remarks(request.getRemarks() != null ? request.getRemarks() + " (Auto-approved: no workflow defined)" : "Auto-approved")
-                    .currentStep(1)
-                    .build();
-            autoApproved = requestRepository.save(autoApproved);
-            return toResponse(autoApproved);
+            throw new CfbosException(
+                    "No active approval workflow is configured for entity type '" + request.getEntityType()
+                    + "'. Configure a workflow before submitting approval requests.");
         }
 
         ApprovalStep firstStep = workflow.getSteps().get(0);

@@ -16,6 +16,10 @@ import com.manacommunity.api.helpdesk.repository.TicketCommentRepository;
 import com.manacommunity.api.helpdesk.repository.TicketRepository;
 import com.manacommunity.api.helpdesk.repository.TicketSlaRuleRepository;
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationRequest;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationPriority;
+import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.util.HtmlSanitizer;
@@ -43,6 +47,7 @@ public class TicketService {
     private final HelpdeskSlaEngine slaEngine;
     private final HelpdeskAiClassificationEngine aiClassificationEngine;
     private final HelpdeskAssignmentEngine assignmentEngine;
+    private final UnifiedNotificationService notificationService;
 
     @Transactional(readOnly = true)
     public List<TicketResponse> getCommunityTickets(Long communityId, String statusFilter) {
@@ -147,7 +152,12 @@ public class TicketService {
                 .residentSignoff(false)
                 .build();
 
-        return toResponse(repo.save(ticket));
+        Ticket saved = repo.save(ticket);
+        notifyResident(saved.getRaisedBy().getId(),
+                "Ticket raised: " + saved.getTicketNumber(),
+                "Your complaint '" + saved.getSubject() + "' has been received. We'll keep you updated.",
+                NotificationPriority.NORMAL);
+        return toResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -160,6 +170,12 @@ public class TicketService {
         Ticket ticket = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket", id));
         assertSameCommunity(ticket.getCommunity(), currentUser);
+
+        // #10: proof of work is mandatory before resolution
+        if (req.resolutionProofUrl() == null || req.resolutionProofUrl().isBlank()) {
+            throw new IllegalArgumentException(
+                    "Resolution proof (photo/document URL) is required before a ticket can be resolved.");
+        }
 
         ticket.setStatus(Ticket.TicketStatus.RESOLVED);
         ticket.setResolvedAt(LocalDateTime.now());
@@ -178,7 +194,12 @@ public class TicketService {
                 .build();
         commentRepository.save(resolutionComment);
 
-        return toResponse(repo.save(ticket));
+        Ticket saved = repo.save(ticket);
+        notifyResident(saved.getRaisedBy().getId(),
+                "Ticket resolved: " + saved.getTicketNumber(),
+                "Your complaint '" + saved.getSubject() + "' has been resolved. Please sign off if you are satisfied.",
+                NotificationPriority.HIGH);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -201,7 +222,12 @@ public class TicketService {
                 .build();
         commentRepository.save(comment);
 
-        return toResponse(repo.save(ticket));
+        Ticket saved = repo.save(ticket);
+        notifyResident(saved.getRaisedBy().getId(),
+                "Ticket re-opened: " + saved.getTicketNumber(),
+                "Your complaint '" + saved.getSubject() + "' has been re-opened and is being worked on.",
+                NotificationPriority.NORMAL);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -389,5 +415,56 @@ public class TicketService {
     private <E extends Enum<E>> E parseEnumOrDefault(Class<E> enumClass, String value, E def) {
         E r = parseEnum(enumClass, value);
         return r != null ? r : def;
+    }
+
+    // ---- #8: resident notification helper ---- //
+
+    private void notifyResident(Long residentUserId, String title, String body,
+                                 NotificationPriority priority) {
+        try {
+            notificationService.orchestrate(
+                    UnifiedNotificationRequest.builder()
+                            .recipientUserId(residentUserId)
+                            .category(NotificationCategory.HELPDESK_TICKET)
+                            .priority(priority)
+                            .title(title)
+                            .body(body)
+                            .build());
+        } catch (Exception ex) {
+            log.warn("Failed to send helpdesk notification to user {}: {}", residentUserId, ex.getMessage());
+        }
+    }
+
+    // ---- #10: explicit close gate ---- //
+
+    /**
+     * Closes a ticket only after the resident has signed off via
+     * {@link #submitResidentFeedback}. Direct CLOSED transition is blocked here
+     * so staff cannot short-circuit resident sign-off.
+     */
+    @Transactional
+    public TicketResponse closeTicket(Long id, AppUser currentUser) {
+        Ticket ticket = repo.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Ticket", id));
+        assertSameCommunity(ticket.getCommunity(), currentUser);
+
+        if (!ticket.isResidentSignoff()) {
+            throw new IllegalStateException(
+                    "Ticket " + ticket.getTicketNumber()
+                    + " cannot be closed: resident sign-off is required first.");
+        }
+        if (ticket.getStatus() == Ticket.TicketStatus.CLOSED) {
+            return toResponse(ticket);
+        }
+
+        ticket.setStatus(Ticket.TicketStatus.CLOSED);
+        TicketComment comment = TicketComment.builder()
+                .ticket(ticket)
+                .author(currentUser)
+                .message("Ticket closed after resident sign-off.")
+                .build();
+        commentRepository.save(comment);
+
+        return toResponse(repo.save(ticket));
     }
 }

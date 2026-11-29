@@ -15,6 +15,7 @@ public class BillingRun {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     @Column(nullable = false, unique = true, length = 30) private String runNumber;
+    @Column(name = "idempotency_key", length = 100, unique = true) private String idempotencyKey;
     @Column(nullable = false) private LocalDate billingPeriodStart;
     @Column(nullable = false) private LocalDate billingPeriodEnd;
     @ManyToOne(fetch = FetchType.LAZY)
