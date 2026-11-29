@@ -144,12 +144,10 @@ class SocialNetworkHardeningTest {
             when(memberRepo.findByGroupIdAndUserId(50L, 10L))
                     .thenReturn(Optional.of(SocialGroupMember.builder().groupId(50L).userId(10L).role("ADMIN").build()));
 
-            // Outsider cannot be invited even by admin
             assertThatThrownBy(() -> service.inviteMember(50L, 10L, 30L))
                     .isInstanceOf(SecurityException.class)
                     .hasMessageContaining("verified community residents");
 
-            // Banned message content rejected even for member
             when(memberRepo.existsByGroupIdAndUserId(50L, 10L)).thenReturn(true);
             assertThatThrownBy(() -> service.sendMessage(50L, 10L, "Click this scam offer now", "TEXT"))
                     .isInstanceOf(IllegalArgumentException.class)
@@ -210,7 +208,6 @@ class SocialNetworkHardeningTest {
             assertThat(visibility.getBody().get("visibility")).isEqualTo("COMMUNITY");
             assertThat(visibility.getBody().get("showPhoneToNeighbours")).isEqualTo(false);
 
-            // Connect persists UserConnection with retainOnMoveOut=true
             when(connectionRepo.findBetweenUsers(1L, 2L)).thenReturn(Optional.empty());
             when(connectionRepo.save(any(UserConnection.class))).thenAnswer(inv -> {
                 UserConnection c = inv.getArgument(0);
@@ -221,7 +218,6 @@ class SocialNetworkHardeningTest {
             ResponseEntity<?> connectResp = controller.connectWithNeighbor(2L, Map.of("retainOnMoveOut", true), principal);
             assertThat(((Map<?, ?>) connectResp.getBody()).get("connectionId")).isEqualTo(900L);
 
-            // Later user 2 moved to Community 200 -> flagged as alumni/external retained connection
             AppUser movedRavi = user(2L, "Ravi", 200L, "Z-99", "USER");
             UserConnection persisted = UserConnection.builder()
                     .id(900L).requesterId(1L).addresseeId(2L).originCommunityId(100L)
@@ -317,12 +313,10 @@ class SocialNetworkHardeningTest {
                     .id(10L).title("Water outage").content("Tank cleaning at 3pm")
                     .author(resident).community(community(100L)).likeCount(0).build();
 
-            // 1. Cross-community read blocked
             when(loggedInUserService.resolve(pOut)).thenReturn(outsider);
             when(postRepo.findById(10L)).thenReturn(Optional.of(post));
             assertThat(controller.getPost(pOut, 10L).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
-            // 2. Like toggle adds then removes
             when(loggedInUserService.resolve(pRes)).thenReturn(resident);
             when(likeRepo.findByPostIdAndUserId(10L, 1L)).thenReturn(Optional.empty());
             when(postRepo.save(any(ForumPost.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -336,7 +330,6 @@ class SocialNetworkHardeningTest {
             assertThat(unlikedResp.getBody().get("likeCount")).isEqualTo(0);
             assertThat(unlikedResp.getBody().get("liked")).isEqualTo(false);
 
-            // 3. Anti-fraud / phishing blocking on forum createPost and MarketListingService
             assertThatThrownBy(() -> controller.createPost(pRes, Map.of(
                     "title", "Win Prize", "content", "Claim now at http://bit.ly/fake")))
                     .isInstanceOf(IllegalArgumentException.class)
@@ -351,14 +344,12 @@ class SocialNetworkHardeningTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("anti-fraud");
 
-            // 4. Duplicate post throttling
             when(postRepo.findByAuthorIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(post));
             assertThatThrownBy(() -> controller.createPost(pRes, Map.of(
                     "title", "Water outage", "content", "Tank cleaning at 3pm")))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("Duplicate spam");
 
-            // 5. Auto-escalation on 3rd report creates HelpdeskTicket and locks post
             when(reportRepo.existsByTargetTypeAndTargetIdAndReporterId("FORUM_POST", 10L, 1L)).thenReturn(false);
             when(reportRepo.save(any(ContentReport.class))).thenAnswer(inv -> {
                 ContentReport r = inv.getArgument(0);
@@ -377,7 +368,6 @@ class SocialNetworkHardeningTest {
             assertThat(reportResp.getBody().getEscalatedTicketId()).isEqualTo(888L);
             assertThat(post.isClosed()).isTrue();
 
-            // 6. Moderator takedown in same community succeeds
             when(loggedInUserService.resolve(pAdmin)).thenReturn(admin);
             assertThat(controller.deletePost(pAdmin, 10L).getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
             verify(postRepo).delete(post);
