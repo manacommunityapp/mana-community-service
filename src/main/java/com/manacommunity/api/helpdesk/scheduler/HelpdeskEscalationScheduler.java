@@ -7,6 +7,10 @@ import com.manacommunity.api.helpdesk.entity.TicketSlaRule;
 import com.manacommunity.api.helpdesk.repository.TicketCommentRepository;
 import com.manacommunity.api.helpdesk.repository.TicketRepository;
 import com.manacommunity.api.helpdesk.repository.TicketSlaRuleRepository;
+import com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationRequest;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationPriority;
+import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -25,6 +29,7 @@ public class HelpdeskEscalationScheduler {
     private final TicketSlaRuleRepository slaRuleRepository;
     private final TicketCommentRepository commentRepository;
     private final HelpdeskSlaEngine slaEngine;
+    private final UnifiedNotificationService notificationService;
 
     @Scheduled(cron = "0 */5 * * * *")
     @Transactional
@@ -77,10 +82,30 @@ public class HelpdeskEscalationScheduler {
                     .build();
             commentRepository.save(escalationComment);
             log.warn("Ticket {} auto-escalated to Level {}", ticket.getTicketNumber(), targetLevel);
+            notifyResident(ticket, targetLevel);
         }
 
         if (changed) {
             ticketRepository.save(ticket);
+        }
+    }
+
+    private void notifyResident(Ticket ticket, int escalationLevel) {
+        if (ticket.getRaisedBy() == null) return;
+        try {
+            notificationService.orchestrate(
+                    UnifiedNotificationRequest.builder()
+                            .recipientUserId(ticket.getRaisedBy().getId())
+                            .category(NotificationCategory.HELPDESK_TICKET)
+                            .priority(NotificationPriority.HIGH)
+                            .title("Ticket escalated: " + ticket.getTicketNumber())
+                            .body("Your complaint '" + ticket.getSubject()
+                                    + "' has been escalated to Level " + escalationLevel
+                                    + " because it has not been resolved within the SLA.")
+                            .build());
+        } catch (Exception ex) {
+            log.warn("Failed to send escalation notification for ticket {}: {}",
+                    ticket.getTicketNumber(), ex.getMessage());
         }
     }
 }

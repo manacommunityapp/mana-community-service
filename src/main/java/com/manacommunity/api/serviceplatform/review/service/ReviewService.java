@@ -1,10 +1,12 @@
 package com.manacommunity.api.serviceplatform.review.service;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.serviceplatform.entity.ServiceProvider;
 import com.manacommunity.api.serviceplatform.entity.WorkOrder;
+import com.manacommunity.api.serviceplatform.entity.enums.WorkOrderStatus;
 import com.manacommunity.api.serviceplatform.repository.ServiceProviderRepository;
 import com.manacommunity.api.serviceplatform.repository.WorkOrderRepository;
 import com.manacommunity.api.serviceplatform.review.dto.CreateReviewRequest;
@@ -41,6 +43,26 @@ public class ReviewService {
 
         WorkOrder workOrder = workOrderRepository.findById(request.getWorkOrderId())
                 .orElseThrow(() -> new ResourceNotFoundException("WorkOrder", request.getWorkOrderId()));
+
+        if (workOrder.getStatus() != WorkOrderStatus.COMPLETED) {
+            throw new IllegalStateException("Reviews can only be submitted for COMPLETED work orders");
+        }
+
+        if (workOrder.getServiceRequest() == null
+                || workOrder.getServiceRequest().getRequester() == null
+                || !workOrder.getServiceRequest().getRequester().getId().equals(request.getReviewerId())) {
+            throw new UnauthorizedActionException("Only the service requester can review this work order");
+        }
+
+        if (workOrder.getProvider() != null
+                && workOrder.getProvider().getUser() != null
+                && workOrder.getProvider().getUser().getId().equals(request.getReviewerId())) {
+            throw new UnauthorizedActionException("Providers cannot review their own work orders");
+        }
+
+        if (reviewRepository.findByWorkOrderId(workOrder.getId()).isPresent()) {
+            throw new IllegalStateException("Work order has already been reviewed");
+        }
 
         AppUser reviewer = userRepository.findById(request.getReviewerId())
                 .orElseThrow(() -> new ResourceNotFoundException("AppUser", request.getReviewerId()));
@@ -80,8 +102,20 @@ public class ReviewService {
 
     @Transactional
     public ReviewResponse respondToReview(Long reviewId, String responseText) {
+        return respondToReview(reviewId, null, responseText);
+    }
+
+    @Transactional
+    public ReviewResponse respondToReview(Long reviewId, Long responderUserId, String responseText) {
         ServiceReview review = reviewRepository.findById(reviewId)
                 .orElseThrow(() -> new ResourceNotFoundException("ServiceReview", reviewId));
+        if (responderUserId != null) {
+            if (review.getProvider() == null
+                    || review.getProvider().getUser() == null
+                    || !review.getProvider().getUser().getId().equals(responderUserId)) {
+                throw new UnauthorizedActionException("Only the reviewed provider can respond to this review");
+            }
+        }
         review.setProviderResponse(responseText);
         review.setResponseAt(LocalDateTime.now());
         return mapToResponse(reviewRepository.save(review));

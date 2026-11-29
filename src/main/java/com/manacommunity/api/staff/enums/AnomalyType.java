@@ -1,0 +1,12 @@
+package com.manacommunity.api.staff.enums;
+
+public enum AnomalyType {
+    MOCK_LOCATION_DETECTED,
+    VELOCITY_VIOLATION,
+    BSSID_MISMATCH,
+    CELL_TOWER_DELTA,
+    FACE_SIMILARITY_LOW,
+    OFFLINE_SYNC_EXCESSIVE,
+    OFFLINE_SYNC_PENDING_REVIEW,
+    BUDDY_PUNCH_SUSPECTED
+}

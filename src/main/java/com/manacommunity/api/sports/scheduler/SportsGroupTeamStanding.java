@@ -34,6 +34,8 @@ public class SportsGroupTeamStanding {
     private Integer runsAgainst;
     private Integer oversFor;
     private Integer oversAgainst;
+    @Builder.Default private Integer ballsFor = 0;
+    @Builder.Default private Integer ballsAgainst = 0;
     @Builder.Default private Double  netRunRate = 0.0;
 
     /** Is this team qualified to next round? */

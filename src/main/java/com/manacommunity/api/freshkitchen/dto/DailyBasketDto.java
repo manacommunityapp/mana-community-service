@@ -24,6 +24,11 @@ public class DailyBasketDto {
     private Boolean isPaused;
     private LocalDate pauseStartDate;
     private LocalDate pauseEndDate;
+    private LocalDate skipNextDate;
+    private LocalDate prepaidEndDate;
+    private Integer pausedCreditDays;
+    private Long subscriptionTemplateId;
+    private String frequency;
     private String deliverySlot;
     private String deliveryAddress;
     private String notes;
@@ -60,6 +65,11 @@ public class DailyBasketDto {
                 .isPaused(entity.getIsPaused())
                 .pauseStartDate(entity.getPauseStartDate())
                 .pauseEndDate(entity.getPauseEndDate())
+                .skipNextDate(entity.getSkipNextDate())
+                .prepaidEndDate(entity.getPrepaidEndDate())
+                .pausedCreditDays(entity.getPausedCreditDays())
+                .subscriptionTemplateId(entity.getSubscriptionTemplateId())
+                .frequency(entity.getFrequency())
                 .deliverySlot(entity.getDeliverySlot())
                 .deliveryAddress(entity.getDeliveryAddress())
                 .notes(entity.getNotes())

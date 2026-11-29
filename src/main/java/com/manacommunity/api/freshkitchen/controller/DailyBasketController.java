@@ -83,6 +83,36 @@ public class DailyBasketController {
         return ResponseEntity.ok(dailyBasketService.resumeBasket(user.getId(), communityId));
     }
 
+    @PostMapping("/skip-next")
+    public ResponseEntity<DailyBasketDto> skipNext(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : 1L;
+        return ResponseEntity.ok(dailyBasketService.skipNextDelivery(user.getId(), communityId, date));
+    }
+
+    @GetMapping("/pauses")
+    public ResponseEntity<?> getPauseHistory(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : 1L;
+        return ResponseEntity.ok(dailyBasketService.getPauseHistory(user.getId(), communityId));
+    }
+
+    @GetMapping("/templates")
+    public ResponseEntity<?> getTemplates() {
+        return ResponseEntity.ok(dailyBasketService.getSubscriptionTemplates());
+    }
+
+    @PostMapping("/templates/{templateCode}/subscribe")
+    public ResponseEntity<DailyBasketDto> subscribeTemplate(
+            @PathVariable String templateCode,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : 1L;
+        return ResponseEntity.ok(dailyBasketService.subscribeToTemplate(user.getId(), communityId, templateCode));
+    }
+
     @GetMapping("/today-pass")
     public ResponseEntity<DeliveryPassDto> getTodayPass(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,

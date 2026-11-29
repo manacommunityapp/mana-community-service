@@ -66,8 +66,18 @@ public class SportsAuctionTeam {
     @Column(nullable = false)
     private Long remainingBudget;
 
+    @Builder.Default
+    @Column(name = "reserved_budget", nullable = false)
+    private Long reservedBudget = 0L;
+
     @Column(nullable = false)
     private Long spent;
+
+    public long getAvailableBudget() {
+        long rem = remainingBudget != null ? remainingBudget : 0L;
+        long res = reservedBudget != null ? reservedBudget : 0L;
+        return Math.max(0L, rem - res);
+    }
 
     @Version
     private Long version;

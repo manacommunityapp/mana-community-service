@@ -61,4 +61,10 @@ public class GovernanceVaultDocument {
     @Column(name = "digital_seal_verified")
     @Builder.Default
     private Boolean digitalSealVerified = false;
+
+    @Column(name = "sha256_hash", length = 64)
+    private String sha256Hash;
+
+    @Column(name = "sealed_at")
+    private java.time.OffsetDateTime sealedAt;
 }

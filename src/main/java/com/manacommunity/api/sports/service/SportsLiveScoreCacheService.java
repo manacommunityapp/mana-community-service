@@ -43,9 +43,26 @@ public class SportsLiveScoreCacheService {
         this.objectMapper = objectMapper;
     }
 
+    private static String tenantPrefix() {
+        Long communityId = com.manacommunity.api.config.tenant.TenantContext.getCommunityId();
+        return communityId != null ? ("comm:" + communityId + ":") : "";
+    }
+
+    private static String buildLiveKey(Long matchId) {
+        return tenantPrefix() + KEY_PREFIX + matchId + LIVE_SUFFIX;
+    }
+
+    private static String buildGenericLiveKey(Long matchId) {
+        return tenantPrefix() + KEY_PREFIX + "generic:" + matchId + LIVE_SUFFIX;
+    }
+
+    private static String buildSeqKey(Long matchId) {
+        return tenantPrefix() + KEY_PREFIX + matchId + SEQ_SUFFIX;
+    }
+
     public SportsLiveMatchStateResponse getLiveSnapshot(Long matchId, Supplier<SportsLiveMatchStateResponse> dbLoader) {
         if (matchId == null) return null;
-        String cacheKey = KEY_PREFIX + matchId + LIVE_SUFFIX;
+        String cacheKey = buildLiveKey(matchId);
 
         if (redisTemplate != null) {
             try {
@@ -69,7 +86,7 @@ public class SportsLiveScoreCacheService {
 
     public void setLiveSnapshot(Long matchId, SportsLiveMatchStateResponse snapshot) {
         if (matchId == null || snapshot == null) return;
-        String cacheKey = KEY_PREFIX + matchId + LIVE_SUFFIX;
+        String cacheKey = buildLiveKey(matchId);
 
         if (redisTemplate != null) {
             try {
@@ -84,7 +101,7 @@ public class SportsLiveScoreCacheService {
 
     public long getNextSequence(Long matchId) {
         if (matchId == null) return 1L;
-        String seqKey = KEY_PREFIX + matchId + SEQ_SUFFIX;
+        String seqKey = buildSeqKey(matchId);
 
         if (redisTemplate != null) {
             try {
@@ -108,8 +125,27 @@ public class SportsLiveScoreCacheService {
         }).incrementAndGet();
     }
 
+    public long getLatestSequence(Long matchId) {
+        if (matchId == null) return 0L;
+        String seqKey = buildSeqKey(matchId);
+        if (redisTemplate != null) {
+            try {
+                String raw = redisTemplate.opsForValue().get(seqKey);
+                if (raw != null && !raw.isBlank()) {
+                    return Long.parseLong(raw.trim());
+                }
+            } catch (Exception ignored) {}
+        }
+        AtomicLong local = localSequenceCounters.get(matchId);
+        if (local != null) {
+            return local.get();
+        }
+        Long maxSeq = outboxRepository.findMaxSequenceNoByMatchId(matchId);
+        return maxSeq != null ? maxSeq : 0L;
+    }
+
     @Transactional
-    public SportsMatchEventOutbox recordOutboxEvent(Long matchId, Long sequence, String eventType, Object payload) {
+    public SportsMatchEventOutbox enqueuePendingOutbox(Long matchId, Long sequence, String eventType, Object payload) {
         String payloadJson;
         try {
             payloadJson = objectMapper.writeValueAsString(payload);
@@ -122,17 +158,22 @@ public class SportsLiveScoreCacheService {
                 .sequenceNo(sequence)
                 .eventType(eventType)
                 .payload(payloadJson)
-                .status("PUBLISHED")
-                .publishedAt(LocalDateTime.now())
+                .status("PENDING")
+                .publishedAt(null)
                 .build();
 
         return outboxRepository.save(outbox);
     }
 
+    @Transactional
+    public SportsMatchEventOutbox recordOutboxEvent(Long matchId, Long sequence, String eventType, Object payload) {
+        return enqueuePendingOutbox(matchId, sequence, eventType, payload);
+    }
+
     public void invalidate(Long matchId) {
         if (matchId == null) return;
-        String cacheKey = KEY_PREFIX + matchId + LIVE_SUFFIX;
-        String genericCacheKey = KEY_PREFIX + "generic:" + matchId + LIVE_SUFFIX;
+        String cacheKey = buildLiveKey(matchId);
+        String genericCacheKey = buildGenericLiveKey(matchId);
         if (redisTemplate != null) {
             try {
                 redisTemplate.delete(cacheKey);
@@ -155,7 +196,7 @@ public class SportsLiveScoreCacheService {
 
         if (redisTemplate != null) {
             try {
-                String seqKey = KEY_PREFIX + matchId + SEQ_SUFFIX;
+                String seqKey = buildSeqKey(matchId);
                 if (Boolean.TRUE.equals(redisTemplate.hasKey(seqKey))) {
                     redisTemplate.expire(seqKey, CACHE_TTL);
                 }
@@ -168,7 +209,7 @@ public class SportsLiveScoreCacheService {
 
     public SportsGenericMatchStateResponse getGenericLiveSnapshot(Long matchId, Supplier<SportsGenericMatchStateResponse> dbLoader) {
         if (matchId == null) return null;
-        String cacheKey = KEY_PREFIX + "generic:" + matchId + LIVE_SUFFIX;
+        String cacheKey = buildGenericLiveKey(matchId);
 
         if (redisTemplate != null) {
             try {
@@ -192,7 +233,7 @@ public class SportsLiveScoreCacheService {
 
     public void setGenericLiveSnapshot(Long matchId, SportsGenericMatchStateResponse snapshot) {
         if (matchId == null || snapshot == null) return;
-        String cacheKey = KEY_PREFIX + "generic:" + matchId + LIVE_SUFFIX;
+        String cacheKey = buildGenericLiveKey(matchId);
 
         if (redisTemplate != null) {
             try {
@@ -207,7 +248,7 @@ public class SportsLiveScoreCacheService {
 
     public void invalidateGeneric(Long matchId) {
         if (matchId == null) return;
-        String cacheKey = KEY_PREFIX + "generic:" + matchId + LIVE_SUFFIX;
+        String cacheKey = buildGenericLiveKey(matchId);
         if (redisTemplate != null) {
             try {
                 redisTemplate.delete(cacheKey);

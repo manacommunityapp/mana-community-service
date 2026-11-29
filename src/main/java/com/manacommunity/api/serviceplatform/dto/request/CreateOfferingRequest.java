@@ -22,4 +22,5 @@ public class CreateOfferingRequest {
     private BigDecimal minOrderValue;
     private String customFieldValues;
     private String tags;
+    private Long communityId;
 }

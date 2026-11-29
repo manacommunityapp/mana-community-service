@@ -100,6 +100,14 @@ public class PollController {
         return ResponseEntity.ok(pollService.vote(id, optionIds, user));
     }
 
+    @GetMapping("/{id}/verify-receipt")
+    @PreAuthorize("hasAuthority('View Polls')")
+    public ResponseEntity<Map<String, Object>> verifyReceipt(
+            @PathVariable Long id,
+            @RequestParam String receiptCode) {
+        return ResponseEntity.ok(pollService.verifySecretReceipt(id, receiptCode));
+    }
+
     @PutMapping("/{id}/close")
     @PreAuthorize("hasAuthority('Create Poll')")
     public ResponseEntity<PollResponse> close(

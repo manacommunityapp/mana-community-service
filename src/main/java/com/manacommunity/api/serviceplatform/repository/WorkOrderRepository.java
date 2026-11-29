@@ -25,6 +25,8 @@ public interface WorkOrderRepository extends JpaRepository<WorkOrder, Long> {
 
     Page<WorkOrder> findByProviderIdOrderByCreatedAtDesc(Long providerId, Pageable pageable);
 
+    Page<WorkOrder> findByProviderIdInOrderByCreatedAtDesc(List<Long> providerIds, Pageable pageable);
+
     Page<WorkOrder> findByCommunityIdAndStatus(Long communityId,
                                                 WorkOrderStatus status,
                                                 Pageable pageable);

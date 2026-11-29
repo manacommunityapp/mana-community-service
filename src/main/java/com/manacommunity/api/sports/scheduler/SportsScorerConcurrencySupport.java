@@ -1,0 +1,134 @@
+package com.manacommunity.api.sports.scheduler;
+
+import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
+import com.manacommunity.api.sports.service.SportsScoringAuthorizationService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.Objects;
+
+/**
+ * Shared optimistic-version, pessimistic-lock, and scorer fencing-lease protocol
+ * used by both cricket and generic live scoring flows.
+ */
+@Service
+@RequiredArgsConstructor
+public class SportsScorerConcurrencySupport {
+
+    private static final int DEFAULT_LEASE_TTL_MINUTES = 5;
+
+    private final SportsTournamentMatchRepository matchRepo;
+    private final SportsScoringAuthorizationService authService;
+
+    public SportsTournamentMatch lockOrFindMatch(Long matchId) {
+        return matchRepo.findByIdForUpdate(matchId)
+                .or(() -> matchRepo.findById(matchId))
+                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+    }
+
+    public void validateVersionAndLease(SportsTournamentMatch match,
+                                        Long userId,
+                                        Long expectedVersion,
+                                        Long fencingToken) {
+        if (expectedVersion != null && !Objects.equals(expectedVersion, match.getVersion())) {
+            throw new OptimisticLockingFailureException(
+                    "Stale match version: expected " + expectedVersion + ", actual " + match.getVersion());
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        boolean leaseActive = match.getScorerLeaseExpiresAt() != null
+                && match.getScorerLeaseExpiresAt().isAfter(now);
+        if (leaseActive && match.getScorerUserId() != null && userId != null
+                && !Objects.equals(match.getScorerUserId(), userId)) {
+            throw new OptimisticLockingFailureException(
+                    "Match scoring lease is currently held by another scorer (userId="
+                            + match.getScorerUserId() + ")");
+        }
+
+        Long activeToken = match.getScorerFencingToken() != null ? match.getScorerFencingToken() : 0L;
+        if (fencingToken != null && fencingToken < activeToken) {
+            throw new OptimisticLockingFailureException(
+                    "Stale scorer fencing token: submitted " + fencingToken + ", active " + activeToken);
+        }
+    }
+
+    @Transactional
+    public ScorerLeaseResponse claimLease(Long matchId, Long userId, boolean forceTakeover, Integer ttlMinutes) {
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        SportsTournamentMatch match = lockOrFindMatch(matchId);
+        LocalDateTime now = LocalDateTime.now();
+        boolean leaseActive = match.getScorerLeaseExpiresAt() != null
+                && match.getScorerLeaseExpiresAt().isAfter(now);
+
+        if (leaseActive && !forceTakeover && match.getScorerUserId() != null
+                && !Objects.equals(match.getScorerUserId(), userId)) {
+            throw new OptimisticLockingFailureException(
+                    "Match scoring lease is currently held by another scorer (userId="
+                            + match.getScorerUserId() + "). Explicit takeover is required.");
+        }
+
+        int effectiveTtl = (ttlMinutes != null && ttlMinutes > 0 && ttlMinutes <= 60)
+                ? ttlMinutes : DEFAULT_LEASE_TTL_MINUTES;
+        long nextToken = (match.getScorerFencingToken() != null ? match.getScorerFencingToken() : 0L) + 1L;
+        LocalDateTime expiresAt = now.plusMinutes(effectiveTtl);
+
+        match.setScorerUserId(userId);
+        match.setScorerFencingToken(nextToken);
+        match.setScorerLeaseExpiresAt(expiresAt);
+        SportsTournamentMatch saved = matchRepo.save(match);
+        long currentVersion = saved != null && saved.getVersion() != null
+                ? saved.getVersion() : (match.getVersion() != null ? match.getVersion() : 0L);
+
+        return new ScorerLeaseResponse(matchId, userId, nextToken, currentVersion, expiresAt.toString());
+    }
+
+    @Transactional
+    public ScorerLeaseResponse heartbeatLease(Long matchId, Long userId, Long fencingToken, Integer ttlMinutes) {
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        SportsTournamentMatch match = lockOrFindMatch(matchId);
+        validateVersionAndLease(match, userId, null, fencingToken);
+
+        int effectiveTtl = (ttlMinutes != null && ttlMinutes > 0 && ttlMinutes <= 60)
+                ? ttlMinutes : DEFAULT_LEASE_TTL_MINUTES;
+        LocalDateTime expiresAt = LocalDateTime.now().plusMinutes(effectiveTtl);
+        match.setScorerUserId(userId);
+        match.setScorerLeaseExpiresAt(expiresAt);
+        SportsTournamentMatch saved = matchRepo.save(match);
+        long currentVersion = saved != null && saved.getVersion() != null
+                ? saved.getVersion() : (match.getVersion() != null ? match.getVersion() : 0L);
+        long token = match.getScorerFencingToken() != null ? match.getScorerFencingToken() : 0L;
+
+        return new ScorerLeaseResponse(matchId, userId, token, currentVersion, expiresAt.toString());
+    }
+
+    @Transactional
+    public void releaseLease(Long matchId, Long userId, Long fencingToken) {
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        SportsTournamentMatch match = lockOrFindMatch(matchId);
+        validateVersionAndLease(match, userId, null, fencingToken);
+
+        if (match.getScorerUserId() == null || Objects.equals(match.getScorerUserId(), userId)) {
+            match.setScorerUserId(null);
+            match.setScorerLeaseExpiresAt(null);
+            matchRepo.save(match);
+        }
+    }
+
+    public record ScorerLeaseResponse(
+            Long matchId,
+            Long scorerUserId,
+            Long fencingToken,
+            Long matchVersion,
+            String expiresAt
+    ) {}
+}

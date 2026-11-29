@@ -44,6 +44,7 @@ public class FreshDispatchSettlementService {
     private final CommunityRepository communityRepository;
     private final AppUserRepository userRepository;
     private final AuditService auditService;
+    private final com.manacommunity.api.fresh.vendor.repository.FreshCommissionStructureRepository commissionRepository;
 
     // ----- Purchase Orders (Demand Aggregation) -----
 
@@ -205,9 +206,17 @@ public class FreshDispatchSettlementService {
                 + "-V" + vendor.getId() + "-" + UUID.randomUUID().toString().substring(0, 4).toUpperCase();
 
         BigDecimal grossSales = req.getGrossSalesAmount() != null ? req.getGrossSalesAmount() : BigDecimal.ZERO;
-        BigDecimal manaCommission = req.getManaCommissionAmount() != null
-                ? req.getManaCommissionAmount()
-                : grossSales.multiply(new BigDecimal("0.10")).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal manaCommission;
+        if (req.getManaCommissionAmount() != null) {
+            manaCommission = req.getManaCommissionAmount();
+        } else {
+            // Resolve vendor-default commission rate from FreshCommissionStructure.
+            BigDecimal rate = commissionRepository
+                    .findByVendorIdAndCategoryTagIsNullAndIsActiveTrue(vendor.getId())
+                    .map(cs -> cs.getCommissionRate().divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP))
+                    .orElse(new BigDecimal("0.10")); // fall back to 10 % if no structure configured
+            manaCommission = grossSales.multiply(rate).setScale(2, RoundingMode.HALF_UP);
+        }
         BigDecimal deliveryFees = req.getDeliveryFeesCollected() != null ? req.getDeliveryFeesCollected() : BigDecimal.ZERO;
         BigDecimal gatewayFees = req.getGatewayFeesDeducted() != null ? req.getGatewayFeesDeducted() : BigDecimal.ZERO;
 

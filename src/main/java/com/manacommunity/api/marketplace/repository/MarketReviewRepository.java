@@ -20,4 +20,6 @@ public interface MarketReviewRepository extends JpaRepository<MarketReview, Long
 
     @Query("SELECT COUNT(r) FROM MarketReview r WHERE r.listing.seller.id = :sellerId")
     int countBySellerId(@Param("sellerId") Long sellerId);
+
+    boolean existsByListingIdAndReviewerId(Long listingId, Long reviewerId);
 }

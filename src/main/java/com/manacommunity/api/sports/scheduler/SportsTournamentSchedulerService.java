@@ -56,6 +56,8 @@ public class SportsTournamentSchedulerService {
     private final SportsAuctionTeamRepository       teamRepo;
     private final com.manacommunity.api.sports.repository.SportsAuctionConfigRepository auctionConfigRepo;
     private final SportsEventRepository             eventRepo;
+    private final TournamentStageService            stageService;
+    private final SportsScheduleVersionRepository   versionRepo;
 
     public List<Map<String, Object>> getConfigTeams(Long configId) {
         if (configId == null) {
@@ -174,43 +176,49 @@ public class SportsTournamentSchedulerService {
         return buildResponse(config);
     }
 
+    @Transactional
     public SportsTournamentMatch rescheduleMatch(Long matchId, String scheduledAtStr, String venue) {
         return rescheduleMatch(matchId, scheduledAtStr, venue, null);
     }
 
+    @Transactional
     public SportsTournamentMatch rescheduleMatch(Long matchId, String scheduledAtStr, String venue, String court) {
         SportsTournamentMatch match = matchRepo.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
-        LocalDateTime scheduledAt;
-        try {
-            if (scheduledAtStr.endsWith("Z")) {
-                scheduledAt = java.time.Instant.parse(scheduledAtStr).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime();
-            } else if (scheduledAtStr.contains("+") || (scheduledAtStr.lastIndexOf('-') > 10)) {
-                scheduledAt = java.time.OffsetDateTime.parse(scheduledAtStr).toLocalDateTime();
-            } else {
-                scheduledAt = LocalDateTime.parse(scheduledAtStr);
-            }
-        } catch (Exception e) {
-            log.debug("Fallback parsing for scheduledAt '{}': {}", scheduledAtStr, e.getMessage());
-            scheduledAt = LocalDateTime.parse(scheduledAtStr);
-        }
-        match.setScheduledAt(scheduledAt);
+        LocalDateTime scheduledAt = parseDateTime(scheduledAtStr);
+
+        com.manacommunity.api.sports.model.SportsVenue newVenue = null;
         if (venue != null && !venue.isBlank()) {
             try {
                 Long venueId = Long.parseLong(venue);
-                match.setVenue(venueRepo.findById(venueId).orElseThrow(() -> new ResourceNotFoundException("Venue", venueId)));
+                newVenue = venueRepo.findById(venueId).orElseThrow(() -> new ResourceNotFoundException("Venue", venueId));
             } catch (NumberFormatException e) {
                 log.debug("Non-numeric venue value '{}', treating as legacy string venue", venue);
             }
         }
+        SportsCourt newCourt = null;
         if (court != null && !court.isBlank()) {
             try {
                 Long courtId = Long.parseLong(court);
-                match.setCourt(courtRepo.findById(courtId).orElse(null));
+                newCourt = courtRepo.findById(courtId).orElse(null);
             } catch (NumberFormatException e) {
                 log.debug("Non-numeric court value '{}', ignored", court);
             }
         }
+
+        if (stageService != null) {
+            return stageService.rescheduleMatchTransactional(
+                    matchId, scheduledAt, newVenue, newCourt, "Rescheduled match slot", "scheduler");
+        }
+
+        if (match.getStatus() == MatchStatus.COMPLETED || match.getStatus() == MatchStatus.CANCELLED
+                || match.getStatus() == MatchStatus.BYE || match.getStatus() == MatchStatus.AUTO_ADVANCED) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Cannot reschedule match in terminal status " + match.getStatus());
+        }
+        match.setScheduledAt(scheduledAt);
+        if (newVenue != null) match.setVenue(newVenue);
+        if (newCourt != null) match.setCourt(newCourt);
         return matchRepo.save(match);
     }
 
@@ -295,6 +303,51 @@ public class SportsTournamentSchedulerService {
                         m.setScheduledAt(targetBase);
                     }
                 }
+            }
+        }
+
+        // Validate conflicts across resulting config schedule before saving
+        Long auditConfigId = targetConfigId != null ? targetConfigId
+                : (eligible.get(0).getConfig() != null ? eligible.get(0).getConfig().getId() : null);
+        if (stageService != null && auditConfigId != null) {
+            List<SportsTournamentMatch> allConfigMatches = matchRepo.findByConfigId(auditConfigId);
+            Map<Long, SportsTournamentMatch> updatedById = eligible.stream()
+                    .collect(Collectors.toMap(SportsTournamentMatch::getId, m -> m, (a, b) -> a));
+            List<SportsTournamentMatch> effectiveMatches = allConfigMatches.stream()
+                    .map(m -> updatedById.getOrDefault(m.getId(), m))
+                    .toList();
+            for (SportsTournamentMatch m : eligible) {
+                if (m.getScheduledAt() == null) continue;
+                Long cId = m.getCourt() != null ? m.getCourt().getId() : null;
+                List<TournamentStageService.ImpactResult.Conflict> conflicts =
+                        stageService.detectMatchConflicts(m, m.getScheduledAt(), cId, effectiveMatches, null);
+                List<String> critical = conflicts.stream()
+                        .filter(c -> "CRITICAL".equalsIgnoreCase(c.severity()))
+                        .map(TournamentStageService.ImpactResult.Conflict::description)
+                        .toList();
+                if (!critical.isEmpty()) {
+                    throw new com.manacommunity.api.exception.InvalidInputException(
+                            "Batch reschedule blocked by schedule conflicts on Match #" + m.getMatchNumber()
+                                    + ": " + String.join("; ", critical));
+                }
+            }
+        }
+
+        if (versionRepo != null && auditConfigId != null) {
+            SportsTournamentConfig configRef = eligible.get(0).getConfig();
+            if (configRef != null) {
+                int nextVersion = versionRepo.findMaxVersionNumber(auditConfigId) + 1;
+                List<Long> changedIds = eligible.stream().map(SportsTournamentMatch::getId).toList();
+                SportsScheduleVersion version = SportsScheduleVersion.builder()
+                        .config(configRef)
+                        .versionNumber(nextVersion)
+                        .changeReason("Batch reschedule (" + mode + ") of " + eligible.size() + " matches")
+                        .changedMatchIdsJson(changedIds.toString())
+                        .publishedBy("scheduler")
+                        .status(SportsScheduleVersion.VersionStatus.PUBLISHED)
+                        .build();
+                versionRepo.save(version);
+                eligible.forEach(m -> m.setScheduleVersionId(version.getId()));
             }
         }
 

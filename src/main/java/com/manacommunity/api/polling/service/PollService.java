@@ -1,13 +1,20 @@
 package com.manacommunity.api.polling.service;
 
+import com.manacommunity.api.governance.service.CommunityBylawService;
 import com.manacommunity.api.governance.service.VotingEligibilityService;
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.platform.audit.AuditJournalService;
 import com.manacommunity.api.polling.dto.PollRequest;
 import com.manacommunity.api.polling.dto.PollResponse;
+import com.manacommunity.api.polling.engine.AnonymousBallotEngine;
 import com.manacommunity.api.polling.entity.Poll;
 import com.manacommunity.api.polling.entity.PollOption;
+import com.manacommunity.api.polling.entity.PollSecretReceipt;
+import com.manacommunity.api.polling.entity.PollSecretVoterRoll;
 import com.manacommunity.api.polling.entity.PollVote;
 import com.manacommunity.api.polling.repository.PollRepository;
+import com.manacommunity.api.polling.repository.PollSecretReceiptRepository;
+import com.manacommunity.api.polling.repository.PollSecretVoterRollRepository;
 import com.manacommunity.api.polling.repository.PollVoteRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +26,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -31,8 +40,32 @@ public class PollService {
     @Autowired(required = false)
     private VotingEligibilityService eligibilityService;
 
+    @Autowired(required = false)
+    private AnonymousBallotEngine anonymousBallotEngine;
+
+    @Autowired(required = false)
+    private PollSecretVoterRollRepository secretVoterRollRepo;
+
+    @Autowired(required = false)
+    private PollSecretReceiptRepository secretReceiptRepo;
+
+    @Autowired(required = false)
+    private CommunityBylawService bylawService;
+
+    @Autowired(required = false)
+    private AuditJournalService auditJournalService;
+
     public void setEligibilityService(VotingEligibilityService eligibilityService) {
         this.eligibilityService = eligibilityService;
+    }
+
+    public void setSecretBallotCollaborators(
+            AnonymousBallotEngine anonymousBallotEngine,
+            PollSecretVoterRollRepository secretVoterRollRepo,
+            PollSecretReceiptRepository secretReceiptRepo) {
+        this.anonymousBallotEngine = anonymousBallotEngine;
+        this.secretVoterRollRepo = secretVoterRollRepo;
+        this.secretReceiptRepo = secretReceiptRepo;
     }
 
     @Transactional(readOnly = true)
@@ -62,19 +95,27 @@ public class PollService {
 
     @Transactional
     public PollResponse create(PollRequest req, AppUser user, Community community) {
+        var bylaws = (bylawService != null && community != null)
+                ? bylawService.getEffectiveConfig(community.getId()) : null;
+        String resolvedVotingMode = req.getVotingMode() != null && !req.getVotingMode().isBlank()
+                ? req.getVotingMode()
+                : (bylaws != null ? bylaws.getDefaultVotingMode() : VotingEligibilityService.MODE_ONE_FLAT_ONE_VOTE);
+        int resolvedDefaulterDays = req.getExcludeDefaultersOverDays() != null
+                ? req.getExcludeDefaultersOverDays()
+                : (bylaws != null && bylaws.getDefaulterCutoffDays() != null ? bylaws.getDefaulterCutoffDays() : 90);
+        boolean resolvedOwnersOnly = req.getOwnersOnly() != null
+                ? req.getOwnersOnly()
+                : (bylaws == null || Boolean.TRUE.equals(bylaws.getOwnersOnlyVoting()));
+
         Poll poll = Poll.builder()
                 .question(req.getQuestion())
                 .description(req.getDescription())
                 .closesOn(req.getClosesOn() != null ? LocalDate.parse(req.getClosesOn()) : null)
                 .allowMultiple(req.isAllowMultiple())
                 .anonymous(req.isAnonymous())
-                .votingMode(req.getVotingMode() != null && !req.getVotingMode().isBlank()
-                        ? req.getVotingMode()
-                        : VotingEligibilityService.MODE_ONE_FLAT_ONE_VOTE)
-                .excludeDefaultersOverDays(req.getExcludeDefaultersOverDays() != null
-                        ? req.getExcludeDefaultersOverDays()
-                        : 90)
-                .ownersOnly(req.getOwnersOnly() == null || req.getOwnersOnly())
+                .votingMode(resolvedVotingMode)
+                .excludeDefaultersOverDays(resolvedDefaulterDays)
+                .ownersOnly(resolvedOwnersOnly)
                 .createdBy(user)
                 .community(community)
                 .build();
@@ -98,6 +139,13 @@ public class PollService {
 
         if (poll.getClosesOn() != null && poll.getClosesOn().isBefore(LocalDate.now())) {
             throw new IllegalStateException("This poll has closed");
+        }
+
+        if (poll.isAnonymous() && secretVoterRollRepo != null && secretReceiptRepo != null) {
+            List<String> receipts = castDecoupledAnonymousPollVote(poll, null, optionIds, voter, BigDecimal.ONE, "ANON_DIRECT");
+            PollResponse response = toResponse(pollRepo.findById(pollId).orElseThrow(), voter.getId());
+            response.setReceiptCodes(receipts);
+            return response;
         }
 
         List<PollVote> existing = voteRepo.findByPollIdAndVoterId(pollId, voter.getId());
@@ -174,6 +222,15 @@ public class PollService {
         }
 
         String snapshot = eligibility.votingMode() + "|weight=" + eligibility.weightApplied() + "|" + eligibility.reasonCode();
+
+        if (poll.isAnonymous() && secretVoterRollRepo != null && secretReceiptRepo != null) {
+            List<String> receipts = castDecoupledAnonymousPollVote(
+                    poll, flatId, optionIds, voter, eligibility.weightApplied(), snapshot);
+            PollResponse response = toResponse(pollRepo.findById(pollId).orElseThrow(), voter.getId());
+            response.setReceiptCodes(receipts);
+            return response;
+        }
+
         for (Long optionId : optionIds) {
             PollOption option = poll.getOptions().stream()
                     .filter(o -> o.getId().equals(optionId))
@@ -213,7 +270,114 @@ public class PollService {
         pollRepo.delete(poll);
     }
 
+    @Transactional(readOnly = true)
+    public Map<String, Object> verifySecretReceipt(Long pollId, String receiptCode) {
+        if (secretReceiptRepo == null) {
+            return Map.of("pollId", pollId, "receiptCode", receiptCode, "verified", false);
+        }
+        return secretReceiptRepo.findByPollIdAndReceiptCode(pollId, receiptCode)
+                .map(r -> Map.<String, Object>of(
+                        "pollId", pollId,
+                        "receiptCode", r.getReceiptCode(),
+                        "verified", true,
+                        "weightApplied", r.getWeightApplied(),
+                        "castAt", r.getCastAt() != null ? r.getCastAt().toString() : ""))
+                .orElse(Map.of("pollId", pollId, "receiptCode", receiptCode, "verified", false));
+    }
+
+    private List<String> castDecoupledAnonymousPollVote(
+            Poll poll,
+            Long flatId,
+            List<Long> optionIds,
+            AppUser voter,
+            BigDecimal weightApplied,
+            String snapshot) {
+        Long pollId = poll.getId();
+        if (secretVoterRollRepo.existsByPollIdAndVoterUserId(pollId, voter.getId())) {
+            throw new IllegalStateException("Already voted in this anonymous poll");
+        }
+        if (flatId != null && secretVoterRollRepo.existsByPollIdAndFlatId(pollId, flatId)) {
+            throw new IllegalStateException("One-flat-one-vote rule: a vote has already been cast for this flat");
+        }
+        if (!poll.isAllowMultiple() && optionIds.size() > 1) {
+            throw new IllegalStateException("This poll allows only one selection");
+        }
+
+        secretVoterRollRepo.save(PollSecretVoterRoll.builder()
+                .pollId(pollId)
+                .voterUserId(voter.getId())
+                .flatId(flatId)
+                .build());
+
+        AnonymousBallotEngine engine = anonymousBallotEngine != null ? anonymousBallotEngine : new AnonymousBallotEngine();
+        String nullifier = engine.generateVoterNullifier(pollId, voter.getId(), "MANA-POLL-KEY-" + pollId);
+        List<String> receipts = new ArrayList<>();
+        for (Long optionId : optionIds) {
+            PollOption option = poll.getOptions().stream()
+                    .filter(o -> o.getId().equals(optionId))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Invalid option: " + optionId));
+            String receiptCode = engine.generateBallotReceipt(pollId, nullifier, option.getId());
+            secretReceiptRepo.save(PollSecretReceipt.builder()
+                    .pollId(pollId)
+                    .optionId(option.getId())
+                    .nullifierHash(nullifier)
+                    .receiptCode(receiptCode)
+                    .weightApplied(weightApplied != null ? weightApplied : BigDecimal.ONE)
+                    .eligibilitySnapshot(snapshot)
+                    .build());
+            receipts.add(receiptCode);
+        }
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness(
+                    "ANONYMOUS_POLL_VOTE_RECORDED", "Poll", String.valueOf(pollId),
+                    poll.getCommunity() != null ? poll.getCommunity().getId() : null,
+                    Map.of("receiptCount", receipts.size(), "votingMode", poll.getVotingMode()));
+        }
+        return receipts;
+    }
+
     private PollResponse toResponse(Poll p, Long currentUserId) {
+        if (p.isAnonymous() && secretVoterRollRepo != null && secretReceiptRepo != null) {
+            List<PollSecretReceipt> receipts = secretReceiptRepo.findByPollId(p.getId());
+            boolean isClosed = p.getClosesOn() != null && p.getClosesOn().isBefore(LocalDate.now());
+            boolean hasVoted = secretVoterRollRepo.existsByPollIdAndVoterUserId(p.getId(), currentUserId);
+            boolean showResults = hasVoted || isClosed || p.getCreatedBy().getId().equals(currentUserId);
+            double totalWeighted = showResults
+                    ? receipts.stream().mapToDouble(r -> r.getWeightApplied() != null ? r.getWeightApplied().doubleValue() : 1.0).sum()
+                    : 0.0;
+            return PollResponse.builder()
+                    .id(p.getId())
+                    .question(p.getQuestion())
+                    .description(p.getDescription())
+                    .closesOn(p.getClosesOn() != null ? p.getClosesOn().toString() : null)
+                    .allowMultiple(p.isAllowMultiple())
+                    .anonymous(true)
+                    .votingMode(p.getVotingMode())
+                    .excludeDefaultersOverDays(p.getExcludeDefaultersOverDays())
+                    .ownersOnly(p.isOwnersOnly())
+                    .createdById(p.getCreatedBy().getId())
+                    .createdByName(p.getCreatedBy().getFullName())
+                    .communityId(p.getCommunity() != null ? p.getCommunity().getId() : null)
+                    .createdAt(formatDt(p.getCreatedAt()))
+                    .closed(isClosed)
+                    .hasVoted(hasVoted)
+                    .totalVotes((int) secretVoterRollRepo.countByPollId(p.getId()))
+                    .totalWeightedVotes(Math.round(totalWeighted * 100.0) / 100.0)
+                    .options(p.getOptions().stream().map(o -> PollResponse.OptionDto.builder()
+                            .id(o.getId())
+                            .text(o.getText())
+                            .sortOrder(o.getSortOrder())
+                            .voteCount(showResults ? receipts.stream().filter(r -> r.getOptionId().equals(o.getId())).count() : 0)
+                            .weightedScore(showResults ? Math.round(receipts.stream()
+                                    .filter(r -> r.getOptionId().equals(o.getId()))
+                                    .mapToDouble(r -> r.getWeightApplied() != null ? r.getWeightApplied().doubleValue() : 1.0)
+                                    .sum() * 100.0) / 100.0 : 0.0)
+                            .selected(false)
+                            .build()).toList())
+                    .build();
+        }
+
         List<PollVote> allVotes = voteRepo.findByPollId(p.getId());
         List<PollVote> myVotes = allVotes.stream()
                 .filter(v -> v.getVoter().getId().equals(currentUserId)).toList();

@@ -8,9 +8,11 @@ import com.manacommunity.api.marketplace.dto.MarketReviewResponse;
 import com.manacommunity.api.marketplace.entity.MarketListing;
 import com.manacommunity.api.marketplace.entity.MarketReview;
 import com.manacommunity.api.marketplace.repository.MarketListingRepository;
+import com.manacommunity.api.marketplace.repository.MarketOrderRepository;
 import com.manacommunity.api.marketplace.repository.MarketReviewRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,6 +26,9 @@ public class MarketReviewService {
 
     private final MarketReviewRepository reviewRepository;
     private final MarketListingRepository listingRepository;
+
+    @Autowired(required = false)
+    private MarketOrderRepository orderRepository;
 
     public List<MarketReviewResponse> getReviewsForListing(Long listingId) {
         return reviewRepository.findByListingIdOrderByCreatedAtDesc(listingId).stream()
@@ -44,6 +49,14 @@ public class MarketReviewService {
 
         if (listing.getSeller().getId().equals(reviewer.getId())) {
             throw new InvalidInputException("You cannot review your own listing");
+        }
+
+        if (reviewRepository.existsByListingIdAndReviewerId(listing.getId(), reviewer.getId())) {
+            throw new IllegalStateException("You have already reviewed this listing");
+        }
+
+        if (orderRepository != null && !orderRepository.existsCompletedPurchaseForListing(reviewer.getId(), listing.getId())) {
+            throw new UnauthorizedActionException("Only buyers with a delivered or completed order can review this listing");
         }
 
         MarketReview review = MarketReview.builder()

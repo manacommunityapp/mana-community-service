@@ -7,7 +7,9 @@ import java.util.Optional;
 
 public interface AccountRepository extends JpaRepository<Account, Long> {
     Optional<Account> findByCode(String code);
+    Optional<Account> findByCommunityIdAndCode(Long communityId, String code);
     List<Account> findByParentAccountIsNullAndIsActiveTrue();
     List<Account> findByParentAccountAndIsActiveTrue(Account parent);
     List<Account> findByIsActiveTrue();
+    List<Account> findByCommunityIdAndIsActiveTrue(Long communityId);
 }

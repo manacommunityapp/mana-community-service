@@ -15,7 +15,8 @@ import java.time.LocalDateTime;
 public class Account {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    @Column(nullable = false, unique = true, length = 20)
+    private Long communityId;
+    @Column(nullable = false, length = 20)
     private String code;
     @Column(nullable = false, length = 150)
     private String name;
@@ -35,6 +36,8 @@ public class Account {
     private Boolean isBankAccount = false;
     @Column(name = "is_active", nullable = false) @Builder.Default
     private Boolean isActive = true;
+    @Column(name = "requires_cost_center", nullable = false) @Builder.Default
+    private Boolean requiresCostCenter = false;
     @Column(name = "opening_balance", precision = 18, scale = 2, nullable = false) @Builder.Default
     private BigDecimal openingBalance = BigDecimal.ZERO;
     @Column(name = "current_balance", precision = 18, scale = 2, nullable = false) @Builder.Default

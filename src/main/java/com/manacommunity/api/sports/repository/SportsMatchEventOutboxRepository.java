@@ -17,4 +17,7 @@ public interface SportsMatchEventOutboxRepository extends JpaRepository<SportsMa
     Long findMaxSequenceNoByMatchId(@Param("matchId") Long matchId);
 
     List<SportsMatchEventOutbox> findTop50ByStatusOrderByCreatedAtAsc(String status);
+
+    List<SportsMatchEventOutbox> findTop50ByStatusInAndRetryCountLessThanOrderByCreatedAtAsc(
+            java.util.Collection<String> statuses, int maxRetries);
 }

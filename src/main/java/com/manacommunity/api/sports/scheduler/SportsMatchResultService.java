@@ -78,12 +78,25 @@ public class SportsMatchResultService {
         SportsTournamentMatch match = matchRepo.findById(req.matchId())
             .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
 
+        String oversTeamAStr = null;
+        String oversTeamBStr = null;
+        if (req.innings() != null) {
+            for (var inn : req.innings()) {
+                if (match.getTeamA() != null && match.getTeamA().getId().equals(inn.battingTeamId())) {
+                    oversTeamAStr = inn.totalOvers();
+                } else if (match.getTeamB() != null && match.getTeamB().getId().equals(inn.battingTeamId())) {
+                    oversTeamBStr = inn.totalOvers();
+                }
+            }
+        }
+
         // 1. Apply basic result via existing bracket advancement logic
         SportsMatchResultRequest basicReq = new SportsMatchResultRequest(
             req.matchId(), req.winnerTeamId(),
             req.scoreTeamA(), req.scoreTeamB(), req.matchNotes(),
             req.runsTeamA(), req.runsTeamB(), req.oversTeamA(), req.oversTeamB(),
-            null, null, req.tossWinnerTeamId(), req.tossDecision()
+            null, null, req.tossWinnerTeamId(), req.tossDecision(),
+            oversTeamAStr, oversTeamBStr
         );
 
         bracketGenerator.applyResult(basicReq);
@@ -145,8 +158,10 @@ public class SportsMatchResultService {
                 .orElseThrow(() -> new ResourceNotFoundException("Team", inReq.bowlingTeamId()));
 
             BigDecimal overs = parsOvers(inReq.totalOvers());
-            BigDecimal runRate = overs.compareTo(BigDecimal.ZERO) > 0
-                ? new BigDecimal(inReq.totalRuns()).divide(overs, 2, RoundingMode.HALF_UP)
+            BigDecimal trueOvers = com.manacommunity.api.sports.util.CricketOversUtils
+                .oversNotationToTrueOvers(inReq.totalOvers(), 6);
+            BigDecimal runRate = trueOvers.compareTo(BigDecimal.ZERO) > 0
+                ? new BigDecimal(inReq.totalRuns()).divide(trueOvers, 2, RoundingMode.HALF_UP)
                 : BigDecimal.ZERO;
 
             SportsMatchInnings innings = SportsMatchInnings.builder()
@@ -193,8 +208,10 @@ public class SportsMatchResultService {
                     SportsAuctionPlayer player = playerRepo.findById(bowl.playerId())
                         .orElseThrow(() -> new ResourceNotFoundException("Player", bowl.playerId()));
                     BigDecimal oversB = parsOvers(bowl.oversBowled());
-                    BigDecimal eco = oversB.compareTo(BigDecimal.ZERO) > 0
-                        ? new BigDecimal(bowl.runsConceded()).divide(oversB, 2, RoundingMode.HALF_UP)
+                    BigDecimal trueOversB = com.manacommunity.api.sports.util.CricketOversUtils
+                        .oversNotationToTrueOvers(bowl.oversBowled(), 6);
+                    BigDecimal eco = trueOversB.compareTo(BigDecimal.ZERO) > 0
+                        ? new BigDecimal(bowl.runsConceded()).divide(trueOversB, 2, RoundingMode.HALF_UP)
                         : BigDecimal.ZERO;
                     bowlingRepo.save(SportsBowlingPerformance.builder()
                         .innings(innings)
@@ -337,9 +354,12 @@ public class SportsMatchResultService {
 
         int totalWickets = allBowling.stream().mapToInt(SportsBowlingPerformance::getWicketsTaken).sum();
         int totalRunsConceded = allBowling.stream().mapToInt(SportsBowlingPerformance::getRunsConceded).sum();
-        BigDecimal totalOversBowled = allBowling.stream()
-            .map(SportsBowlingPerformance::getOversBowled)
-            .reduce(BigDecimal.ZERO, BigDecimal::add);
+        int totalBallsBowled = allBowling.stream()
+            .mapToInt(b -> com.manacommunity.api.sports.util.CricketOversUtils.bigDecimalNotationToBalls(b.getOversBowled()))
+            .sum();
+        BigDecimal trueTotalOversBowled = totalBallsBowled > 0
+            ? BigDecimal.valueOf(totalBallsBowled).divide(BigDecimal.valueOf(6), 6, RoundingMode.HALF_UP)
+            : BigDecimal.ZERO;
 
         String bestBowling = allBowling.stream()
             .max(Comparator.comparingInt(SportsBowlingPerformance::getWicketsTaken)
@@ -356,8 +376,8 @@ public class SportsMatchResultService {
         BigDecimal bowlAvg = totalWickets > 0
             ? new BigDecimal(totalRunsConceded).divide(new BigDecimal(totalWickets), 2, RoundingMode.HALF_UP)
             : BigDecimal.ZERO;
-        BigDecimal eco = totalOversBowled.compareTo(BigDecimal.ZERO) > 0
-            ? new BigDecimal(totalRunsConceded).divide(totalOversBowled, 2, RoundingMode.HALF_UP)
+        BigDecimal eco = trueTotalOversBowled.compareTo(BigDecimal.ZERO) > 0
+            ? new BigDecimal(totalRunsConceded).divide(trueTotalOversBowled, 2, RoundingMode.HALF_UP)
             : BigDecimal.ZERO;
 
         long momCount = resultRepo.findByMatch_Config_Id(configId).stream()

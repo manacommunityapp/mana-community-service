@@ -51,6 +51,9 @@ public interface SportsAuctionPlayerRepository extends JpaRepository<SportsAucti
     List<SportsAuctionPlayer> findByConfigId(Long configId);
 
     @EntityGraph(attributePaths = {"assignedTeam", "user"})
+    List<SportsAuctionPlayer> findByAssignedTeamIdIn(java.util.Collection<Long> teamIds);
+
+    @EntityGraph(attributePaths = {"assignedTeam", "user"})
     List<SportsAuctionPlayer> findByConfigIdAndStatusOrderByQueueOrderAsc(Long configId, SportsAuctionPlayer.PlayerStatus status);
 
     @Query("SELECT COALESCE(SUM(p.soldPrice), 0) FROM SportsAuctionPlayer p WHERE (:communityId IS NULL OR p.config.createdBy.community.id = :communityId) AND p.status = com.manacommunity.api.sports.model.SportsAuctionPlayer.PlayerStatus.SOLD")
