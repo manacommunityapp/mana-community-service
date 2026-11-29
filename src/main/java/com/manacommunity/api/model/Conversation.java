@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
  * conversations list can render without fetching the message history.
  */
 @Entity(name = "LegacyConversation")
-@Table(name = "chat_conversation")
+@Table(name = "legacy_chat_conversation")
 @Getter
 @Setter
 @Builder
