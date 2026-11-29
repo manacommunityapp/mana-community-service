@@ -2186,7 +2186,7 @@ CREATE TABLE IF NOT EXISTS commerce_dispute (
 
 CREATE TABLE IF NOT EXISTS commerce_handover_pass (
     id BIGSERIAL PRIMARY KEY,
-    order VARCHAR(255),
+    "order" VARCHAR(255),
     pass_code VARCHAR(64) NOT NULL,
     qr_payload TEXT NOT NULL,
     otp VARCHAR(8) NOT NULL,
@@ -8547,7 +8547,7 @@ CREATE TABLE IF NOT EXISTS marketplace_audit_logs (
 
 CREATE TABLE IF NOT EXISTS marketplace_carts (
     id BIGSERIAL PRIMARY KEY,
-    user VARCHAR(255),
+    "user" VARCHAR(255),
     updated_at TIMESTAMP NOT NULL
 );
 
@@ -8657,7 +8657,7 @@ CREATE TABLE IF NOT EXISTS marketplace_group_order_tiers (
 
 CREATE TABLE IF NOT EXISTS marketplace_handover_passes (
     id BIGSERIAL PRIMARY KEY,
-    order VARCHAR(255),
+    "order" VARCHAR(255),
     pass_qr_code VARCHAR(100) NOT NULL,
     otp_pin_hash VARCHAR(255) NOT NULL,
     status VARCHAR(20) NOT NULL,
@@ -13874,7 +13874,7 @@ CREATE TABLE IF NOT EXISTS menu_role_permission (
 
 CREATE TABLE IF NOT EXISTS user_profile (
     id BIGSERIAL PRIMARY KEY,
-    user VARCHAR(255),
+    "user" VARCHAR(255),
     bio VARCHAR(1000),
     cover_pic_url VARCHAR(255),
     skills VARCHAR(1000),
