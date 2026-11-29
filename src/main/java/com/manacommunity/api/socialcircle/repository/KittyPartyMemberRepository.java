@@ -19,4 +19,6 @@ public interface KittyPartyMemberRepository extends JpaRepository<KittyPartyMemb
     long countByCircleIdAndMembershipStatus(Long circleId, String membershipStatus);
 
     long countByCircleIdAndIsExternalTrueAndMembershipStatus(Long circleId, String membershipStatus);
+
+    List<KittyPartyMember> findByUserIdAndCommunityIdAndMembershipStatus(Long userId, Long communityId, String membershipStatus);
 }

@@ -1,4 +1,4 @@
-﻿package com.manacommunity.api.visitor.service;
+package com.manacommunity.api.visitor.service;
 
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;

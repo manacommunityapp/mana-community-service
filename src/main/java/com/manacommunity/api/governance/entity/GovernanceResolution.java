@@ -50,6 +50,23 @@ public class GovernanceResolution {
     @Builder.Default
     private java.math.BigDecimal requiredQuorumPct = new java.math.BigDecimal("25.00");
 
+    @Column(name = "resolution_type", nullable = false, length = 20)
+    @Builder.Default
+    private String resolutionType = "ORDINARY"; // ORDINARY, SPECIAL
+
+    @Column(name = "threshold_pct", nullable = false, precision = 5, scale = 2)
+    @Builder.Default
+    private java.math.BigDecimal thresholdPct = new java.math.BigDecimal("50.00");
+
+    @Column(name = "approval_pct", precision = 5, scale = 2)
+    private java.math.BigDecimal approvalPct;
+
+    @Column(name = "finalized_at")
+    private java.time.OffsetDateTime finalizedAt;
+
+    @Column(name = "finalized_by")
+    private Long finalizedBy;
+
     @CreationTimestamp
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

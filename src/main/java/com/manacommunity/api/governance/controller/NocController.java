@@ -24,6 +24,9 @@ public class NocController {
 
     private final NocRequestRepository nocRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.platform.audit.AuditJournalService auditJournalService;
+
     @GetMapping("/my")
     public ResponseEntity<ApiResponse<List<NocRequest>>> getMyRequests(@RequestParam Long residentId) {
         return ok(nocRepo.findByResidentIdOrderByCreatedAtDesc(residentId));
@@ -33,7 +36,13 @@ public class NocController {
     public ResponseEntity<ApiResponse<NocRequest>> submitRequest(@RequestBody NocRequest request) {
         request.setStatus("PENDING");
         request.setNocNumber(null);
-        return ok(nocRepo.save(request));
+        NocRequest saved = nocRepo.save(request);
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness(
+                    "NOC_SUBMITTED", "NocRequest", String.valueOf(saved.getId()),
+                    saved.getCommunityId(), Map.of("residentId", saved.getResidentId() != null ? saved.getResidentId() : 0L));
+        }
+        return ok(saved);
     }
 
     @GetMapping("/pending")
@@ -69,7 +78,13 @@ public class NocController {
                 noc.setNocNumber(String.format("NOC/%d/%04d", Year.now().getValue(), seq));
                 noc.setValidUntil(LocalDate.now().plusMonths(6));
             }
-            return ok(nocRepo.save(noc));
+            NocRequest saved = nocRepo.save(noc);
+            if (auditJournalService != null) {
+                auditJournalService.recordBusiness(
+                        "NOC_REVIEWED", "NocRequest", String.valueOf(saved.getId()),
+                        saved.getCommunityId(), Map.of("decision", saved.getStatus(), "reviewerId", saved.getReviewedBy()));
+            }
+            return ok(saved);
         }).orElse(ResponseEntity.status(HttpStatus.NOT_FOUND)
                 .body(ApiResponse.error("NOC request not found")));
     }

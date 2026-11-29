@@ -26,6 +26,7 @@ public class PollResponse {
     private boolean hasVoted;
     private int totalVotes;
     private double totalWeightedVotes;
+    private List<String> receiptCodes;
     private List<OptionDto> options;
 
     @Data

@@ -1,6 +1,9 @@
 package com.manacommunity.api.social.service;
 
+import com.manacommunity.api.chat.engine.ChatModerationEngine;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.resident.model.FlatMembership;
+import com.manacommunity.api.resident.repository.FlatMembershipRepository;
 import com.manacommunity.api.social.entity.*;
 import com.manacommunity.api.social.repository.*;
 import com.manacommunity.api.user.model.AppUser;
@@ -20,6 +23,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -38,6 +42,37 @@ public class SocialGroupService {
 
     @Autowired(required = false)
     private AppUserRepository userRepo;
+
+    @Autowired(required = false)
+    private FlatMembershipRepository flatMembershipRepository;
+
+    @Autowired(required = false)
+    private ChatModerationEngine chatModerationEngine;
+
+    private void assertVerifiedCommunityMember(Long communityId, Long userId) {
+        if (communityId == null || userId == null) {
+            throw new SecurityException("Community and user identity are required");
+        }
+        if (flatMembershipRepository != null) {
+            boolean hasActiveFlat = flatMembershipRepository.findByUserIdWithFlatAndCommunity(userId).stream()
+                    .anyMatch(fm -> fm.getFlat() != null
+                            && fm.getFlat().getCommunity() != null
+                            && Objects.equals(fm.getFlat().getCommunity().getId(), communityId)
+                            && !"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
+                            && !"INVITED".equalsIgnoreCase(fm.getAppAccessStatus()));
+            if (!hasActiveFlat) {
+                throw new SecurityException("Only verified community residents with active flat membership can join or manage groups in community " + communityId);
+            }
+            return;
+        }
+        if (userRepo != null) {
+            userRepo.findById(userId).ifPresent(user -> {
+                if (user.getCommunity() != null && !Objects.equals(user.getCommunity().getId(), communityId)) {
+                    throw new SecurityException("User does not belong to community " + communityId);
+                }
+            });
+        }
+    }
 
     private String resolveUserName(Long userId) {
         if (userId == null) return "Member";
@@ -58,6 +93,7 @@ public class SocialGroupService {
 
     public SocialGroup createGroup(Long communityId, Long createdBy, String name, String description,
                                     String groupType, boolean isPrivate, int maxMembers) {
+        assertVerifiedCommunityMember(communityId, createdBy);
         SocialGroup group = SocialGroup.builder()
                 .communityId(communityId)
                 .createdBy(createdBy)
@@ -123,6 +159,7 @@ public class SocialGroupService {
     public void joinGroup(Long groupId, Long userId) {
         SocialGroup group = groupRepo.findById(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        assertVerifiedCommunityMember(group.getCommunityId(), userId);
         if (group.isPrivate()) {
             throw new SecurityException("This group requires an invitation to join");
         }
@@ -148,24 +185,31 @@ public class SocialGroupService {
     }
 
     public void inviteMember(Long groupId, Long adminId, Long inviteeId) {
+        SocialGroup group = groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
         SocialGroupMember admin = memberRepo.findByGroupIdAndUserId(groupId, adminId)
                 .orElseThrow(() -> new SecurityException("Not a group member"));
         if (!"ADMIN".equals(admin.getRole())) {
             throw new SecurityException("Only admins can invite members");
         }
+        assertVerifiedCommunityMember(group.getCommunityId(), inviteeId);
         if (!memberRepo.existsByGroupIdAndUserId(groupId, inviteeId)) {
+            if (group.getMaxMembers() > 0 && group.getMemberCount() >= group.getMaxMembers()) {
+                throw new IllegalStateException("This group has reached its maximum member capacity");
+            }
             memberRepo.save(SocialGroupMember.builder()
                     .groupId(groupId).userId(inviteeId).role("MEMBER").build());
-            groupRepo.findById(groupId).ifPresent(g -> {
-                g.setMemberCount(g.getMemberCount() + 1);
-                groupRepo.save(g);
-            });
+            group.setMemberCount(group.getMemberCount() + 1);
+            groupRepo.save(group);
         }
     }
 
     public GroupMessage sendMessage(Long groupId, Long senderId, String content, String messageType) {
         if (!memberRepo.existsByGroupIdAndUserId(groupId, senderId)) {
             throw new SecurityException("Not a group member");
+        }
+        if (chatModerationEngine != null && chatModerationEngine.containsInappropriateContent(content)) {
+            throw new IllegalArgumentException("Message contains prohibited content");
         }
         OffsetDateTime now = OffsetDateTime.now();
         GroupMessage msg = GroupMessage.builder()

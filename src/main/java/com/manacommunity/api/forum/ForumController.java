@@ -5,6 +5,7 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -14,6 +15,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDateTime;
 import java.util.*;
 
 /**
@@ -29,6 +31,23 @@ public class ForumController {
     private final ForumPostRepository postRepo;
     private final ForumCommentRepository commentRepo;
     private final LoggedInUserService loggedInUserService;
+
+    @Autowired(required = false)
+    private ForumPostLikeRepository likeRepo;
+
+    @Autowired(required = false)
+    private ContentModerationService moderationService;
+
+    private boolean isModerator(AppUser user) {
+        if (user == null) return false;
+        return user.hasRole("ADMIN") || user.hasRole("COMMUNITY_ADMIN") || user.hasRole("SUPER_ADMIN")
+                || user.hasRole("ROLE_ADMIN") || user.hasRole("ROLE_COMMUNITY_ADMIN") || user.hasRole("ROLE_SUPER_ADMIN");
+    }
+
+    private boolean sameCommunity(ForumPost post, AppUser user) {
+        return post != null && post.getCommunity() != null && user != null && user.getCommunity() != null
+                && Objects.equals(post.getCommunity().getId(), user.getCommunity().getId());
+    }
 
     // ── Posts ──────────────────────────────────────────────────────────────────
 
@@ -63,7 +82,9 @@ public class ForumController {
             @PathVariable Long id) {
         AppUser user = loggedInUserService.resolve(principal);
         return postRepo.findById(id)
-                .map(p -> ResponseEntity.ok(toPostDetail(p, user)))
+                .map(p -> sameCommunity(p, user)
+                        ? ResponseEntity.ok(toPostDetail(p, user))
+                        : ResponseEntity.status(HttpStatus.FORBIDDEN).<Map<String, Object>>build())
                 .orElse(ResponseEntity.notFound().build());
     }
 
@@ -80,6 +101,15 @@ public class ForumController {
         String content = String.valueOf(body.getOrDefault("content", "")).trim();
         if (title.isEmpty() || content.isEmpty()) {
             return ResponseEntity.badRequest().build();
+        }
+        if (moderationService != null) {
+            LocalDateTime cutoff = LocalDateTime.now().minusMinutes(10);
+            List<String> recent = postRepo.findByAuthorIdOrderByCreatedAtDesc(user.getId()).stream()
+                    .filter(p -> p.getCreatedAt() == null || p.getCreatedAt().isAfter(cutoff))
+                    .limit(5)
+                    .map(p -> p.getTitle() + " " + p.getContent())
+                    .toList();
+            moderationService.validateContentCleanAndNotSpam(title, content, recent);
         }
         String category = body.get("category") != null ? String.valueOf(body.get("category")) : null;
 
@@ -115,19 +145,99 @@ public class ForumController {
         }).orElse(ResponseEntity.notFound().build());
     }
 
-    /** DELETE /api/forum/posts/{id} — delete own post */
+    /** DELETE /api/forum/posts/{id} — delete own post or moderator takedown */
     @DeleteMapping("/posts/{id}")
     public ResponseEntity<Void> deletePost(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         AppUser user = loggedInUserService.resolve(principal);
         return postRepo.findById(id).map(post -> {
-            if (!post.getAuthor().getId().equals(user.getId())) {
+            boolean allowed = post.getAuthor().getId().equals(user.getId())
+                    || (isModerator(user) && sameCommunity(post, user));
+            if (!allowed) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).<Void>build();
             }
             postRepo.delete(post);
             return ResponseEntity.noContent().<Void>build();
         }).orElse(ResponseEntity.notFound().build());
+    }
+
+    /** POST /api/forum/posts/{id}/like — toggle like on a forum post */
+    @PostMapping("/posts/{id}/like")
+    public ResponseEntity<Map<String, Object>> toggleLike(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return postRepo.findById(id).map(post -> {
+            if (!sameCommunity(post, user)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).<Map<String, Object>>build();
+            }
+            boolean likedNow;
+            if (likeRepo != null) {
+                Optional<ForumPostLike> existing = likeRepo.findByPostIdAndUserId(post.getId(), user.getId());
+                if (existing.isPresent()) {
+                    likeRepo.delete(existing.get());
+                    post.setLikeCount(Math.max(0, post.getLikeCount() - 1));
+                    likedNow = false;
+                } else {
+                    likeRepo.save(ForumPostLike.builder().postId(post.getId()).userId(user.getId()).build());
+                    post.setLikeCount(post.getLikeCount() + 1);
+                    likedNow = true;
+                }
+            } else {
+                post.setLikeCount(post.getLikeCount() + 1);
+                likedNow = true;
+            }
+            post = postRepo.save(post);
+            Map<String, Object> resp = toPostSummary(post, user);
+            resp.put("liked", likedNow);
+            return ResponseEntity.ok(resp);
+        }).orElse(ResponseEntity.notFound().build());
+    }
+
+    /** POST /api/forum/posts/{id}/report — report spam, fraud ad, or abuse */
+    @PostMapping("/posts/{id}/report")
+    public ResponseEntity<ContentReport> reportPost(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        ForumPost post = postRepo.findById(id).orElse(null);
+        if (post == null) return ResponseEntity.notFound().build();
+        if (!sameCommunity(post, user)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        if (moderationService == null) return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED).build();
+
+        ContentReport report = moderationService.reportContent(
+                user.getCommunity().getId(),
+                user.getId(),
+                "FORUM_POST",
+                id,
+                body.getOrDefault("reason", "SPAM"),
+                body.get("details"));
+        return ResponseEntity.status(HttpStatus.CREATED).body(report);
+    }
+
+    @GetMapping("/reports")
+    @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<List<ContentReport>> listReports(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = resolveCommunityId(user);
+        if (communityId == null || moderationService == null) return ResponseEntity.ok(List.of());
+        return ResponseEntity.ok(moderationService.listOpenAndEscalatedReports(communityId));
+    }
+
+    @PostMapping("/reports/{reportId}/resolve")
+    @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<ContentReport> resolveReport(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long reportId,
+            @RequestBody Map<String, Object> body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = resolveCommunityId(user);
+        if (communityId == null || moderationService == null) return ResponseEntity.badRequest().build();
+        boolean removeContent = Boolean.parseBoolean(String.valueOf(body.getOrDefault("removeContent", true)));
+        String note = body.get("note") != null ? String.valueOf(body.get("note")) : null;
+        return ResponseEntity.ok(moderationService.resolveReport(reportId, user.getId(), communityId, removeContent, note));
     }
 
     // ── Comments ───────────────────────────────────────────────────────────────
@@ -140,8 +250,17 @@ public class ForumController {
             @RequestBody Map<String, Object> body) {
         AppUser user = loggedInUserService.resolve(principal);
         return postRepo.findById(postId).map(post -> {
+            if (!sameCommunity(post, user)) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).<Map<String, Object>>build();
+            }
+            if (post.isClosed()) {
+                return ResponseEntity.status(HttpStatus.CONFLICT).<Map<String, Object>>build();
+            }
             String content = String.valueOf(body.getOrDefault("content", "")).trim();
             if (content.isEmpty()) return ResponseEntity.badRequest().<Map<String, Object>>build();
+            if (moderationService != null) {
+                moderationService.validateContentCleanAndNotSpam(null, content, null);
+            }
 
             ForumComment comment = ForumComment.builder()
                     .content(content)
@@ -162,24 +281,28 @@ public class ForumController {
     public ResponseEntity<List<Map<String, Object>>> getComments(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long postId) {
-        if (!postRepo.existsById(postId)) return ResponseEntity.notFound().build();
         AppUser viewer = loggedInUserService.resolve(principal);
+        ForumPost post = postRepo.findById(postId).orElse(null);
+        if (post == null) return ResponseEntity.notFound().build();
+        if (!sameCommunity(post, viewer)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         List<Map<String, Object>> comments = commentRepo.findByPostIdOrderByCreatedAtAsc(postId)
                 .stream().map(c -> toCommentMap(c, viewer)).toList();
         return ResponseEntity.ok(comments);
     }
 
-    /** DELETE /api/forum/comments/{id} — delete own comment */
+    /** DELETE /api/forum/comments/{id} — delete own comment or moderator takedown */
     @DeleteMapping("/comments/{id}")
     public ResponseEntity<Void> deleteComment(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         AppUser user = loggedInUserService.resolve(principal);
         return commentRepo.findById(id).map(comment -> {
-            if (!comment.getAuthor().getId().equals(user.getId())) {
+            ForumPost post = comment.getPost();
+            boolean allowed = comment.getAuthor().getId().equals(user.getId())
+                    || (isModerator(user) && sameCommunity(post, user));
+            if (!allowed) {
                 return ResponseEntity.status(HttpStatus.FORBIDDEN).<Void>build();
             }
-            ForumPost post = comment.getPost();
             commentRepo.delete(comment);
             if (post != null) {
                 post.setCommentCount(Math.max(0, post.getCommentCount() - 1));
