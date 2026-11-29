@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
  *
  * {@code sender} is nullable for SYSTEM messages (e.g. "X joined the chat").
  */
-@Entity
+@Entity(name = "LegacyChatMessage")
 @Table(name = "chat_message")
 @Getter
 @Setter
