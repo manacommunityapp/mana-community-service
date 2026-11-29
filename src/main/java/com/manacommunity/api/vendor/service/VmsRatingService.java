@@ -1,6 +1,7 @@
 package com.manacommunity.api.vendor.service;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.vendor.dto.RatingRequest;
@@ -8,6 +9,7 @@ import com.manacommunity.api.vendor.dto.RatingResponse;
 import com.manacommunity.api.vendor.entity.*;
 import com.manacommunity.api.vendor.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -15,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -23,6 +26,9 @@ public class VmsRatingService {
     private final VmsRatingRepository ratingRepo;
     private final VmsVendorRepository vendorRepo;
     private final VmsVendorPerformanceRepository performanceRepo;
+
+    @Autowired(required = false)
+    private VmsBookingRepository bookingRepo;
 
     @Transactional(readOnly = true)
     public Page<RatingResponse> getVendorRatings(Long vendorId, Long communityId, Pageable pageable) {
@@ -37,19 +43,42 @@ public class VmsRatingService {
         VmsVendor vendor = vendorRepo.findById(req.getVendorId())
                 .orElseThrow(() -> new ResourceNotFoundException("Vendor", req.getVendorId()));
 
-        VmsRating rating = VmsRating.builder()
-                .vendor(vendor)
-                .user(user)
-                .overallRating(req.getOverallRating())
-                .comment(req.getComment())
-                .isAnonymous(req.getIsAnonymous() != null ? req.getIsAnonymous() : false)
-                .community(community)
-                .build();
+        if (vendor.getUser() != null && Objects.equals(vendor.getUser().getId(), user.getId())) {
+            throw new UnauthorizedActionException("Vendors cannot rate themselves");
+        }
+
+        VmsBooking verifiedBooking = null;
+        if (bookingRepo != null) {
+            if (req.getBookingId() == null) {
+                throw new IllegalArgumentException("A completed bookingId is required to submit a vendor rating");
+            }
+            verifiedBooking = bookingRepo.findById(req.getBookingId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Booking", req.getBookingId()));
+            if (verifiedBooking.getResident() == null || !Objects.equals(verifiedBooking.getResident().getId(), user.getId())) {
+                throw new UnauthorizedActionException("Only the resident who booked this service can rate it");
+            }
+            if (verifiedBooking.getVendor() == null || !Objects.equals(verifiedBooking.getVendor().getId(), vendor.getId())) {
+                throw new IllegalArgumentException("Booking does not belong to the specified vendor");
+            }
+            if (verifiedBooking.getStatus() != VmsBooking.BookingStatus.COMPLETED) {
+                throw new IllegalStateException("Vendor rating is allowed only after booking completion");
+            }
+        }
 
         if (req.getBookingId() != null) {
             ratingRepo.findByVendorIdAndUserIdAndBookingId(req.getVendorId(), user.getId(), req.getBookingId())
                     .ifPresent(existing -> { throw new IllegalStateException("Already rated this booking"); });
         }
+
+        VmsRating rating = VmsRating.builder()
+                .vendor(vendor)
+                .user(user)
+                .booking(verifiedBooking)
+                .overallRating(req.getOverallRating())
+                .comment(req.getComment())
+                .isAnonymous(req.getIsAnonymous() != null ? req.getIsAnonymous() : false)
+                .community(community)
+                .build();
 
         VmsRating saved = ratingRepo.save(rating);
         updateVendorRatingStats(vendor);

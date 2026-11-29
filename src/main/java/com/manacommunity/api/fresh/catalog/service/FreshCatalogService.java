@@ -50,6 +50,43 @@ public class FreshCatalogService {
         if (request.getMinOrderQty() != null) profile.setMinOrderQty(request.getMinOrderQty());
         profile.setMaxOrderQty(request.getMaxOrderQty());
         if (request.getOrderUnit() != null) profile.setOrderUnit(request.getOrderUnit());
+        if (request.getFreshCategory() != null) profile.setFreshCategory(request.getFreshCategory());
+        if (request.getPricingMode() != null) profile.setPricingMode(request.getPricingMode());
+        if (request.getExpiryAt() != null) {
+            profile.setExpiryAt(request.getExpiryAt());
+            profile.setAutoDelisted(false);
+        }
+        if (request.getCutType() != null) profile.setCutType(request.getCutType());
+        if (request.getWeightVarianceGrams() != null) profile.setWeightVarianceGrams(request.getWeightVarianceGrams());
+        if (request.getSlaughterDate() != null) profile.setSlaughterDate(request.getSlaughterDate());
+        if (request.getIsFreshNeverFrozen() != null) profile.setIsFreshNeverFrozen(request.getIsFreshNeverFrozen());
+        if (request.getGradeType() != null) profile.setGradeType(request.getGradeType());
+        if (request.getSourcing() != null) profile.setSourcing(request.getSourcing());
+        if (request.getCutStyle() != null) profile.setCutStyle(request.getCutStyle());
+        if (request.getPreparedAt() != null) profile.setPreparedAt(request.getPreparedAt());
+        if (request.getUseByHours() != null) profile.setUseByHours(request.getUseByHours());
+        if (request.getFermentationHours() != null) profile.setFermentationHours(request.getFermentationHours());
+        if (request.getBestBeforeHours() != null) profile.setBestBeforeHours(request.getBestBeforeHours());
+        if (request.getBusinessModel() != null) {
+            profile.setBusinessModel(request.getBusinessModel());
+            switch (request.getBusinessModel()) {
+                case MANA_MANAGED -> {
+                    profile.setInventoryOwnerType(InventoryOwnerType.MANA);
+                    profile.setFulfilmentOwnerType(FulfilmentOwnerType.MANA);
+                    profile.setSellerOfRecord("MANA");
+                }
+                case HYBRID_PROCUREMENT -> {
+                    profile.setInventoryOwnerType(InventoryOwnerType.MANA);
+                    profile.setFulfilmentOwnerType(FulfilmentOwnerType.MANA);
+                    profile.setSellerOfRecord("MANA_HYBRID");
+                }
+                case MARKETPLACE -> {
+                    profile.setInventoryOwnerType(InventoryOwnerType.VENDOR);
+                    profile.setFulfilmentOwnerType(FulfilmentOwnerType.VENDOR);
+                    profile.setSellerOfRecord("VENDOR");
+                }
+            }
+        }
 
         catalogProfileRepository.save(profile);
         return buildCatalogDto(product.getId());
@@ -227,6 +264,22 @@ public class FreshCatalogService {
                 .minOrderQty(minQty)
                 .maxOrderQty(maxQty)
                 .orderUnit(orderUnit)
+                .freshCategory(profile != null ? profile.getFreshCategory() : null)
+                .pricingMode(profile != null ? profile.getPricingMode() : null)
+                .expiryAt(profile != null ? profile.getExpiryAt() : null)
+                .autoDelisted(profile != null ? profile.getAutoDelisted() : Boolean.FALSE)
+                .businessModel(profile != null ? profile.getBusinessModel() : null)
+                .cutType(profile != null ? profile.getCutType() : null)
+                .weightVarianceGrams(profile != null ? profile.getWeightVarianceGrams() : null)
+                .slaughterDate(profile != null ? profile.getSlaughterDate() : null)
+                .isFreshNeverFrozen(profile != null ? profile.getIsFreshNeverFrozen() : null)
+                .gradeType(profile != null ? profile.getGradeType() : null)
+                .sourcing(profile != null ? profile.getSourcing() : null)
+                .cutStyle(profile != null ? profile.getCutStyle() : null)
+                .preparedAt(profile != null ? profile.getPreparedAt() : null)
+                .useByHours(profile != null ? profile.getUseByHours() : null)
+                .fermentationHours(profile != null ? profile.getFermentationHours() : null)
+                .bestBeforeHours(profile != null ? profile.getBestBeforeHours() : null)
                 .activePricing(activePricing)
                 .attributes(attrs.stream().map(this::toAttributeDto).collect(Collectors.toList()))
                 .nutrition(nutrition != null ? toNutritionDto(nutrition) : null)

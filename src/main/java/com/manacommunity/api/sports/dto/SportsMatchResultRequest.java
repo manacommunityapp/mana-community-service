@@ -18,13 +18,15 @@ public record SportsMatchResultRequest(
     String           winnerName,
     String           winnerSide,
     Long             tossWinnerTeamId,
-    String           tossDecision
+    String           tossDecision,
+    String           oversTeamAStr,
+    String           oversTeamBStr
 ) {
     public SportsMatchResultRequest(
         Long matchId, Long winnerTeamId, String scoreTeamA, String scoreTeamB,
         String matchNotes, Integer runsTeamA, Integer runsTeamB, Integer oversTeamA, Integer oversTeamB
     ) {
-        this(matchId, winnerTeamId, scoreTeamA, scoreTeamB, matchNotes, runsTeamA, runsTeamB, oversTeamA, oversTeamB, null, null, null, null);
+        this(matchId, winnerTeamId, scoreTeamA, scoreTeamB, matchNotes, runsTeamA, runsTeamB, oversTeamA, oversTeamB, null, null, null, null, null, null);
     }
 
     public SportsMatchResultRequest(
@@ -32,6 +34,14 @@ public record SportsMatchResultRequest(
         String matchNotes, Integer runsTeamA, Integer runsTeamB, Integer oversTeamA, Integer oversTeamB,
         String winnerName, String winnerSide
     ) {
-        this(matchId, winnerTeamId, scoreTeamA, scoreTeamB, matchNotes, runsTeamA, runsTeamB, oversTeamA, oversTeamB, winnerName, winnerSide, null, null);
+        this(matchId, winnerTeamId, scoreTeamA, scoreTeamB, matchNotes, runsTeamA, runsTeamB, oversTeamA, oversTeamB, winnerName, winnerSide, null, null, null, null);
+    }
+
+    public SportsMatchResultRequest(
+        Long matchId, Long winnerTeamId, String scoreTeamA, String scoreTeamB,
+        String matchNotes, Integer runsTeamA, Integer runsTeamB, Integer oversTeamA, Integer oversTeamB,
+        String winnerName, String winnerSide, Long tossWinnerTeamId, String tossDecision
+    ) {
+        this(matchId, winnerTeamId, scoreTeamA, scoreTeamB, matchNotes, runsTeamA, runsTeamB, oversTeamA, oversTeamB, winnerName, winnerSide, tossWinnerTeamId, tossDecision, null, null);
     }
 }

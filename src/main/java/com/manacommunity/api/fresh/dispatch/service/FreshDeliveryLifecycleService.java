@@ -1,0 +1,166 @@
+package com.manacommunity.api.fresh.dispatch.service;
+
+import com.manacommunity.api.commerce.core.model.CommerceOrder;
+import com.manacommunity.api.commerce.core.model.CommerceOrderStatus;
+import com.manacommunity.api.commerce.core.repository.CommerceOrderRepository;
+import com.manacommunity.api.food.entity.OrderRefund;
+import com.manacommunity.api.food.service.OrderRefundService;
+import com.manacommunity.api.fresh.dispatch.model.FreshDeliveryAttemptLog;
+import com.manacommunity.api.fresh.dispatch.repository.FreshDeliveryAttemptLogRepository;
+import com.manacommunity.api.fresh.fulfilment.model.FreshFulfilmentGroup;
+import com.manacommunity.api.fresh.fulfilment.model.FreshFulfilmentItem;
+import com.manacommunity.api.fresh.fulfilment.model.FulfilmentGroupStatus;
+import com.manacommunity.api.fresh.fulfilment.model.FulfilmentItemStatus;
+import com.manacommunity.api.fresh.fulfilment.repository.FreshFulfilmentGroupRepository;
+import com.manacommunity.api.fresh.fulfilment.repository.FreshFulfilmentItemRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class FreshDeliveryLifecycleService {
+
+    private static final int MIN_CALL_ATTEMPTS = 2;
+    private static final int MIN_DOOR_WAIT_MINUTES = 15;
+
+    private final CommerceOrderRepository orderRepository;
+    private final FreshFulfilmentGroupRepository groupRepository;
+    private final FreshFulfilmentItemRepository itemRepository;
+    private final FreshDeliveryAttemptLogRepository attemptLogRepository;
+    private final OrderRefundService refundService;
+
+    /**
+     * Partial delivery: cancels unavailable items, refunds them individually,
+     * and transitions the order to PARTIAL while delivering remaining items.
+     */
+    @Transactional
+    public Map<String, Object> processPartialFulfilment(Long orderId, List<Long> unavailableFulfilmentItemIds) {
+        CommerceOrder order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
+        Set<Long> unavailSet = new HashSet<>(unavailableFulfilmentItemIds != null ? unavailableFulfilmentItemIds : List.of());
+
+        List<FreshFulfilmentGroup> groups = groupRepository.findByOrderId(orderId);
+        BigDecimal refundedTotal = BigDecimal.ZERO;
+        int deliveredCount = 0;
+
+        for (FreshFulfilmentGroup group : groups) {
+            for (FreshFulfilmentItem item : group.getItems()) {
+                if (unavailSet.contains(item.getId())) {
+                    item.setStatus(FulfilmentItemStatus.OUT_OF_STOCK);
+                    itemRepository.save(item);
+                    BigDecimal amt = item.getBilledPrice() != null ? item.getBilledPrice() : BigDecimal.ZERO;
+                    refundedTotal = refundedTotal.add(amt);
+                } else if (item.getStatus() != FulfilmentItemStatus.CANCELLED
+                        && item.getStatus() != FulfilmentItemStatus.OUT_OF_STOCK) {
+                    item.setStatus(FulfilmentItemStatus.PACKED);
+                    itemRepository.save(item);
+                    deliveredCount++;
+                }
+            }
+            group.setStatus(FulfilmentGroupStatus.DELIVERED);
+            group.setDeliveredAt(Instant.now());
+            groupRepository.save(group);
+        }
+
+        if (refundedTotal.compareTo(BigDecimal.ZERO) > 0) {
+            refundService.initiateRefund(
+                    order.getCommunity().getId(), order.getId(), "FRESH",
+                    order.getBuyer().getId(), OrderRefund.RefundTrigger.OUT_OF_STOCK,
+                    refundedTotal, "Partial order auto-refund for unavailable items");
+        }
+
+        order.setStatus(deliveredCount > 0 ? CommerceOrderStatus.PARTIAL : CommerceOrderStatus.REFUNDED);
+        orderRepository.save(order);
+
+        return Map.of(
+                "orderId", orderId,
+                "status", order.getStatus().name(),
+                "deliveredItemsCount", deliveredCount,
+                "refundedAmount", refundedTotal
+        );
+    }
+
+    /**
+     * Failed delivery rules:
+     *  - Non-perishable requires >= 2 call attempts and >= 15-min door wait -> DELIVERY_FAILED + auto-retry next slot (refund after 24h)
+     *  - Perishable: single attempt only -> DELIVERY_FAILED + immediate refund
+     */
+    @Transactional
+    public FreshDeliveryAttemptLog markDeliveryFailed(Long orderId, Long fulfilmentGroupId, boolean isPerishable,
+                                                      int callAttempts, int doorWaitMinutes, String reason) {
+        if (!isPerishable && (callAttempts < MIN_CALL_ATTEMPTS || doorWaitMinutes < MIN_DOOR_WAIT_MINUTES)) {
+            throw new IllegalStateException(
+                    "Non-perishable delivery failure requires at least 2 call attempts and 15 minutes door wait.");
+        }
+        CommerceOrder order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderId));
+        FreshFulfilmentGroup group = fulfilmentGroupId != null
+                ? groupRepository.findById(fulfilmentGroupId).orElse(null)
+                : null;
+
+        order.setStatus(CommerceOrderStatus.DELIVERY_FAILED);
+        orderRepository.save(order);
+
+        Instant now = Instant.now();
+        boolean immediateRefund = isPerishable;
+        FreshDeliveryAttemptLog logEntry = FreshDeliveryAttemptLog.builder()
+                .order(order)
+                .fulfilmentGroup(group)
+                .isPerishable(isPerishable)
+                .callAttempts(callAttempts)
+                .doorWaitMinutes(doorWaitMinutes)
+                .status(immediateRefund
+                        ? FreshDeliveryAttemptLog.AttemptStatus.REFUNDED
+                        : FreshDeliveryAttemptLog.AttemptStatus.RETRY_SCHEDULED)
+                .failureReason(reason)
+                .failedAt(now)
+                .nextRetryAt(immediateRefund ? null : now.plusSeconds(12 * 3600L))
+                .autoRefundTriggered(immediateRefund)
+                .build();
+
+        if (immediateRefund) {
+            refundService.initiateRefund(
+                    order.getCommunity().getId(), order.getId(), "FRESH",
+                    order.getBuyer().getId(), OrderRefund.RefundTrigger.CANCELLED_BY_VENDOR,
+                    order.getTotalAmount(), "Perishable single-attempt failed delivery immediate refund: " + reason);
+            order.setStatus(CommerceOrderStatus.REFUNDED);
+            orderRepository.save(order);
+        }
+        return attemptLogRepository.save(logEntry);
+    }
+
+    /**
+     * Automatically refunds failed non-perishable deliveries if unresolved after 24 hours.
+     */
+    @Scheduled(fixedDelay = 600_000)
+    @Transactional
+    public int refundFailedDeliveriesAfter24Hours() {
+        Instant cutoff = Instant.now().minusSeconds(24 * 3600L);
+        List<FreshDeliveryAttemptLog> overdue = attemptLogRepository.findByStatusAndFailedAtBefore(
+                FreshDeliveryAttemptLog.AttemptStatus.RETRY_SCHEDULED, cutoff);
+        int count = 0;
+        for (FreshDeliveryAttemptLog entry : overdue) {
+            if (Boolean.TRUE.equals(entry.getAutoRefundTriggered())) continue;
+            CommerceOrder order = entry.getOrder();
+            refundService.initiateRefund(
+                    order.getCommunity().getId(), order.getId(), "FRESH",
+                    order.getBuyer().getId(), OrderRefund.RefundTrigger.LATE_DELIVERY,
+                    order.getTotalAmount(), "Auto-refund after 24h unresolved failed delivery");
+            entry.setStatus(FreshDeliveryAttemptLog.AttemptStatus.REFUNDED);
+            entry.setAutoRefundTriggered(true);
+            attemptLogRepository.save(entry);
+            order.setStatus(CommerceOrderStatus.REFUNDED);
+            orderRepository.save(order);
+            count++;
+        }
+        return count;
+    }
+}

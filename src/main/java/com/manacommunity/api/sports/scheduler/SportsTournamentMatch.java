@@ -171,6 +171,17 @@ public class SportsTournamentMatch {
     @Column(name = "reminder_sent_at")
     private LocalDateTime reminderSentAt;
 
+    // ── Scorer lease & fencing protocol ──────────────────────────
+    @Column(name = "scorer_user_id")
+    private Long scorerUserId;
+
+    @Column(name = "scorer_fencing_token", nullable = false)
+    @Builder.Default
+    private Long scorerFencingToken = 0L;
+
+    @Column(name = "scorer_lease_expires_at")
+    private LocalDateTime scorerLeaseExpiresAt;
+
     private LocalDateTime createdAt;
 
     @PrePersist void onCreate() { createdAt = LocalDateTime.now(); }

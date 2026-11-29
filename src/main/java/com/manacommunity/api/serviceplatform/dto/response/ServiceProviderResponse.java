@@ -13,6 +13,8 @@ public class ServiceProviderResponse {
     private Long id;
     private Long userId;
     private String userName;
+    private Long communityId;
+    private String communityName;
     private Long vendorId;
     private String providerType;
     private String businessName;

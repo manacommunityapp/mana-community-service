@@ -21,6 +21,7 @@ import com.manacommunity.api.sports.repository.SportsScoringCommandRepository;
 import com.manacommunity.api.sports.repository.SportsScoringCorrectionRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
 import com.manacommunity.api.sports.repository.SportsScoringConfigRepository;
+import com.manacommunity.api.sports.service.SportsMatchEventOutboxRelay;
 import com.manacommunity.api.sports.service.SportsScoringAuthorizationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -48,6 +49,8 @@ public class SportsLiveScoringService {
     private final SportsBracketGenerator bracketGenerator;
     private final SportsTournamentResultNotifier resultNotifier;
     private final ObjectMapper objectMapper;
+    private final SportsScorerConcurrencySupport concurrencySupport;
+    private final SportsMatchEventOutboxRelay outboxRelay;
 
     @Transactional
     public BallEventResponse recordBall(BallEventRequest req, Long userId) {
@@ -72,8 +75,14 @@ public class SportsLiveScoringService {
             authService.validateScorerForMatch(req.matchId(), userId);
         }
 
-        SportsTournamentMatch match = matchRepo.findById(req.matchId())
-                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
+        SportsTournamentMatch match = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(req.matchId())
+                : matchRepo.findById(req.matchId())
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
+
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, req.expectedVersion(), req.fencingToken());
+        }
 
         if (match.getStatus() != MatchStatus.LIVE) {
             match.setStatus(MatchStatus.LIVE);
@@ -300,12 +309,19 @@ public class SportsLiveScoringService {
             commandRepo.save(cmd);
         }
 
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(match.getId(), "BALL_SCORED", response);
+        }
+
         return response;
     }
 
     @Transactional
     public BallEventResponse undoLastBall(Long matchId, Integer inningsNumber) {
         log.info("Undoing last ball matchId={} innings={}", matchId, inningsNumber);
+        SportsTournamentMatch lockedMatch = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(matchId)
+                : null;
         List<SportsMatchBallEvent> balls = ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(
                 matchId, inningsNumber);
         if (balls.isEmpty()) throw new InvalidInputException("No balls to undo for this innings.");
@@ -314,7 +330,7 @@ public class SportsLiveScoringService {
         last.setIsUndone(true);
         ballRepo.save(last);
 
-        SportsTournamentMatch match = last.getMatch();
+        SportsTournamentMatch match = lockedMatch != null ? lockedMatch : last.getMatch();
         if (balls.size() > 1) {
             SportsMatchBallEvent prev = balls.get(balls.size() - 2);
             String score = prev.getTotalRuns() + "/" + prev.getTotalWickets() + " (" + prev.getTotalOvers() + " ov)";
@@ -344,18 +360,30 @@ public class SportsLiveScoringService {
                 .createdAt(LocalDateTime.now())
                 .build());
 
-        return toBallEventResponse(last);
+        BallEventResponse response = toBallEventResponse(last);
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(match.getId(), "UNDO_BALL", response);
+        }
+        return response;
     }
 
     @Transactional
     public void startInnings(Long matchId, Integer inningsNumber) {
         log.info("Starting innings matchId={} innings={}", matchId, inningsNumber);
-        SportsTournamentMatch match = matchRepo.findById(matchId)
-                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        SportsTournamentMatch match = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(matchId)
+                : matchRepo.findById(matchId)
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
         if (match.getStatus() != MatchStatus.LIVE) {
             match.setStatus(MatchStatus.LIVE);
             if (match.getStartedAt() == null) match.setStartedAt(LocalDateTime.now());
             matchRepo.save(match);
+        }
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(matchId, "START_INNINGS", Map.of(
+                    "matchId", matchId,
+                    "inningsNumber", inningsNumber != null ? inningsNumber : 1
+            ));
         }
     }
 
@@ -448,7 +476,9 @@ public class SportsLiveScoringService {
                 maxOversPerBowler,
                 ballsPerOver,
                 match.getTossWinner() != null ? match.getTossWinner().getId() : null,
-                match.getTossDecision()
+                match.getTossDecision(),
+                match.getVersion(),
+                match.getScorerFencingToken()
         );
     }
 

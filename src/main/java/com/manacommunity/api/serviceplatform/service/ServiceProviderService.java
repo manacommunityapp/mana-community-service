@@ -2,7 +2,9 @@ package com.manacommunity.api.serviceplatform.service;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
+import com.manacommunity.api.model.Community;
 import com.manacommunity.api.model.Vendor;
+import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.security.AuditAction;
 import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.AuditService;
@@ -22,6 +24,7 @@ import com.manacommunity.api.serviceplatform.repository.ServiceCategoryRepositor
 import com.manacommunity.api.serviceplatform.repository.ServiceProviderRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -30,6 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -42,15 +47,24 @@ public class ServiceProviderService {
     private final AuditService auditService;
     private final PiiMaskingService piiMaskingService;
 
+    @Autowired(required = false)
+    private CommunityRepository communityRepository;
+
     @Transactional
     public ServiceProviderResponse register(RegisterProviderRequest req, AppUser user) {
-        if (providerRepository.existsByUserId(user.getId())) {
-            throw new IllegalArgumentException("User is already registered as a service provider");
+        Community targetCommunity = resolveTargetCommunity(req.getCommunityId(), user);
+        Long targetCommunityId = targetCommunity != null ? targetCommunity.getId() : null;
+
+        boolean duplicate = targetCommunityId != null
+                ? providerRepository.findByUserIdAndCommunityId(user.getId(), targetCommunityId).isPresent()
+                : providerRepository.existsByUserId(user.getId());
+        if (duplicate) {
+            throw new IllegalArgumentException("User is already registered as a service provider in this community");
         }
 
         ServiceProvider provider = ServiceProvider.builder()
                 .user(user)
-                .community(user.getCommunity())
+                .community(targetCommunity)
                 .providerType(parseEnum(ProviderType.class, req.getProviderType()))
                 .businessName(req.getBusinessName())
                 .phone(req.getPhone())
@@ -75,15 +89,67 @@ public class ServiceProviderService {
         return toResponse(provider);
     }
 
+    private Community resolveTargetCommunity(Long requestedCommunityId, AppUser user) {
+        if (requestedCommunityId == null) {
+            return user.getCommunity();
+        }
+        if (user.getCommunity() != null && Objects.equals(user.getCommunity().getId(), requestedCommunityId)) {
+            return user.getCommunity();
+        }
+        if (communityRepository != null) {
+            return communityRepository.findById(requestedCommunityId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Community", requestedCommunityId));
+        }
+        Community c = new Community();
+        c.setId(requestedCommunityId);
+        return c;
+    }
+
+    private ServiceProvider resolveProvider(Long userId, Long communityId) {
+        if (communityId != null) {
+            Optional<ServiceProvider> scoped = providerRepository.findByUserIdAndCommunityId(userId, communityId);
+            if (scoped.isPresent()) {
+                return scoped.get();
+            }
+        }
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles != null && !profiles.isEmpty()) {
+            return profiles.get(0);
+        }
+        return providerRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<ServiceProviderResponse> listMyProfiles(Long userId) {
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles == null || profiles.isEmpty()) {
+            return providerRepository.findByUserId(userId)
+                    .map(p -> List.of(toResponseWithOfferings(p)))
+                    .orElse(Collections.emptyList());
+        }
+        return profiles.stream()
+                .map(this::toResponseWithOfferings)
+                .collect(Collectors.toList());
+    }
+
+    private ServiceProviderResponse toResponseWithOfferings(ServiceProvider provider) {
+        ServiceProviderResponse resp = toResponse(provider);
+        resp.setOfferings(provider.getOfferings() != null
+                ? provider.getOfferings().stream().map(this::toOfferingResponse).collect(Collectors.toList())
+                : Collections.emptyList());
+        return resp;
+    }
+
     @Transactional(readOnly = true)
     public ServiceProviderResponse getProfile(Long userId) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-        ServiceProviderResponse resp = toResponse(provider);
-        resp.setOfferings(provider.getOfferings().stream()
-                .map(this::toOfferingResponse)
-                .collect(Collectors.toList()));
-        return resp;
+        return getProfile(userId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public ServiceProviderResponse getProfile(Long userId, Long communityId) {
+        ServiceProvider provider = resolveProvider(userId, communityId);
+        return toResponseWithOfferings(provider);
     }
 
     @Transactional(readOnly = true)
@@ -111,8 +177,12 @@ public class ServiceProviderService {
 
     @Transactional
     public ServiceProviderResponse updateProfile(Long userId, RegisterProviderRequest req) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+        return updateProfile(userId, req.getCommunityId(), req);
+    }
+
+    @Transactional
+    public ServiceProviderResponse updateProfile(Long userId, Long communityId, RegisterProviderRequest req) {
+        ServiceProvider provider = resolveProvider(userId, communityId);
 
         provider.setBusinessName(req.getBusinessName());
         provider.setPhone(req.getPhone());
@@ -157,8 +227,12 @@ public class ServiceProviderService {
 
     @Transactional
     public ServiceOfferingResponse createOffering(Long userId, CreateOfferingRequest req) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+        return createOffering(userId, req.getCommunityId(), req);
+    }
+
+    @Transactional
+    public ServiceOfferingResponse createOffering(Long userId, Long communityId, CreateOfferingRequest req) {
+        ServiceProvider provider = resolveProvider(userId, communityId);
 
         if (provider.getVerificationStatus() != VerificationStatus.VERIFIED) {
             throw new UnauthorizedActionException("Only verified providers can create offerings");
@@ -189,11 +263,15 @@ public class ServiceProviderService {
 
     @Transactional
     public ServiceOfferingResponse updateOffering(Long userId, Long offeringId, CreateOfferingRequest req) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-
         ProviderServiceOffering offering = offeringRepository.findById(offeringId)
                 .orElseThrow(() -> new ResourceNotFoundException("ProviderServiceOffering", offeringId));
+
+        Long targetCommunityId = req.getCommunityId() != null
+                ? req.getCommunityId()
+                : (offering.getProvider() != null && offering.getProvider().getCommunity() != null
+                        ? offering.getProvider().getCommunity().getId()
+                        : null);
+        ServiceProvider provider = resolveProvider(userId, targetCommunityId);
 
         if (!offering.getProvider().getId().equals(provider.getId())) {
             throw new UnauthorizedActionException("Cannot modify another provider's offering");
@@ -216,11 +294,13 @@ public class ServiceProviderService {
 
     @Transactional
     public void deleteOffering(Long userId, Long offeringId) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-
         ProviderServiceOffering offering = offeringRepository.findById(offeringId)
                 .orElseThrow(() -> new ResourceNotFoundException("ProviderServiceOffering", offeringId));
+
+        Long targetCommunityId = offering.getProvider() != null && offering.getProvider().getCommunity() != null
+                ? offering.getProvider().getCommunity().getId()
+                : null;
+        ServiceProvider provider = resolveProvider(userId, targetCommunityId);
 
         if (!offering.getProvider().getId().equals(provider.getId())) {
             throw new UnauthorizedActionException("Cannot delete another provider's offering");
@@ -233,9 +313,27 @@ public class ServiceProviderService {
 
     @Transactional(readOnly = true)
     public List<ServiceOfferingResponse> listMyOfferings(Long userId) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-        return offeringRepository.findByProviderId(provider.getId()).stream()
+        return listMyOfferings(userId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ServiceOfferingResponse> listMyOfferings(Long userId, Long communityId) {
+        if (communityId != null) {
+            ServiceProvider provider = resolveProvider(userId, communityId);
+            return offeringRepository.findByProviderId(provider.getId()).stream()
+                    .map(this::toOfferingResponse)
+                    .collect(Collectors.toList());
+        }
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles == null || profiles.isEmpty()) {
+            ServiceProvider provider = providerRepository.findByUserId(userId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+            return offeringRepository.findByProviderId(provider.getId()).stream()
+                    .map(this::toOfferingResponse)
+                    .collect(Collectors.toList());
+        }
+        return profiles.stream()
+                .flatMap(p -> offeringRepository.findByProviderId(p.getId()).stream())
                 .map(this::toOfferingResponse)
                 .collect(Collectors.toList());
     }
@@ -259,6 +357,8 @@ public class ServiceProviderService {
                 .id(p.getId())
                 .userId(p.getUser() != null ? p.getUser().getId() : null)
                 .userName(p.getUser() != null ? p.getUser().getFullName() : null)
+                .communityId(p.getCommunity() != null ? p.getCommunity().getId() : null)
+                .communityName(p.getCommunity() != null ? p.getCommunity().getName() : null)
                 .vendorId(p.getVendor() != null ? p.getVendor().getId() : null)
                 .providerType(p.getProviderType().name())
                 .businessName(p.getBusinessName())

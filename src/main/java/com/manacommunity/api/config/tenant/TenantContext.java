@@ -61,29 +61,29 @@ public class TenantContext implements AutoCloseable {
         return ctx != null ? ctx.communityId : null;
     }
 
-    public static Long getTowerId() {
+    public static Long currentTowerId() {
         TenantContext ctx = CURRENT_CONTEXT.get();
         return ctx != null ? ctx.towerId : null;
     }
 
-    public static String getTowerBlock() {
+    public static String currentTowerBlock() {
         TenantContext ctx = CURRENT_CONTEXT.get();
         return ctx != null ? ctx.towerBlock : null;
     }
 
-    public static Long getFlatId() {
+    public static Long currentFlatId() {
         TenantContext ctx = CURRENT_CONTEXT.get();
         if (ctx == null) return null;
         return ctx.flatId != null ? ctx.flatId : ctx.propertyId;
     }
 
-    public static Long getPropertyId() {
+    public static Long currentPropertyId() {
         TenantContext ctx = CURRENT_CONTEXT.get();
         if (ctx == null) return null;
         return ctx.propertyId != null ? ctx.propertyId : ctx.flatId;
     }
 
-    public static Long getUserId() {
+    public static Long currentUserId() {
         TenantContext ctx = CURRENT_CONTEXT.get();
         return ctx != null ? ctx.userId : null;
     }

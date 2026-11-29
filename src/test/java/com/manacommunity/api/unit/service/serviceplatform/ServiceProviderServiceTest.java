@@ -70,7 +70,7 @@ class ServiceProviderServiceTest {
         @DisplayName("registers a new individual provider")
         void registersSuccessfully() {
             AppUser user = testUser();
-            when(providerRepository.existsByUserId(1L)).thenReturn(false);
+            when(providerRepository.findByUserIdAndCommunityId(1L, 100L)).thenReturn(Optional.empty());
             when(providerRepository.save(any(ServiceProvider.class))).thenAnswer(inv -> {
                 ServiceProvider p = inv.getArgument(0);
                 p.setId(10L);
@@ -93,16 +93,40 @@ class ServiceProviderServiceTest {
         }
 
         @Test
-        @DisplayName("rejects duplicate registration")
+        @DisplayName("rejects duplicate registration in same community")
         void rejectsDuplicate() {
             AppUser user = testUser();
-            when(providerRepository.existsByUserId(1L)).thenReturn(true);
+            when(providerRepository.findByUserIdAndCommunityId(1L, 100L))
+                    .thenReturn(Optional.of(ServiceProvider.builder().id(10L).build()));
 
             RegisterProviderRequest req = new RegisterProviderRequest();
             req.setProviderType("INDIVIDUAL");
 
             assertThatThrownBy(() -> providerService.register(req, user))
                     .isInstanceOf(RuntimeException.class);
+        }
+
+        @Test
+        @DisplayName("allows registration across different communities for same user")
+        void allowsDifferentCommunities() {
+            AppUser user = testUser();
+            when(providerRepository.findByUserIdAndCommunityId(1L, 200L)).thenReturn(Optional.empty());
+            when(providerRepository.save(any(ServiceProvider.class))).thenAnswer(inv -> {
+                ServiceProvider p = inv.getArgument(0);
+                p.setId(11L);
+                p.setCreatedAt(LocalDateTime.now());
+                p.setUpdatedAt(LocalDateTime.now());
+                return p;
+            });
+
+            RegisterProviderRequest req = new RegisterProviderRequest();
+            req.setProviderType("INDIVIDUAL");
+            req.setCommunityId(200L);
+
+            ServiceProviderResponse resp = providerService.register(req, user);
+
+            assertThat(resp.getId()).isEqualTo(11L);
+            assertThat(resp.getCommunityId()).isEqualTo(200L);
         }
     }
 

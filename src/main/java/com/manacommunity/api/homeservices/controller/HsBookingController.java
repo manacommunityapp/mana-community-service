@@ -33,6 +33,33 @@ public class HsBookingController {
         return ResponseEntity.ok(bookingService.assignWorker(id, body.get("workerId")));
     }
 
+    @PutMapping("/{id}/auto-assign")
+    public ResponseEntity<HsBooking> autoAssign(@PathVariable Long id) {
+        return ResponseEntity.ok(bookingService.autoAllocateWorker(id));
+    }
+
+    @PostMapping("/auto-book")
+    public ResponseEntity<HsBooking> autoBook(
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal p) {
+        String category = body.get("category").toString();
+        java.time.LocalDate date = body.containsKey("date")
+                ? java.time.LocalDate.parse(body.get("date").toString())
+                : java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        java.time.LocalTime start = body.containsKey("preferredStart")
+                ? java.time.LocalTime.parse(body.get("preferredStart").toString())
+                : null;
+        java.time.LocalTime end = body.containsKey("preferredEnd")
+                ? java.time.LocalTime.parse(body.get("preferredEnd").toString())
+                : null;
+        String flat = body.getOrDefault("flatNumber", "").toString();
+        java.math.BigDecimal quoted = body.containsKey("quotedPrice")
+                ? new java.math.BigDecimal(body.get("quotedPrice").toString())
+                : null;
+        return ResponseEntity.ok(bookingService.autoBookAppointment(
+                p.getCommunityId(), p.getUserId(), category, date, start, end, flat, quoted));
+    }
+
     @PatchMapping("/{id}/status")
     public ResponseEntity<HsBooking> statusPatch(@PathVariable Long id,
             @RequestBody Map<String, String> body,

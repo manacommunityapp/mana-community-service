@@ -125,8 +125,27 @@ public class SportsLiveScoreCacheService {
         }).incrementAndGet();
     }
 
+    public long getLatestSequence(Long matchId) {
+        if (matchId == null) return 0L;
+        String seqKey = buildSeqKey(matchId);
+        if (redisTemplate != null) {
+            try {
+                String raw = redisTemplate.opsForValue().get(seqKey);
+                if (raw != null && !raw.isBlank()) {
+                    return Long.parseLong(raw.trim());
+                }
+            } catch (Exception ignored) {}
+        }
+        AtomicLong local = localSequenceCounters.get(matchId);
+        if (local != null) {
+            return local.get();
+        }
+        Long maxSeq = outboxRepository.findMaxSequenceNoByMatchId(matchId);
+        return maxSeq != null ? maxSeq : 0L;
+    }
+
     @Transactional
-    public SportsMatchEventOutbox recordOutboxEvent(Long matchId, Long sequence, String eventType, Object payload) {
+    public SportsMatchEventOutbox enqueuePendingOutbox(Long matchId, Long sequence, String eventType, Object payload) {
         String payloadJson;
         try {
             payloadJson = objectMapper.writeValueAsString(payload);
@@ -139,11 +158,16 @@ public class SportsLiveScoreCacheService {
                 .sequenceNo(sequence)
                 .eventType(eventType)
                 .payload(payloadJson)
-                .status("PUBLISHED")
-                .publishedAt(LocalDateTime.now())
+                .status("PENDING")
+                .publishedAt(null)
                 .build();
 
         return outboxRepository.save(outbox);
+    }
+
+    @Transactional
+    public SportsMatchEventOutbox recordOutboxEvent(Long matchId, Long sequence, String eventType, Object payload) {
+        return enqueuePendingOutbox(matchId, sequence, eventType, payload);
     }
 
     public void invalidate(Long matchId) {

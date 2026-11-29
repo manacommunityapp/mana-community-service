@@ -236,26 +236,47 @@ public class InteriorMarketplaceService {
         return toProject(request, null);
     }
 
+    private List<ServiceProvider> resolveProvidersForUser(Long userId) {
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles != null && !profiles.isEmpty()) {
+            return profiles;
+        }
+        return List.of(providerRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId)));
+    }
+
+    private ServiceProvider resolveProviderForUserAndCommunity(Long userId, Long communityId) {
+        if (communityId != null) {
+            var scoped = providerRepository.findByUserIdAndCommunityId(userId, communityId);
+            if (scoped.isPresent()) {
+                return scoped.get();
+            }
+        }
+        return resolveProvidersForUser(userId).get(0);
+    }
+
     @Transactional(readOnly = true)
     public List<ProjectResponse> listDesignerLeads(Long userId) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-        return invitationRepository.findByProviderIdAndStatusInOrderByCreatedAtDesc(provider.getId(), List.of("INVITED", "QUOTED")).stream()
-                .map(InteriorProjectInvitation::getServiceRequest)
-                .filter(request -> request.getStatus() == ServiceRequestStatus.SUBMITTED || request.getStatus() == ServiceRequestStatus.MATCHING)
-                .map(request -> toProject(request, provider.getId()))
+        List<ServiceProvider> providers = resolveProvidersForUser(userId);
+        return providers.stream()
+                .flatMap(provider -> invitationRepository
+                        .findByProviderIdAndStatusInOrderByCreatedAtDesc(provider.getId(), List.of("INVITED", "QUOTED"))
+                        .stream()
+                        .map(InteriorProjectInvitation::getServiceRequest)
+                        .filter(request -> request.getStatus() == ServiceRequestStatus.SUBMITTED || request.getStatus() == ServiceRequestStatus.MATCHING)
+                        .map(request -> toProject(request, provider.getId())))
                 .toList();
     }
 
     @Transactional
     public QuoteResponse submitQuote(Long requestId, Long userId, QuoteRequest quoteRequest) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+        ServiceRequest request = requestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("InteriorProject", requestId));
+        Long communityId = request.getCommunity() != null ? request.getCommunity().getId() : null;
+        ServiceProvider provider = resolveProviderForUserAndCommunity(userId, communityId);
         if (!"VERIFIED".equals(provider.getVerificationStatus().name())) {
             throw new UnauthorizedActionException("Only verified designers can submit project quotes");
         }
-        ServiceRequest request = requestRepository.findById(requestId)
-                .orElseThrow(() -> new ResourceNotFoundException("InteriorProject", requestId));
         if (!"interior-works".equals(request.getCategory().getSlug())) {
             throw new ResourceNotFoundException("InteriorProject", requestId);
         }
@@ -561,14 +582,15 @@ public class InteriorMarketplaceService {
 
     @Transactional
     public CredentialResponse submitCredential(Long userId, CredentialCreate input) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider",userId));
         MediaObject evidence=mediaRepository.findByExternalIdAndDeletedFalse(input.evidenceMediaId())
                 .orElseThrow(() -> new ResourceNotFoundException("CredentialEvidence",input.evidenceMediaId().toString()));
-        if (evidence.getModule()!=MediaModule.INTERIORS || !String.valueOf(provider.getId()).equals(evidence.getModuleId())
-                || !Objects.equals(evidence.getUploadedBy(),userId)) {
-            throw new UnauthorizedActionException("Credential evidence must be uploaded by you to your provider profile");
-        }
+        List<ServiceProvider> providers = resolveProvidersForUser(userId);
+        ServiceProvider provider = providers.stream()
+                .filter(p -> evidence.getModule() == MediaModule.INTERIORS
+                        && String.valueOf(p.getId()).equals(evidence.getModuleId())
+                        && Objects.equals(evidence.getUploadedBy(), userId))
+                .findFirst()
+                .orElseThrow(() -> new UnauthorizedActionException("Credential evidence must be uploaded by you to your provider profile"));
         ServiceProviderCredential credential=credentialRepository.save(ServiceProviderCredential.builder().provider(provider)
                 .credentialType(input.credentialType().trim()).credentialLevel(input.credentialLevel().trim())
                 .issuer(input.issuer()).credentialNumber(input.credentialNumber()).evidenceMediaId(input.evidenceMediaId())
@@ -580,8 +602,10 @@ public class InteriorMarketplaceService {
 
     @Transactional(readOnly = true)
     public List<CredentialResponse> listMyCredentials(Long userId) {
-        ServiceProvider provider=providerRepository.findByUserId(userId).orElseThrow(() -> new ResourceNotFoundException("ServiceProvider",userId));
-        return credentialRepository.findByProviderIdOrderByCreatedAtDesc(provider.getId()).stream().map(this::toCredential).toList();
+        return resolveProvidersForUser(userId).stream()
+                .flatMap(provider -> credentialRepository.findByProviderIdOrderByCreatedAtDesc(provider.getId()).stream())
+                .map(this::toCredential)
+                .toList();
     }
 
     @Transactional(readOnly = true)

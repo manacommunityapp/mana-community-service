@@ -6,6 +6,7 @@ import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse;
 import com.manacommunity.api.sports.dto.SportsMatchDeltaEvent;
 import com.manacommunity.api.sports.repository.SportsMatchEventOutboxRepository;
 import com.manacommunity.api.sports.service.SportsLiveScoreCacheService;
+import com.manacommunity.api.sports.service.SportsMatchScorecardExportService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.platform.websocket.SportsMatchRedisPublisher;
 import jakarta.validation.Valid;
@@ -33,6 +34,8 @@ public class SportsLiveScoringController {
     private final SportsLiveScoreCacheService liveScoreCacheService;
     private final SportsMatchRedisPublisher redisPublisher;
     private final SportsMatchEventOutboxRepository outboxRepository;
+    private final SportsScorerConcurrencySupport concurrencySupport;
+    private final SportsMatchScorecardExportService scorecardExportService;
 
     @MessageMapping("/match/{matchId}/ball")
     public void handleBallEvent(@DestinationVariable Long matchId, BallEventRequest req, Principal principal) {
@@ -137,7 +140,10 @@ public class SportsLiveScoringController {
     }
 
     private SportsMatchDeltaEvent buildDeltaEvent(Long matchId, String eventType, BallEventResponse ball, SportsLiveMatchStateResponse state) {
-        long seq = liveScoreCacheService.getNextSequence(matchId);
+        long seq = liveScoreCacheService.getLatestSequence(matchId);
+        if (seq <= 0L) {
+            seq = liveScoreCacheService.getNextSequence(matchId);
+        }
 
         SportsMatchDeltaEvent.ScoreSummary scoreSummary = null;
         SportsMatchDeltaEvent.LastBallSummary lastBallSummary = null;
@@ -220,8 +226,51 @@ public class SportsLiveScoringController {
                 ball != null ? ball.commentary() : eventType,
                 Instant.now()
         );
-
-        liveScoreCacheService.recordOutboxEvent(matchId, seq, eventType, delta);
+        // Outbox durability is handled inside SportsLiveScoringService.@Transactional via SportsMatchEventOutboxRelay
         return delta;
+    }
+
+    @PostMapping("/api/tournament/match/{matchId}/scorer-lease/claim")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public SportsScorerConcurrencySupport.ScorerLeaseResponse claimScorerLease(
+            @PathVariable Long matchId,
+            @RequestParam(defaultValue = "false") boolean takeover,
+            @RequestParam(required = false) Integer ttlMinutes,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        return concurrencySupport.claimLease(matchId, userId, takeover, ttlMinutes);
+    }
+
+    @PostMapping("/api/tournament/match/{matchId}/scorer-lease/heartbeat")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public SportsScorerConcurrencySupport.ScorerLeaseResponse heartbeatScorerLease(
+            @PathVariable Long matchId,
+            @RequestParam(required = false) Long fencingToken,
+            @RequestParam(required = false) Integer ttlMinutes,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        return concurrencySupport.heartbeatLease(matchId, userId, fencingToken, ttlMinutes);
+    }
+
+    @PostMapping("/api/tournament/match/{matchId}/scorer-lease/release")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public ResponseEntity<Void> releaseScorerLease(
+            @PathVariable Long matchId,
+            @RequestParam(required = false) Long fencingToken,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        concurrencySupport.releaseLease(matchId, userId, fencingToken);
+        return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/api/tournament/match/{matchId}/scorecard/export")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<byte[]> exportScorecardCsv(@PathVariable Long matchId) {
+        String csv = scorecardExportService.exportMatchScorecardCsv(matchId);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"match-" + matchId + "-scorecard.csv\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 }

@@ -26,6 +26,10 @@ public interface ServiceRequestRepository extends JpaRepository<ServiceRequest, 
                                                               List<ServiceRequestStatus> statuses,
                                                               Pageable pageable);
 
+    Page<ServiceRequest> findByAssignedProviderIdInAndStatusIn(List<Long> providerIds,
+                                                                List<ServiceRequestStatus> statuses,
+                                                                Pageable pageable);
+
     Page<ServiceRequest> findByCategoryIdAndStatus(Long categoryId,
                                                     ServiceRequestStatus status,
                                                     Pageable pageable);

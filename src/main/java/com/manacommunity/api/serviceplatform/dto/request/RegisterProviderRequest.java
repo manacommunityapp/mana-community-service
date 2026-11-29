@@ -20,4 +20,5 @@ public class RegisterProviderRequest {
     private String certifications;
     private String portfolio;
     private Long vendorId;
+    private Long communityId;
 }

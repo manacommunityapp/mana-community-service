@@ -22,5 +22,31 @@ public record SportsGenericMatchStateResponse(
     Integer periodsWonB,
     List<SportsPeriodScoreResponse> periods,
     List<SportsGenericScoreResponse> recentEvents,
-    SportsScoringConfigResponse scoringConfig
-) {}
+    SportsScoringConfigResponse scoringConfig,
+    Long matchVersion,
+    Long scorerFencingToken
+) {
+    public SportsGenericMatchStateResponse(
+        Long matchId,
+        String status,
+        String sportType,
+        Long teamAId,
+        String teamAName,
+        String teamAColor,
+        Long teamBId,
+        String teamBName,
+        String teamBColor,
+        Integer currentPeriod,
+        Integer scoreTeamA,
+        Integer scoreTeamB,
+        Integer periodsWonA,
+        Integer periodsWonB,
+        List<SportsPeriodScoreResponse> periods,
+        List<SportsGenericScoreResponse> recentEvents,
+        SportsScoringConfigResponse scoringConfig
+    ) {
+        this(matchId, status, sportType, teamAId, teamAName, teamAColor, teamBId, teamBName,
+             teamBColor, currentPeriod, scoreTeamA, scoreTeamB, periodsWonA, periodsWonB,
+             periods, recentEvents, scoringConfig, null, null);
+    }
+}

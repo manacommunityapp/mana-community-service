@@ -344,9 +344,9 @@ public class UserController {
         Long resolvedCommunityId = activeCommunityId != null
                 ? activeCommunityId
                 : (u.getCommunity() != null ? u.getCommunity().getId() : null);
-        Long activeFlatId = com.manacommunity.api.config.tenant.TenantContext.getFlatId();
-        Long activeTowerId = com.manacommunity.api.config.tenant.TenantContext.getTowerId();
-        String activeTowerBlock = com.manacommunity.api.config.tenant.TenantContext.getTowerBlock();
+        Long activeFlatId = com.manacommunity.api.config.tenant.TenantContext.currentFlatId();
+        Long activeTowerId = com.manacommunity.api.config.tenant.TenantContext.currentTowerId();
+        String activeTowerBlock = com.manacommunity.api.config.tenant.TenantContext.currentTowerBlock();
         String activeFlatNo = u.getFlatNo();
 
         if (isSelfOrAdmin && communityMembershipService != null && resolvedCommunityId != null) {

@@ -36,7 +36,41 @@ public class FreshCityController {
     @GetMapping("/serviceability")
     public ResponseEntity<ServiceabilityResolutionDto> resolveServiceability(
             @RequestParam(required = false) String postalCode,
-            @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(cityService.resolveServiceability(postalCode, communityId));
+            @RequestParam(required = false) Long communityId,
+            @RequestParam(required = false) Double lat,
+            @RequestParam(required = false) Double lng) {
+        return ResponseEntity.ok(cityService.resolveServiceability(postalCode, communityId, lat, lng));
+    }
+
+    @GetMapping("/service-zones/{zoneId}/sectors")
+    public ResponseEntity<?> getSectorsByZone(@PathVariable Long zoneId) {
+        return ResponseEntity.ok(cityService.getSectorsByZone(zoneId));
+    }
+
+    @PostMapping("/cities/launch")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    public ResponseEntity<CityDto> launchNewCity(@RequestBody java.util.Map<String, Object> body) {
+        return ResponseEntity.ok(cityService.launchNewCity(
+                (String) body.get("code"),
+                (String) body.get("name"),
+                (String) body.get("state"),
+                (String) body.get("operatingHours"),
+                body.get("defaultCutoffTime") != null ? java.time.LocalTime.parse(body.get("defaultCutoffTime").toString()) : null,
+                (String) body.get("allowedPaymentMethods"),
+                (String) body.get("initialZoneName"),
+                (String) body.get("initialZoneCode"),
+                (String) body.get("polygon"),
+                (String) body.get("initialSectorName"),
+                (String) body.get("darkStoreName")
+        ));
+    }
+
+    @PostMapping("/vendors/{vendorId}/service-zones")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    public ResponseEntity<Void> assignVendorZones(
+            @PathVariable Long vendorId,
+            @RequestBody List<Long> serviceZoneIds) {
+        cityService.assignVendorServiceZones(vendorId, serviceZoneIds);
+        return ResponseEntity.ok().build();
     }
 }

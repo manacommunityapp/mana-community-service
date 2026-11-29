@@ -207,6 +207,8 @@ class EndToEndIdPropagationTest {
 
         AtomicReference<UserPrincipal> capturedPrincipal = new AtomicReference<>();
         AtomicReference<TenantContext> capturedContext = new AtomicReference<>();
+        AtomicReference<Long> capturedCtxCid = new AtomicReference<>();
+        AtomicReference<Long> capturedCtxOrgId = new AtomicReference<>();
         AtomicReference<Long> capturedHolderCid = new AtomicReference<>();
         AtomicReference<Long> capturedHolderTid = new AtomicReference<>();
         AtomicReference<Long> capturedHolderFid = new AtomicReference<>();
@@ -214,22 +216,16 @@ class EndToEndIdPropagationTest {
         AtomicReference<String> capturedMdcTower = new AtomicReference<>();
         AtomicReference<String> capturedMdcFlat = new AtomicReference<>();
         AtomicReference<TenantContext> asyncContext = new AtomicReference<>();
+        AtomicReference<Long> asyncCtxCid = new AtomicReference<>();
 
         try {
-            FilterChain downstreamChain = (request, response) -> {
-                System.out.println("DEBUG before tenantFilter: auth=" + SecurityContextHolder.getContext().getAuthentication()
-                        + " ctx=" + TenantContext.getRawContext()
-                        + " tenantFilterAttr=" + request.getAttribute("com.manacommunity.api.config.tenant.TenantFilter.FILTERED"));
-                tenantFilter.doFilter(request, response, (req2, res2) -> {
-                    System.out.println("DEBUG inside req2 (after tenantFilter): ctx=" + TenantContext.getRawContext());
+            FilterChain downstreamChain = (request, response) -> tenantFilter.doFilter(request, response, (req2, res2) ->
                     tenantSecurityFilter.doFilter(req2, res2, (req3, res3) -> {
-                        System.out.println("DEBUG inside req3 (after tenantSecurityFilter): ctx=" + TenantContext.getRawContext());
                         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
                         capturedPrincipal.set((UserPrincipal) auth.getPrincipal());
-                        TenantContext rawNow = TenantContext.getRawContext();
-                        TenantContext copiedNow = rawNow.copy();
-                        System.out.println("DEBUG line229 id=" + System.identityHashCode(copiedNow) + " val=" + copiedNow);
-                        capturedContext.set(copiedNow);
+                        capturedContext.set(TenantContext.getRawContext().copy());
+                        capturedCtxCid.set(TenantContext.getCommunityId());
+                        capturedCtxOrgId.set(TenantContext.getOrganizationId());
                         capturedHolderCid.set(TenantContextHolder.get());
                         capturedHolderTid.set(TenantContextHolder.getTowerId());
                         capturedHolderFid.set(TenantContextHolder.getFlatId());
@@ -240,6 +236,7 @@ class EndToEndIdPropagationTest {
                         CountDownLatch latch = new CountDownLatch(1);
                         executor.execute(() -> {
                             asyncContext.set(TenantContext.getRawContext().copy());
+                            asyncCtxCid.set(TenantContext.getCommunityId());
                             latch.countDown();
                         });
                         try {
@@ -247,12 +244,10 @@ class EndToEndIdPropagationTest {
                         } catch (InterruptedException e) {
                             Thread.currentThread().interrupt();
                         }
-                    });
-                });
-            };
+                    })
+            );
 
             jwtAuthenticationFilter.doFilter(req, res, downstreamChain);
-            System.out.println("DEBUG line256 id=" + System.identityHashCode(capturedContext.get()) + " val=" + capturedContext.get() + " async=" + asyncContext.get());
 
             assertThat(res.getStatus()).isEqualTo(200);
             assertThat(capturedPrincipal.get()).isNotNull();
@@ -260,10 +255,9 @@ class EndToEndIdPropagationTest {
             assertThat(capturedPrincipal.get().getTowerId()).isEqualTo(expectedTowerIdB);
             assertThat(capturedPrincipal.get().getFlatId()).isEqualTo(2002L);
 
-            assertThat(capturedContext.get()).as("capturedContext was null").isNotNull();
-            assertThat(capturedContext.get().getCommunityId())
-                    .as("capturedContext=%s", capturedContext.get())
-                    .isEqualTo(202L);
+            assertThat(capturedCtxCid.get()).isEqualTo(202L);
+            assertThat(capturedCtxOrgId.get()).isEqualTo(20L);
+            assertThat(capturedContext.get()).isNotNull();
             assertThat(capturedContext.get().getTowerId()).isEqualTo(expectedTowerIdB);
             assertThat(capturedContext.get().getTowerBlock()).isEqualTo("Tower C");
             assertThat(capturedContext.get().getFlatId()).isEqualTo(2002L);
@@ -278,7 +272,7 @@ class EndToEndIdPropagationTest {
             assertThat(capturedMdcTower.get()).isEqualTo(String.valueOf(expectedTowerIdB));
             assertThat(capturedMdcFlat.get()).isEqualTo("2002");
 
-            assertThat(asyncContext.get().getCommunityId()).isEqualTo(202L);
+            assertThat(asyncCtxCid.get()).isEqualTo(202L);
             assertThat(asyncContext.get().getTowerId()).isEqualTo(expectedTowerIdB);
             assertThat(asyncContext.get().getFlatId()).isEqualTo(2002L);
             assertThat(asyncContext.get().getUserId()).isEqualTo(42L);

@@ -13,6 +13,7 @@ import com.manacommunity.api.sports.model.ResultType;
 import com.manacommunity.api.sports.model.SportsAuctionPlayer;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.sports.repository.*;
+import com.manacommunity.api.sports.service.SportsMatchEventOutboxRelay;
 import com.manacommunity.api.sports.service.SportsScoringAuthorizationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -42,6 +43,8 @@ public class SportsGenericScoringService {
     private final SportsBracketGenerator bracketGenerator;
     private final SportsTournamentResultNotifier resultNotifier;
     private final ObjectMapper objectMapper;
+    private final SportsScorerConcurrencySupport concurrencySupport;
+    private final SportsMatchEventOutboxRelay outboxRelay;
 
     private static final Set<String> POINT_BASED_SPORTS = Set.of(
             "BADMINTON", "VOLLEYBALL", "TABLE_TENNIS", "TENNIS",
@@ -81,8 +84,14 @@ public class SportsGenericScoringService {
             authService.validateScorerForMatch(req.matchId(), userId);
         }
 
-        SportsTournamentMatch match = matchRepo.findById(req.matchId())
-                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
+        SportsTournamentMatch match = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(req.matchId())
+                : matchRepo.findById(req.matchId())
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
+
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, req.expectedVersion(), req.fencingToken());
+        }
 
         ensureTeamsForMatch(match);
 
@@ -105,7 +114,7 @@ public class SportsGenericScoringService {
                 ? playerRepo.findById(req.playerId()).orElse(null) : null;
 
         // 4. Sport engine specific validation
-        ScoringEngine engine = engineRegistry.getEngine(sportType);
+        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
         engine.validateScoreEvent(match, req);
 
         if (match.getStatus() != MatchStatus.LIVE) {
@@ -161,12 +170,19 @@ public class SportsGenericScoringService {
             commandRepo.save(cmd);
         }
 
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(match.getId(), "GENERIC_EVENT_SCORED", response);
+        }
+
         return response;
     }
 
     @Transactional
     public SportsGenericScoreResponse undoLastEvent(Long matchId) {
         log.info("Undoing last generic score event matchId={}", matchId);
+        SportsTournamentMatch lockedMatch = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(matchId)
+                : null;
         List<SportsMatchEvent> events = eventRepo.findByMatchIdAndIsUndoneFalseOrderByCreatedAt(matchId);
         if (events.isEmpty()) throw new InvalidInputException("No events to undo for this match.");
 
@@ -174,7 +190,7 @@ public class SportsGenericScoringService {
         last.setIsUndone(true);
         eventRepo.save(last);
 
-        SportsTournamentMatch match = last.getMatch();
+        SportsTournamentMatch match = lockedMatch != null ? lockedMatch : last.getMatch();
         String sportType = resolveSportType(match);
 
         if (POINT_BASED_SPORTS.contains(sportType) && last.getPointsAwarded() > 0) {
@@ -193,7 +209,11 @@ public class SportsGenericScoringService {
                 .createdAt(LocalDateTime.now())
                 .build());
 
-        return toResponse(last);
+        SportsGenericScoreResponse response = toResponse(last);
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(match.getId(), "UNDO_GENERIC_EVENT", response);
+        }
+        return response;
     }
 
     @Transactional
@@ -214,7 +234,7 @@ public class SportsGenericScoringService {
         int periodsWonB = 0;
 
         SportsScoringConfig config = resolveConfig(match, sportType);
-        ScoringEngine engine = engineRegistry.getEngine(sportType);
+        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
 
         List<SportsPeriodScoreResponse> periodResponses = new ArrayList<>();
         for (SportsMatchPeriodScore ps : periods) {
@@ -266,7 +286,9 @@ public class SportsGenericScoringService {
                 periodsWonB,
                 periodResponses,
                 recentEvents,
-                configResponse
+                configResponse,
+                match.getVersion(),
+                match.getScorerFencingToken()
         );
     }
 
@@ -300,7 +322,11 @@ public class SportsGenericScoringService {
         SportsScoringConfig config = resolveConfig(match, sportType);
         checkPeriodWon(match, period, config, sportType);
 
-        return new SportsPeriodScoreResponse(periodNumber, label, scoreA, scoreB);
+        SportsPeriodScoreResponse response = new SportsPeriodScoreResponse(periodNumber, label, scoreA, scoreB);
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(matchId, "PERIOD_SCORED", response);
+        }
+        return response;
     }
 
     @Transactional(readOnly = true)
@@ -328,7 +354,7 @@ public class SportsGenericScoringService {
 
         String sportType = resolveSportType(match);
         SportsScoringConfig config = resolveConfig(match, sportType);
-        ScoringEngine engine = engineRegistry.getEngine(sportType);
+        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
 
         List<SportsMatchPeriodScore> periods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(matchId);
 
@@ -586,7 +612,7 @@ public class SportsGenericScoringService {
     }
 
     private void checkPeriodWon(SportsTournamentMatch match, SportsMatchPeriodScore period, SportsScoringConfig config, String sportType) {
-        ScoringEngine engine = engineRegistry.getEngine(sportType);
+        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
         boolean periodWon = engine.checkPeriodWon(match, period, config);
 
         if (periodWon && config != null) {
@@ -620,7 +646,7 @@ public class SportsGenericScoringService {
 
     private void updateMatchScore(SportsTournamentMatch match, String sportType) {
         List<SportsMatchPeriodScore> periods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId());
-        ScoringEngine engine = engineRegistry.getEngine(sportType);
+        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
 
         if (POINT_BASED_SPORTS.contains(sportType)) {
             match.setScoreTeamA(engine.formatScoreTeamA(periods));
@@ -872,7 +898,7 @@ public class SportsGenericScoringService {
 
         List<SportsMatchPeriodScore> allPeriods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId());
         if (!allPeriods.isEmpty()) {
-            ScoringEngine engine = engineRegistry.getEngine(sportType);
+            ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
             for (SportsMatchPeriodScore ps : allPeriods) {
                 checkPeriodWon(match, ps, effectiveConfig, sportType);
             }

@@ -45,8 +45,17 @@ public class ServiceProviderController {
     @GetMapping("/me")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ServiceProviderResponse> getMyProfile(
+            @RequestParam(required = false) Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(providerService.getProfile(principal.getId()));
+        Long effectiveCommunityId = communityId != null ? communityId : principal.getCommunityId();
+        return ResponseEntity.ok(providerService.getProfile(principal.getId(), effectiveCommunityId));
+    }
+
+    @GetMapping("/me/profiles")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<java.util.List<ServiceProviderResponse>> getMyProfiles(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(providerService.listMyProfiles(principal.getId()));
     }
 
     @PutMapping("/me")
@@ -54,16 +63,18 @@ public class ServiceProviderController {
     public ResponseEntity<ServiceProviderResponse> updateMyProfile(
             @Valid @RequestBody RegisterProviderRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(providerService.updateProfile(principal.getId(), request));
+        Long effectiveCommunityId = request.getCommunityId() != null ? request.getCommunityId() : principal.getCommunityId();
+        return ResponseEntity.ok(providerService.updateProfile(principal.getId(), effectiveCommunityId, request));
     }
 
     @GetMapping("/me/requests")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Page<ServiceRequestResponse>> myRequests(
+            @RequestParam(required = false) Long communityId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(requestService.listRequestsForProvider(principal.getId(), page, size));
+        return ResponseEntity.ok(requestService.listRequestsForProvider(principal.getId(), communityId, page, size));
     }
 
     @PatchMapping("/me/requests/{id}/accept")
@@ -85,10 +96,11 @@ public class ServiceProviderController {
     @GetMapping("/me/work-orders")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Page<WorkOrderResponse>> myWorkOrders(
+            @RequestParam(required = false) Long communityId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(workOrderService.listProviderWorkOrders(principal.getId(), page, size));
+        return ResponseEntity.ok(workOrderService.listProviderWorkOrders(principal.getId(), communityId, page, size));
     }
 
     @PatchMapping("/me/work-orders/{id}/status")

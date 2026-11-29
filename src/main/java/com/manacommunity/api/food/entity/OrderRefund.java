@@ -31,6 +31,9 @@ public class OrderRefund {
     private Instant reviewedAt;
     private Instant processedAt;
     private String notes;
+    private String photoEvidenceUrl;
+    private String refundChannel;
+    private Integer slaDays;
     private Instant createdAt;
 
     public enum RefundTrigger { OUT_OF_STOCK, SUBSTITUTION_REJECTED, LATE_DELIVERY, QUALITY_ISSUE, WRONG_ITEM, CANCELLED_BY_VENDOR, MANUAL }

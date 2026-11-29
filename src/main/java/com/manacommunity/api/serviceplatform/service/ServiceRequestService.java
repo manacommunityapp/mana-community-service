@@ -14,16 +14,28 @@ import com.manacommunity.api.serviceplatform.entity.enums.ServiceRequestStatus;
 import com.manacommunity.api.serviceplatform.entity.enums.ServiceUrgency;
 import com.manacommunity.api.serviceplatform.entity.enums.WorkOrderStatus;
 import com.manacommunity.api.serviceplatform.entity.enums.VerificationStatus;
+import com.manacommunity.api.serviceplatform.recommendation.dto.ProviderMatchScoreDto;
+import com.manacommunity.api.serviceplatform.recommendation.engine.RecommendationEngine;
 import com.manacommunity.api.serviceplatform.repository.*;
+import com.manacommunity.api.serviceplatform.scheduling.dto.AvailableSlotDto;
+import com.manacommunity.api.serviceplatform.scheduling.engine.SchedulingEngine;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -36,6 +48,12 @@ public class ServiceRequestService {
     private final ProviderServiceOfferingRepository offeringRepository;
     private final WorkOrderRepository workOrderRepository;
     private final AuditService auditService;
+
+    @Autowired(required = false)
+    private RecommendationEngine recommendationEngine;
+
+    @Autowired(required = false)
+    private SchedulingEngine schedulingEngine;
 
     private static final Set<ServiceRequestStatus> CANCELLABLE = Set.of(
             ServiceRequestStatus.DRAFT, ServiceRequestStatus.SUBMITTED,
@@ -136,11 +154,149 @@ public class ServiceRequestService {
         if (provider.getVerificationStatus() != VerificationStatus.VERIFIED) {
             throw new IllegalArgumentException("Provider must be verified");
         }
+        if (provider.getCommunity() != null
+                && request.getCommunity() != null
+                && !Objects.equals(provider.getCommunity().getId(), request.getCommunity().getId())) {
+            throw new UnauthorizedActionException("Provider does not belong to the request's community");
+        }
 
+        return completeProviderAssignment(request, provider, req.getOfferingId(), null, null);
+    }
+
+    /**
+     * Automatically selects and assigns the best-scoring VERIFIED provider offering the requested
+     * category in the request's community, honoring available schedule slots on preferredDate.
+     */
+    @Transactional
+    public ServiceRequestResponse autoAssignProvider(Long requestId) {
+        ServiceRequest request = requestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("ServiceRequest", requestId));
+
+        if (request.getStatus() != ServiceRequestStatus.SUBMITTED
+                && request.getStatus() != ServiceRequestStatus.MATCHING) {
+            throw new IllegalStateException("Request must be in SUBMITTED or MATCHING status to auto-assign");
+        }
+        if (request.getCommunity() == null || request.getCategory() == null) {
+            throw new IllegalStateException("Request must have community and category to auto-assign");
+        }
+
+        List<ProviderServiceOffering> offerings = offeringRepository
+                .findVerifiedByCategoryAndCommunity(
+                        request.getCategory().getId(),
+                        request.getCommunity().getId(),
+                        PageRequest.of(0, 50))
+                .getContent();
+
+        if (offerings.isEmpty()) {
+            throw new IllegalStateException("No verified providers offering "
+                    + request.getCategory().getName() + " in community " + request.getCommunity().getId());
+        }
+
+        Map<Long, ServiceProvider> providerById = new LinkedHashMap<>();
+        Map<Long, ProviderServiceOffering> bestOfferingByProvider = new LinkedHashMap<>();
+        for (ProviderServiceOffering offering : offerings) {
+            ServiceProvider provider = offering.getProvider();
+            if (provider == null || provider.getVerificationStatus() != VerificationStatus.VERIFIED) {
+                continue;
+            }
+            providerById.putIfAbsent(provider.getId(), provider);
+            bestOfferingByProvider.merge(provider.getId(), offering, (a, b) -> {
+                if (a.getBasePrice() == null) return b;
+                if (b.getBasePrice() == null) return a;
+                return a.getBasePrice().compareTo(b.getBasePrice()) <= 0 ? a : b;
+            });
+        }
+
+        if (providerById.isEmpty()) {
+            throw new IllegalStateException("No verified providers found for category " + request.getCategory().getName());
+        }
+
+        List<ServiceProvider> rankedProviders;
+        if (recommendationEngine != null) {
+            List<ProviderMatchScoreDto> rankedScores = recommendationEngine.rankProviders(new ArrayList<>(providerById.values()));
+            rankedProviders = new ArrayList<>();
+            for (ProviderMatchScoreDto score : rankedScores) {
+                ServiceProvider sp = providerById.get(score.getProviderId());
+                if (sp != null) rankedProviders.add(sp);
+            }
+        } else {
+            rankedProviders = providerById.values().stream()
+                    .sorted(Comparator.comparing(
+                                    (ServiceProvider p) -> p.getAvgRating() != null ? p.getAvgRating().doubleValue() : 3.0,
+                                    Comparator.reverseOrder())
+                            .thenComparing(
+                                    p -> p.getTotalJobsCompleted() != null ? p.getTotalJobsCompleted() : 0,
+                                    Comparator.reverseOrder()))
+                    .toList();
+        }
+
+        ServiceProvider chosenProvider = null;
+        AvailableSlotDto matchedSlot = null;
+        if (schedulingEngine != null && request.getPreferredDate() != null) {
+            boolean anyScheduleConfigured = false;
+            for (ServiceProvider candidate : rankedProviders) {
+                List<AvailableSlotDto> slots = schedulingEngine.getAvailableSlots(candidate.getId(), request.getPreferredDate());
+                if (!slots.isEmpty()) {
+                    anyScheduleConfigured = true;
+                }
+                AvailableSlotDto open = pickMatchingSlot(slots, request.getPreferredTimeSlot());
+                if (open != null) {
+                    chosenProvider = candidate;
+                    matchedSlot = open;
+                    break;
+                }
+            }
+            if (chosenProvider == null) {
+                if (anyScheduleConfigured) {
+                    throw new IllegalStateException("No verified provider has an available slot on " + request.getPreferredDate());
+                }
+                chosenProvider = rankedProviders.get(0);
+            }
+        } else {
+            chosenProvider = rankedProviders.get(0);
+        }
+
+        ProviderServiceOffering chosenOffering = bestOfferingByProvider.get(chosenProvider.getId());
+        LocalDateTime scheduledStart = matchedSlot != null
+                ? LocalDateTime.of(request.getPreferredDate(), matchedSlot.getStartTime())
+                : null;
+        LocalDateTime scheduledEnd = matchedSlot != null
+                ? LocalDateTime.of(request.getPreferredDate(), matchedSlot.getEndTime())
+                : null;
+
+        return completeProviderAssignment(
+                request,
+                chosenProvider,
+                chosenOffering != null ? chosenOffering.getId() : null,
+                scheduledStart,
+                scheduledEnd);
+    }
+
+    private AvailableSlotDto pickMatchingSlot(List<AvailableSlotDto> slots, String preferredTimeSlot) {
+        List<AvailableSlotDto> available = slots.stream().filter(s -> Boolean.TRUE.equals(s.getIsAvailable())).toList();
+        if (available.isEmpty()) {
+            return null;
+        }
+        if (preferredTimeSlot != null && !preferredTimeSlot.isBlank()) {
+            for (AvailableSlotDto slot : available) {
+                if (slot.getStartTime() != null && preferredTimeSlot.contains(slot.getStartTime().toString())) {
+                    return slot;
+                }
+            }
+        }
+        return available.get(0);
+    }
+
+    private ServiceRequestResponse completeProviderAssignment(
+            ServiceRequest request,
+            ServiceProvider provider,
+            Long offeringId,
+            LocalDateTime scheduledStart,
+            LocalDateTime scheduledEnd) {
         request.setAssignedProvider(provider);
-        if (req.getOfferingId() != null) {
-            ProviderServiceOffering offering = offeringRepository.findById(req.getOfferingId())
-                    .orElseThrow(() -> new ResourceNotFoundException("ProviderServiceOffering", req.getOfferingId()));
+        if (offeringId != null) {
+            ProviderServiceOffering offering = offeringRepository.findById(offeringId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ProviderServiceOffering", offeringId));
             request.setAssignedOffering(offering);
             request.setEstimatedCost(offering.getBasePrice());
         }
@@ -151,12 +307,14 @@ public class ServiceRequestService {
                 .serviceRequest(request)
                 .provider(provider)
                 .community(request.getCommunity())
-                .status(WorkOrderStatus.CREATED)
+                .scheduledStart(scheduledStart)
+                .scheduledEnd(scheduledEnd)
+                .status(scheduledStart != null ? WorkOrderStatus.SCHEDULED : WorkOrderStatus.CREATED)
                 .build();
         workOrderRepository.save(workOrder);
 
         auditService.record(AuditAction.SERVICE_REQUEST_ASSIGNED, AuditModule.SERVICE_PLATFORM,
-                "ServiceRequest", String.valueOf(requestId));
+                "ServiceRequest", String.valueOf(request.getId()));
         return toResponse(request);
     }
 
@@ -182,23 +340,54 @@ public class ServiceRequestService {
         return toResponse(request);
     }
 
+    private ServiceProvider resolveProviderForUser(Long userId, Long communityId) {
+        if (communityId != null) {
+            var scoped = providerRepository.findByUserIdAndCommunityId(userId, communityId);
+            if (scoped.isPresent()) {
+                return scoped.get();
+            }
+        }
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles != null && !profiles.isEmpty()) {
+            return profiles.get(0);
+        }
+        return providerRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+    }
+
     @Transactional(readOnly = true)
     public Page<ServiceRequestResponse> listRequestsForProvider(Long userId, int page, int size) {
+        return listRequestsForProvider(userId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ServiceRequestResponse> listRequestsForProvider(Long userId, Long communityId, int page, int size) {
+        PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by("createdAt").descending());
+        List<ServiceRequestStatus> activeStatuses = List.of(ServiceRequestStatus.ASSIGNED, ServiceRequestStatus.IN_PROGRESS);
+        if (communityId != null) {
+            ServiceProvider provider = resolveProviderForUser(userId, communityId);
+            return requestRepository.findByAssignedProviderIdAndStatusIn(provider.getId(), activeStatuses, pageable)
+                    .map(this::toResponse);
+        }
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles != null && !profiles.isEmpty()) {
+            List<Long> providerIds = profiles.stream().map(ServiceProvider::getId).toList();
+            return requestRepository.findByAssignedProviderIdInAndStatusIn(providerIds, activeStatuses, pageable)
+                    .map(this::toResponse);
+        }
         ServiceProvider provider = providerRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-        PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by("createdAt").descending());
-        return requestRepository.findByAssignedProviderIdAndStatusIn(provider.getId(),
-                List.of(ServiceRequestStatus.ASSIGNED, ServiceRequestStatus.IN_PROGRESS), pageable)
+        return requestRepository.findByAssignedProviderIdAndStatusIn(provider.getId(), activeStatuses, pageable)
                 .map(this::toResponse);
     }
 
     @Transactional
     public ServiceRequestResponse acceptRequest(Long requestId, Long userId) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-
         ServiceRequest request = requestRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("ServiceRequest", requestId));
+
+        Long communityId = request.getCommunity() != null ? request.getCommunity().getId() : null;
+        ServiceProvider provider = resolveProviderForUser(userId, communityId);
 
         if (request.getAssignedProvider() == null) {
             throw new UnauthorizedActionException("This request is not assigned to any provider");
@@ -215,11 +404,11 @@ public class ServiceRequestService {
 
     @Transactional
     public ServiceRequestResponse declineRequest(Long requestId, Long userId) {
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-
         ServiceRequest request = requestRepository.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("ServiceRequest", requestId));
+
+        Long communityId = request.getCommunity() != null ? request.getCommunity().getId() : null;
+        ServiceProvider provider = resolveProviderForUser(userId, communityId);
 
         if (request.getAssignedProvider() == null) {
             throw new UnauthorizedActionException("This request is not assigned to any provider");

@@ -24,6 +24,18 @@ public class RecurringBasketService {
     private final RecurringBasketRepository basketRepo;
     private final RecurringBasketItemRepository itemRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.commerce.core.repository.CommerceOrderRepository orderRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.commerce.core.repository.CommerceOrderItemRepository orderItemRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.user.repository.AppUserRepository userRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.food.service.ProductStockService stockService;
+
     @Transactional
     public RecurringBasket createBasket(RecurringBasket basket, List<RecurringBasketItem> items) {
         basket.setStatus(BasketStatus.ACTIVE);
@@ -75,6 +87,9 @@ public class RecurringBasketService {
         List<RecurringBasket> due = basketRepo.findByNextOrderDateAndStatus(today, BasketStatus.ACTIVE);
         for (RecurringBasket basket : due) {
             log.info("[RecurringBasket] Initiating order for basket={} user={}", basket.getId(), basket.getUserId());
+            if (orderRepo != null && orderItemRepo != null && userRepo != null) {
+                materializeRecurringOrder(basket, today);
+            }
             // Advance next_order_date
             LocalDate next = switch (basket.getFrequency()) {
                 case DAILY      -> today.plusDays(1);
@@ -87,5 +102,52 @@ public class RecurringBasketService {
             basketRepo.save(basket);
         }
         log.info("[RecurringBasket] Processed {} recurring baskets", due.size());
+    }
+
+    private void materializeRecurringOrder(RecurringBasket basket, LocalDate date) {
+        String orderNum = "RB-" + date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE) + "-" + basket.getId();
+        if (orderRepo.findByOrderNumber(orderNum).isPresent()) return;
+        var buyer = userRepo.findById(basket.getUserId()).orElse(null);
+        if (buyer == null || buyer.getCommunity() == null) return;
+
+        List<RecurringBasketItem> items = itemRepo.findByBasketId(basket.getId());
+        if (items.isEmpty()) return;
+
+        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+        List<com.manacommunity.api.commerce.core.model.CommerceOrderItem> orderItems = new java.util.ArrayList<>();
+        for (RecurringBasketItem bi : items) {
+            if (stockService != null && basket.getVendorId() != null
+                    && !stockService.checkStock(basket.getVendorId(), bi.getProductId(), bi.getProductType())) {
+                continue;
+            }
+            java.math.BigDecimal up = bi.getUnitPrice() != null ? bi.getUnitPrice() : java.math.BigDecimal.ZERO;
+            java.math.BigDecimal line = up.multiply(java.math.BigDecimal.valueOf(bi.getQuantity()));
+            total = total.add(line);
+            orderItems.add(com.manacommunity.api.commerce.core.model.CommerceOrderItem.builder()
+                    .productId(String.valueOf(bi.getProductId()))
+                    .title(bi.getProductName() != null ? bi.getProductName() : "Recurring Item")
+                    .unitPrice(up)
+                    .quantity(bi.getQuantity())
+                    .totalPrice(line)
+                    .build());
+        }
+        if (orderItems.isEmpty()) return;
+
+        var order = com.manacommunity.api.commerce.core.model.CommerceOrder.builder()
+                .orderNumber(orderNum)
+                .channel(com.manacommunity.api.commerce.core.model.CommerceChannel.MARKETPLACE)
+                .buyer(buyer)
+                .community(buyer.getCommunity())
+                .channelReferenceId("RECURRING_BASKET")
+                .status(com.manacommunity.api.commerce.core.model.CommerceOrderStatus.CONFIRMED)
+                .subtotalAmount(total)
+                .totalAmount(total)
+                .estimatedDeliveryDate(date)
+                .items(orderItems)
+                .build();
+        orderItems.forEach(i -> i.setOrder(order));
+        var saved = orderRepo.save(order);
+        orderItemRepo.saveAll(orderItems);
+        log.info("[RecurringBasket] Materialized order {} for basket {}", saved.getOrderNumber(), basket.getId());
     }
 }

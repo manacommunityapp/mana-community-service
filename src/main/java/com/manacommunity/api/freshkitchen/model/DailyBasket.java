@@ -51,6 +51,23 @@ public class DailyBasket extends BaseAuditEntity {
     @Column(name = "pause_end_date")
     private LocalDate pauseEndDate;
 
+    @Column(name = "skip_next_date")
+    private LocalDate skipNextDate;
+
+    @Column(name = "prepaid_end_date")
+    private LocalDate prepaidEndDate;
+
+    @Column(name = "paused_credit_days", nullable = false)
+    @Builder.Default
+    private Integer pausedCreditDays = 0;
+
+    @Column(name = "subscription_template_id")
+    private Long subscriptionTemplateId;
+
+    @Column(name = "frequency", nullable = false, length = 30)
+    @Builder.Default
+    private String frequency = "DAILY";
+
     @Column(name = "delivery_slot", nullable = false, length = 60)
     @Builder.Default
     private String deliverySlot = "MORNING_06_00_07_00";
