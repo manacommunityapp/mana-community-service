@@ -28,6 +28,30 @@ public class GovernanceController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.governance.service.AgmQuorumService agmQuorumService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GovernanceBallotVoteRepository ballotVoteRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GovernanceResolutionVoteRepository resolutionVoteRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.governance.service.VotingEligibilityService eligibilityService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.polling.engine.PollQuorumEngine pollQuorumEngine;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.governance.service.CommunityBylawService bylawService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.governance.service.GovernanceCommitteeApprovalService approvalService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.platform.audit.AuditJournalService auditJournalService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.resident.repository.FlatMembershipRepository flatMembershipRepo;
+
     // ── Stats ─────────────────────────────────────────────────────────────────
 
     @GetMapping("/stats")
@@ -65,8 +89,30 @@ public class GovernanceController {
     }
 
     @PostMapping("/meetings")
-    public ResponseEntity<MeetingDto> createMeeting(@RequestBody GovernanceMeeting meeting) {
-        return ResponseEntity.ok(toMeetingDto(meetingRepo.save(meeting)));
+    public ResponseEntity<MeetingDto> createMeeting(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody GovernanceMeeting meeting) {
+        if (meeting.getCommunityId() == null && principal != null) {
+            meeting.setCommunityId(principal.getCommunityId());
+        }
+        CommunityBylawConfig bylaws = (bylawService != null && meeting.getCommunityId() != null)
+                ? bylawService.getEffectiveConfig(meeting.getCommunityId())
+                : null;
+        if (bylaws != null) {
+            if (meeting.getRequiredQuorumPct() == null || meeting.getRequiredQuorumPct().compareTo(java.math.BigDecimal.ZERO) <= 0) {
+                meeting.setRequiredQuorumPct(bylaws.getDefaultQuorumPct());
+            }
+            if (meeting.getMaxProxiesPerHolder() <= 0) {
+                meeting.setMaxProxiesPerHolder(bylaws.getMaxProxiesPerHolder());
+            }
+        }
+        GovernanceMeeting saved = meetingRepo.save(meeting);
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness("MEETING_CREATED", "GovernanceMeeting",
+                    String.valueOf(saved.getId()), saved.getCommunityId(),
+                    Map.of("title", saved.getTitle(), "type", saved.getType()));
+        }
+        return ResponseEntity.ok(toMeetingDto(saved));
     }
 
     @PostMapping("/meetings/{id}/rsvp")
@@ -191,12 +237,84 @@ public class GovernanceController {
     @Transactional
     public ResponseEntity<Map<String, Object>> castVote(
             @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
-        return ballotRepo.findById(id).map(b -> {
+        return ballotRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(b -> {
+            if (!"ACTIVE".equalsIgnoreCase(b.getStatus())
+                    || (b.getCloseAt() != null && b.getCloseAt().isBefore(java.time.LocalDateTime.now()))) {
+                return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                        .body(Map.<String, Object>of("error", "Ballot is closed or inactive"));
+            }
+
+            Long userId = body.containsKey("userId")
+                    ? Long.valueOf(body.get("userId").toString())
+                    : (principal != null ? principal.getUserId() : null);
+            Long flatId = body.containsKey("flatId") && body.get("flatId") != null
+                    ? Long.valueOf(body.get("flatId").toString())
+                    : resolveDefaultFlatId(userId, b.getCommunityId());
+            if (userId == null || flatId == null) {
+                return ResponseEntity.badRequest()
+                        .body(Map.<String, Object>of("error", "userId and flatId are required for one-flat-one-vote ballot verification"));
+            }
+
+            if (ballotVoteRepo != null) {
+                if (ballotVoteRepo.existsByBallotIdAndFlatId(id, flatId)) {
+                    return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                            .body(Map.<String, Object>of("error", "One-flat-one-vote rule: this flat has already voted on ballot " + id));
+                }
+                if (ballotVoteRepo.existsByBallotIdAndVoterUserId(id, userId)) {
+                    return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                            .body(Map.<String, Object>of("error", "Duplicate vote blocked: user has already voted on ballot " + id));
+                }
+            }
+
+            CommunityBylawConfig bylaws = (bylawService != null)
+                    ? bylawService.getEffectiveConfig(b.getCommunityId())
+                    : null;
+            String votingMode = bylaws != null ? bylaws.getDefaultVotingMode() : "ONE_FLAT_ONE_VOTE";
+            int cutoffDays = bylaws != null && bylaws.getDefaulterCutoffDays() != null ? bylaws.getDefaulterCutoffDays() : 90;
+            boolean ownersOnly = bylaws == null || Boolean.TRUE.equals(bylaws.getOwnersOnlyVoting());
+
+            java.math.BigDecimal weight = java.math.BigDecimal.ONE;
+            String snapshot = votingMode + "|ELIGIBLE";
+            if (eligibilityService != null) {
+                var eligibility = eligibilityService.evaluate(
+                        b.getCommunityId(), flatId, userId, votingMode, cutoffDays, ownersOnly, java.time.LocalDate.now());
+                if (!eligibility.eligible()) {
+                    return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                            .body(Map.<String, Object>of("error", eligibility.message(), "reasonCode", eligibility.reasonCode()));
+                }
+                weight = eligibility.weightApplied();
+                snapshot = eligibility.votingMode() + "|weight=" + weight + "|" + eligibility.reasonCode();
+            }
+
+            String selectedOption = String.valueOf(body.getOrDefault("optionId", body.getOrDefault("option", "YES")));
+            String receiptHash = "BALLOT-" + id + "-" + sha256Hex(id + ":" + flatId + ":" + userId + ":" + System.nanoTime()).substring(0, 16).toUpperCase();
+
+            if (ballotVoteRepo != null) {
+                ballotVoteRepo.save(GovernanceBallotVote.builder()
+                        .ballotId(id)
+                        .communityId(b.getCommunityId())
+                        .flatId(flatId)
+                        .voterUserId(userId)
+                        .selectedOption(selectedOption)
+                        .weightApplied(weight)
+                        .eligibilitySnapshot(snapshot)
+                        .receiptHash(receiptHash)
+                        .build());
+            }
+
             b.setVotesCast(b.getVotesCast() + 1);
             ballotRepo.save(b);
-            String receiptHash = "VOTE-" + id + "-" + System.currentTimeMillis();
-            return ResponseEntity.ok(Map.<String, Object>of("receiptHash", receiptHash));
+            if (auditJournalService != null) {
+                auditJournalService.recordBusiness("BALLOT_VOTE_CAST", "GovernanceBallot", String.valueOf(id),
+                        b.getCommunityId(), Map.of("flatId", flatId, "receiptHash", receiptHash, "weightApplied", weight));
+            }
+            return ResponseEntity.ok(Map.<String, Object>of(
+                    "receiptHash", receiptHash,
+                    "flatId", flatId,
+                    "weightApplied", weight,
+                    "votesCast", b.getVotesCast()));
         }).orElse(ResponseEntity.notFound().build());
     }
 
@@ -208,7 +326,213 @@ public class GovernanceController {
             @RequestParam(required = false) String status) {
         Long communityId = principal.getCommunityId();
         return ResponseEntity.ok(resolutionRepo.findByCommunityIdOrderByPassedOnDesc(communityId)
-                .stream().map(this::toResolutionDto).toList());
+                .stream()
+                .filter(r -> status == null || status.isBlank() || status.equalsIgnoreCase(r.getStatus()))
+                .map(this::toResolutionDto).toList());
+    }
+
+    @PostMapping("/resolutions")
+    @Transactional
+    public ResponseEntity<ResolutionDto> createResolution(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody GovernanceResolution resolution) {
+        if (resolution.getCommunityId() == null && principal != null) {
+            resolution.setCommunityId(principal.getCommunityId());
+        }
+        CommunityBylawConfig bylaws = (bylawService != null && resolution.getCommunityId() != null)
+                ? bylawService.getEffectiveConfig(resolution.getCommunityId())
+                : null;
+        if (resolution.getRequiredQuorumPct() == null && bylaws != null) {
+            resolution.setRequiredQuorumPct(bylaws.getDefaultQuorumPct());
+        }
+        if (resolution.getThresholdPct() == null && bylaws != null) {
+            boolean special = "SPECIAL".equalsIgnoreCase(resolution.getResolutionType());
+            resolution.setThresholdPct(special ? bylaws.getSpecialResolutionPct() : bylaws.getSimpleMajorityPct());
+        }
+        if (resolution.getVotingStatus() == null || resolution.getVotingStatus().isBlank()) {
+            resolution.setVotingStatus("DRAFT");
+        }
+        if (resolution.getStatus() == null || resolution.getStatus().isBlank()) {
+            resolution.setStatus("PENDING");
+        }
+        GovernanceResolution saved = resolutionRepo.save(resolution);
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness("RESOLUTION_CREATED", "GovernanceResolution",
+                    String.valueOf(saved.getId()), saved.getCommunityId(),
+                    Map.of("resolutionNumber", saved.getResolutionNumber(), "type", saved.getResolutionType()));
+        }
+        return ResponseEntity.ok(toResolutionDto(saved));
+    }
+
+    @PostMapping("/resolutions/{id}/vote")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> voteOnResolution(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        return resolutionRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(r -> {
+            if (!"VOTING_OPEN".equalsIgnoreCase(r.getVotingStatus())) {
+                return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                        .body(Map.<String, Object>of("error", "Resolution voting is not open (status: " + r.getVotingStatus() + ")"));
+            }
+            Long userId = body.containsKey("userId")
+                    ? Long.valueOf(body.get("userId").toString())
+                    : (principal != null ? principal.getUserId() : null);
+            Long flatId = body.containsKey("flatId") && body.get("flatId") != null
+                    ? Long.valueOf(body.get("flatId").toString())
+                    : resolveDefaultFlatId(userId, r.getCommunityId());
+            if (userId == null || flatId == null) {
+                return ResponseEntity.badRequest()
+                        .body(Map.<String, Object>of("error", "userId and flatId are required"));
+            }
+            if (resolutionVoteRepo == null) {
+                return ResponseEntity.internalServerError()
+                        .body(Map.<String, Object>of("error", "Resolution voting repository not configured"));
+            }
+            if (resolutionVoteRepo.existsByResolutionIdAndFlatId(id, flatId)
+                    || resolutionVoteRepo.existsByResolutionIdAndVoterUserId(id, userId)) {
+                return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                        .body(Map.<String, Object>of("error", "Vote already recorded for this flat or user"));
+            }
+
+            CommunityBylawConfig bylaws = bylawService != null ? bylawService.getEffectiveConfig(r.getCommunityId()) : null;
+            java.math.BigDecimal weight = java.math.BigDecimal.ONE;
+            if (eligibilityService != null) {
+                var eligibility = eligibilityService.evaluate(
+                        r.getCommunityId(),
+                        flatId,
+                        userId,
+                        bylaws != null ? bylaws.getDefaultVotingMode() : "ONE_FLAT_ONE_VOTE",
+                        bylaws != null && bylaws.getDefaulterCutoffDays() != null ? bylaws.getDefaulterCutoffDays() : 90,
+                        bylaws == null || Boolean.TRUE.equals(bylaws.getOwnersOnlyVoting()),
+                        java.time.LocalDate.now());
+                if (!eligibility.eligible()) {
+                    return ResponseEntity.status(org.springframework.http.HttpStatus.FORBIDDEN)
+                            .body(Map.<String, Object>of("error", eligibility.message(), "reasonCode", eligibility.reasonCode()));
+                }
+                weight = eligibility.weightApplied();
+            }
+
+            String choice = String.valueOf(body.getOrDefault("choice", "FOR")).toUpperCase();
+            if (!List.of("FOR", "AGAINST", "ABSTAIN").contains(choice)) {
+                return ResponseEntity.badRequest().body(Map.<String, Object>of("error", "choice must be FOR, AGAINST, or ABSTAIN"));
+            }
+            String receiptHash = "RES-" + id + "-" + sha256Hex(id + ":" + flatId + ":" + choice + ":" + System.nanoTime()).substring(0, 16).toUpperCase();
+            resolutionVoteRepo.save(GovernanceResolutionVote.builder()
+                    .resolutionId(id)
+                    .communityId(r.getCommunityId())
+                    .flatId(flatId)
+                    .voterUserId(userId)
+                    .voteChoice(choice)
+                    .weightApplied(weight)
+                    .receiptHash(receiptHash)
+                    .build());
+
+            if (auditJournalService != null) {
+                auditJournalService.recordBusiness("RESOLUTION_VOTE_CAST", "GovernanceResolution",
+                        String.valueOf(id), r.getCommunityId(),
+                        Map.of("flatId", flatId, "choice", choice, "weight", weight, "receiptHash", receiptHash));
+            }
+            return ResponseEntity.ok(Map.<String, Object>of(
+                    "resolutionId", id,
+                    "flatId", flatId,
+                    "choice", choice,
+                    "weightApplied", weight,
+                    "receiptHash", receiptHash));
+        }).orElse(ResponseEntity.notFound().build());
+    }
+
+    @PostMapping("/resolutions/{id}/finalize")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> finalizeResolution(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return resolutionRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(r -> {
+            List<GovernanceResolutionVote> votes = resolutionVoteRepo != null
+                    ? resolutionVoteRepo.findByResolutionId(id) : List.of();
+            long forOpt = 1L;
+            long againstOpt = 2L;
+            com.manacommunity.api.polling.engine.PollQuorumEngine engine = pollQuorumEngine != null
+                    ? pollQuorumEngine : new com.manacommunity.api.polling.engine.PollQuorumEngine();
+
+            List<com.manacommunity.api.polling.engine.PollQuorumEngine.WeightedVote> weightedVotes = votes.stream()
+                    .filter(v -> "FOR".equals(v.getVoteChoice()) || "AGAINST".equals(v.getVoteChoice()))
+                    .map(v -> new com.manacommunity.api.polling.engine.PollQuorumEngine.WeightedVote(
+                            "FOR".equals(v.getVoteChoice()) ? forOpt : againstOpt,
+                            v.getWeightApplied() != null ? v.getWeightApplied().doubleValue() : 1.0))
+                    .toList();
+
+            boolean quorumMet = true;
+            if (r.getMeetingId() != null) {
+                quorumMet = meetingRepo.findById(r.getMeetingId())
+                        .map(GovernanceMeeting::isQuorumMet)
+                        .orElse(true);
+            }
+
+            Map<Long, Double> tallies = engine.calculateWeightedTally(weightedVotes);
+            double threshold = r.getThresholdPct() != null ? r.getThresholdPct().doubleValue() : 50.0;
+            var outcome = engine.evaluateResolution(quorumMet, tallies, forOpt, againstOpt, threshold);
+
+            String newStatus = switch (outcome.status()) {
+                case PASSED -> "PASSED";
+                case TIED -> "TIED";
+                case REJECTED, QUORUM_NOT_MET -> "REJECTED";
+            };
+            r.setStatus(newStatus);
+            r.setVotingStatus(newStatus);
+            r.setApprovalPct(java.math.BigDecimal.valueOf(outcome.approvalPercentage()));
+            r.setPassedOn("PASSED".equals(newStatus) ? java.time.LocalDate.now() : r.getPassedOn());
+            r.setFinalizedAt(java.time.OffsetDateTime.now());
+            r.setFinalizedBy(principal != null ? principal.getUserId() : null);
+            resolutionRepo.save(r);
+
+            if (auditJournalService != null) {
+                auditJournalService.recordBusiness("RESOLUTION_FINALIZED", "GovernanceResolution",
+                        String.valueOf(id), r.getCommunityId(),
+                        Map.of("status", newStatus, "approvalPct", outcome.approvalPercentage(), "thresholdPct", threshold));
+            }
+            return ResponseEntity.ok(Map.<String, Object>of(
+                    "resolutionId", id,
+                    "status", newStatus,
+                    "approvalPercentage", outcome.approvalPercentage(),
+                    "totalDecisiveWeight", outcome.totalWeightedVotes(),
+                    "forWeight", tallies.getOrDefault(forOpt, 0.0),
+                    "againstWeight", tallies.getOrDefault(againstOpt, 0.0)));
+        }).orElse(ResponseEntity.notFound().build());
+    }
+
+    // ── Committee Approvals ───────────────────────────────────────────────────
+
+    @GetMapping("/approvals")
+    public ResponseEntity<List<Map<String, Object>>> listCommitteeApprovals(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) String status) {
+        if (approvalService == null) return ResponseEntity.ok(List.of());
+        return ResponseEntity.ok(approvalService.listApprovals(principal.getCommunityId(), status));
+    }
+
+    @PostMapping("/approvals")
+    public ResponseEntity<GovernanceCommitteeApproval> createCommitteeApproval(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody GovernanceCommitteeApproval req) {
+        if (approvalService == null) return ResponseEntity.notFound().build();
+        if (req.getCommunityId() == null && principal != null) req.setCommunityId(principal.getCommunityId());
+        if (req.getRequestedBy() == null && principal != null) req.setRequestedBy(principal.getUserId());
+        return ResponseEntity.ok(approvalService.createApproval(req));
+    }
+
+    @PostMapping("/approvals/{id}/signoff")
+    public ResponseEntity<Map<String, Object>> signoffCommitteeApproval(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        if (approvalService == null) return ResponseEntity.notFound().build();
+        Long memberUserId = body.containsKey("memberUserId")
+                ? Long.valueOf(body.get("memberUserId").toString())
+                : principal.getUserId();
+        String decision = String.valueOf(body.getOrDefault("decision", "APPROVE"));
+        String remarks = body.containsKey("remarks") && body.get("remarks") != null ? body.get("remarks").toString() : null;
+        return ResponseEntity.ok(approvalService.signoff(id, memberUserId, decision, remarks));
     }
 
     // ── Vault ─────────────────────────────────────────────────────────────────
@@ -225,8 +549,71 @@ public class GovernanceController {
     }
 
     @PostMapping("/vault")
-    public ResponseEntity<VaultDocumentDto> uploadVaultDoc(@RequestBody GovernanceVaultDocument doc) {
-        return ResponseEntity.ok(toVaultDto(vaultRepo.save(doc)));
+    public ResponseEntity<VaultDocumentDto> uploadVaultDoc(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody GovernanceVaultDocument doc) {
+        if (doc.getCommunityId() == null && principal != null) {
+            doc.setCommunityId(principal.getCommunityId());
+        }
+        if (doc.getUploadedBy() == null && principal != null) {
+            doc.setUploadedBy(principal.getUserId());
+        }
+        String computedHash = computeVaultHash(doc);
+        if (doc.getSha256Hash() == null || doc.getSha256Hash().isBlank()) {
+            doc.setSha256Hash(computedHash);
+        }
+        doc.setDigitalSealVerified(computedHash.equalsIgnoreCase(doc.getSha256Hash()));
+        doc.setSealedAt(java.time.OffsetDateTime.now());
+        GovernanceVaultDocument saved = vaultRepo.save(doc);
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness("VAULT_DOCUMENT_SEALED", "GovernanceVaultDocument",
+                    String.valueOf(saved.getId()), saved.getCommunityId(),
+                    Map.of("title", saved.getTitle(), "sha256Hash", saved.getSha256Hash()));
+        }
+        return ResponseEntity.ok(toVaultDto(saved));
+    }
+
+    @GetMapping("/vault/{id}/verify")
+    public ResponseEntity<Map<String, Object>> verifyVaultDocument(@PathVariable Long id) {
+        return vaultRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(doc -> {
+            String expectedHash = computeVaultHash(doc);
+            boolean hashMatches = doc.getSha256Hash() != null && expectedHash.equalsIgnoreCase(doc.getSha256Hash());
+            return ResponseEntity.ok(Map.<String, Object>of(
+                    "id", doc.getId(),
+                    "title", doc.getTitle(),
+                    "sha256Hash", doc.getSha256Hash() != null ? doc.getSha256Hash() : "",
+                    "expectedSha256Hash", expectedHash,
+                    "digitalSealVerified", hashMatches && Boolean.TRUE.equals(doc.getDigitalSealVerified()),
+                    "sealedAt", doc.getSealedAt() != null ? doc.getSealedAt().toString() : ""));
+        }).orElse(ResponseEntity.notFound().build());
+    }
+
+    private Long resolveDefaultFlatId(Long userId, Long communityId) {
+        if (flatMembershipRepo == null || userId == null) return null;
+        return flatMembershipRepo.findByUserIdWithFlatAndCommunity(userId).stream()
+                .filter(m -> m.getFlat() != null
+                        && m.getFlat().getCommunity() != null
+                        && (communityId == null || communityId.equals(m.getFlat().getCommunity().getId())))
+                .map(m -> m.getFlat().getId())
+                .findFirst()
+                .orElse(null);
+    }
+
+    private String computeVaultHash(GovernanceVaultDocument doc) {
+        String payload = (doc.getDocumentUrl() != null ? doc.getDocumentUrl() : "") + "|"
+                + (doc.getTitle() != null ? doc.getTitle() : "") + "|"
+                + (doc.getCategory() != null ? doc.getCategory() : "") + "|"
+                + (doc.getCommunityId() != null ? doc.getCommunityId() : 0L);
+        return sha256Hex(payload);
+    }
+
+    private String sha256Hex(String input) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(digest.digest(input.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     // ── Mappers ───────────────────────────────────────────────────────────────
@@ -295,6 +682,17 @@ public class GovernanceController {
     }
 
     private ResolutionDto toResolutionDto(GovernanceResolution r) {
+        List<GovernanceResolutionVote> votes = resolutionVoteRepo != null
+                ? resolutionVoteRepo.findByResolutionId(r.getId()) : List.of();
+        double forWeight = votes.stream().filter(v -> "FOR".equals(v.getVoteChoice()))
+                .mapToDouble(v -> v.getWeightApplied() != null ? v.getWeightApplied().doubleValue() : 1.0).sum();
+        double againstWeight = votes.stream().filter(v -> "AGAINST".equals(v.getVoteChoice()))
+                .mapToDouble(v -> v.getWeightApplied() != null ? v.getWeightApplied().doubleValue() : 1.0).sum();
+        long abstainCount = votes.stream().filter(v -> "ABSTAIN".equals(v.getVoteChoice())).count();
+        double decisive = forWeight + againstWeight;
+        double pctFor = decisive > 0 ? Math.round((forWeight * 100.0 / decisive) * 100.0) / 100.0
+                : (r.getApprovalPct() != null ? r.getApprovalPct().doubleValue() : 0.0);
+
         return ResolutionDto.builder()
                 .id(String.valueOf(r.getId()))
                 .resolutionNumber(r.getResolutionNumber())
@@ -302,7 +700,14 @@ public class GovernanceController {
                 .passedDate(r.getPassedOn() != null ? r.getPassedOn().toString() : null)
                 .status(r.getStatus())
                 .documentUrl(r.getDocumentUrl())
-                .votingSummary(Map.of("forVotes", 0, "againstVotes", 0, "abstained", 0, "totalPercentageFor", 0))
+                .votingSummary(Map.of(
+                        "forVotes", forWeight,
+                        "againstVotes", againstWeight,
+                        "abstained", abstainCount,
+                        "totalPercentageFor", pctFor,
+                        "votingStatus", r.getVotingStatus() != null ? r.getVotingStatus() : "DRAFT",
+                        "resolutionType", r.getResolutionType() != null ? r.getResolutionType() : "ORDINARY",
+                        "thresholdPct", r.getThresholdPct() != null ? r.getThresholdPct().doubleValue() : 50.0))
                 .keyProvisions(List.of())
                 .build();
     }
@@ -316,8 +721,10 @@ public class GovernanceController {
                 .fileSize(d.getFileSizeKb() != null ? d.getFileSizeKb() + " KB" : null)
                 .lastUpdated(d.getUpdatedAt() != null ? d.getUpdatedAt().toLocalDate().toString() : null)
                 .documentUrl(d.getDocumentUrl())
-                .isConfidential(false)
-                .digitalSealVerified(false)
+                .isConfidential(Boolean.TRUE.equals(d.getIsConfidential()))
+                .resolutionRef(d.getResolutionRef())
+                .digitalSealVerified(Boolean.TRUE.equals(d.getDigitalSealVerified()))
+                .sha256Hash(d.getSha256Hash())
                 .build();
     }
 }

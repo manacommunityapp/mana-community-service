@@ -457,13 +457,33 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         // Lock player row to serialize all bids on the same player
         SportsAuctionPlayer player = playerRepo.findByIdForUpdate(req.playerId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionPlayer", req.playerId()));
 
-        // Lock team row to get a consistent budget snapshot
-        SportsAuctionTeam team = teamRepo.findByIdForUpdate(req.teamId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionTeam", req.teamId()));
+        // Inspect previous leading bid under the player lock, then lock involved teams in deterministic ID order
+        SportsAuctionBid previousTopBid = bidRepo.findTopBidsForPlayer(player.getId(), PageRequest.of(0, 1))
+                .stream().findFirst().orElse(null);
+        SportsAuctionTeam previousLeader = previousTopBid != null ? previousTopBid.getTeam() : null;
+        Long prevTeamId = previousLeader != null ? previousLeader.getId() : null;
 
-        // Budget check (under lock — no concurrent bid can see stale budget)
-        if (team.getRemainingBudget() < req.bidAmount())
+        SportsAuctionTeam team;
+        SportsAuctionTeam lockedPrevTeam = null;
+        if (prevTeamId != null && !prevTeamId.equals(req.teamId())) {
+            if (prevTeamId < req.teamId()) {
+                lockedPrevTeam = teamRepo.findByIdForUpdate(prevTeamId).orElse(null);
+                team = teamRepo.findByIdForUpdate(req.teamId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionTeam", req.teamId()));
+            } else {
+                team = teamRepo.findByIdForUpdate(req.teamId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionTeam", req.teamId()));
+                lockedPrevTeam = teamRepo.findByIdForUpdate(prevTeamId).orElse(null);
+            }
+        } else {
+            team = teamRepo.findByIdForUpdate(req.teamId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionTeam", req.teamId()));
+        }
+
+        // Budget check accounting for already-reserved bids across active auctions/lots
+        long sameTeamCredit = (previousTopBid != null && prevTeamId != null && prevTeamId.equals(team.getId()))
+                ? previousTopBid.getBidAmount() : 0L;
+        long effectiveAvailable = team.getAvailableBudget() + sameTeamCredit;
+        if (effectiveAvailable < req.bidAmount())
             throw new AuctionStateException("Team budget insufficient. Available: ₹"
-                + team.getRemainingBudget());
+                + effectiveAvailable);
 
         // Minimum bid check (under player lock — serialized per player)
         Long currentMax = bidRepo.findMaxBidForPlayer(player.getId()).orElse(0L);
@@ -495,9 +515,16 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             .bidByUser(userRepo.getReferenceById(biddingUserId))
             .build();
 
-        // Capture previous leading team before saving new bid (for outbid notification)
-        SportsAuctionTeam previousLeader = bidRepo.findTopBidsForPlayer(player.getId(), PageRequest.of(0, 1))
-                .stream().findFirst().map(SportsAuctionBid::getTeam).orElse(null);
+        // Transfer budget reservation from outbid team (or delta if raising own bid)
+        if (lockedPrevTeam != null && previousTopBid != null) {
+            long prevRes = lockedPrevTeam.getReservedBudget() != null ? lockedPrevTeam.getReservedBudget() : 0L;
+            lockedPrevTeam.setReservedBudget(Math.max(0L, prevRes - previousTopBid.getBidAmount()));
+            teamRepo.save(lockedPrevTeam);
+        }
+        long currentRes = team.getReservedBudget() != null ? team.getReservedBudget() : 0L;
+        long newRes = Math.max(0L, currentRes - sameTeamCredit) + req.bidAmount();
+        team.setReservedBudget(newRes);
+        teamRepo.save(team);
 
         log.info("Bid placed: player={} team={} amount={}", player.getPlayerName(),
             team.getTeamName(), req.bidAmount());
@@ -535,12 +562,24 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         }
 
 
-        auctionWs.broadcastBid(config.getId(), SportsAuctionBidResponse.builder()
+        final SportsAuctionBidResponse wsPayload = SportsAuctionBidResponse.builder()
             .id(saved.getId()).configId(config.getId())
             .playerId(player.getId()).teamId(team.getId())
             .teamName(team.getTeamName()).bidAmount(saved.getBidAmount())
             .incrementUsed(saved.getIncrementUsed()).isRtm(saved.getIsRtm())
-            .bidByUserId(biddingUserId).bidAt(saved.getBidAt()).build());
+            .bidByUserId(biddingUserId).bidAt(saved.getBidAt()).build();
+
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            auctionWs.broadcastBid(config.getId(), wsPayload);
+                        }
+                    });
+        } else {
+            auctionWs.broadcastBid(config.getId(), wsPayload);
+        }
 
         return saved;
     }
@@ -563,6 +602,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         if (team.getRemainingBudget() < soldPrice)
             throw new AuctionStateException("Team budget insufficient for final sale");
 
+        long curReserved = team.getReservedBudget() != null ? team.getReservedBudget() : 0L;
+        team.setReservedBudget(Math.max(0L, curReserved - soldPrice));
         team.setRemainingBudget(team.getRemainingBudget() - soldPrice);
         team.setSpent((team.getSpent() == null ? 0L : team.getSpent()) + soldPrice);
         teamRepo.save(team);
@@ -644,6 +685,16 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     public SportsAuctionPlayer passPlayer(Long playerId, Long adminUserId) {
         SportsAuctionPlayer player = playerRepo.findByIdForUpdate(playerId).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionPlayer", playerId));
         SportsAuctionConfig config = player.getConfig();
+
+        bidRepo.findTopBidsForPlayer(player.getId(), PageRequest.of(0, 1)).stream().findFirst().ifPresent(topBid -> {
+            if (topBid.getTeam() != null) {
+                teamRepo.findByIdForUpdate(topBid.getTeam().getId()).ifPresent(leadingTeam -> {
+                    long curRes = leadingTeam.getReservedBudget() != null ? leadingTeam.getReservedBudget() : 0L;
+                    leadingTeam.setReservedBudget(Math.max(0L, curRes - topBid.getBidAmount()));
+                    teamRepo.save(leadingTeam);
+                });
+            }
+        });
 
         if (config.getUnsoldRule() == SportsAuctionConfig.UnsoldRule.ROTATION_AUCTION) {
             // Rotation: move player to end of queue

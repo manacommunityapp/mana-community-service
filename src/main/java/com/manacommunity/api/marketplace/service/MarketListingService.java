@@ -2,6 +2,7 @@ package com.manacommunity.api.marketplace.service;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
+import com.manacommunity.api.forum.ContentModerationService;
 import com.manacommunity.api.marketplace.dto.MarketListingRequest;
 import com.manacommunity.api.marketplace.dto.MarketListingResponse;
 import com.manacommunity.api.marketplace.entity.MarketListing;
@@ -11,6 +12,7 @@ import com.manacommunity.api.marketplace.repository.MarketListingRepository;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -27,6 +29,9 @@ public class MarketListingService {
 
     private final MarketListingRepository listingRepository;
     private final MarketListingImageRepository imageRepository;
+
+    @Autowired(required = false)
+    private ContentModerationService moderationService;
 
     public Page<MarketListingResponse> getCommunityListings(Long communityId, String category, Pageable pageable) {
         if (category != null && !category.isBlank()) {
@@ -55,6 +60,13 @@ public class MarketListingService {
 
     @Transactional
     public MarketListingResponse create(MarketListingRequest req, AppUser seller, Community community) {
+        if (moderationService != null) {
+            List<String> recent = listingRepository.findBySellerIdOrderByCreatedAtDesc(seller.getId()).stream()
+                    .limit(5)
+                    .map(l -> l.getTitle() + " " + l.getDescription())
+                    .toList();
+            moderationService.validateContentCleanAndNotSpam(req.getTitle(), req.getDescription(), recent);
+        }
         MarketListing listing = MarketListing.builder()
                 .title(req.getTitle())
                 .description(req.getDescription())

@@ -29,6 +29,15 @@ public class ElectionController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.governance.service.SecretBallotService secretBallotService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.resident.repository.FlatMembershipRepository flatMembershipRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.governance.service.CommunityBylawService bylawService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.platform.audit.AuditJournalService auditJournalService;
+
     // ── Positions ─────────────────────────────────────────────────────────────
 
     @GetMapping("/positions")
@@ -56,9 +65,30 @@ public class ElectionController {
     }
 
     @PostMapping("/elections")
-    public ResponseEntity<ApiResponse<CommitteeElection>> createElection(@RequestBody CommitteeElection election) {
+    public ResponseEntity<ApiResponse<CommitteeElection>> createElection(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody CommitteeElection election) {
+        if (election.getCommunityId() == null && principal != null) {
+            election.setCommunityId(principal.getCommunityId());
+        }
+        var bylaws = bylawService != null && election.getCommunityId() != null
+                ? bylawService.getEffectiveConfig(election.getCommunityId())
+                : null;
+        OffsetDateTime now = OffsetDateTime.now();
+        int nomDays = bylaws != null && bylaws.getNominationWindowDays() != null ? bylaws.getNominationWindowDays() : 7;
+        int voteDays = bylaws != null && bylaws.getVotingWindowDays() != null ? bylaws.getVotingWindowDays() : 3;
+        if (election.getNominationStart() == null) election.setNominationStart(now);
+        if (election.getNominationEnd() == null) election.setNominationEnd(election.getNominationStart().plusDays(nomDays));
+        if (election.getVotingStart() == null) election.setVotingStart(election.getNominationEnd());
+        if (election.getVotingEnd() == null) election.setVotingEnd(election.getVotingStart().plusDays(voteDays));
         election.setStatus("NOMINATIONS_OPEN");
-        return ok(electionRepo.save(election));
+        CommitteeElection saved = electionRepo.save(election);
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness(
+                    "ELECTION_CREATED", "CommitteeElection", String.valueOf(saved.getId()),
+                    saved.getCommunityId(), Map.of("positionId", saved.getPositionId(), "status", saved.getStatus()));
+        }
+        return ok(saved);
     }
 
     @GetMapping("/elections/{id}")
@@ -95,12 +125,26 @@ public class ElectionController {
             @PathVariable Long id,
             @RequestBody Map<String, Object> body) {
         return electionRepo.findById(id).map(election -> {
-            if (!"NOMINATIONS_OPEN".equals(election.getStatus())) {
+            OffsetDateTime now = OffsetDateTime.now();
+            if (!"NOMINATIONS_OPEN".equals(election.getStatus())
+                    || (election.getNominationEnd() != null && election.getNominationEnd().isBefore(now))) {
                 return ResponseEntity.status(HttpStatus.CONFLICT)
                         .<ApiResponse<ElectionNomination>>body(ApiResponse.<ElectionNomination>error(
                                 "Nominations are not open for this election"));
             }
             Long nomineeId = Long.valueOf(body.get("nomineeId").toString());
+            if (flatMembershipRepo != null) {
+                var memberships = flatMembershipRepo.findByUserIdWithFlatAndCommunity(nomineeId);
+                boolean memberInCommunity = memberships.stream()
+                        .anyMatch(m -> m.getFlat() != null
+                                && m.getFlat().getCommunity() != null
+                                && election.getCommunityId().equals(m.getFlat().getCommunity().getId()));
+                if (!memberInCommunity) {
+                    return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                            .<ApiResponse<ElectionNomination>>body(ApiResponse.<ElectionNomination>error(
+                                    "Nominee is not a verified resident of this community"));
+                }
+            }
             if (nominationRepo.findByElectionIdAndNomineeId(id, nomineeId).isPresent()) {
                 return ResponseEntity.status(HttpStatus.CONFLICT)
                         .<ApiResponse<ElectionNomination>>body(ApiResponse.<ElectionNomination>error(
@@ -111,7 +155,13 @@ public class ElectionController {
                     .nomineeId(nomineeId)
                     .manifesto(body.containsKey("manifesto") ? body.get("manifesto").toString() : null)
                     .build();
-            return ok(nominationRepo.save(nomination));
+            ElectionNomination saved = nominationRepo.save(nomination);
+            if (auditJournalService != null) {
+                auditJournalService.recordBusiness(
+                        "ELECTION_NOMINATION_SUBMITTED", "ElectionNomination", String.valueOf(saved.getId()),
+                        election.getCommunityId(), Map.of("electionId", id, "nomineeId", nomineeId));
+            }
+            return ok(saved);
         }).orElse(notFound());
     }
 
@@ -192,8 +242,15 @@ public class ElectionController {
             @PathVariable Long id,
             @RequestBody Map<String, String> body) {
         return electionRepo.findById(id).map(election -> {
+            String previous = election.getStatus();
             election.setStatus(body.get("status"));
-            return ok(electionRepo.save(election));
+            CommitteeElection saved = electionRepo.save(election);
+            if (auditJournalService != null) {
+                auditJournalService.recordBusiness(
+                        "ELECTION_STATUS_UPDATED", "CommitteeElection", String.valueOf(id),
+                        saved.getCommunityId(), Map.of("from", previous != null ? previous : "", "to", saved.getStatus()));
+            }
+            return ok(saved);
         }).orElse(notFound());
     }
 

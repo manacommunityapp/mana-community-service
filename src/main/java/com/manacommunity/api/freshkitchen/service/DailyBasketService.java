@@ -55,6 +55,12 @@ public class DailyBasketService {
     private final VendorProductionCapacityService capacityService;
     private final CommerceNotificationService notificationService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.freshkitchen.repository.FreshSubscriptionPauseRepository pauseRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.freshkitchen.repository.FreshSubscriptionTemplateRepository templateRepository;
+
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Transactional
@@ -201,14 +207,76 @@ public class DailyBasketService {
             throw new InvalidInputException("pauseEndDate cannot be before pauseStartDate");
         }
 
+        int pausedDays = (int) java.time.temporal.ChronoUnit.DAYS.between(request.getPauseStartDate(), request.getPauseEndDate()) + 1;
         basket.setIsPaused(true);
         basket.setPauseStartDate(request.getPauseStartDate());
         basket.setPauseEndDate(request.getPauseEndDate());
+        if (basket.getPrepaidEndDate() != null) {
+            basket.setPrepaidEndDate(basket.getPrepaidEndDate().plusDays(pausedDays));
+        }
+        basket.setPausedCreditDays((basket.getPausedCreditDays() != null ? basket.getPausedCreditDays() : 0) + pausedDays);
         basket = basketRepository.save(basket);
+
+        if (pauseRepository != null) {
+            pauseRepository.save(com.manacommunity.api.freshkitchen.model.FreshSubscriptionPause.builder()
+                    .basket(basket)
+                    .userId(userId)
+                    .pauseFrom(request.getPauseStartDate())
+                    .pauseUntil(request.getPauseEndDate())
+                    .reason(request.getReason())
+                    .extendedDays(pausedDays)
+                    .status("ACTIVE")
+                    .build());
+        }
 
         log.info("Daily basket {} paused from {} to {} for user {}", basket.getId(),
                 request.getPauseStartDate(), request.getPauseEndDate(), userId);
         return DailyBasketDto.fromEntity(basket);
+    }
+
+    @Transactional
+    public DailyBasketDto skipNextDelivery(Long userId, Long communityId, LocalDate skipDate) {
+        DailyBasket basket = basketRepository.findByUserIdAndCommunityId(userId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("DailyBasket for user " + userId));
+        LocalDate target = skipDate != null ? skipDate : LocalDate.now().plusDays(1);
+        basket.setSkipNextDate(target);
+        if (basket.getPrepaidEndDate() != null) {
+            basket.setPrepaidEndDate(basket.getPrepaidEndDate().plusDays(1));
+        }
+        basket.setPausedCreditDays((basket.getPausedCreditDays() != null ? basket.getPausedCreditDays() : 0) + 1);
+        basket = basketRepository.save(basket);
+        return DailyBasketDto.fromEntity(basket);
+    }
+
+    public List<com.manacommunity.api.freshkitchen.model.FreshSubscriptionTemplate> getSubscriptionTemplates() {
+        return templateRepository != null ? templateRepository.findByIsActiveTrueOrderByPriceAsc() : List.of();
+    }
+
+    @Transactional
+    public DailyBasketDto subscribeToTemplate(Long userId, Long communityId, String templateCode) {
+        if (templateRepository == null) {
+            throw new IllegalStateException("Subscription templates not configured.");
+        }
+        var template = templateRepository.findByTemplateCode(templateCode)
+                .orElseThrow(() -> new ResourceNotFoundException("FreshSubscriptionTemplate", templateCode));
+        DailyBasket basket = basketRepository.findByUserIdAndCommunityId(userId, communityId)
+                .orElseGet(() -> {
+                    DailyBasketDto created = getOrCreateUserBasket(userId, communityId);
+                    return basketRepository.findById(created.getId()).orElseThrow();
+                });
+        basket.setSubscriptionTemplateId(template.getId());
+        basket.setFrequency(template.getFrequency());
+        if (basket.getPrepaidEndDate() == null) {
+            basket.setPrepaidEndDate(LocalDate.now().plusDays(30));
+        }
+        basket = basketRepository.save(basket);
+        return DailyBasketDto.fromEntity(basket);
+    }
+
+    public List<com.manacommunity.api.freshkitchen.model.FreshSubscriptionPause> getPauseHistory(Long userId, Long communityId) {
+        DailyBasket basket = basketRepository.findByUserIdAndCommunityId(userId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("DailyBasket for user " + userId));
+        return pauseRepository != null ? pauseRepository.findByBasketIdOrderByCreatedAtDesc(basket.getId()) : List.of();
     }
 
     @Transactional
@@ -240,8 +308,20 @@ public class DailyBasketService {
         int ordersGenerated = 0;
 
         for (DailyBasket basket : baskets) {
+            // Auto-resume if vacation pause window has elapsed
+            if (Boolean.TRUE.equals(basket.getIsPaused()) && basket.getPauseEndDate() != null
+                    && date.isAfter(basket.getPauseEndDate())) {
+                basket.setIsPaused(false);
+                basket.setPauseStartDate(null);
+                basket.setPauseEndDate(null);
+                basketRepository.save(basket);
+            }
             if (basket.isPausedOn(date)) {
                 log.debug("Basket {} is paused on date {}. Skipping order generation.", basket.getId(), date);
+                continue;
+            }
+            if (basket.getSkipNextDate() != null && basket.getSkipNextDate().equals(date)) {
+                log.debug("Basket {} has one-time skipNextDate on {}. Skipping order generation.", basket.getId(), date);
                 continue;
             }
 

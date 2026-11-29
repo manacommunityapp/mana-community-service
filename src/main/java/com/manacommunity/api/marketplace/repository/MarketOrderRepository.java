@@ -44,4 +44,11 @@ public interface MarketOrderRepository extends JpaRepository<MarketOrder, Long> 
            "AND o.createdAt BETWEEN :from AND :to GROUP BY o.buyer.id")
     List<Object[]> completedOrderCountsByBuyer(@Param("from") java.time.LocalDateTime from,
                                                @Param("to") java.time.LocalDateTime to);
+
+    @Query("SELECT CASE WHEN COUNT(o) > 0 THEN true ELSE false END FROM MarketOrder o JOIN o.items i " +
+           "WHERE o.buyer.id = :buyerId AND i.listing.id = :listingId " +
+           "AND o.status IN (com.manacommunity.api.marketplace.entity.MarketOrder.OrderStatus.DELIVERED, " +
+           "com.manacommunity.api.marketplace.entity.MarketOrder.OrderStatus.COMPLETED)")
+    boolean existsCompletedPurchaseForListing(@Param("buyerId") Long buyerId,
+                                              @Param("listingId") Long listingId);
 }

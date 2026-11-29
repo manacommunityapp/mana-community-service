@@ -1,14 +1,23 @@
 package com.manacommunity.api.sports.engine;
 
+import com.manacommunity.api.exception.InvalidInputException;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 public class ScoringEngineRegistry {
+
+    private static final Set<String> SUPPORTED_CONFIGURABLE_SPORTS = Set.of(
+            "BADMINTON", "VOLLEYBALL", "TABLE_TENNIS", "TENNIS",
+            "PICKLEBALL", "SQUASH", "CARROM", "FOOSBALL",
+            "POOL", "BILLIARDS", "SNOOKER", "DART", "BOWLING", "TUG_OF_WAR", "CHESS",
+            "FOOTBALL", "SOCCER", "BASKETBALL", "KABADDI", "DEFAULT", "GENERIC", "CUSTOM"
+    );
 
     private final Map<String, ScoringEngine> engines = new ConcurrentHashMap<>();
     private final DefaultScoringEngine defaultEngine;
@@ -24,5 +33,23 @@ public class ScoringEngineRegistry {
         if (sportType == null) return defaultEngine;
         String normalized = sportType.toUpperCase(Locale.ROOT).replace(" ", "_");
         return engines.getOrDefault(normalized, defaultEngine);
+    }
+
+    /**
+     * Strict engine lookup that refuses to silently run an unsupported sport
+     * through {@link DefaultScoringEngine}.
+     */
+    public ScoringEngine getRequiredEngine(String sportType) {
+        if (sportType == null || sportType.isBlank()) {
+            throw new InvalidInputException("Sport type is required for scoring engine resolution.");
+        }
+        String normalized = sportType.trim().toUpperCase(Locale.ROOT).replace(" ", "_");
+        if (engines.containsKey(normalized)) {
+            return engines.get(normalized);
+        }
+        if (SUPPORTED_CONFIGURABLE_SPORTS.contains(normalized)) {
+            return defaultEngine;
+        }
+        throw new InvalidInputException("Unsupported sport scoring engine: " + sportType);
     }
 }

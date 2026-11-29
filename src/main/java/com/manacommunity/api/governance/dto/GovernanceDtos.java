@@ -113,5 +113,6 @@ public class GovernanceDtos {
         private boolean isConfidential;
         private String resolutionRef;
         private boolean digitalSealVerified;
+        private String sha256Hash;
     }
 }

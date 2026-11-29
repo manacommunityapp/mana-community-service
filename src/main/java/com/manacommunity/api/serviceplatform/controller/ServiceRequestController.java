@@ -86,4 +86,10 @@ public class ServiceRequestController {
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(requestService.submitRequest(id, principal.getId()));
     }
+
+    @PostMapping("/requests/{id}/auto-assign")
+    @PreAuthorize("hasAuthority('Create Service Request')")
+    public ResponseEntity<ServiceRequestResponse> autoAssignRequest(@PathVariable Long id) {
+        return ResponseEntity.ok(requestService.autoAssignProvider(id));
+    }
 }

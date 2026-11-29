@@ -23,21 +23,43 @@ public class UserPrincipal implements UserDetails {
     private final String email;
     private final String password;
     private final AppUser user;
+    private final Long activeCommunityId;
+    private final Long activeTowerId;
+    private final Long activeFlatId;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public UserPrincipal(Long id, String email, String password,
                          Collection<? extends GrantedAuthority> authorities) {
-        this(id, email, password, authorities, null);
+        this(id, email, password, authorities, null, null, null, null);
     }
 
     public UserPrincipal(Long id, String email, String password,
                          Collection<? extends GrantedAuthority> authorities,
                          AppUser user) {
+        this(id, email, password, authorities, user, null, null, null);
+    }
+
+    public UserPrincipal(Long id, String email, String password,
+                         Collection<? extends GrantedAuthority> authorities,
+                         AppUser user,
+                         Long activeCommunityId) {
+        this(id, email, password, authorities, user, activeCommunityId, null, null);
+    }
+
+    public UserPrincipal(Long id, String email, String password,
+                         Collection<? extends GrantedAuthority> authorities,
+                         AppUser user,
+                         Long activeCommunityId,
+                         Long activeTowerId,
+                         Long activeFlatId) {
         this.id = id;
         this.email = email;
         this.password = password;
         this.authorities = authorities;
         this.user = user;
+        this.activeCommunityId = activeCommunityId;
+        this.activeTowerId = activeTowerId;
+        this.activeFlatId = activeFlatId;
     }
 
     public Long getId() { return id; }
@@ -45,8 +67,14 @@ public class UserPrincipal implements UserDetails {
     public AppUser getUser() { return user; }
 
     public Long getCommunityId() {
+        if (activeCommunityId != null) {
+            return activeCommunityId;
+        }
         return user != null && user.getCommunity() != null ? user.getCommunity().getId() : null;
     }
+
+    public Long getTowerId() { return activeTowerId; }
+    public Long getFlatId() { return activeFlatId; }
 
     @Override public String getUsername() { return email; }
     @Override public String getPassword() { return password; }

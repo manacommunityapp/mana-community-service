@@ -7,6 +7,7 @@ import com.manacommunity.api.sports.dto.BallEventResponse;
 
 import java.util.List;
 
+@lombok.Builder
 public record SportsLiveMatchStateResponse(
     Long matchId,
     String status,
@@ -31,8 +32,42 @@ public record SportsLiveMatchStateResponse(
     Integer maxOversPerBowler,
     Integer ballsPerOver,
     Long tossWinnerTeamId,
-    String tossDecision
+    String tossDecision,
+    Long matchVersion,
+    Long scorerFencingToken
 ) {
+    public SportsLiveMatchStateResponse(
+        Long matchId,
+        String status,
+        Integer currentInnings,
+        InningsState innings1,
+        InningsState innings2,
+        Long batsmanOnStrikeId,
+        String batsmanOnStrikeName,
+        Long batsmanNonStrikeId,
+        String batsmanNonStrikeName,
+        Long currentBowlerId,
+        String currentBowlerName,
+        List<BallEventResponse> recentBalls,
+        String teamAName,
+        String teamBName,
+        String teamAColor,
+        String teamBColor,
+        Long teamAId,
+        Long teamBId,
+        Integer target,
+        Integer oversLimit,
+        Integer maxOversPerBowler,
+        Integer ballsPerOver,
+        Long tossWinnerTeamId,
+        String tossDecision
+    ) {
+        this(matchId, status, currentInnings, innings1, innings2, batsmanOnStrikeId,
+             batsmanOnStrikeName, batsmanNonStrikeId, batsmanNonStrikeName, currentBowlerId,
+             currentBowlerName, recentBalls, teamAName, teamBName, teamAColor, teamBColor,
+             teamAId, teamBId, target, oversLimit, maxOversPerBowler, ballsPerOver,
+             tossWinnerTeamId, tossDecision, null, null);
+    }
     public record InningsState(
         Long battingTeamId,
         String battingTeamName,

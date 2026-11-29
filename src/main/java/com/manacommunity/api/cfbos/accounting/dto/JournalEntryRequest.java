@@ -8,6 +8,7 @@ import java.util.List;
 
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
 public class JournalEntryRequest {
+    private Long communityId;
     private LocalDate entryDate;
     private String narration;
     private SourceModule sourceModule;

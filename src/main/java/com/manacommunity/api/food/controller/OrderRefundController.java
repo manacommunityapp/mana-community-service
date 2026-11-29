@@ -31,7 +31,8 @@ public class OrderRefundController {
             principal.getUserId(),
             RefundTrigger.valueOf(body.get("triggerType").toString()),
             new BigDecimal(body.get("amount").toString()),
-            body.containsKey("itemDetails") ? body.get("itemDetails").toString() : null
+            body.containsKey("itemDetails") && body.get("itemDetails") != null ? body.get("itemDetails").toString() : null,
+            body.containsKey("photoEvidenceUrl") && body.get("photoEvidenceUrl") != null ? body.get("photoEvidenceUrl").toString() : null
         ));
     }
 

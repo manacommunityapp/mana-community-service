@@ -27,30 +27,36 @@ public class SocialGroupController {
     private final SocialGroupService service;
 
     private Long resolveUserId(UserPrincipal principal, Long paramUserId, Map<String, Object> body, String bodyKey) {
+        if (principal != null && principal.getId() != null) {
+            return principal.getId();
+        }
         if (paramUserId != null && paramUserId > 0) {
             return paramUserId;
         }
         if (body != null && bodyKey != null && body.get(bodyKey) != null) {
             return Long.valueOf(body.get(bodyKey).toString());
         }
-        if (principal != null && principal.getId() != null) {
-            return principal.getId();
-        }
         throw new IllegalArgumentException("Authenticated user ID is required");
     }
 
     private Long resolveCommunityId(UserPrincipal principal, Long paramCommunityId, Map<String, Object> body) {
+        Long requested = null;
         if (paramCommunityId != null && paramCommunityId > 0) {
-            return paramCommunityId;
-        }
-        if (body != null && body.get("communityId") != null) {
+            requested = paramCommunityId;
+        } else if (body != null && body.get("communityId") != null) {
             long cid = Long.parseLong(body.get("communityId").toString());
-            if (cid > 0) return cid;
+            if (cid > 0) requested = cid;
         }
         if (principal != null && principal.getCommunityId() != null && principal.getCommunityId() > 0) {
+            if (requested != null && !requested.equals(principal.getCommunityId())) {
+                throw new SecurityException("Cannot access or create groups in another community");
+            }
             return principal.getCommunityId();
         }
-        return 1L;
+        if (requested != null) {
+            return requested;
+        }
+        throw new IllegalArgumentException("Community context is required");
     }
 
     private OffsetDateTime parseDateTime(Object raw) {
@@ -167,9 +173,9 @@ public class SocialGroupController {
             @RequestParam(required = false) Long requesterId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
-        Long resolvedRequesterId = requesterId != null
-                ? requesterId
-                : (principal != null ? principal.getId() : null);
+        Long resolvedRequesterId = principal != null && principal.getId() != null
+                ? principal.getId()
+                : requesterId;
         return ResponseEntity.ok(service.getMessages(id, resolvedRequesterId,
                 PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100))));
     }

@@ -383,6 +383,9 @@ public class CommunityWalletService {
 
     /** Must run inside an active @Transactional. Deducts balance; uses credit if needed. */
     private void debit(CommunityResidentWallet wallet, BigDecimal amount, String context) {
+        // Lock the row before reading so concurrent debits don't both see the same balance.
+        entityManager.lock(wallet, LockModeType.PESSIMISTIC_WRITE);
+        entityManager.refresh(wallet);
         if (wallet.getBalance().compareTo(amount) >= 0) {
             wallet.setBalance(wallet.getBalance().subtract(amount));
         } else {

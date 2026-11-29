@@ -34,8 +34,29 @@ public class AgmQuorumService {
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
+    @Autowired(required = false)
+    private com.manacommunity.api.resident.repository.FlatMembershipRepository flatMembershipRepo;
+
+    @Autowired(required = false)
+    private com.manacommunity.api.platform.audit.AuditJournalService auditJournalService;
+
+    @Autowired(required = false)
+    private CommunityBylawService bylawService;
+
     public void setMessagingTemplate(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
+    }
+
+    public void setFlatMembershipRepo(com.manacommunity.api.resident.repository.FlatMembershipRepository flatMembershipRepo) {
+        this.flatMembershipRepo = flatMembershipRepo;
+    }
+
+    public void setAuditJournalService(com.manacommunity.api.platform.audit.AuditJournalService auditJournalService) {
+        this.auditJournalService = auditJournalService;
+    }
+
+    public void setBylawService(CommunityBylawService bylawService) {
+        this.bylawService = bylawService;
     }
 
     @Transactional
@@ -43,11 +64,31 @@ public class AgmQuorumService {
         GovernanceMeeting meeting = meetingRepo.findById(meetingId)
                 .orElseThrow(() -> new IllegalArgumentException("Meeting not found: " + meetingId));
 
+        if (proxyHolderUserId == null || proxyHolderUserId.equals(ownerUserId)) {
+            throw new IllegalArgumentException("Proxy holder must be a different user from the flat owner");
+        }
+
+        if (flatMembershipRepo != null) {
+            var membership = flatMembershipRepo.findByUserIdAndFlatId(ownerUserId, flatId)
+                    .orElseThrow(() -> new IllegalStateException(
+                            "User " + ownerUserId + " is not a verified owner/member of flat " + flatId));
+            String rType = membership.getResidentType() != null ? membership.getResidentType().toUpperCase() : "";
+            if ("TENANT".equals(rType)) {
+                throw new IllegalStateException("Only owners/co-owners can appoint an AGM proxy for flat " + flatId);
+            }
+        }
+
+        int maxProxies = meeting.getMaxProxiesPerHolder() > 0
+                ? meeting.getMaxProxiesPerHolder()
+                : (bylawService != null && meeting.getCommunityId() != null
+                        ? bylawService.getEffectiveConfig(meeting.getCommunityId()).getMaxProxiesPerHolder()
+                        : 2);
+
         long holderCount = ledgerRepo.countByMeetingIdAndProxyHolderUserIdAndStatusIn(
                 meetingId, proxyHolderUserId, List.of("REGISTERED_PROXY", "CHECKED_IN"));
-        if (holderCount >= meeting.getMaxProxiesPerHolder()) {
+        if (holderCount >= maxProxies) {
             throw new IllegalStateException("Proxy holder already holds maximum allowed proxies ("
-                    + meeting.getMaxProxiesPerHolder() + ")");
+                    + maxProxies + ")");
         }
 
         AgmAttendanceLedger entry = ledgerRepo.findByMeetingIdAndFlatId(meetingId, flatId)
@@ -67,7 +108,10 @@ public class AgmQuorumService {
         entry.setAttendanceMode("REGISTERED_PROXY");
         entry.setStatus("REGISTERED_PROXY");
         entry.setRevokedAt(null);
-        return ledgerRepo.save(entry);
+        AgmAttendanceLedger saved = ledgerRepo.save(entry);
+        recordAudit("AGM_PROXY_REGISTERED", "GovernanceMeeting", String.valueOf(meetingId),
+                meeting.getCommunityId(), Map.of("flatId", flatId, "ownerUserId", ownerUserId, "proxyHolderUserId", proxyHolderUserId));
+        return saved;
     }
 
     @Transactional
@@ -110,6 +154,8 @@ public class AgmQuorumService {
         ledgerRepo.save(entry);
 
         Map<String, Object> status = recomputeAndBroadcastQuorum(meeting);
+        recordAudit("AGM_ATTENDANCE_CHECKED_IN", "GovernanceMeeting", String.valueOf(meetingId),
+                meeting.getCommunityId(), Map.of("flatId", flatId, "userId", userId, "role", normalizedRole, "mode", normalizedMode));
         Map<String, Object> response = new LinkedHashMap<>(status);
         response.put("flatId", flatId);
         response.put("attendeeRole", normalizedRole);
@@ -134,6 +180,8 @@ public class AgmQuorumService {
         ledgerRepo.save(entry);
 
         Map<String, Object> status = recomputeAndBroadcastQuorum(meeting);
+        recordAudit("AGM_PROXY_REVOKED", "GovernanceMeeting", String.valueOf(meetingId),
+                meeting.getCommunityId(), Map.of("flatId", flatId, "ownerUserId", ownerUserId));
         Map<String, Object> response = new LinkedHashMap<>(status);
         response.put("flatId", flatId);
         response.put("proxyRevoked", true);
@@ -158,7 +206,16 @@ public class AgmQuorumService {
 
         resolution.setMeetingId(meetingId);
         resolution.setVotingStatus("VOTING_OPEN");
-        return resolutionRepo.save(resolution);
+        GovernanceResolution saved = resolutionRepo.save(resolution);
+        recordAudit("RESOLUTION_VOTING_OPENED", "GovernanceResolution", String.valueOf(resolutionId),
+                meeting.getCommunityId(), Map.of("meetingId", meetingId, "quorumConfirmed", meeting.getQuorumConfirmed()));
+        return saved;
+    }
+
+    private void recordAudit(String action, String entityType, String entityId, Long communityId, Map<String, Object> details) {
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness(action, entityType, entityId, communityId, details);
+        }
     }
 
     @Transactional(readOnly = true)

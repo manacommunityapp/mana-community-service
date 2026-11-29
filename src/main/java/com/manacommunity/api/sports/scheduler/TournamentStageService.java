@@ -3,6 +3,7 @@ package com.manacommunity.api.sports.scheduler;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.sports.model.MatchRound;
 import com.manacommunity.api.sports.model.MatchStatus;
+import com.manacommunity.api.sports.model.SportsAuctionPlayer;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.sports.model.TournamentType;
 import com.manacommunity.api.sports.repository.*;
@@ -30,6 +31,7 @@ public class TournamentStageService {
     private final SportsAuctionTeamRepository teamRepo;
     private final SportsAuctionConfigRepository auctionConfigRepo;
     private final SportsMatchPersistenceService matchPersistence;
+    private final SportsAuctionPlayerRepository playerRepo;
 
     public SportsTournamentConfig resolveConfig(Long configId) {
         if (configId == null) return null;
@@ -570,6 +572,26 @@ public class TournamentStageService {
         LocalDateTime originalStartAt = match.getScheduledAt();
         LocalDateTime newScheduledAt = req.proposedStartAt();
 
+        if (match.getStatus() == MatchStatus.COMPLETED || match.getStatus() == MatchStatus.CANCELLED
+                || match.getStatus() == MatchStatus.BYE || match.getStatus() == MatchStatus.AUTO_ADVANCED) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Cannot postpone or reschedule a match with status " + match.getStatus());
+        }
+
+        if (newScheduledAt != null && match.getConfig() != null) {
+            Long targetCourtId = match.getCourt() != null ? match.getCourt().getId() : null;
+            List<ImpactResult.Conflict> conflicts = detectMatchConflicts(
+                    match, newScheduledAt, targetCourtId, matchRepo.findByConfigId(match.getConfig().getId()), null);
+            List<String> critical = conflicts.stream()
+                    .filter(c -> "CRITICAL".equalsIgnoreCase(c.severity()))
+                    .map(ImpactResult.Conflict::description)
+                    .toList();
+            if (!critical.isEmpty()) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Cannot reschedule match due to critical schedule conflicts: " + String.join("; ", critical));
+            }
+        }
+
         SportsMatchPostponement postponement = SportsMatchPostponement.builder()
                 .match(match)
                 .originalStartAt(originalStartAt)
@@ -666,36 +688,143 @@ public class TournamentStageService {
         LocalDateTime newEnd = newStart.plusMinutes(duration);
 
         List<ImpactResult.AffectedItem> affectedItems = new ArrayList<>();
-        List<ImpactResult.Conflict> conflicts = new ArrayList<>();
-
         Long configId = match.getConfig().getId();
         List<SportsTournamentMatch> allMatches = matchRepo.findByConfigId(configId);
-
-        // 1. Check Court / Venue Double Booking
         Long targetCourtId = req.newCourtId() != null ? req.newCourtId() : (match.getCourt() != null ? match.getCourt().getId() : null);
-        if (targetCourtId != null) {
+
+        List<ImpactResult.Conflict> conflicts = detectMatchConflicts(match, newStart, targetCourtId, allMatches, affectedItems);
+
+        boolean canAutoApply = conflicts.stream().noneMatch(c -> "CRITICAL".equalsIgnoreCase(c.severity()));
+
+        return new ImpactResult(
+                new ImpactResult.ProposedChange(matchId, "scheduledAt", currentStart != null ? currentStart.toString() : "", newStart.toString()),
+                affectedItems,
+                conflicts,
+                canAutoApply
+        );
+    }
+
+    /**
+     * Unified transactional reschedule/audit operation shared by direct scheduler updates
+     * and postponement workflows so all schedule mutations check conflicts, preserve completed
+     * matches, record postponement audit history, and increment the schedule version.
+     */
+    @Transactional
+    public SportsTournamentMatch rescheduleMatchTransactional(
+            Long matchId,
+            LocalDateTime newStart,
+            com.manacommunity.api.sports.model.SportsVenue newVenue,
+            com.manacommunity.api.sports.model.SportsCourt newCourt,
+            String reason,
+            String requestedBy) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+
+        if (match.getStatus() == MatchStatus.COMPLETED || match.getStatus() == MatchStatus.CANCELLED
+                || match.getStatus() == MatchStatus.BYE || match.getStatus() == MatchStatus.AUTO_ADVANCED) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Cannot reschedule match in terminal status " + match.getStatus());
+        }
+
+        LocalDateTime originalStartAt = match.getScheduledAt();
+        Long targetCourtId = newCourt != null ? newCourt.getId()
+                : (match.getCourt() != null ? match.getCourt().getId() : null);
+
+        if (newStart != null && match.getConfig() != null) {
+            List<ImpactResult.Conflict> conflicts = detectMatchConflicts(
+                    match, newStart, targetCourtId, matchRepo.findByConfigId(match.getConfig().getId()), null);
+            List<String> critical = conflicts.stream()
+                    .filter(c -> "CRITICAL".equalsIgnoreCase(c.severity()))
+                    .map(ImpactResult.Conflict::description)
+                    .toList();
+            if (!critical.isEmpty()) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Reschedule blocked by schedule conflicts: " + String.join("; ", critical));
+            }
+        }
+
+        if (newVenue != null) match.setVenue(newVenue);
+        if (newCourt != null) match.setCourt(newCourt);
+        if (newStart != null) match.setScheduledAt(newStart);
+        if (match.getStatus() == MatchStatus.SCHEDULED || match.getStatus() == MatchStatus.PUBLISHED) {
+            match.setStatus(MatchStatus.RESCHEDULED);
+        }
+
+        postponementRepo.save(SportsMatchPostponement.builder()
+                .match(match)
+                .originalStartAt(originalStartAt)
+                .proposedStartAt(newStart)
+                .newStartAt(newStart)
+                .reasonCode(SportsMatchPostponement.PostponementReason.OTHER)
+                .reasonDescription(reason != null && !reason.isBlank() ? reason : "Rescheduled via unified scheduler")
+                .requestedBy(requestedBy != null ? requestedBy : "system")
+                .approvedBy(requestedBy != null ? requestedBy : "system")
+                .approvalStatus(SportsMatchPostponement.ApprovalStatus.APPROVED)
+                .build());
+
+        SportsTournamentConfig config = match.getConfig();
+        if (config != null) {
+            int nextVersion = versionRepo.findMaxVersionNumber(config.getId()) + 1;
+            SportsScheduleVersion version = SportsScheduleVersion.builder()
+                    .config(config)
+                    .versionNumber(nextVersion)
+                    .changeReason("Match #" + match.getMatchNumber() + " Rescheduled" + (reason != null ? ": " + reason : ""))
+                    .changedMatchIdsJson("[" + matchId + "]")
+                    .publishedBy(requestedBy != null ? requestedBy : "system")
+                    .status(SportsScheduleVersion.VersionStatus.PUBLISHED)
+                    .build();
+            versionRepo.save(version);
+            match.setScheduleVersionId(version.getId());
+        }
+
+        return matchRepo.save(match);
+    }
+
+    public List<ImpactResult.Conflict> detectMatchConflicts(
+            SportsTournamentMatch match,
+            LocalDateTime newStart,
+            Long targetCourtId,
+            List<SportsTournamentMatch> allMatches,
+            List<ImpactResult.AffectedItem> affectedItems) {
+        List<ImpactResult.Conflict> conflicts = new ArrayList<>();
+        if (match == null || newStart == null) return conflicts;
+
+        int duration = Objects.requireNonNullElse(match.getDurationMinutes(), 90);
+        int bufferMins = (match.getConfig() != null && match.getConfig().getBreakBetweenMatchesMinutes() != null)
+                ? Math.max(0, match.getConfig().getBreakBetweenMatchesMinutes()) : 15;
+        LocalDateTime newEnd = newStart.plusMinutes(duration);
+        LocalDateTime windowStart = newStart.minusMinutes(bufferMins);
+        LocalDateTime windowEnd = newEnd.plusMinutes(bufferMins);
+
+        // 1. Check Court / Venue Double Booking (including setup buffer)
+        if (targetCourtId != null && allMatches != null) {
             for (SportsTournamentMatch other : allMatches) {
                 if (other.getId().equals(match.getId()) || other.getCourt() == null || !targetCourtId.equals(other.getCourt().getId())) {
                     continue;
                 }
+                if (other.getStatus() == MatchStatus.CANCELLED || other.getStatus() == MatchStatus.BYE) continue;
                 int otherDur = Objects.requireNonNullElse(other.getDurationMinutes(), 90);
                 LocalDateTime otherStart = other.getScheduledAt();
                 if (otherStart == null) continue;
                 LocalDateTime otherEnd = otherStart.plusMinutes(otherDur);
 
-                boolean overlaps = !newStart.isAfter(otherEnd) && !newEnd.isBefore(otherStart);
+                boolean overlaps = windowStart.isBefore(otherEnd) && windowEnd.isAfter(otherStart);
                 if (overlaps) {
                     conflicts.add(new ImpactResult.Conflict(
                         "COURT_COLLISION",
-                        "Court double-booking with Match #" + other.getMatchNumber() + " (" + other.getRound() + ") scheduled from " + otherStart.toLocalTime() + " to " + otherEnd.toLocalTime(),
+                        "Court double-booking (including " + bufferMins + "m setup buffer) with Match #"
+                                + other.getMatchNumber() + " (" + other.getRound() + ") scheduled from "
+                                + otherStart.toLocalTime() + " to " + otherEnd.toLocalTime(),
                         "CRITICAL"
                     ));
-                    affectedItems.add(new ImpactResult.AffectedItem(
-                        other.getId(),
-                        "Match #" + other.getMatchNumber() + " (" + other.getRound() + ")",
-                        "Overlaps on court " + (other.getCourt() != null ? other.getCourt().getName() : ""),
-                        "REQUIRES_REVIEW"
-                    ));
+                    if (affectedItems != null) {
+                        affectedItems.add(new ImpactResult.AffectedItem(
+                            other.getId(),
+                            "Match #" + other.getMatchNumber() + " (" + other.getRound() + ")",
+                            "Overlaps on court " + (other.getCourt() != null ? other.getCourt().getName() : ""),
+                            "REQUIRES_REVIEW"
+                        ));
+                    }
                 }
             }
         }
@@ -712,27 +841,59 @@ public class TournamentStageService {
                             "Downstream match #" + downstream.getMatchNumber() + " (" + downstream.getRound() + ") starts at " + downstreamStart + ", violating the minimum 90-minute rest window for the advancing winner.",
                             "CRITICAL"
                         ));
-                        affectedItems.add(new ImpactResult.AffectedItem(
-                            downstream.getId(),
-                            "Match #" + downstream.getMatchNumber() + " (" + downstream.getRound() + ")",
-                            "Cascading delay required: needs start after " + minDownstreamStart.toLocalTime(),
-                            "REQUIRES_REVIEW"
-                        ));
+                        if (affectedItems != null) {
+                            affectedItems.add(new ImpactResult.AffectedItem(
+                                downstream.getId(),
+                                "Match #" + downstream.getMatchNumber() + " (" + downstream.getRound() + ")",
+                                "Cascading delay required: needs start after " + minDownstreamStart.toLocalTime(),
+                                "REQUIRES_REVIEW"
+                            ));
+                        }
                     }
                 }
             });
         }
 
-        // 3. Check Team Fatigue / Rest Interval
-        if (match.getTeamA() != null || match.getTeamB() != null) {
+        // 3. Check Team Fatigue / Rest Interval & Rostered Player Conflicts
+        if (allMatches != null && (match.getTeamA() != null || match.getTeamB() != null)) {
+            Set<Long> targetTeamIds = new HashSet<>();
+            if (match.getTeamA() != null && match.getTeamA().getId() != null) targetTeamIds.add(match.getTeamA().getId());
+            if (match.getTeamB() != null && match.getTeamB().getId() != null) targetTeamIds.add(match.getTeamB().getId());
+
+            Map<Long, Set<String>> teamRosterKeys = new HashMap<>();
+            if (playerRepo != null && !targetTeamIds.isEmpty()) {
+                Set<Long> allRelevantTeamIds = new HashSet<>(targetTeamIds);
+                for (SportsTournamentMatch other : allMatches) {
+                    if (other.getTeamA() != null && other.getTeamA().getId() != null) allRelevantTeamIds.add(other.getTeamA().getId());
+                    if (other.getTeamB() != null && other.getTeamB().getId() != null) allRelevantTeamIds.add(other.getTeamB().getId());
+                }
+                List<SportsAuctionPlayer> rostered = playerRepo.findByAssignedTeamIdIn(allRelevantTeamIds);
+                if (rostered != null) {
+                    for (SportsAuctionPlayer p : rostered) {
+                        if (p.getAssignedTeam() == null || p.getAssignedTeam().getId() == null) continue;
+                        String key = p.getUser() != null && p.getUser().getId() != null
+                                ? "U:" + p.getUser().getId() : "P:" + p.getId();
+                        teamRosterKeys.computeIfAbsent(p.getAssignedTeam().getId(), k -> new HashSet<>()).add(key);
+                    }
+                }
+            }
+
+            Set<String> targetPlayers = new HashSet<>();
+            for (Long tid : targetTeamIds) {
+                targetPlayers.addAll(teamRosterKeys.getOrDefault(tid, Collections.emptySet()));
+            }
+
             for (SportsTournamentMatch other : allMatches) {
                 if (other.getId().equals(match.getId()) || other.getScheduledAt() == null) continue;
+                if (other.getStatus() == MatchStatus.CANCELLED || other.getStatus() == MatchStatus.BYE) continue;
+
+                LocalDateTime otherStart = other.getScheduledAt();
+                int otherDur = Objects.requireNonNullElse(other.getDurationMinutes(), 90);
+                LocalDateTime otherEnd = otherStart.plusMinutes(otherDur);
+
                 boolean sharesTeam = (match.getTeamA() != null && (match.getTeamA().equals(other.getTeamA()) || match.getTeamA().equals(other.getTeamB())))
                         || (match.getTeamB() != null && (match.getTeamB().equals(other.getTeamA()) || match.getTeamB().equals(other.getTeamB())));
                 if (sharesTeam) {
-                    LocalDateTime otherStart = other.getScheduledAt();
-                    int otherDur = Objects.requireNonNullElse(other.getDurationMinutes(), 90);
-                    LocalDateTime otherEnd = otherStart.plusMinutes(otherDur);
                     long restBefore = java.time.Duration.between(otherEnd, newStart).toMinutes();
                     long restAfter = java.time.Duration.between(newEnd, otherStart).toMinutes();
                     if ((restBefore >= 0 && restBefore < 90) || (restAfter >= 0 && restAfter < 90)) {
@@ -743,17 +904,31 @@ public class TournamentStageService {
                         ));
                     }
                 }
+
+                // Rostered player overlap (including venue buffer)
+                boolean overlapsWithBuffer = windowStart.isBefore(otherEnd) && windowEnd.isAfter(otherStart);
+                if (overlapsWithBuffer && !targetPlayers.isEmpty()) {
+                    Set<String> otherPlayers = new HashSet<>();
+                    if (other.getTeamA() != null && other.getTeamA().getId() != null) {
+                        otherPlayers.addAll(teamRosterKeys.getOrDefault(other.getTeamA().getId(), Collections.emptySet()));
+                    }
+                    if (other.getTeamB() != null && other.getTeamB().getId() != null) {
+                        otherPlayers.addAll(teamRosterKeys.getOrDefault(other.getTeamB().getId(), Collections.emptySet()));
+                    }
+                    otherPlayers.retainAll(targetPlayers);
+                    if (!otherPlayers.isEmpty()) {
+                        conflicts.add(new ImpactResult.Conflict(
+                            "PLAYER_CONFLICT",
+                            otherPlayers.size() + " rostered player(s) are already scheduled in overlapping Match #"
+                                    + other.getMatchNumber() + " (" + other.getRound() + ") at " + otherStart.toLocalTime(),
+                            "CRITICAL"
+                        ));
+                    }
+                }
             }
         }
 
-        boolean canAutoApply = conflicts.stream().noneMatch(c -> "CRITICAL".equalsIgnoreCase(c.severity()));
-
-        return new ImpactResult(
-                new ImpactResult.ProposedChange(matchId, "scheduledAt", currentStart != null ? currentStart.toString() : "", newStart.toString()),
-                affectedItems,
-                conflicts,
-                canAutoApply
-        );
+        return conflicts;
     }
 
     // ─── Automatic Qualification Progression ──────────────────────────────────

@@ -30,6 +30,18 @@ public class FreshCityService {
     private final FreshServiceZonePostalCodeRepository postalCodeRepository;
     private final CommunityRepository communityRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.fresh.city.repository.FreshSectorRepository sectorRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.fresh.city.repository.FreshFulfilmentLocationRepository locationRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.fresh.vendor.repository.FreshVendorServiceZoneRepository vendorServiceZoneRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.vendor.repository.VmsVendorRepository vendorRepository;
+
     @Transactional(readOnly = true)
     public List<CityDto> getAllActiveCities() {
         return cityRepository.findByIsActiveTrue().stream()
@@ -46,47 +58,42 @@ public class FreshCityService {
 
     @Transactional(readOnly = true)
     public ServiceabilityResolutionDto resolveServiceability(String postalCode, Long communityId) {
-        // 1. Resolve via Community if provided
+        return resolveServiceability(postalCode, communityId, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public ServiceabilityResolutionDto resolveServiceability(String postalCode, Long communityId, Double lat, Double lng) {
+        // 1. Resolve via Community (Sector -> Zone -> City) if provided
         if (communityId != null) {
             Optional<Community> commOpt = communityRepository.findById(communityId);
             if (commOpt.isPresent()) {
                 Community c = commOpt.get();
                 if (c.getServiceZone() != null && Boolean.TRUE.equals(c.getServiceZone().getIsActive())) {
-                    FreshServiceZone z = c.getServiceZone();
-                    FreshCity city = z.getCity();
-                    return ServiceabilityResolutionDto.builder()
-                            .isServiceable(true)
-                            .cityId(city.getId())
-                            .cityCode(city.getCode())
-                            .cityName(city.getName())
-                            .serviceZoneId(z.getId())
-                            .zoneCode(z.getCode())
-                            .zoneName(z.getName())
-                            .postalCode(postalCode)
-                            .message("Community '" + c.getName() + "' is fully serviceable in zone " + z.getName())
-                            .build();
+                    return buildResolution(c.getServiceZone(), c.getSector(), postalCode,
+                            "Community '" + c.getName() + "' is fully serviceable in zone " + c.getServiceZone().getName());
                 }
             }
         }
 
-        // 2. Resolve via Postal Code
+        // 2. Resolve via Polygon geofence if lat/lng provided
+        if (lat != null && lng != null) {
+            for (FreshServiceZone z : zoneRepository.findAll()) {
+                if (Boolean.TRUE.equals(z.getIsActive()) && z.getPolygon() != null && !z.getPolygon().isBlank()
+                        && isPointInPolygon(lat, lng, z.getPolygon())) {
+                    return buildResolution(z, null, postalCode,
+                            "Coordinates within serviceable polygon for " + z.getCity().getName() + " (" + z.getName() + ")");
+                }
+            }
+        }
+
+        // 3. Resolve via Postal Code
         if (postalCode != null && !postalCode.isBlank()) {
             List<FreshServiceZonePostalCode> zonePostals = postalCodeRepository.findByPostalCode(postalCode.trim());
             for (FreshServiceZonePostalCode zp : zonePostals) {
                 FreshServiceZone z = zp.getZone();
                 if (z != null && Boolean.TRUE.equals(z.getIsActive())) {
-                    FreshCity city = z.getCity();
-                    return ServiceabilityResolutionDto.builder()
-                            .isServiceable(true)
-                            .cityId(city.getId())
-                            .cityCode(city.getCode())
-                            .cityName(city.getName())
-                            .serviceZoneId(z.getId())
-                            .zoneCode(z.getCode())
-                            .zoneName(z.getName())
-                            .postalCode(postalCode)
-                            .message("Postal code " + postalCode + " is serviceable in " + city.getName() + " (" + z.getName() + ")")
-                            .build();
+                    return buildResolution(z, null, postalCode,
+                            "Postal code " + postalCode + " is serviceable in " + z.getCity().getName() + " (" + z.getName() + ")");
                 }
             }
         }
@@ -95,6 +102,125 @@ public class FreshCityService {
                 .isServiceable(false)
                 .postalCode(postalCode)
                 .message("Location is currently outside active service zones. Expanding soon!")
+                .build();
+    }
+
+    /**
+     * Ray-casting algorithm for polygon string formatted as "lat1,lng1;lat2,lng2;..."
+     */
+    public boolean isPointInPolygon(double lat, double lng, String polygonStr) {
+        if (polygonStr == null || polygonStr.isBlank()) return false;
+        String[] pts = polygonStr.split(";");
+        if (pts.length < 3) return false;
+        double[] polyLat = new double[pts.length];
+        double[] polyLng = new double[pts.length];
+        for (int i = 0; i < pts.length; i++) {
+            String[] pair = pts[i].trim().split(",");
+            if (pair.length < 2) return false;
+            polyLat[i] = Double.parseDouble(pair[0].trim());
+            polyLng[i] = Double.parseDouble(pair[1].trim());
+        }
+        boolean inside = false;
+        for (int i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+            boolean intersect = ((polyLng[i] > lng) != (polyLng[j] > lng))
+                    && (lat < (polyLat[j] - polyLat[i]) * (lng - polyLng[i]) / (polyLng[j] - polyLng[i] + 1e-12) + polyLat[i]);
+            if (intersect) inside = !inside;
+        }
+        return inside;
+    }
+
+    @Transactional
+    public CityDto launchNewCity(String code, String name, String state, String operatingHours,
+                                 java.time.LocalTime defaultCutoffTime, String allowedPaymentMethods,
+                                 String initialZoneName, String initialZoneCode, String polygon,
+                                 String initialSectorName, String darkStoreName) {
+        FreshCity city = cityRepository.findByCode(code.toUpperCase())
+                .orElseGet(() -> FreshCity.builder()
+                        .code(code.toUpperCase())
+                        .name(name)
+                        .state(state)
+                        .operatingHours(operatingHours != null ? operatingHours : "06:00-23:00")
+                        .defaultCutoffTime(defaultCutoffTime != null ? defaultCutoffTime : java.time.LocalTime.of(22, 0))
+                        .allowedPaymentMethods(allowedPaymentMethods != null ? allowedPaymentMethods : "WALLET,UPI,CARD,COD")
+                        .build());
+        city = cityRepository.save(city);
+
+        FreshServiceZone zone = FreshServiceZone.builder()
+                .city(city)
+                .name(initialZoneName != null ? initialZoneName : name + " Central")
+                .code(initialZoneCode != null ? initialZoneCode : city.getCode() + "-CEN")
+                .deliveryCutoffTime(city.getDefaultCutoffTime())
+                .polygon(polygon)
+                .build();
+        zone = zoneRepository.save(zone);
+        city.getServiceZones().add(zone);
+
+        if (sectorRepository != null && initialSectorName != null) {
+            sectorRepository.save(com.manacommunity.api.fresh.city.model.FreshSector.builder()
+                    .city(city)
+                    .zone(zone)
+                    .name(initialSectorName)
+                    .code(zone.getCode() + "-SEC1")
+                    .build());
+        }
+        if (locationRepository != null && darkStoreName != null) {
+            locationRepository.save(com.manacommunity.api.fresh.city.model.FreshFulfilmentLocation.builder()
+                    .city(city)
+                    .zone(zone)
+                    .name(darkStoreName)
+                    .locationType(com.manacommunity.api.fresh.city.model.FulfilmentLocationType.DARK_STORE)
+                    .build());
+        }
+        return mapCityToDto(city);
+    }
+
+    public List<com.manacommunity.api.fresh.city.model.FreshSector> getSectorsByZone(Long zoneId) {
+        return sectorRepository != null ? sectorRepository.findByZoneIdAndIsActiveTrue(zoneId) : List.of();
+    }
+
+    @Transactional
+    public void assignVendorServiceZones(Long vendorId, List<Long> serviceZoneIds) {
+        if (vendorRepository == null || vendorServiceZoneRepository == null) return;
+        var vendor = vendorRepository.findById(vendorId)
+                .orElseThrow(() -> new IllegalArgumentException("Vendor not found: " + vendorId));
+        for (Long zoneId : serviceZoneIds) {
+            if (vendorServiceZoneRepository.findByVendorIdAndServiceZoneId(vendorId, zoneId).isPresent()) continue;
+            var zone = zoneRepository.findById(zoneId)
+                    .orElseThrow(() -> new IllegalArgumentException("ServiceZone not found: " + zoneId));
+            vendorServiceZoneRepository.save(com.manacommunity.api.fresh.vendor.model.FreshVendorServiceZone.builder()
+                    .vendor(vendor)
+                    .serviceZone(zone)
+                    .isActive(true)
+                    .build());
+        }
+    }
+
+    private ServiceabilityResolutionDto buildResolution(FreshServiceZone z,
+                                                        com.manacommunity.api.fresh.city.model.FreshSector sector,
+                                                        String postalCode, String message) {
+        FreshCity city = z.getCity();
+        List<String> payments = city.getAllowedPaymentMethods() != null
+                ? java.util.Arrays.asList(city.getAllowedPaymentMethods().split(","))
+                : List.of("WALLET", "UPI", "CARD", "COD");
+        return ServiceabilityResolutionDto.builder()
+                .isServiceable(true)
+                .cityId(city.getId())
+                .cityCode(city.getCode())
+                .cityName(city.getName())
+                .serviceZoneId(z.getId())
+                .zoneCode(z.getCode())
+                .zoneName(z.getName())
+                .sectorId(sector != null ? sector.getId() : null)
+                .sectorName(sector != null ? sector.getName() : null)
+                .postalCode(postalCode)
+                .operatingHours(city.getOperatingHours())
+                .cutoffTime(z.getDeliveryCutoffTime() != null ? z.getDeliveryCutoffTime() : city.getDefaultCutoffTime())
+                .allowedPaymentMethods(payments)
+                .minOrderAmount(z.getMinOrderAmount())
+                .deliveryFee(z.getDeliveryFee())
+                .freeDeliveryAbove(z.getFreeDeliveryAbove())
+                .estimatedDeliveryMinutes(z.getEstimatedDeliveryMinutes())
+                .message(message)
                 .build();
     }
 
@@ -111,6 +237,11 @@ public class FreshCityService {
                 .state(city.getState())
                 .country(city.getCountry())
                 .timezone(city.getTimezone())
+                .operatingHours(city.getOperatingHours())
+                .defaultCutoffTime(city.getDefaultCutoffTime())
+                .allowedPaymentMethods(city.getAllowedPaymentMethods() != null
+                        ? java.util.Arrays.asList(city.getAllowedPaymentMethods().split(","))
+                        : List.of("WALLET", "UPI"))
                 .isActive(city.getIsActive())
                 .serviceZones(zones)
                 .build();
@@ -129,6 +260,11 @@ public class FreshCityService {
                 .code(zone.getCode())
                 .isActive(zone.getIsActive())
                 .deliveryCutoffTime(zone.getDeliveryCutoffTime())
+                .polygon(zone.getPolygon())
+                .minOrderAmount(zone.getMinOrderAmount())
+                .deliveryFee(zone.getDeliveryFee())
+                .freeDeliveryAbove(zone.getFreeDeliveryAbove())
+                .estimatedDeliveryMinutes(zone.getEstimatedDeliveryMinutes())
                 .postalCodes(postals)
                 .build();
     }

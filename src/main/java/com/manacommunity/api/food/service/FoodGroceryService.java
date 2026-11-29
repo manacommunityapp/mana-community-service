@@ -32,6 +32,9 @@ public class FoodGroceryService {
     private final FoodGroceryDeliverySlotRepository slotRepo;
     private final FoodGroceryWishlistRepository wishlistRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.vendor.commerce.repository.VendorProductInventoryRepository vendorInventoryRepo;
+
     // ---- Store ----
 
     @Transactional(readOnly = true)
@@ -247,18 +250,25 @@ public class FoodGroceryService {
                     productId, storeId, communityId, true)
                     .orElseThrow(() -> new ResourceNotFoundException("GroceryProduct", productId));
             com.manacommunity.api.vendor.commerce.model.VendorProductVariant linkedVariant = product.getVendorVariant();
-            int available = linkedVariant != null && linkedVariant.getInventory() != null
-                    ? linkedVariant.getInventory().getAvailableQty()
+            com.manacommunity.api.vendor.commerce.model.VendorProductInventory lockedInv = null;
+            if (linkedVariant != null && vendorInventoryRepo != null) {
+                lockedInv = vendorInventoryRepo.findByVariantIdForUpdate(linkedVariant.getId()).orElse(linkedVariant.getInventory());
+            } else if (linkedVariant != null) {
+                lockedInv = linkedVariant.getInventory();
+            }
+            int available = lockedInv != null
+                    ? lockedInv.getAvailableQty()
                     : product.getStock() == null ? 0 : product.getStock();
-            if (available < quantity) throw new IllegalArgumentException("Insufficient stock for " + product.getName() + ".");
+            if (available < quantity) throw new IllegalArgumentException("Sorry, just sold out: " + product.getName());
             BigDecimal unitPrice = product.getDiscountedPrice() != null ? product.getDiscountedPrice() : product.getPrice();
             if (unitPrice == null || unitPrice.signum() < 0) throw new IllegalArgumentException("Product price is unavailable.");
             BigDecimal lineTotal = unitPrice.multiply(BigDecimal.valueOf(quantity));
             subtotal = subtotal.add(lineTotal);
             orderItems.add(FoodGroceryOrderItem.builder().product(product).productName(product.getName())
                     .quantity(quantity).unitPrice(unitPrice).totalPrice(lineTotal).community(community).build());
-            if (linkedVariant != null && linkedVariant.getInventory() != null) {
-                linkedVariant.getInventory().setAvailableQty(available - quantity);
+            if (lockedInv != null) {
+                lockedInv.setAvailableQty(available - quantity);
+                if (vendorInventoryRepo != null) vendorInventoryRepo.save(lockedInv);
             } else {
                 product.setStock(available - quantity);
                 productRepo.save(product);

@@ -6,4 +6,8 @@ import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
 @Repository
-public interface BillingRunRepository extends JpaRepository<BillingRun, Long> { Optional<BillingRun> findByRunNumber(String runNumber); List<BillingRun> findByStatus(BillingRunStatus status); }
+public interface BillingRunRepository extends JpaRepository<BillingRun, Long> {
+    Optional<BillingRun> findByRunNumber(String runNumber);
+    Optional<BillingRun> findByIdempotencyKey(String idempotencyKey);
+    List<BillingRun> findByStatus(BillingRunStatus status);
+}

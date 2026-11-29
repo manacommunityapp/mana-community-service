@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -55,13 +56,28 @@ public class WorkOrderService {
         return toResponse(wo);
     }
 
+    private ServiceProvider resolveProviderForUser(Long userId, Long communityId) {
+        if (communityId != null) {
+            var scoped = providerRepository.findByUserIdAndCommunityId(userId, communityId);
+            if (scoped.isPresent()) {
+                return scoped.get();
+            }
+        }
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles != null && !profiles.isEmpty()) {
+            return profiles.get(0);
+        }
+        return providerRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+    }
+
     @Transactional
     public WorkOrderResponse updateStatus(Long workOrderId, Long userId, UpdateWorkOrderStatusRequest req) {
         WorkOrder wo = workOrderRepository.findById(workOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkOrder", workOrderId));
 
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+        Long communityId = wo.getCommunity() != null ? wo.getCommunity().getId() : null;
+        ServiceProvider provider = resolveProviderForUser(userId, communityId);
 
         if (!wo.getProvider().getId().equals(provider.getId())) {
             throw new UnauthorizedActionException("Cannot update another provider's work order");
@@ -105,8 +121,8 @@ public class WorkOrderService {
     public WorkOrderResponse updateProgress(Long workOrderId, Long userId, UpdateWorkOrderProgressRequest req) {
         WorkOrder wo = workOrderRepository.findById(workOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException("WorkOrder", workOrderId));
-        ServiceProvider provider = providerRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
+        Long communityId = wo.getCommunity() != null ? wo.getCommunity().getId() : null;
+        ServiceProvider provider = resolveProviderForUser(userId, communityId);
         if (!wo.getProvider().getId().equals(provider.getId())) {
             throw new UnauthorizedActionException("Cannot update another provider's work order");
         }
@@ -138,9 +154,25 @@ public class WorkOrderService {
 
     @Transactional(readOnly = true)
     public Page<WorkOrderResponse> listProviderWorkOrders(Long userId, int page, int size) {
+        return listProviderWorkOrders(userId, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<WorkOrderResponse> listProviderWorkOrders(Long userId, Long communityId, int page, int size) {
+        PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by("createdAt").descending());
+        if (communityId != null) {
+            ServiceProvider provider = resolveProviderForUser(userId, communityId);
+            return workOrderRepository.findByProviderIdOrderByCreatedAtDesc(provider.getId(), pageable)
+                    .map(this::toResponse);
+        }
+        List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
+        if (profiles != null && !profiles.isEmpty()) {
+            List<Long> providerIds = profiles.stream().map(ServiceProvider::getId).toList();
+            return workOrderRepository.findByProviderIdInOrderByCreatedAtDesc(providerIds, pageable)
+                    .map(this::toResponse);
+        }
         ServiceProvider provider = providerRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
-        PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by("createdAt").descending());
         return workOrderRepository.findByProviderIdOrderByCreatedAtDesc(provider.getId(), pageable)
                 .map(this::toResponse);
     }

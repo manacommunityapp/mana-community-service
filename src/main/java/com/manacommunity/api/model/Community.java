@@ -62,6 +62,16 @@ public class Community extends BaseAuditEntity {
     @JoinColumn(name = "service_zone_id")
     private com.manacommunity.api.fresh.city.model.FreshServiceZone serviceZone;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sector_id")
+    private com.manacommunity.api.fresh.city.model.FreshSector sector;
+
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
     /**
      * Soft-delete flag. "Deleting" a community sets this to false instead of
      * removing the row, so historical references (users, events) stay intact.

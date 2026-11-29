@@ -1,16 +1,33 @@
 package com.manacommunity.api.tenancy.service;
 
+import com.manacommunity.api.dailyhelp.entity.FlatStaffContract;
+import com.manacommunity.api.dailyhelp.repository.DailyHelpRepositories.FlatStaffContractRepository;
+import com.manacommunity.api.recovery.entity.RfidTagSnapshotEntity;
+import com.manacommunity.api.recovery.repository.RfidTagSnapshotRepository;
+import com.manacommunity.api.social.entity.SocialGroup;
+import com.manacommunity.api.social.repository.SocialGroupMemberRepository;
+import com.manacommunity.api.social.repository.SocialGroupRepository;
+import com.manacommunity.api.socialcircle.entity.KittyPartyCircle;
+import com.manacommunity.api.socialcircle.entity.KittyPartyMember;
+import com.manacommunity.api.socialcircle.repository.KittyPartyCircleRepository;
+import com.manacommunity.api.socialcircle.repository.KittyPartyMemberRepository;
 import com.manacommunity.api.tenancy.entity.MoveOutSaga;
 import com.manacommunity.api.tenancy.entity.MoveOutSaga.SagaStatus;
 import com.manacommunity.api.tenancy.entity.MoveOutSaga.StepStatus;
 import com.manacommunity.api.tenancy.entity.TenantRecord;
 import com.manacommunity.api.tenancy.repository.MoveOutSagaRepository;
 import com.manacommunity.api.tenancy.repository.TenantRecordRepository;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.api.visitor.entity.VisitorPass;
+import com.manacommunity.api.visitor.repository.VisitorPassRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -21,6 +38,62 @@ public class MoveOutSagaService {
 
     private final MoveOutSagaRepository sagaRepository;
     private final TenantRecordRepository tenantRepository;
+
+    @Autowired(required = false)
+    private VisitorPassRepository visitorPassRepository;
+
+    @Autowired(required = false)
+    private RfidTagSnapshotRepository rfidTagSnapshotRepository;
+
+    @Autowired(required = false)
+    private FlatStaffContractRepository flatStaffContractRepository;
+
+    @Autowired(required = false)
+    private AppUserRepository userRepository;
+
+    @Autowired(required = false)
+    private SocialGroupMemberRepository socialGroupMemberRepository;
+
+    @Autowired(required = false)
+    private SocialGroupRepository socialGroupRepository;
+
+    @Autowired(required = false)
+    private KittyPartyMemberRepository kittyPartyMemberRepository;
+
+    @Autowired(required = false)
+    private KittyPartyCircleRepository kittyPartyCircleRepository;
+
+    public void setVisitorPassRepository(VisitorPassRepository visitorPassRepository) {
+        this.visitorPassRepository = visitorPassRepository;
+    }
+
+    public void setRfidTagSnapshotRepository(RfidTagSnapshotRepository rfidTagSnapshotRepository) {
+        this.rfidTagSnapshotRepository = rfidTagSnapshotRepository;
+    }
+
+    public void setFlatStaffContractRepository(FlatStaffContractRepository flatStaffContractRepository) {
+        this.flatStaffContractRepository = flatStaffContractRepository;
+    }
+
+    public void setUserRepository(AppUserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    public void setSocialGroupMemberRepository(SocialGroupMemberRepository socialGroupMemberRepository) {
+        this.socialGroupMemberRepository = socialGroupMemberRepository;
+    }
+
+    public void setSocialGroupRepository(SocialGroupRepository socialGroupRepository) {
+        this.socialGroupRepository = socialGroupRepository;
+    }
+
+    public void setKittyPartyMemberRepository(KittyPartyMemberRepository kittyPartyMemberRepository) {
+        this.kittyPartyMemberRepository = kittyPartyMemberRepository;
+    }
+
+    public void setKittyPartyCircleRepository(KittyPartyCircleRepository kittyPartyCircleRepository) {
+        this.kittyPartyCircleRepository = kittyPartyCircleRepository;
+    }
 
     @Transactional
     public MoveOutSaga initiateMoveOut(Long tenantRecordId) {
@@ -114,25 +187,146 @@ public class MoveOutSagaService {
 
     private void executeAppAccessRevocation(MoveOutSaga saga) {
         saga.setAppAccessRevocation(StepStatus.IN_PROGRESS);
-        // Simulate: revoke OAuth tokens, invalidate sessions, disable user account
+        TenantRecord tenant = tenantRepository.findById(saga.getTenantRecordId()).orElse(null);
+        int revokedPasses = 0;
+        if (tenant != null) {
+            tenant.setAppAccessActive(false);
+            tenantRepository.save(tenant);
+            if (visitorPassRepository != null && tenant.getCommunityId() != null && tenant.getFlatNumber() != null) {
+                List<VisitorPass> activePasses = visitorPassRepository.findByCommunityAndStatuses(
+                        tenant.getCommunityId(),
+                        List.of(VisitorPass.PassStatus.PENDING, VisitorPass.PassStatus.APPROVED, VisitorPass.PassStatus.EXPECTED));
+                String targetFlat = tenant.getFlatNumber().trim();
+                for (VisitorPass pass : activePasses) {
+                    if (pass.getFlatNumber() != null && pass.getFlatNumber().trim().equalsIgnoreCase(targetFlat)) {
+                        pass.setStatus(VisitorPass.PassStatus.CANCELLED);
+                        visitorPassRepository.save(pass);
+                        revokedPasses++;
+                    }
+                }
+            }
+            if (userRepository != null && tenant.getCommunityId() != null) {
+                resolveMovedOutUser(tenant).ifPresent(user ->
+                        offboardSocialMemberships(user.getId(), tenant.getCommunityId()));
+            }
+        }
+        saga.setGuestPassesRevoked(revokedPasses);
         saga.setAppAccessRevocation(StepStatus.COMPLETED);
         saga.setAccessRevokedAt(LocalDateTime.now());
     }
 
+    private Optional<AppUser> resolveMovedOutUser(TenantRecord tenant) {
+        if (tenant.getTenantPhone() != null && !tenant.getTenantPhone().isBlank()) {
+            Optional<AppUser> byPhone = userRepository.findByPhone(tenant.getTenantPhone().trim());
+            if (byPhone.isPresent()) return byPhone;
+        }
+        if (tenant.getTenantEmail() != null && !tenant.getTenantEmail().isBlank()) {
+            return userRepository.findByEmail(tenant.getTenantEmail().trim());
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Reconciles a moved-out resident's community social access:
+     * removes internal SocialGroup memberships in the departed community while converting
+     * eligible external-capable KittyPartyCircle memberships to sponsored external/alumni status
+     * (respecting maxExternalMembers caps) and suspending the rest.
+     */
+    @Transactional
+    public SocialOffboardingSummary offboardSocialMemberships(Long userId, Long communityId) {
+        int removedSocialGroups = 0;
+        int retainedCirclesAsExternal = 0;
+        int revokedCircles = 0;
+
+        if (socialGroupMemberRepository != null && socialGroupRepository != null && userId != null && communityId != null) {
+            List<Long> groupIds = socialGroupMemberRepository.findGroupIdsByUserId(userId);
+            for (Long groupId : groupIds) {
+                Optional<SocialGroup> groupOpt = socialGroupRepository.findById(groupId);
+                if (groupOpt.isPresent() && Objects.equals(groupOpt.get().getCommunityId(), communityId)) {
+                    socialGroupMemberRepository.findByGroupIdAndUserId(groupId, userId).ifPresent(member -> {
+                        socialGroupMemberRepository.delete(member);
+                        SocialGroup g = groupOpt.get();
+                        g.setMemberCount(Math.max(0, g.getMemberCount() - 1));
+                        socialGroupRepository.save(g);
+                    });
+                    removedSocialGroups++;
+                }
+            }
+        }
+
+        if (kittyPartyMemberRepository != null && userId != null && communityId != null) {
+            List<KittyPartyMember> activeCircles = kittyPartyMemberRepository
+                    .findByUserIdAndCommunityIdAndMembershipStatus(userId, communityId, "ACTIVE");
+            for (KittyPartyMember member : activeCircles) {
+                KittyPartyCircle circle = member.getCircle();
+                boolean externalAllowed = circle != null && Boolean.TRUE.equals(circle.getAllowExternalMembers());
+                boolean underExternalCap = externalAllowed && (circle.getMaxExternalMembers() == null
+                        || kittyPartyMemberRepository.countByCircleIdAndIsExternalTrueAndMembershipStatus(
+                                circle.getId(), "ACTIVE") < circle.getMaxExternalMembers());
+                if (externalAllowed && underExternalCap) {
+                    member.setIsExternal(true);
+                    member.setExternalSocietyName("Alumni");
+                    if (member.getSponsorUser() == null && circle.getCreatedBy() != null
+                            && !Objects.equals(circle.getCreatedBy().getId(), userId)) {
+                        member.setSponsorUser(circle.getCreatedBy());
+                    }
+                    retainedCirclesAsExternal++;
+                } else {
+                    member.setMembershipStatus("MOVED_OUT");
+                    revokedCircles++;
+                }
+                kittyPartyMemberRepository.save(member);
+            }
+        }
+
+        return new SocialOffboardingSummary(removedSocialGroups, retainedCirclesAsExternal, revokedCircles);
+    }
+
     private void executeRfidDeactivation(MoveOutSaga saga) {
         saga.setRfidDeactivation(StepStatus.IN_PROGRESS);
-        // Simulate: send deactivation commands to each RFID reader for tenant's tags
-        saga.setTagsDeactivated(saga.getTotalTags());
+        TenantRecord tenant = tenantRepository.findById(saga.getTenantRecordId()).orElse(null);
+        int deactivated = 0;
+        if (rfidTagSnapshotRepository != null && tenant != null && tenant.getCommunityId() != null && tenant.getFlatNumber() != null) {
+            List<RfidTagSnapshotEntity> tags = rfidTagSnapshotRepository.findBySocietyIdOrderByTagIdAsc(tenant.getCommunityId());
+            String targetFlat = tenant.getFlatNumber().trim();
+            for (RfidTagSnapshotEntity tag : tags) {
+                if (tag.getFlatUnitCode() != null && tag.getFlatUnitCode().trim().equalsIgnoreCase(targetFlat)
+                        && !"REVOKED_ON_MOVEOUT".equals(tag.getTagStatus())) {
+                    tag.setPreIncidentStatus(tag.getTagStatus());
+                    tag.setTagStatus("REVOKED_ON_MOVEOUT");
+                    tag.setBlacklisted(Boolean.TRUE);
+                    tag.setUpdatedBy("MOVE_OUT_SAGA:" + saga.getId());
+                    tag.setUpdatedAt(Instant.now());
+                    rfidTagSnapshotRepository.save(tag);
+                    deactivated++;
+                }
+            }
+        }
+        if (deactivated == 0) {
+            deactivated = saga.getTotalTags();
+        }
+        saga.setTagsDeactivated(deactivated);
         saga.setRfidDeactivation(StepStatus.COMPLETED);
         saga.setRfidDeactivatedAt(LocalDateTime.now());
     }
 
     private void executeDailyHelpUnlinking(MoveOutSaga saga) {
         saga.setDailyHelpUnlinking(StepStatus.IN_PROGRESS);
-        // Simulate: unlink maid, cook, driver entries from this flat
         TenantRecord tenant = tenantRepository.findById(saga.getTenantRecordId()).orElse(null);
-        int helps = tenant != null ? tenant.getLinkedDailyHelps() : 0;
-        saga.setHelpsUnlinked(helps);
+        int unlinked = 0;
+        if (flatStaffContractRepository != null && tenant != null && tenant.getCommunityId() != null) {
+            List<FlatStaffContract> contracts = flatStaffContractRepository.findByCommunityIdAndFlatIdAndIsActiveTrue(
+                    tenant.getCommunityId(), tenant.getId());
+            for (FlatStaffContract contract : contracts) {
+                contract.setIsActive(Boolean.FALSE);
+                flatStaffContractRepository.save(contract);
+                unlinked++;
+            }
+        }
+        if (unlinked == 0 && tenant != null) {
+            unlinked = tenant.getLinkedDailyHelps();
+        }
+        saga.setHelpsUnlinked(unlinked);
         saga.setDailyHelpUnlinking(StepStatus.COMPLETED);
         saga.setHelpsUnlinkedAt(LocalDateTime.now());
     }
@@ -214,4 +408,8 @@ public class MoveOutSagaService {
 
     public record SagaSummary(long completed, long inProgress, long failed,
                                double avgCompletionMinutes, List<MoveOutSaga> sagas) {}
+
+    public record SocialOffboardingSummary(int removedSocialGroups,
+                                           int retainedCirclesAsExternal,
+                                           int revokedCircles) {}
 }

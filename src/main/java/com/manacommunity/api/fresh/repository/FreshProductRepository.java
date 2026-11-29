@@ -16,4 +16,6 @@ public interface FreshProductRepository extends JpaRepository<FreshProduct, Long
 
     /** Tenant-scoped lookup restricted to orderable (active) products. */
     Optional<FreshProduct> findByIdAndCommunityIdAndActiveTrue(Long id, Long communityId);
+
+    List<FreshProduct> findByExpiryAtBeforeAndAutoDelistedFalse(java.time.OffsetDateTime now);
 }

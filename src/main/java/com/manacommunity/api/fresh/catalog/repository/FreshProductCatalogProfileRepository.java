@@ -9,4 +9,5 @@ import java.util.Optional;
 public interface FreshProductCatalogProfileRepository extends JpaRepository<FreshProductCatalogProfile, Long> {
     Optional<FreshProductCatalogProfile> findByVendorProductId(Long vendorProductId);
     List<FreshProductCatalogProfile> findByCapabilityType(FreshVendorCapabilityType capabilityType);
+    List<FreshProductCatalogProfile> findByExpiryAtBeforeAndAutoDelistedFalse(java.time.Instant now);
 }

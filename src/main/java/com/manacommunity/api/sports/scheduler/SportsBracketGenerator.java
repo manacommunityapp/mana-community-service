@@ -827,16 +827,36 @@ public class SportsBracketGenerator {
         boolean isTeamA = match.getTeamA() != null && team.getId().equals(match.getTeamA().getId());
         int runsFor     = isTeamA ? (req.runsTeamA() != null ? req.runsTeamA() : 0) : (req.runsTeamB() != null ? req.runsTeamB() : 0);
         int runsAgainst = isTeamA ? (req.runsTeamB() != null ? req.runsTeamB() : 0) : (req.runsTeamA() != null ? req.runsTeamA() : 0);
-        int oversFor    = isTeamA ? (req.oversTeamA() != null ? req.oversTeamA() : 0) : (req.oversTeamB() != null ? req.oversTeamB() : 0);
-        int oversAgainst= isTeamA ? (req.oversTeamB() != null ? req.oversTeamB() : 0) : (req.oversTeamA() != null ? req.oversTeamA() : 0);
+
+        int ballsA = com.manacommunity.api.sports.util.CricketOversUtils.resolveBalls(
+                req.oversTeamAStr(), req.scoreTeamA(), req.oversTeamA());
+        int ballsB = com.manacommunity.api.sports.util.CricketOversUtils.resolveBalls(
+                req.oversTeamBStr(), req.scoreTeamB(), req.oversTeamB());
+
+        int matchBallsFor = isTeamA ? ballsA : ballsB;
+        int matchBallsAgainst = isTeamA ? ballsB : ballsA;
+
+        int existingBallsFor = standing.getBallsFor() != null && standing.getBallsFor() > 0
+                ? standing.getBallsFor()
+                : Objects.requireNonNullElse(standing.getOversFor(), 0) * 6;
+        int existingBallsAgainst = standing.getBallsAgainst() != null && standing.getBallsAgainst() > 0
+                ? standing.getBallsAgainst()
+                : Objects.requireNonNullElse(standing.getOversAgainst(), 0) * 6;
+
+        int totalBallsFor = existingBallsFor + matchBallsFor;
+        int totalBallsAgainst = existingBallsAgainst + matchBallsAgainst;
 
         standing.setRunsFor(Objects.requireNonNullElse(standing.getRunsFor(), 0) + runsFor);
         standing.setRunsAgainst(Objects.requireNonNullElse(standing.getRunsAgainst(), 0) + runsAgainst);
-        standing.setOversFor(Objects.requireNonNullElse(standing.getOversFor(), 0) + oversFor);
-        standing.setOversAgainst(Objects.requireNonNullElse(standing.getOversAgainst(), 0) + oversAgainst);
+        standing.setBallsFor(totalBallsFor);
+        standing.setBallsAgainst(totalBallsAgainst);
+        standing.setOversFor(totalBallsFor / 6);
+        standing.setOversAgainst(totalBallsAgainst / 6);
 
-        double nrr = (standing.getOversFor() > 0 ? (double) standing.getRunsFor() / standing.getOversFor() : 0)
-                   - (standing.getOversAgainst() > 0 ? (double) standing.getRunsAgainst() / standing.getOversAgainst() : 0);
+        double trueOversFor = totalBallsFor / 6.0;
+        double trueOversAgainst = totalBallsAgainst / 6.0;
+        double nrr = (trueOversFor > 0 ? standing.getRunsFor() / trueOversFor : 0.0)
+                   - (trueOversAgainst > 0 ? standing.getRunsAgainst() / trueOversAgainst : 0.0);
         standing.setNetRunRate(Math.round(nrr * 1000.0) / 1000.0);
     }
 

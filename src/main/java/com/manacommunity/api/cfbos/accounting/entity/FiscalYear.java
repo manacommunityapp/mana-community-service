@@ -13,7 +13,8 @@ import java.time.LocalDateTime;
 public class FiscalYear {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    @Column(nullable = false, unique = true, length = 20)
+    private Long communityId;
+    @Column(nullable = false, length = 20)
     private String name;
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;

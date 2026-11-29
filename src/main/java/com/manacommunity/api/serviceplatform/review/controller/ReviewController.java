@@ -3,12 +3,14 @@ package com.manacommunity.api.serviceplatform.review.controller;
 import com.manacommunity.api.serviceplatform.review.dto.CreateReviewRequest;
 import com.manacommunity.api.serviceplatform.review.dto.ReviewResponse;
 import com.manacommunity.api.serviceplatform.review.service.ReviewService;
+import com.manacommunity.api.user.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -23,7 +25,12 @@ public class ReviewController {
 
     @PostMapping
     @Operation(summary = "Submit a review for a completed work order")
-    public ResponseEntity<ReviewResponse> createReview(@Valid @RequestBody CreateReviewRequest request) {
+    public ResponseEntity<ReviewResponse> createReview(
+            @Valid @RequestBody CreateReviewRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal != null) {
+            request.setReviewerId(principal.getId());
+        }
         return new ResponseEntity<>(reviewService.createReview(request), HttpStatus.CREATED);
     }
 
@@ -37,7 +44,9 @@ public class ReviewController {
     @Operation(summary = "Service provider response to a review")
     public ResponseEntity<ReviewResponse> respondToReview(
             @PathVariable Long reviewId,
-            @RequestParam String response) {
-        return ResponseEntity.ok(reviewService.respondToReview(reviewId, response));
+            @RequestParam String response,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long responderUserId = principal != null ? principal.getId() : null;
+        return ResponseEntity.ok(reviewService.respondToReview(reviewId, responderUserId, response));
     }
 }
