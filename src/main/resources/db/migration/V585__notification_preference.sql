@@ -1,5 +1,5 @@
 CREATE TABLE IF NOT EXISTS notification_preference (
-    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL,
     channel VARCHAR(20) NOT NULL,
     category VARCHAR(20) NOT NULL,
