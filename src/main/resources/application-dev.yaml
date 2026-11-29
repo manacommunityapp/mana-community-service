@@ -17,6 +17,28 @@ spring:
     username: ${DB_USERNAME:ENC(w7xhx3G74k7XQS/femg1JAqFNPid82G7EDgHPgNKAnXD84eDjo0FuY1ARHxWZmKRxsWKcg==)}
     password: ${DB_PASSWORD:ENC(Tr9sRxR/C/HdqotCyVnS+Mbf/4d5V/gcZacjzmj/CrQGp3sAiazk5ZHqH2FLV4znHRATSWvfqqp4)}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:15}
+      minimum-idle: 5
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+      leak-detection-threshold: 30000
+      pool-name: mana-primary-pool
+
+  # ── Read replica (optional — MultiDataSourceConfig activates when this is set) ─
+  # app:
+  #   datasource:
+  #     replica:
+  #       url: jdbc:postgresql://${DB_REPLICA_HOST:localhost}:5432/${DB_NAME:manacommunity}
+
+  # ── Redis (caching, rate limiting, WS session tracking) ─────────────────────
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2000ms
 
   jpa:
     hibernate:
