@@ -2,6 +2,7 @@ package com.manacommunity.api.cfbos.billing.entity;
 import com.manacommunity.api.cfbos.billing.enums.BillingRunStatus;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.BatchSize;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -32,6 +33,7 @@ public class BillingRun {
     private LocalDateTime executedAt;
     @Column(columnDefinition = "TEXT") private String errorLog;
     @OneToMany(mappedBy = "billingRun", cascade = CascadeType.ALL, orphanRemoval = true)
+    @BatchSize(size = 50)
     @Builder.Default private List<BillingRunLine> lines = new ArrayList<>();
     private Long createdBy;
     private LocalDateTime createdAt;

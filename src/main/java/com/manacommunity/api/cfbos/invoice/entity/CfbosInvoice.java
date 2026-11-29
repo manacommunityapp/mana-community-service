@@ -4,6 +4,7 @@ import com.manacommunity.api.cfbos.invoice.enums.InvoiceType;
 import com.manacommunity.api.cfbos.shared.entity.CfbosBaseFields;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.BatchSize;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -120,10 +121,12 @@ public class CfbosInvoice {
     private Long journalEntryId;
 
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
+    @BatchSize(size = 50)
     @Builder.Default
     private List<CfbosInvoiceLine> lines = new ArrayList<>();
 
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
+    @BatchSize(size = 50)
     @Builder.Default
     private List<CfbosInvoiceTaxLine> taxLines = new ArrayList<>();
 

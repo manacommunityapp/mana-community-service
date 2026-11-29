@@ -132,4 +132,6 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     List<AppUser> findByCommunityIdAndFlatNoQuery(@Param("communityId") Long communityId, @Param("flatNo") String flatNo);
 
     List<AppUser> findByFlatNoIgnoreCase(String flatNo);
+
+    List<AppUser> findByRoleEntityId(Long roleId);
 }
