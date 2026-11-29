@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS chat_conversation (
     last_message_at TIMESTAMP
 );
 
+ALTER TABLE chat_conversation ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
 CREATE INDEX IF NOT EXISTS idx_conv_community ON chat_conversation (community_id, is_active);
 
 CREATE TABLE IF NOT EXISTS chat_conversation_member (
@@ -21,6 +23,8 @@ CREATE TABLE IF NOT EXISTS chat_conversation_member (
     last_read_message_id BIGINT,
     CONSTRAINT uk_conv_member UNIQUE (conversation_id, user_id)
 );
+
+ALTER TABLE chat_conversation_member ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE INDEX IF NOT EXISTS idx_member_user ON chat_conversation_member (user_id, is_active);
 
@@ -37,6 +41,9 @@ CREATE TABLE IF NOT EXISTS chat_message (
     timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     edited_at TIMESTAMP
 );
+
+ALTER TABLE chat_message ADD COLUMN IF NOT EXISTS is_edited BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE chat_message ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_msg_conversation ON chat_message (conversation_id, is_deleted, timestamp);
 
