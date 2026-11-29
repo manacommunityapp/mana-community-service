@@ -7,7 +7,7 @@ import lombok.*;
 
 import java.time.LocalDateTime;
 
-@Entity
+@Entity(name = "LegacyNotificationPreference")
 @Table(name = "notification_preferences", uniqueConstraints = {
     @UniqueConstraint(columnNames = {"user_id", "category", "channel"})
 })
