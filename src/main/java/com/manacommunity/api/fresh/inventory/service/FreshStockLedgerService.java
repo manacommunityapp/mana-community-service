@@ -5,6 +5,7 @@ import com.manacommunity.api.fresh.city.model.FreshFulfilmentLocation;
 import com.manacommunity.api.fresh.city.repository.FreshFulfilmentLocationRepository;
 import com.manacommunity.api.fresh.inventory.dto.*;
 import com.manacommunity.api.fresh.inventory.model.*;
+import com.manacommunity.api.fresh.inventory.repository.FreshProductStockRepository;
 import com.manacommunity.api.fresh.inventory.repository.FreshProductWastageRepository;
 import com.manacommunity.api.fresh.inventory.repository.FreshStockMovementRepository;
 import com.manacommunity.api.freshkitchen.model.FoodProductionBatch;
@@ -34,6 +35,7 @@ public class FreshStockLedgerService {
 
     private final FreshStockMovementRepository movementRepository;
     private final FreshProductWastageRepository wastageRepository;
+    private final FreshProductStockRepository stockRepository;
     private final VendorProductRepository vendorProductRepository;
     private final FoodProductionBatchRepository batchRepository;
     private final FreshFulfilmentLocationRepository locationRepository;
@@ -217,6 +219,74 @@ public class FreshStockLedgerService {
                 .notes(m.getNotes())
                 .createdAt(m.getCreatedAt())
                 .build();
+    }
+
+    /**
+     * Atomically reserves {@code qty} units against an order.  Acquires a
+     * pessimistic write lock on the stock snapshot row so concurrent reservations
+     * see a consistent available balance and cannot both over-commit.
+     *
+     * @throws IllegalStateException when available stock is insufficient
+     */
+    @Transactional
+    public FreshProductStock reserveStock(Long vendorProductId, Long locationId, BigDecimal qty) {
+        FreshProductStock stock = lockStock(vendorProductId, locationId);
+        if (stock.availableQty().compareTo(qty) < 0) {
+            throw new IllegalStateException(
+                    "Insufficient stock for product " + vendorProductId
+                    + ": requested=" + qty + ", available=" + stock.availableQty());
+        }
+        stock.setReservedQty(stock.getReservedQty().add(qty));
+        FreshProductStock saved = stockRepository.save(stock);
+        recordStockMovement(RecordStockMovementRequest.builder()
+                .vendorProductId(vendorProductId)
+                .fulfilmentLocationId(locationId)
+                .movementType(StockMovementType.ORDER_RESERVE)
+                .quantity(qty)
+                .unitOfMeasure(saved.getUnitOfMeasure())
+                .referenceType("RESERVATION")
+                .build());
+        return saved;
+    }
+
+    /**
+     * Releases a previously reserved quantity back to available (e.g. on cancel).
+     * Acquires the same pessimistic write lock as {@link #reserveStock}.
+     */
+    @Transactional
+    public FreshProductStock releaseReservation(Long vendorProductId, Long locationId, BigDecimal qty) {
+        FreshProductStock stock = lockStock(vendorProductId, locationId);
+        BigDecimal newReserved = stock.getReservedQty().subtract(qty);
+        stock.setReservedQty(newReserved.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : newReserved);
+        FreshProductStock saved = stockRepository.save(stock);
+        recordStockMovement(RecordStockMovementRequest.builder()
+                .vendorProductId(vendorProductId)
+                .fulfilmentLocationId(locationId)
+                .movementType(StockMovementType.ORDER_CANCEL_RESTOCK)
+                .quantity(qty)
+                .unitOfMeasure(saved.getUnitOfMeasure())
+                .referenceType("RELEASE")
+                .build());
+        return saved;
+    }
+
+    private FreshProductStock lockStock(Long vendorProductId, Long locationId) {
+        Optional<FreshProductStock> locked = locationId != null
+                ? stockRepository.lockByProductAndLocation(vendorProductId, locationId)
+                : stockRepository.lockByProductNoLocation(vendorProductId);
+        return locked.orElseGet(() -> {
+            VendorProduct vp = vendorProductRepository.findById(vendorProductId)
+                    .orElseThrow(() -> new ResourceNotFoundException("VendorProduct", vendorProductId));
+            FreshFulfilmentLocation loc = locationId != null
+                    ? locationRepository.findById(locationId).orElse(null)
+                    : null;
+            return stockRepository.save(FreshProductStock.builder()
+                    .vendorProduct(vp)
+                    .fulfilmentLocation(loc)
+                    .onHandQty(BigDecimal.ZERO)
+                    .reservedQty(BigDecimal.ZERO)
+                    .build());
+        });
     }
 
     public ProductWastageDto toWastageDto(FreshProductWastage w) {

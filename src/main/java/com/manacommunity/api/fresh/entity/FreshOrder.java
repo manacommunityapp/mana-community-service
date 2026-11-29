@@ -18,7 +18,7 @@ import java.time.OffsetDateTime;
 @AllArgsConstructor
 public class FreshOrder {
 
-    public enum OrderStatus { PENDING, CONFIRMED, OUT_FOR_DELIVERY, DELIVERED, CANCELLED }
+    public enum OrderStatus { PENDING, CONFIRMED, OUT_FOR_DELIVERY, DELIVERED, PARTIAL_DELIVERED, CANCELLED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
