@@ -100,6 +100,11 @@ public class FreshStockLedgerService {
         log.info("Recorded stock movement for product {}: type={}, qty={}, balance={}",
                 product.getName(), req.getMovementType(), qty, newBalance);
 
+        // Keep the stock snapshot in sync for movement types that change on-hand qty.
+        // ORDER_RESERVE and ORDER_CANCEL_RESTOCK are excluded: those are managed by
+        // reserveStock() / releaseReservation() which already hold the write lock.
+        syncStockSnapshot(product, req.getFulfilmentLocationId(), req.getMovementType(), qty);
+
         return toMovementDto(saved);
     }
 
@@ -268,6 +273,36 @@ public class FreshStockLedgerService {
                 .referenceType("RELEASE")
                 .build());
         return saved;
+    }
+
+    private void syncStockSnapshot(VendorProduct product, Long locationId,
+                                    StockMovementType type, BigDecimal qty) {
+        switch (type) {
+            case INWARD_RECEIPT -> {
+                FreshProductStock s = lockStock(product.getId(), locationId);
+                s.setOnHandQty(s.getOnHandQty().add(qty.abs()));
+                stockRepository.save(s);
+            }
+            case WASTAGE_WRITE_OFF, RECALL_QUARANTINE -> {
+                FreshProductStock s = lockStock(product.getId(), locationId);
+                s.setOnHandQty(s.getOnHandQty().subtract(qty.abs()));
+                stockRepository.save(s);
+            }
+            case ORDER_PICK -> {
+                // Fulfillment: on-hand decreases; reserved decreases by same amount.
+                FreshProductStock s = lockStock(product.getId(), locationId);
+                s.setOnHandQty(s.getOnHandQty().subtract(qty.abs()));
+                BigDecimal newReserved = s.getReservedQty().subtract(qty.abs());
+                s.setReservedQty(newReserved.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : newReserved);
+                stockRepository.save(s);
+            }
+            case AUDIT_ADJUSTMENT -> {
+                FreshProductStock s = lockStock(product.getId(), locationId);
+                s.setOnHandQty(s.getOnHandQty().add(qty)); // qty may be negative for downward adj.
+                stockRepository.save(s);
+            }
+            default -> { /* ORDER_RESERVE, ORDER_CANCEL_RESTOCK handled by reserveStock/releaseReservation */ }
+        }
     }
 
     private FreshProductStock lockStock(Long vendorProductId, Long locationId) {

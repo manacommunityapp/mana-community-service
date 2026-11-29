@@ -14,6 +14,8 @@ public interface FreshSubscriptionRepository extends JpaRepository<FreshSubscrip
 
     List<FreshSubscription> findByResidentIdAndStatus(Long residentId, FreshSubscription.Status status);
 
+    List<FreshSubscription> findByStatus(FreshSubscription.Status status);
+
     /** Active subscriptions whose delivery-days mask has the given day bit set. */
     List<FreshSubscription> findByStatusAndDeliveryDaysMaskBitwiseAnd(
             FreshSubscription.Status status, int dayBit);

@@ -103,6 +103,11 @@ public class AccountingEngine {
                     .orElseThrow(() -> new CfbosResourceNotFoundException(
                             "Account " + lineReq.getAccountCode(), 0L));
 
+            if (Boolean.TRUE.equals(account.getRequiresCostCenter()) && lineReq.getCostCenterId() == null) {
+                throw new CfbosException(
+                        "Account '" + account.getCode() + "' requires a cost centre but none was provided.");
+            }
+
             JournalLine line = JournalLine.builder()
                     .journalEntry(entry)
                     .account(account)
