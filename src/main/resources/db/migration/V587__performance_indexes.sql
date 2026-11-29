@@ -1,5 +1,5 @@
 -- Performance: composite indexes for high-traffic query patterns
--- Created alongside the caching/routing architecture (V577)
+-- Created alongside the caching/routing architecture (V587)
 -- Note: use "CREATE INDEX CONCURRENTLY" manually in production when running
 --       against a live database to avoid table locks.
 
