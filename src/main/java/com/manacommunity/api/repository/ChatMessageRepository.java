@@ -19,7 +19,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
      * they did not send themselves (system messages, sender NULL, also count).
      */
     @Query("""
-            SELECT COUNT(m) FROM ChatMessage m
+            SELECT COUNT(m) FROM LegacyChatMessage m
             WHERE m.conversation.id = :conversationId
               AND m.createdAt > :since
               AND (m.sender IS NULL OR m.sender.id <> :userId)

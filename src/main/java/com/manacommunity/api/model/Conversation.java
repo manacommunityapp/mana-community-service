@@ -11,7 +11,7 @@ import java.time.LocalDateTime;
  * {@code lastMessage} / {@code lastMessageAt} are denormalised so the
  * conversations list can render without fetching the message history.
  */
-@Entity
+@Entity(name = "LegacyConversation")
 @Table(name = "chat_conversation")
 @Getter
 @Setter
