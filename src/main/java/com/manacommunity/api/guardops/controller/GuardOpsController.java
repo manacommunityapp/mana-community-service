@@ -9,6 +9,7 @@ import com.manacommunity.api.guardops.repository.*;
 import com.manacommunity.api.guardops.service.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -63,6 +64,7 @@ public class GuardOpsController {
     public ResponseEntity<?> getLeaderboard() { return ResponseEntity.ok(gamificationRepo.findAll()); }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
         LocalDate today = LocalDate.now();
         LocalDateTime now = LocalDateTime.now();

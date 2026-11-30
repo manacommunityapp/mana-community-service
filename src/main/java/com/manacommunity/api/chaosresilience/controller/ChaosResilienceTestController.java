@@ -1,5 +1,7 @@
 package com.manacommunity.api.chaosresilience.controller;
 
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.chaosresilience.entity.*;
 import com.manacommunity.api.chaosresilience.repository.*;
 import org.springframework.http.ResponseEntity;
@@ -7,6 +9,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RestController
 @RequestMapping("/api/chaos-resilience-test")
 public class ChaosResilienceTestController {

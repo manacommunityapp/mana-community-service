@@ -13,6 +13,7 @@ import com.manacommunity.api.childsecurity.service.BusNotificationPipeline;
 import com.manacommunity.api.childsecurity.service.ExitEscalationStateMachine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -89,6 +90,7 @@ public class ChildSecurityController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
         // --- School Bus Routes ---
         SchoolBusRoute route1 = busRouteRepo.save(SchoolBusRoute.builder()

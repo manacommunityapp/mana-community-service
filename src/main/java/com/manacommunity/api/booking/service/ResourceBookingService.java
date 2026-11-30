@@ -302,11 +302,24 @@ public class ResourceBookingService {
     }
 
     @Transactional(readOnly = true)
+    public Page<ResourceBookingResponse> getMyBookings(Long userId, BookingStatus status, Pageable pageable) {
+        return (status == null
+                ? bookingRepo.findByBookedByIdOrderByBookingDateDescStartTimeDesc(userId, pageable)
+                : bookingRepo.findByBookedByIdAndStatusOrderByBookingDateDescStartTimeDesc(userId, status, pageable))
+                .map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
     public List<ResourceBookingResponse> getTodaysBookings(Long communityId) {
         return bookingRepo.findTodaysByCommunity(communityId, LocalDate.now())
                 .stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ResourceBookingResponse> getTodaysBookings(Long communityId, Pageable pageable) {
+        return bookingRepo.findTodaysByCommunity(communityId, LocalDate.now(), pageable).map(this::toResponse);
     }
 
     @Transactional(readOnly = true)
@@ -426,11 +439,11 @@ public class ResourceBookingService {
     }
 
     @Transactional(readOnly = true)
-    public List<BookingAuditLog> getAuditHistory(Long bookingId) {
+    public Page<BookingAuditLog> getAuditHistory(Long bookingId, Pageable pageable) {
         if (bookingAuditLogRepo == null) {
-            return List.of();
+            return Page.empty(pageable);
         }
-        return bookingAuditLogRepo.findByBookingIdOrderByCreatedAtDesc(bookingId);
+        return bookingAuditLogRepo.findByBookingIdOrderByCreatedAtDesc(bookingId, pageable);
     }
 
     // ── Approval ───────────────────────────────────────────────────
@@ -1163,7 +1176,21 @@ public class ResourceBookingService {
     public ResourceBooking confirmBookingWithPayment(Long bookingId, BigDecimal fee, String paymentNote) {
         ResourceBooking booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new RuntimeException("Booking not found: " + bookingId));
-        booking.setTotalAmount(fee);
+        if (fee == null || fee.signum() <= 0) {
+            throw new IllegalArgumentException("Collected payment amount must be positive.");
+        }
+        if (booking.getPaymentStatus() == PaymentStatus.PAID) {
+            throw new IllegalStateException("Booking payment has already been recorded.");
+        }
+        if (booking.getPaymentStatus() != PaymentStatus.PENDING && booking.getPaymentStatus() != PaymentStatus.INITIATED) {
+            throw new IllegalStateException("Booking is not awaiting payment.");
+        }
+        if (booking.getTotalAmount() == null || booking.getTotalAmount().compareTo(fee) != 0) {
+            throw new IllegalArgumentException("Collected amount must match the booking total.");
+        }
+        if (paymentNote == null || paymentNote.isBlank() || paymentNote.length() > 500) {
+            throw new IllegalArgumentException("An offline collection reference is required.");
+        }
         booking.setPaymentStatus(PaymentStatus.PAID);
         booking.setPaymentNote(paymentNote);
         return bookingRepo.save(booking);

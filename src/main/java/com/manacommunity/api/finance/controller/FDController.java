@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,6 +24,7 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 @Slf4j
 @RestController
+@Profile("!prod")
 @RequestMapping("/api/v1/fd")
 public class FDController {
 

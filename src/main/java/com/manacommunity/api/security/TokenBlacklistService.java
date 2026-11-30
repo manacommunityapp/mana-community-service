@@ -35,6 +35,8 @@ public class TokenBlacklistService {
     private static final String KEY_PREFIX = "token:blacklist:";
 
     private final StringRedisTemplate redisTemplate;
+    @org.springframework.beans.factory.annotation.Value("${app.security.require-distributed-blacklist:false}")
+    private boolean requireDistributedBlacklist;
 
     /** Fallback in-memory store: jti → absolute expiry epoch-milliseconds */
     private final ConcurrentHashMap<String, Long> localBlacklist = new ConcurrentHashMap<>();
@@ -56,6 +58,7 @@ public class TokenBlacklistService {
      */
     public void blacklist(String jti, long expiryEpochMs) {
         if (jti == null || jti.isBlank()) return;
+        if (redisTemplate == null && requireDistributedBlacklist) throw new IllegalStateException("Distributed token revocation is required but Redis is not configured.");
         long ttlMs = expiryEpochMs - System.currentTimeMillis();
         if (ttlMs <= 0) return; // already expired — nothing to blacklist
 
@@ -65,7 +68,8 @@ public class TokenBlacklistService {
                 log.debug("Token jti={} blacklisted in Redis for {}ms", jti, ttlMs);
                 return;
             } catch (Exception e) {
-                log.warn("Redis blacklist write failed for jti={}, falling back to in-memory: {}", jti, e.getMessage());
+                if (requireDistributedBlacklist) throw new IllegalStateException("Distributed token revocation is unavailable.", e);
+                log.warn("Redis blacklist write failed for jti={}, using local fallback: {}", jti, e.getMessage());
             }
         }
 
@@ -80,12 +84,17 @@ public class TokenBlacklistService {
      */
     public boolean isBlacklisted(String jti) {
         if (jti == null || jti.isBlank()) return false;
+        if (redisTemplate == null && requireDistributedBlacklist) return true;
 
         if (redisTemplate != null) {
             try {
                 return Boolean.TRUE.equals(redisTemplate.hasKey(KEY_PREFIX + jti));
             } catch (Exception e) {
-                log.warn("Redis blacklist check failed for jti={}, falling back to in-memory: {}", jti, e.getMessage());
+                if (requireDistributedBlacklist) {
+                    log.error("Redis blacklist check failed; rejecting token because revocation state is unavailable.");
+                    return true;
+                }
+                log.warn("Redis blacklist check failed for jti={}, using local fallback: {}", jti, e.getMessage());
             }
         }
 

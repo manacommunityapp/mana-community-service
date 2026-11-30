@@ -1,6 +1,7 @@
 package com.manacommunity.api.cpn.controller;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,6 +13,7 @@ import java.util.Map;
  * and AI career coach stub.
  */
 @RestController
+@Profile("!prod")
 @RequestMapping("/api/cpn")
 @RequiredArgsConstructor
 public class CpnController {

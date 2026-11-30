@@ -1,5 +1,7 @@
 package com.manacommunity.api.sosemergency.controller;
 
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.sosemergency.entity.*;
 import com.manacommunity.api.sosemergency.entity.ChildExitGuardrailTest.*;
 import com.manacommunity.api.sosemergency.entity.PanicSosTest.*;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
 
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RestController
 @RequestMapping("/api/sos-emergency-test")
 @RequiredArgsConstructor

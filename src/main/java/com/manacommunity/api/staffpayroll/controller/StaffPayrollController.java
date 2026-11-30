@@ -10,6 +10,7 @@ import com.manacommunity.api.staffpayroll.service.AdvanceAmortizationService;
 import com.manacommunity.api.staffpayroll.service.ProRataWageEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -90,6 +91,7 @@ public class StaffPayrollController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
         // Staff 1: Sunita — Maid working at 3 flats with different salary cycles
         DomesticStaffProfile sunita = staffRepo.save(DomesticStaffProfile.builder()

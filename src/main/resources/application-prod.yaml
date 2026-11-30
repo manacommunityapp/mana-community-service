@@ -84,7 +84,8 @@ app:
 
   security:
     mock-auth-enabled: false
-    require-https: ${APP_REQUIRE_HTTPS:false}      # TLS termination handled by Nginx; set true only if directly exposed
+    require-distributed-blacklist: true
+    require-https: ${APP_REQUIRE_HTTPS:true}      # TLS termination handled by Nginx; set true only if directly exposed
     jwt:
       secret: ${JWT_SECRET}
       expiration-ms: ${JWT_EXPIRATION_MS:900000}

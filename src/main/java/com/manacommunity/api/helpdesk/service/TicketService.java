@@ -26,12 +26,16 @@ import com.manacommunity.api.util.HtmlSanitizer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -63,6 +67,16 @@ public class TicketService {
     }
 
     @Transactional(readOnly = true)
+    public Page<TicketResponse> getCommunityTickets(Long communityId, String statusFilter, Pageable pageable) {
+        if (statusFilter != null && !"All".equalsIgnoreCase(statusFilter)) {
+            Ticket.TicketStatus status = parseEnum(Ticket.TicketStatus.class, statusFilter);
+            if (status == null) throw new IllegalArgumentException("Invalid ticket status: " + statusFilter);
+            return repo.findByCommunityAndStatuses(communityId, List.of(status), pageable).map(this::toResponse);
+        }
+        return repo.findByCommunityIdOrderByCreatedAtDesc(communityId, pageable).map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
     public List<TicketResponse> getOpenTickets(Long communityId) {
         return repo.findByCommunityAndStatuses(communityId,
                         List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS))
@@ -70,9 +84,52 @@ public class TicketService {
     }
 
     @Transactional(readOnly = true)
+    public Page<TicketResponse> getOpenTickets(Long communityId, Pageable pageable) {
+        return repo.findByCommunityAndStatuses(communityId,
+                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS), pageable).map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
     public List<TicketResponse> getMyTickets(Long userId) {
         return repo.findByRaisedByIdOrderByCreatedAtDesc(userId)
                 .stream().map(this::toResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<TicketResponse> getMyTickets(Long userId, Pageable pageable) {
+        return repo.findByRaisedByIdOrderByCreatedAtDesc(userId, pageable).map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getResidentDashboard(Long userId, Pageable pageable) {
+        LocalDateTime monthStart = LocalDateTime.now().withDayOfMonth(1).toLocalDate().atStartOfDay();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("openTickets", repo.countByRaisedByIdAndStatusIn(userId,
+                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS)));
+        result.put("resolvedThisMonth", repo.countRecentlyResolvedByResident(userId,
+                List.of(Ticket.TicketStatus.RESOLVED, Ticket.TicketStatus.CLOSED), monthStart));
+        result.put("avgResolutionDays", null);
+        result.put("pendingWorkOrders", null);
+        result.put("recentTickets", getMyTickets(userId, pageable).getContent());
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getSlaPolicies(Long communityId) {
+        List<TicketSlaRule> rules = new java.util.ArrayList<>(
+                slaRuleRepository.findByCommunityIsNullAndActiveTrueOrderByCategoryAscPriorityAsc());
+        rules.addAll(slaRuleRepository.findByCommunityIdAndActiveTrueOrderByCategoryAscPriorityAsc(communityId));
+        return rules.stream().map(rule -> {
+            Map<String, Object> policy = new LinkedHashMap<>();
+            policy.put("id", rule.getId());
+            policy.put("communityId", rule.getCommunity() != null ? rule.getCommunity().getId() : null);
+            policy.put("category", rule.getCategory().name());
+            policy.put("priority", rule.getPriority().name());
+            policy.put("resolutionTimeHours", rule.getResolutionTimeHours());
+            policy.put("escalationLevel1Hours", rule.getEscalationLevel1Hours());
+            policy.put("escalationLevel2Hours", rule.getEscalationLevel2Hours());
+            return policy;
+        }).toList();
     }
 
     @Transactional(readOnly = true)
@@ -83,7 +140,7 @@ public class TicketService {
         assertSameCommunity(ticket.getCommunity(), currentUser);
 
         String role = currentUser.getRole() != null ? currentUser.getRole().toUpperCase() : "";
-        boolean isManager = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "SPORTS_ADMIN").contains(role);
+        boolean isManager = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN").contains(role);
         if (!isManager && !ticket.getRaisedBy().getId().equals(currentUser.getId())) {
             throw new AccessDeniedException("You can only view your own tickets.");
         }
@@ -98,7 +155,8 @@ public class TicketService {
 
         Ticket.TicketCategory category;
         if (req.getCategory() != null && !req.getCategory().isBlank()) {
-            category = parseEnumOrDefault(Ticket.TicketCategory.class, req.getCategory(), aiResult.category());
+            category = parseEnum(Ticket.TicketCategory.class, req.getCategory().toUpperCase());
+            if (category == null) throw new IllegalArgumentException("Invalid ticket category: " + req.getCategory());
         } else {
             category = aiResult.category();
         }
@@ -108,7 +166,8 @@ public class TicketService {
         if (aiResult.isSafetyHazard()) {
             priority = Ticket.TicketPriority.CRITICAL;
         } else if (req.getPriority() != null && !req.getPriority().isBlank()) {
-            priority = parseEnumOrDefault(Ticket.TicketPriority.class, req.getPriority(), aiResult.suggestedPriority());
+            priority = parseEnum(Ticket.TicketPriority.class, req.getPriority().toUpperCase());
+            if (priority == null) throw new IllegalArgumentException("Invalid ticket priority: " + req.getPriority());
         } else {
             priority = aiResult.suggestedPriority();
         }
@@ -207,6 +266,17 @@ public class TicketService {
         Ticket ticket = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket", id));
         assertSameCommunity(ticket.getCommunity(), currentUser);
+        String role = currentUser.getRole() != null ? currentUser.getRole().toUpperCase() : "";
+        boolean isManager = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN").contains(role);
+        if (!isManager && !ticket.getRaisedBy().getId().equals(currentUser.getId())) {
+            throw new AccessDeniedException("Only the ticket owner or a helpdesk manager may reopen it.");
+        }
+        if (ticket.getStatus() != Ticket.TicketStatus.RESOLVED && ticket.getStatus() != Ticket.TicketStatus.CLOSED) {
+            throw new IllegalStateException("Only resolved or closed tickets may be reopened.");
+        }
+        if (req.reason() == null || req.reason().isBlank() || req.reason().length() > 2000) {
+            throw new IllegalArgumentException("A reopen reason of up to 2000 characters is required.");
+        }
 
         ticket.setStatus(Ticket.TicketStatus.IN_PROGRESS);
         ticket.setReopenCount(ticket.getReopenCount() + 1);
@@ -235,12 +305,16 @@ public class TicketService {
         Ticket ticket = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket", id));
         assertSameCommunity(ticket.getCommunity(), currentUser);
-        Ticket.TicketStatus s = Ticket.TicketStatus.valueOf(status);
-        ticket.setStatus(s);
-        if (remarks != null) ticket.setAdminRemarks(remarks);
+        Ticket.TicketStatus s = parseEnum(Ticket.TicketStatus.class, status);
+        if (s == null) throw new IllegalArgumentException("Invalid ticket status: " + status);
         if (s == Ticket.TicketStatus.RESOLVED || s == Ticket.TicketStatus.CLOSED) {
-            ticket.setResolvedAt(LocalDateTime.now());
+            throw new IllegalStateException("Tickets must use the resolution proof and resident sign-off workflows to resolve or close.");
         }
+        if (ticket.getStatus() == Ticket.TicketStatus.CLOSED) {
+            throw new IllegalStateException("A closed ticket cannot be reopened through status update.");
+        }
+        ticket.setStatus(s);
+        if (remarks != null) ticket.setAdminRemarks(HtmlSanitizer.sanitizePlainText(remarks));
         return toResponse(repo.save(ticket));
     }
 
@@ -291,6 +365,10 @@ public class TicketService {
         assertSameCommunity(ticket.getCommunity(), currentUser);
         AppUser assignee = userRepo.findById(assigneeId)
                 .orElseThrow(() -> new ResourceNotFoundException("AppUser", assigneeId));
+        if (assignee.getCommunity() == null || ticket.getCommunity() == null
+                || !assignee.getCommunity().getId().equals(ticket.getCommunity().getId())) {
+            throw new IllegalArgumentException("Assignee must belong to the ticket's community.");
+        }
         ticket.setAssignedTo(assignee);
         if (ticket.getStatus() == Ticket.TicketStatus.OPEN) {
             ticket.setStatus(Ticket.TicketStatus.IN_PROGRESS);
@@ -303,6 +381,14 @@ public class TicketService {
         Ticket ticket = repo.findById(ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket", ticketId));
         assertSameCommunity(ticket.getCommunity(), author);
+        String authorRole = author.getRole() != null ? author.getRole().toUpperCase() : "";
+        boolean isManager = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN").contains(authorRole);
+        if (!isManager && !ticket.getRaisedBy().getId().equals(author.getId())) {
+            throw new AccessDeniedException("Only the ticket owner or a helpdesk manager may add comments.");
+        }
+        if (message == null || message.isBlank() || message.length() > 5000) {
+            throw new IllegalArgumentException("Comment must contain 1 to 5000 characters.");
+        }
         TicketComment comment = TicketComment.builder()
                 .message(HtmlSanitizer.sanitizeRichText(message))
                 .ticket(ticket)

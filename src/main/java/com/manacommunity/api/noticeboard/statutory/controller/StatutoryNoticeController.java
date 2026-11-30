@@ -12,6 +12,7 @@ import com.manacommunity.api.noticeboard.statutory.service.AudienceSegmentationE
 import com.manacommunity.api.noticeboard.statutory.service.DeliveryTrackingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -74,6 +75,7 @@ public class StatutoryNoticeController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
         // --- Audience Groups ---
         AudienceGroup allResidents = groupRepo.save(AudienceGroup.builder()

@@ -9,6 +9,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -28,16 +29,19 @@ public class BiometricTurnstileController {
     private AntiPassbackService antiPassbackService;
 
     @PostMapping("/verify-face")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<VerifyFaceResult> verifyFace(@Valid @RequestBody VerifyFaceRequest request) {
         return ResponseEntity.ok(turnstileService.verifyFace(request));
     }
 
     @PostMapping("/kiosk-attendance")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<KioskAttendanceResult> recordKioskAttendance(@Valid @RequestBody KioskAttendanceRequest request) {
         return ResponseEntity.ok(turnstileService.recordKioskAttendance(request));
     }
 
     @PostMapping("/sync-offline-punches")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<OfflinePunchSyncResponse> syncOfflinePunches(@Valid @RequestBody OfflinePunchSyncRequest request) {
         return ResponseEntity.ok(turnstileService.syncOfflinePunches(request));
     }
@@ -51,6 +55,10 @@ public class BiometricTurnstileController {
     public ResponseEntity<Void> enrollUser(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody EnrollBiometricRequest request) {
+        requireSameCommunity(principal, request.getCommunityId());
+        if (!principal.getId().equals(request.getUserId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Users may only enroll their own biometric profile");
+        }
         consentGuard.requireConsent(
             principal.getId(),
             "BIOMETRIC",
@@ -61,12 +69,14 @@ public class BiometricTurnstileController {
     }
 
     @GetMapping("/community/{communityId}")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<List<BiometricTurnstileDto>> getTurnstiles(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long communityId) {
         requireSameCommunity(principal, communityId);
         return ResponseEntity.ok(turnstileService.getTurnstilesForCommunity(communityId));
     }
 
     @GetMapping("/logs/{communityId}")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<Page<BiometricAccessLogDto>> getAccessLogs(
             @AuthenticationPrincipal UserPrincipal principal, @PathVariable Long communityId,
             Pageable pageable) {
@@ -75,6 +85,7 @@ public class BiometricTurnstileController {
     }
 
     @PatchMapping("/{turnstileId}/status")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<Void> updateStatusPatch(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long turnstileId,
@@ -84,6 +95,7 @@ public class BiometricTurnstileController {
     }
 
     @PutMapping(value = "/{turnstileId}/status", params = "type=turnstile")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<Void> updateStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long turnstileId,
@@ -93,6 +105,7 @@ public class BiometricTurnstileController {
     }
 
     @GetMapping("/deltas/{communityId}")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<List<BiometricEdgeDelta>> getEdgeDeltas(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long communityId,
@@ -103,6 +116,7 @@ public class BiometricTurnstileController {
     }
 
     @PostMapping("/revoke/{userId}")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<java.util.Map<String, Object>> revokeBiometricKillSwitch(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long userId,
@@ -113,6 +127,7 @@ public class BiometricTurnstileController {
     }
 
     @PostMapping("/apb-swipe")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<AntiPassbackService.ApbSwipeResult> evaluateApbSwipe(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody java.util.Map<String, Object> body) {

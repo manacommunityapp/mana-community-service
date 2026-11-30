@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
+import java.util.List;
 
 @Repository
 public interface TicketSlaRuleRepository extends JpaRepository<TicketSlaRule, Long> {
@@ -14,4 +15,8 @@ public interface TicketSlaRuleRepository extends JpaRepository<TicketSlaRule, Lo
 
     Optional<TicketSlaRule> findByCategoryAndPriorityAndCommunityIsNullAndActiveTrue(
             Ticket.TicketCategory category, Ticket.TicketPriority priority);
+
+    List<TicketSlaRule> findByCommunityIdAndActiveTrueOrderByCategoryAscPriorityAsc(Long communityId);
+
+    List<TicketSlaRule> findByCommunityIsNullAndActiveTrueOrderByCategoryAscPriorityAsc();
 }

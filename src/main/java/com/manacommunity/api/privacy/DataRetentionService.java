@@ -47,10 +47,10 @@ public class DataRetentionService {
                 .stream().map(this::toDto).toList();
     }
 
-    @Transactional
-    public DataRetentionPolicyDto updatePolicy(Long id, DataRetentionPolicyDto dto) {
-        DataRetentionPolicy policy = policyRepo.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Retention policy not found: " + id));
+@Transactional
+    public DataRetentionPolicyDto updatePolicy(Long id, DataRetentionPolicyDto dto, Long adminCommunityId, boolean superAdmin) {
+        DataRetentionPolicy policy = policyRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Retention policy not found: " + id));
+        if (!superAdmin && (adminCommunityId == null || !adminCommunityId.equals(policy.getCommunityId()))) throw new org.springframework.security.access.AccessDeniedException("Retention policy is outside the administrator community.");
 
         if (dto.getRetentionPeriodDays() != null && dto.getRetentionPeriodDays() > 0) {
             policy.setRetentionPeriodDays(dto.getRetentionPeriodDays());
@@ -182,7 +182,9 @@ public class DataRetentionService {
         int totalAnonymized = 0;
         Page<MarketOrder> page;
         do {
-            page = marketOrderRepo.findAll(PageRequest.of(pageNumber, RETENTION_BATCH_SIZE));
+            page = policy.getCommunityId() == null
+                    ? marketOrderRepo.findAll(PageRequest.of(pageNumber, RETENTION_BATCH_SIZE))
+                    : marketOrderRepo.findByCommunityId(policy.getCommunityId(), PageRequest.of(pageNumber, RETENTION_BATCH_SIZE));
             List<MarketOrder> expiredBatch = page.getContent().stream()
                     .filter(o -> o.getCreatedAt() != null && o.getCreatedAt().isBefore(cutoff))
                     .filter(o -> o.getStatus() == MarketOrder.OrderStatus.COMPLETED

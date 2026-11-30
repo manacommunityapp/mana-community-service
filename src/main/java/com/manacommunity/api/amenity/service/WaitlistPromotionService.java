@@ -8,6 +8,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
@@ -191,6 +193,10 @@ public class WaitlistPromotionService {
 
     public List<BookingWaitlist> getMyWaitlistEntries(Long residentId) {
         return waitlistRepository.findByResidentIdAndStatusIn(residentId, List.of("WAITING", "OFFERED"));
+    }
+
+    public Page<BookingWaitlist> getMyWaitlistEntries(Long residentId, Pageable pageable) {
+        return waitlistRepository.findByResidentIdAndStatusIn(residentId, List.of("WAITING", "OFFERED"), pageable);
     }
 
     public record WaitlistResult(boolean success, String message, Integer position) {}

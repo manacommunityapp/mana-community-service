@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.cfbos.integrations.service.PaymentWebhookReconciliationService;
 import com.manacommunity.api.payments.config.CashfreeProperties;
 import com.manacommunity.api.payments.config.RazorpayProperties;
+import com.manacommunity.api.payments.service.CashfreePaymentService;
 import com.manacommunity.api.payments.webhook.entity.GatewayWebhookInbox;
 import com.manacommunity.api.payments.webhook.service.GatewayWebhookInboxService;
 import com.razorpay.Utils;
@@ -13,7 +14,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import javax.crypto.Mac;
@@ -25,13 +25,12 @@ import java.util.Map;
 
 @Slf4j
 // NOTE: This controller handles inbound payment gateway webhooks.
-// In addition to the @PreAuthorize below, production deployments should restrict
-// access to known PG IP ranges at the WAF/load-balancer/firewall level
+// Authenticity is verified using each gateway's signed raw webhook body. Production
+// deployments should also restrict access to known PG IP ranges at the WAF/load-balancer/firewall level
 // (e.g. Razorpay: 15.206.33.56/32, 13.235.210.230/32; Stripe: 3.18.12.63/32 etc.)
 @RestController
 @RequestMapping({"/api/finance/webhooks", "/api/payments/webhooks", "/api/v1/payments/webhooks"})
 @RequiredArgsConstructor
-@PreAuthorize("hasAuthority('Admin') or hasAuthority('System')")
 public class PaymentWebhookReconciliationController {
 
     private final PaymentWebhookReconciliationService webhookService;
@@ -40,6 +39,9 @@ public class PaymentWebhookReconciliationController {
 
     @Autowired(required = false)
     private CashfreeProperties cashfreeProperties;
+
+    @Autowired(required = false)
+    private CashfreePaymentService cashfreePaymentService;
 
     @Autowired(required = false)
     private GatewayWebhookInboxService webhookInboxService;
@@ -59,6 +61,11 @@ public class PaymentWebhookReconciliationController {
             log.error("[WEBHOOK][CASHFREE] Webhook secret not configured — failing closed");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("error", "Cashfree webhook secret not configured"));
+        }
+        if (cashfreePaymentService == null) {
+            log.error("[WEBHOOK][CASHFREE] Payment processor is disabled — failing closed");
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.of("error", "Cashfree payment processing is unavailable"));
         }
         if (!verifyCashfreeHmac(rawPayload, signature, timestamp, secret)) {
             log.warn("[WEBHOOK][CASHFREE] HMAC signature mismatch");
@@ -80,7 +87,7 @@ public class PaymentWebhookReconciliationController {
                 }
             }
             try {
-                webhookService.processCashfreeWebhook(payload, signature, timestamp);
+                cashfreePaymentService.processWebhook(rawPayload, signature, timestamp);
                 if (webhookInboxService != null && inbox != null) {
                     webhookInboxService.completeProcessing(inbox.getId(), true, null);
                 }

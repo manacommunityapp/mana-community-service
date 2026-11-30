@@ -26,6 +26,11 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
 
     List<ResourceBooking> findByBookedByIdAndStatusOrderByBookingDateDesc(Long userId, BookingStatus status);
 
+    Page<ResourceBooking> findByBookedByIdOrderByBookingDateDescStartTimeDesc(Long userId, Pageable pageable);
+
+    Page<ResourceBooking> findByBookedByIdAndStatusOrderByBookingDateDescStartTimeDesc(
+            Long userId, BookingStatus status, Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT b FROM ResourceBooking b WHERE b.resource.id = :resourceId " +
            "AND b.bookingDate = :date " +
@@ -51,6 +56,16 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
     List<ResourceBooking> findTodaysByCommunity(
             @Param("communityId") Long communityId,
             @Param("date") LocalDate date);
+
+    @Query(value = "SELECT b FROM ResourceBooking b WHERE b.resource.community.id = :communityId " +
+            "AND b.bookingDate = :date AND b.status IN ('CONFIRMED', 'CHECKED_IN') " +
+            "ORDER BY b.resource.name, b.startTime",
+            countQuery = "SELECT COUNT(b) FROM ResourceBooking b WHERE b.resource.community.id = :communityId " +
+                    "AND b.bookingDate = :date AND b.status IN ('CONFIRMED', 'CHECKED_IN')")
+    Page<ResourceBooking> findTodaysByCommunity(
+            @Param("communityId") Long communityId,
+            @Param("date") LocalDate date,
+            Pageable pageable);
 
     long countByBookedByIdAndResourceIdAndStatusIn(Long userId, Long resourceId, List<BookingStatus> statuses);
 
