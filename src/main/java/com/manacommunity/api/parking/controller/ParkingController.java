@@ -205,24 +205,20 @@ public class ParkingController {
     @PostMapping("/slots/reserve")
     public ResponseEntity<Map<String, Object>> reserveSlotFlat(
             @RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("success", true, "status", "RESERVED"));
+        throw unavailable("Flat slot reservation is not backed by a reservation service");
     }
 
     @GetMapping("/occupancy")
     public ResponseEntity<Map<String, Object>> getOccupancy(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(Map.of(
-                "total", 0, "occupied", 0, "available", 0, "percentage", 0.0
-        ));
+        throw unavailable("Parking occupancy analytics are not configured");
     }
 
     @GetMapping("/analytics")
     public ResponseEntity<Map<String, Object>> getAnalytics(
             @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) String period) {
-        return ResponseEntity.ok(Map.of(
-                "totalVehicles", 0, "avgOccupancy", 0.0, "peakHour", "N/A"
-        ));
+        throw unavailable("Parking analytics are not configured");
     }
 
     // ── Marketplace (peer-to-peer slot rental) ────────────────────────────────
@@ -230,25 +226,23 @@ public class ParkingController {
     @GetMapping("/marketplace/listings")
     public ResponseEntity<List<Map<String, Object>>> getMarketplaceListings(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable("Parking marketplace storage is not configured");
     }
 
     @PostMapping("/marketplace/listings")
     public ResponseEntity<Map<String, Object>> createListing(@RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("id", System.currentTimeMillis(), "status", "ACTIVE"));
+        throw unavailable("Parking marketplace storage is not configured");
     }
 
     @PostMapping("/marketplace/book")
     public ResponseEntity<Map<String, Object>> bookMarketplaceListing(@RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of(
-                "bookingId", System.currentTimeMillis(), "status", "CONFIRMED"
-        ));
+        throw unavailable("Parking marketplace booking is not configured");
     }
 
     @GetMapping("/marketplace/my-bookings")
     public ResponseEntity<List<Map<String, Object>>> myMarketplaceBookings(
             @RequestParam(required = false) Long userId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable("Parking marketplace storage is not configured");
     }
 
     // ── Violations ────────────────────────────────────────────────────────────
@@ -256,14 +250,12 @@ public class ParkingController {
     @GetMapping("/violations")
     public ResponseEntity<List<Map<String, Object>>> getViolations(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable("Parking violation records are not configured");
     }
 
     @PostMapping("/violations")
     public ResponseEntity<Map<String, Object>> reportViolation(@RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of(
-                "id", System.currentTimeMillis(), "status", "REPORTED"
-        ));
+        throw unavailable("Parking violation records are not configured");
     }
 
     // ── Whitelist ─────────────────────────────────────────────────────────────
@@ -271,12 +263,12 @@ public class ParkingController {
     @GetMapping("/whitelist")
     public ResponseEntity<List<Map<String, Object>>> getWhitelist(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable("Parking whitelist storage is not configured");
     }
 
     @PostMapping("/whitelist")
     public ResponseEntity<Map<String, Object>> addToWhitelist(@RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("success", true, "id", System.currentTimeMillis()));
+        throw unavailable("Parking whitelist storage is not configured");
     }
 
     // ── Waitlist ──────────────────────────────────────────────────────────────
@@ -284,17 +276,17 @@ public class ParkingController {
     @GetMapping("/waitlist")
     public ResponseEntity<List<Map<String, Object>>> getWaitlist(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable("Parking waitlist storage is not configured");
     }
 
     @PostMapping("/waitlist")
     public ResponseEntity<Map<String, Object>> joinWaitlist(@RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("success", true, "position", 1));
+        throw unavailable("Parking waitlist storage is not configured");
     }
 
     @DeleteMapping("/waitlist/{id}")
     public ResponseEntity<Map<String, Object>> leaveWaitlist(@PathVariable Long id) {
-        return ResponseEntity.ok(Map.of("success", true));
+        throw unavailable("Parking waitlist storage is not configured");
     }
 
     // ── Slot swaps ────────────────────────────────────────────────────────────
@@ -302,17 +294,21 @@ public class ParkingController {
     @GetMapping("/swaps")
     public ResponseEntity<List<Map<String, Object>>> getSwapRequests(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable("Parking swap storage is not configured");
     }
 
     @PostMapping("/swaps")
     public ResponseEntity<Map<String, Object>> requestSwap(@RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("id", System.currentTimeMillis(), "status", "PENDING"));
+        throw unavailable("Parking swap storage is not configured");
     }
 
     @PostMapping("/swaps/{id}/respond")
     public ResponseEntity<Map<String, Object>> respondToSwap(
             @PathVariable Long id, @RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("success", true));
+        throw unavailable("Parking swap storage is not configured");
+    }
+
+    private static org.springframework.web.server.ResponseStatusException unavailable(String message) {
+        return new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, message);
     }
 }

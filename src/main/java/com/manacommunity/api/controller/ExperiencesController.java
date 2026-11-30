@@ -1,5 +1,7 @@
 package com.manacommunity.api.controller;
 
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -9,6 +11,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.*;
 
 @RestController
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RequestMapping("/api/v1/experiences")
 public class ExperiencesController {
 

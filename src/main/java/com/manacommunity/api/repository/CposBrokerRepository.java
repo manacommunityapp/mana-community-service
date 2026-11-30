@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface CposBrokerRepository extends JpaRepository<CposBroker, Long> {
     List<CposBroker> findByCommunityIdAndActiveTrueOrderByBrokerNameAsc(Long communityId);
+    java.util.Optional<CposBroker> findByIdAndCommunityId(Long id, Long communityId);
 }

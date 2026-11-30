@@ -21,6 +21,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -28,8 +30,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
-import com.manacommunity.api.finance.entity.GeneralLedgerEntry;
-import com.manacommunity.api.finance.repository.GeneralLedgerEntryRepository;
 
 @Service
 @RequiredArgsConstructor
@@ -56,7 +56,6 @@ public class CposCrmServiceImpl {
     private final SmsProvider smsProvider;
     private final CposCrmDripSequenceRepository dripSequenceRepo;
     private final CposCrmDripStepRepository dripStepRepo;
-    private final GeneralLedgerEntryRepository generalLedgerRepo;
 
     // ── RBAC helpers ──────────────────────────────────────────────────────
 
@@ -339,31 +338,26 @@ public class CposCrmServiceImpl {
     public CposCrmLeadDto updateStage(AppUser user, Long id, String stage) {
         CposCrmLead lead = leadRepo.findByIdAndCommunity(id, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + id));
+        if (stage == null || stage.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stage is required");
+        String normalizedStage = stage.trim().toUpperCase(Locale.ROOT);
         int prevIdx = STAGE_ORDER.indexOf(lead.getStage());
-        int newIdx  = STAGE_ORDER.indexOf(stage.toUpperCase());
-        if (newIdx < 0) throw new IllegalArgumentException("Invalid stage: " + stage);
+        int newIdx  = STAGE_ORDER.indexOf(normalizedStage);
+        if (newIdx < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid stage: " + stage);
+        if (newIdx > STAGE_ORDER.indexOf("QUALIFIED") && !"APPROVED".equals(lead.getApprovalStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Approval is required before advancing beyond QUALIFIED");
+        }
         // advance days_in_stage only on forward moves
         if (newIdx > prevIdx) {
             lead.setDaysTotal(lead.getDaysTotal() + lead.getDaysInStage());
             lead.setDaysInStage(0);
         }
-        lead.setStage(stage.toUpperCase());
+        lead.setStage(normalizedStage);
         lead.setStageChangedAt(LocalDateTime.now());
 
         if (newIdx > prevIdx && lead.getAssignedTo() != null) {
             expoPushService.notifyCrmStageChanged(
                     findAgentUserId(user.getCommunity().getId(), lead.getAssignedTo()).orElse(null),
-                    lead.getLeadName(), stage.toUpperCase(), lead.getId());
-        }
-
-        // auto-approve broker commission when stage reaches CLOSED
-        if ("CLOSED".equals(stage.toUpperCase())) {
-            commissionRepo.findByCommunityId(user.getCommunity().getId()).stream()
-                    .filter(bc -> bc.getLead().getId().equals(id) && "PENDING".equals(bc.getStatus()))
-                    .forEach(bc -> {
-                        bc.setStatus("APPROVED");
-                        commissionRepo.save(bc);
-                    });
+                    lead.getLeadName(), normalizedStage, lead.getId());
         }
 
         return toLeadDto(leadRepo.save(lead));
@@ -521,9 +515,11 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposBrokerCommissionDto linkBrokerToLead(AppUser user, Long brokerId, Long leadId) {
-        CposBroker broker = brokerRepo.findById(brokerId)
+        requireCrmAdmin(user);
+        Long communityId = user.getCommunity().getId();
+        CposBroker broker = brokerRepo.findByIdAndCommunityId(brokerId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Broker not found: " + brokerId));
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, user.getCommunity().getId())
+        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
         BigDecimal commLakhs = broker.getCommissionRate()
                 .multiply(BigDecimal.valueOf(lead.getBudgetLakhs()))
@@ -545,88 +541,38 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposBrokerCommissionDto approveCommission(AppUser user, Long commissionId) {
-        CposBrokerCommission bc = commissionRepo.findById(commissionId)
+        requireCrmAdmin(user);
+        CposBrokerCommission bc = commissionRepo.findByIdAndCommunityId(commissionId, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Commission not found: " + commissionId));
+        if (!"PENDING".equals(bc.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only pending commissions can be approved");
         bc.setStatus("APPROVED");
         return toCommissionDto(commissionRepo.save(bc));
     }
 
     @Transactional
     public CposBrokerCommissionDto payoutCommission(AppUser user, Long commissionId, CposBrokerPayoutRequest req) {
-        CposBrokerCommission bc = commissionRepo.findById(commissionId)
+        requireCrmAdmin(user);
+        CposBrokerCommission bc = commissionRepo.findByIdAndCommunityId(commissionId, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Commission not found: " + commissionId));
-
-        bc.setStatus("PAID");
-        bc.setPaidAt(LocalDateTime.now());
-        if (req != null) {
-            bc.setPaymentReference(req.getPaymentReference() != null && !req.getPaymentReference().isBlank()
-                    ? req.getPaymentReference() : "UTR-BC-" + System.currentTimeMillis());
-            bc.setPaymentMethod(req.getPaymentMethod() != null && !req.getPaymentMethod().isBlank()
-                    ? req.getPaymentMethod() : "NEFT");
-        } else {
-            bc.setPaymentReference("UTR-BC-" + System.currentTimeMillis());
-            bc.setPaymentMethod("NEFT");
-        }
-
-        String vNum = "VOUCH-BC-" + commissionId + "-" + (System.currentTimeMillis() % 100000);
-        bc.setGlVoucherNumber(vNum);
-
-        CposBrokerCommission saved = commissionRepo.save(bc);
-
-        // Auto double-entry General Ledger posting:
-        // Dr 5050 - Brokerage Commission Expense
-        // Cr 1010 - Operating Bank Account
-        try {
-            Long commId = user.getCommunity() != null ? user.getCommunity().getId()
-                    : (bc.getBroker() != null && bc.getBroker().getCommunity() != null ? bc.getBroker().getCommunity().getId() : 1L);
-            BigDecimal amount = bc.getCommissionLakhs() != null
-                    ? bc.getCommissionLakhs().multiply(new BigDecimal("100000"))
-                    : BigDecimal.ZERO;
-
-            String brokerName = bc.getBroker() != null ? bc.getBroker().getBrokerName() : "Broker";
-            String leadName = bc.getLead() != null ? bc.getLead().getLeadName() : "Deal";
-
-            GeneralLedgerEntry dr = GeneralLedgerEntry.builder()
-                    .communityId(commId)
-                    .entryDate(LocalDate.now())
-                    .voucherNumber(vNum)
-                    .accountCode("5050")
-                    .accountName("Brokerage & Channel Partner Commission")
-                    .debit(amount)
-                    .credit(BigDecimal.ZERO)
-                    .description("Broker payout to " + brokerName + " for deal " + leadName + " (" + bc.getPaymentReference() + ")")
-                    .referenceType("BROKER_COMMISSION")
-                    .referenceId(String.valueOf(commissionId))
-                    .build();
-
-            GeneralLedgerEntry cr = GeneralLedgerEntry.builder()
-                    .communityId(commId)
-                    .entryDate(LocalDate.now())
-                    .voucherNumber(vNum)
-                    .accountCode("1010")
-                    .accountName("Operating Bank Account")
-                    .debit(BigDecimal.ZERO)
-                    .credit(amount)
-                    .description("Bank disbursement (" + bc.getPaymentMethod() + " / " + bc.getPaymentReference() + ") to " + brokerName)
-                    .referenceType("BROKER_COMMISSION")
-                    .referenceId(String.valueOf(commissionId))
-                    .build();
-
-            generalLedgerRepo.save(dr);
-            generalLedgerRepo.save(cr);
-        } catch (Exception ex) {
-            // Non-blocking for GL logging
-        }
-
-        return toCommissionDto(saved);
+        if (!"APPROVED".equals(bc.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only approved commissions can be paid");
+        throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
+                "Broker payouts are disabled until a payment provider and verified settlement callback are configured");
     }
 
     @Transactional
     public CposBrokerCommissionDto rejectCommission(AppUser user, Long commissionId, String reason) {
-        CposBrokerCommission bc = commissionRepo.findById(commissionId)
+        requireCrmAdmin(user);
+        CposBrokerCommission bc = commissionRepo.findByIdAndCommunityId(commissionId, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Commission not found: " + commissionId));
+        if (!"PENDING".equals(bc.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only pending commissions can be rejected");
         bc.setStatus("REJECTED");
         return toCommissionDto(commissionRepo.save(bc));
+    }
+
+    private static void requireCrmAdmin(AppUser user) {
+        if (!(user.hasRole("ADMIN") || user.hasRole("MANAGER"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "CRM administrator privileges are required");
+        }
     }
 
     // ── Mappers ───────────────────────────────────────────────────────────
@@ -1226,6 +1172,15 @@ public class CposCrmServiceImpl {
     public CposCrmLeadDto requestApproval(AppUser user, Long leadId, String reason) {
         CposCrmLead lead = leadRepo.findByCommunityIdAndId(user.getCommunity().getId(), leadId)
                 .orElseThrow(() -> new ResourceNotFoundException("Lead not found"));
+        if (STAGE_ORDER.indexOf(lead.getStage()) < STAGE_ORDER.indexOf("QUALIFIED")) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Lead must be qualified before requesting approval");
+        }
+        if ("PENDING_APPROVAL".equals(lead.getApprovalStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Approval is already pending");
+        }
+        if ("APPROVED".equals(lead.getApprovalStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Lead is already approved");
+        }
         lead.setApprovalStatus("PENDING_APPROVAL");
         lead.setApprovalReason(reason);
         leadRepo.save(lead);
@@ -1255,6 +1210,9 @@ public class CposCrmServiceImpl {
         if (!isCrmAdmin(user)) throw new ResourceNotFoundException("Admin only");
         CposCrmLead lead = leadRepo.findByCommunityIdAndId(user.getCommunity().getId(), leadId)
                 .orElseThrow(() -> new ResourceNotFoundException("Lead not found"));
+        if (!"PENDING_APPROVAL".equals(lead.getApprovalStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Lead has no pending approval request");
+        }
         lead.setApprovalStatus(approve ? "APPROVED" : "REJECTED");
         lead.setApprovalComment(comment);
         if (approve) lead.setStage("NEGOTIATION");
