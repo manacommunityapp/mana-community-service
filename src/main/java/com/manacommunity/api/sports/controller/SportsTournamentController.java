@@ -62,6 +62,8 @@ public class SportsTournamentController {
 
     @GetMapping("/community")
     public ResponseEntity<List<SportsTournamentResponse>> getCommunityTournaments(
+            @RequestParam(required = false) String sport,
+            @RequestParam(required = false) String status,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
 
@@ -74,8 +76,12 @@ public class SportsTournamentController {
         if (targetCommunityId == null) {
             return ResponseEntity.ok(Collections.emptyList());
         }
-        return ResponseEntity.ok(tournamentService.getCommunityTournaments(targetCommunityId)
-                .stream().map(this::toResponse).toList());
+        List<SportsTournamentResponse> result = tournamentService.getCommunityTournaments(targetCommunityId)
+                .stream().map(this::toResponse)
+                .filter(t -> sport == null || sport.isBlank() || hasSport(t, sport))
+                .filter(t -> status == null || status.isBlank() || (t.getRegistrationStatus() != null && t.getRegistrationStatus().equalsIgnoreCase(status)))
+                .toList();
+        return ResponseEntity.ok(result);
     }
 
     @GetMapping("/{id}")
@@ -142,6 +148,13 @@ public class SportsTournamentController {
                 message, sendEmail, sendPush, null);
         int sent = announcementService.announce(tournament, req);
         return ResponseEntity.ok(Map.of("sent", sent, "tournamentId", id));
+    }
+
+    private boolean hasSport(SportsTournamentResponse t, String sport) {
+        if (t.getSportsEvents() == null) return false;
+        return t.getSportsEvents().stream()
+                .anyMatch(e -> e.getSport() != null && e.getSport().getName() != null
+                        && e.getSport().getName().equalsIgnoreCase(sport));
     }
 
     private SportsTournamentResponse toResponse(SportsTournament t) {

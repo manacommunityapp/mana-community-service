@@ -2,6 +2,7 @@ package com.manacommunity.api.visitor.repository;
 
 import com.manacommunity.api.visitor.entity.VisitorPass;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -41,14 +42,18 @@ public interface VisitorPassRepository extends JpaRepository<VisitorPass, Long> 
     Optional<VisitorPass> findFirstByVisitorPhoneAndStatusInOrderByCreatedAtDesc(
             String phone, List<VisitorPass.PassStatus> statuses);
 
+    @EntityGraph(attributePaths = {"resident", "community"})
     List<VisitorPass> findByResidentIdAndStatusOrderByCreatedAtDesc(
             Long residentId, VisitorPass.PassStatus status);
 
+    @EntityGraph(attributePaths = {"resident", "community"})
     List<VisitorPass> findByCommunityIdAndStatusOrderByCreatedAtDesc(
             Long communityId, VisitorPass.PassStatus status);
 
+    @EntityGraph(attributePaths = {"resident", "community"})
     List<VisitorPass> findByResidentIdOrderByCreatedAtDesc(Long residentId);
 
+    @EntityGraph(attributePaths = {"resident", "community"})
     List<VisitorPass> findByCommunityIdOrderByCreatedAtDesc(Long communityId);
 
     @Query("SELECT v FROM VisitorPass v WHERE v.community.id = :communityId " +

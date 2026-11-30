@@ -11,11 +11,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/api/v1/access/turnstiles")
@@ -26,11 +25,15 @@ public class BiometricAccessAliasController {
     private final LoggedInUserService loggedInUserService;
 
     @GetMapping
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<List<BiometricTurnstileDto>> listTurnstiles(
             @RequestParam(required = false) Long societyId,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
         Long cid = societyId != null ? societyId : communityId;
+        if (cid != null && communityId != null && !cid.equals(communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community access denied");
+        }
         if (cid == null) {
             AppUser user = loggedInUserService.resolve(principal);
             cid = user.getCommunity().getId();
@@ -39,36 +42,24 @@ public class BiometricAccessAliasController {
     }
 
     @PostMapping("/verify-face")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<VerifyFaceResult> verifyFace(@Valid @RequestBody VerifyFaceRequest request) {
         return ResponseEntity.ok(turnstileService.verifyFace(request));
     }
 
     @PostMapping("/{id}/relay-unlock")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<?> relayUnlock(
             @PathVariable Long id,
-            @RequestBody(required = false) Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity().getId();
-
-        List<BiometricTurnstileDto> turnstiles = turnstileService.getTurnstilesForCommunity(communityId);
-        BiometricTurnstileDto target = turnstiles.stream()
-                .filter(t -> t.getId().equals(id))
-                .findFirst()
-                .orElse(null);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("turnstileId", id);
-        if (target != null) {
-            result.put("turnstileName", target.getTurnstileName());
-            result.put("relayUnlockMs", target.getRelayUnlockMs());
-        }
-        result.put("status", "unlocked");
-        result.put("timestamp", java.time.LocalDateTime.now().toString());
-        return ResponseEntity.ok(result);
+        loggedInUserService.resolve(principal);
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "No physical turnstile relay integration is configured");
     }
 
     @GetMapping("/logs")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<Page<BiometricAccessLogDto>> getAccessLogs(
             @RequestParam(required = false) Long societyId,
             @RequestParam(defaultValue = "0") int page,
@@ -76,9 +67,16 @@ public class BiometricAccessAliasController {
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
         Long cid = societyId != null ? societyId : communityId;
+        if (cid != null && communityId != null && !cid.equals(communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community access denied");
+        }
         if (cid == null) {
             AppUser user = loggedInUserService.resolve(principal);
             cid = user.getCommunity().getId();
+        }
+        if (page < 0 || size < 1) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "page must be non-negative and size must be positive");
         }
         PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by(Sort.Direction.DESC, "timestamp"));
         return ResponseEntity.ok(turnstileService.getAccessLogs(cid, pageable));

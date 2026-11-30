@@ -121,6 +121,33 @@ public class SportsVendorController {
         return ResponseEntity.ok(vendorService.getBookings(venueId, date));
     }
 
+    @PostMapping("/bookings/{bookingId}/cancel")
+    public ResponseEntity<BookingResponse> cancelBooking(
+            @PathVariable Long bookingId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long residentId = 1L;
+        if (principal != null) {
+            AppUser user = loggedInUserService.resolve(principal);
+            if (user != null && user.getId() != null) {
+                residentId = user.getId();
+            }
+        }
+        return ResponseEntity.ok(vendorService.cancelBooking(bookingId, residentId));
+    }
+
+    @GetMapping("/bookings/my")
+    public ResponseEntity<List<BookingResponse>> getMyBookings(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long residentId = 1L;
+        if (principal != null) {
+            AppUser user = loggedInUserService.resolve(principal);
+            if (user != null && user.getId() != null) {
+                residentId = user.getId();
+            }
+        }
+        return ResponseEntity.ok(vendorService.getMyBookings(residentId));
+    }
+
     // ── 4. Coaching & Batches ──────────────────────────────────────────────────
 
     @GetMapping("/coaching/coaches")

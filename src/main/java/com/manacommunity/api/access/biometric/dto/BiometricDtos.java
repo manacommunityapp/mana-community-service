@@ -3,6 +3,10 @@ package com.manacommunity.api.access.biometric.dto;
 import com.manacommunity.api.access.biometric.BiometricEnums.*;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 import java.math.BigDecimal;
@@ -24,9 +28,14 @@ public class BiometricDtos {
         private String faceEmbeddingHash;
 
         @NotNull(message = "Confidence score is required")
+        @DecimalMin("0.0")
+        @DecimalMax("1.0")
         private BigDecimal confidenceScore;
 
         private String snapshotUrl;
+        @NotNull(message = "Liveness score is required")
+        @DecimalMin("0.0")
+        @DecimalMax("1.0")
         private BigDecimal livenessScore;
 
         public String getTurnstileIdentifier() { return turnstileIdentifier; }
@@ -54,6 +63,8 @@ public class BiometricDtos {
         private String personName;
         private BiometricPersonType personType;
         private String unitNumber;
+        @DecimalMin("0.0")
+        @DecimalMax("1.0")
         private BigDecimal confidenceScore;
         private String message;
 
@@ -242,6 +253,8 @@ public class BiometricDtos {
         private String faceEmbeddingHash;
 
         @NotNull(message = "Confidence score is required")
+        @DecimalMin("0.0")
+        @DecimalMax("1.0")
         private BigDecimal confidenceScore;
 
         private String punchType; // CLOCK_IN, CLOCK_OUT, GATE_ACCESS, VISITOR_CHECKIN
@@ -278,9 +291,15 @@ public class BiometricDtos {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class OfflinePunchRecordDto {
+        @NotBlank
         private String id;
+        @NotBlank
         private String turnstileIdentifier;
+        @NotBlank
         private String faceEmbeddingHash;
+        @NotNull
+        @DecimalMin("0.0")
+        @DecimalMax("1.0")
         private BigDecimal confidenceScore;
         private String punchType;
         private String personName;
@@ -297,6 +316,9 @@ public class BiometricDtos {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class OfflinePunchSyncRequest {
+        @NotNull
+        @Size(max = 500)
+        @Valid
         private List<OfflinePunchRecordDto> punches;
     }
 

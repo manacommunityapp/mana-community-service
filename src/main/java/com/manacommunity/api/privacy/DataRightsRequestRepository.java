@@ -11,4 +11,6 @@ public interface DataRightsRequestRepository extends JpaRepository<DataRightsReq
     List<DataRightsRequest> findByUserIdOrderByCreatedAtDesc(Long userId);
 
     List<DataRightsRequest> findByStatusOrderByCreatedAtAsc(String status);
+
+    List<DataRightsRequest> findByCommunityIdAndStatusOrderByCreatedAtAsc(Long communityId, String status);
 }

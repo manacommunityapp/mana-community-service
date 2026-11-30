@@ -10,4 +10,6 @@ public interface PartnerWebhookKeyRepository extends JpaRepository<PartnerWebhoo
     Optional<PartnerWebhookKey> findByKeyId(String keyId);
     List<PartnerWebhookKey> findByPartnerIdOrderByCreatedAtDesc(String partnerId);
     Optional<PartnerWebhookKey> findFirstByPartnerIdAndStatusOrderByCreatedAtDesc(String partnerId, String status);
+    List<PartnerWebhookKey> findAllByOrderByCreatedAtDesc();
+    long countByStatus(String status);
 }

@@ -36,5 +36,9 @@ public interface SportsVendorService {
 
     List<OfficialResponse> getOfficials(String sport);
 
+    BookingResponse cancelBooking(Long bookingId, Long residentId);
+
+    List<BookingResponse> getMyBookings(Long residentId);
+
     Map<String, Object> getDashboardStats(Long vendorId);
 }

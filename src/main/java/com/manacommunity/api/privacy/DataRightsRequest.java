@@ -28,6 +28,9 @@ public class DataRightsRequest {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
     @Column(name = "user_email", nullable = false)
     private String userEmail;
 

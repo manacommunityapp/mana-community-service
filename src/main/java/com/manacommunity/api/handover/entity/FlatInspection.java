@@ -11,6 +11,10 @@ import java.time.LocalDateTime;
 @Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
 public class FlatInspection extends BaseAuditEntity {
 
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
     public enum InspectionPhase { PRE_POSSESSION, FINAL_WALKTHROUGH, RE_INSPECTION, HANDOVER_SIGN_OFF }
     public enum InspectionOutcome { PASS, CONDITIONAL_PASS, FAIL, PENDING }
 

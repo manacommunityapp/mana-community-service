@@ -69,6 +69,15 @@ public class GatewayWebhookInboxService {
         });
     }
 
+    @Transactional
+    public void completeProcessing(Long inboxId, boolean ok, String errorMessage) {
+        if (ok) {
+            markProcessed(inboxId);
+        } else {
+            markFailed(inboxId, errorMessage);
+        }
+    }
+
     /** Marks an inbox row as failed; moves it to DEAD after MAX_RETRIES exhausted. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void markFailed(Long inboxId, String errorMessage) {

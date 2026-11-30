@@ -18,6 +18,9 @@ mana:
       visitor-max-concurrent: ${MANA_CAPACITY_VISITOR_MAX_CONCURRENT:48}
       other-max-concurrent: ${MANA_CAPACITY_OTHER_MAX_CONCURRENT:48}
       reserved-tomcat-threads: ${MANA_CAPACITY_RESERVED_TOMCAT_THREADS:16}
+    # In-flight HTTP request floor per tenant; mobile screens fan out requests
+    # that do not each hold a database connection for their full request time.
+    tenant-min-concurrent-requests: ${MANA_CAPACITY_TENANT_MIN_CONCURRENT_REQUESTS:16}
   # ── Mana platform secrets (field encryption + KYC ID pepper) ────────────
   # Both default to EMPTY on purpose. The fail-fast / fail-closed logic in the
   # code keys off "not set", so never commit a value here — set the environment

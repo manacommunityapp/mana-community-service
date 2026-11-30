@@ -1,5 +1,7 @@
 package com.manacommunity.api.datamigration.controller;
 
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.datamigration.entity.*;
 import com.manacommunity.api.datamigration.entity.BulkOnboardingTest.*;
 import com.manacommunity.api.datamigration.entity.AppUpgradeTest.*;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
 
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RestController
 @RequestMapping("/api/data-migration-test")
 @RequiredArgsConstructor

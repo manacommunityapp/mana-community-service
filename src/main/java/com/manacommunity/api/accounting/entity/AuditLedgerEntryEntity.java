@@ -52,12 +52,15 @@ public class AuditLedgerEntryEntity {
     @Column(name = "canonical_lines_json", columnDefinition = "jsonb", nullable = false)
     private List<LedgerLineDto> canonicalLinesJson;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "tax_snapshot_sha256", nullable = false, length = 64)
     private String taxSnapshotSha256;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "prev_entry_hash", nullable = false, length = 64)
     private String prevEntryHash;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "entry_hash", nullable = false, length = 64)
     private String entryHash;
 

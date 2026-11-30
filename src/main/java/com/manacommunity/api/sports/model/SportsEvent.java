@@ -112,7 +112,7 @@ public class SportsEvent {
     private SportsMeta sport;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "community_id")
+    @JoinColumn(name = "community_id", nullable = false)
     private Community community;
 
     private LocalDate eventDateStart;

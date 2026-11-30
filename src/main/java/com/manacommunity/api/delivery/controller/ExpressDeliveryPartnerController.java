@@ -32,6 +32,9 @@ public class ExpressDeliveryPartnerController {
     private final ObjectMapper objectMapper;
     private final Validator validator;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.partnerapi.service.PartnerApiGovernanceService partnerGovernanceService;
+
     @PostMapping("/notify")
     @Operation(
             summary = "Async partner webhook ingestion (Fast-Ack 202)",
@@ -40,6 +43,8 @@ public class ExpressDeliveryPartnerController {
     public ResponseEntity<PartnerWebhookAckResponse> notifyWebhook(
             @RequestBody String rawPayload,
             @RequestHeader(value = "X-Partner-ID", required = false) String partnerId,
+            @RequestHeader(value = "X-Key-ID", required = false) String keyId,
+            @RequestHeader(value = "X-Sandbox-Mode", required = false) String sandboxMode,
             @RequestHeader(value = "X-Timestamp", required = false) String timestamp,
             @RequestHeader(value = "X-Event-ID", required = false) String eventId,
             @RequestHeader(value = "X-Signature", required = false) String signature) {
@@ -54,6 +59,11 @@ public class ExpressDeliveryPartnerController {
         Set<ConstraintViolation<PartnerWebhookNotifyRequest>> violations = validator.validate(request);
         if (!violations.isEmpty()) {
             throw new IllegalArgumentException(violations.iterator().next().getMessage());
+        }
+
+        if (partnerGovernanceService != null && keyId != null && !keyId.isBlank()) {
+            partnerGovernanceService.authorizeAndMeter(
+                    partnerId, keyId, "delivery:write", request.getCommunityId(), "true".equalsIgnoreCase(sandboxMode));
         }
 
         PartnerWebhookAckResponse ack = webhookService.acceptNotification(

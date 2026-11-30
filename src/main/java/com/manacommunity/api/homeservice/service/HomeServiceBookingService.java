@@ -112,6 +112,21 @@ public class HomeServiceBookingService {
     }
 
     @Transactional
+    public HomeServiceBookingEntity completeWithPhoto(String bookingId, String photoUrl) {
+        HomeServiceBookingEntity booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new HomeServiceNotFoundException("Booking not found: " + bookingId));
+
+        if (photoUrl != null && !photoUrl.isBlank()) {
+            String existingNotes = booking.getNotes() != null ? booking.getNotes() + " | " : "";
+            booking.setNotes(existingNotes + "Photo proof: " + photoUrl.trim());
+        }
+
+        booking.setStatus(HomeServiceBookingStatus.COMPLETED);
+        booking.setUpdatedAt(LocalDateTime.now());
+        return bookingRepository.save(booking);
+    }
+
+    @Transactional
     public HomeServiceBookingEntity processPayment(String bookingId, java.math.BigDecimal amount, String paymentMethod) {
         HomeServiceBookingEntity booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new HomeServiceNotFoundException("Booking not found: " + bookingId));

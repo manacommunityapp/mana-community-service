@@ -9,7 +9,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 
-@Entity
+@Entity(name = "FreshDispatchDeliveryRoute")
 @Table(name = "fresh_delivery_route", schema = "manacommunity")
 @Getter
 @Setter

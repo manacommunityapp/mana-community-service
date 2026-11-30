@@ -5,6 +5,7 @@ import com.manacommunity.api.recovery.service.GstAdaptiveBackfillService;
 import com.manacommunity.api.recovery.service.RfidPitrRecoveryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -27,6 +28,7 @@ public class RecoveryController {
     }
 
     @PostMapping("/backfill/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<GstBackfillJobDto> seedDemoDryRun(@RequestParam(required = false) String incidentRef) {
         return ResponseEntity.ok(backfillService.seedIncidentDryRunDemo(incidentRef));
     }

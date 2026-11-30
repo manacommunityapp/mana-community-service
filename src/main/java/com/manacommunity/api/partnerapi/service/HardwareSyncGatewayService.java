@@ -2,10 +2,15 @@ package com.manacommunity.api.partnerapi.service;
 
 import com.manacommunity.api.partnerapi.entity.DeprecatedApiTelemetry;
 import com.manacommunity.api.partnerapi.repository.DeprecatedApiTelemetryRepository;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
@@ -22,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class HardwareSyncGatewayService {
 
     public static final String V1_ENDPOINT = "/api/v1/hardware/sync";
+    public static final String V2_ENDPOINT = "/api/v2/hardware/sync";
     public static final String V2_SUCCESSOR_LINK = "</api/v2/hardware/sync>; rel=\"successor-version\"";
     public static final String V1_SUNSET_HTTP_DATE = "Wed, 30 Sep 2027 23:59:59 GMT";
 
@@ -30,20 +36,22 @@ public class HardwareSyncGatewayService {
 
     @Builder
     public record V1HardwareSyncRequest(
-            String device_sn,
-            Long community_id,
-            String fw_ver,
+            @NotBlank @Size(max = 128) String device_sn,
+            @jakarta.validation.constraints.NotNull Long community_id,
+            @Size(max = 64) String fw_ver,
+            @Min(0)
             Long last_sync_epoch,
-            List<Map<String, Object>> card_events
+            @jakarta.validation.constraints.Size(max = 5000) List<Map<String, Object>> card_events
     ) {}
 
     @Builder
     public record V2HardwareSyncRequest(
-            String controllerSerial,
-            Long communityId,
-            String firmwareVersion,
+            @NotBlank @Size(max = 128) String controllerSerial,
+            @jakarta.validation.constraints.NotNull Long communityId,
+            @Size(max = 64) String firmwareVersion,
+            @Min(0)
             long sinceVersion,
-            List<Map<String, Object>> events
+            @jakarta.validation.constraints.Size(max = 5000) List<Map<String, Object>> events
     ) {}
 
     @Builder
@@ -74,24 +82,8 @@ public class HardwareSyncGatewayService {
     }
 
     public V2HardwareSyncResponse syncV2(V2HardwareSyncRequest req) {
-        Instant now = Instant.now();
-        int count = req.events() != null ? req.events().size() : 0;
-        long nextCursor = Math.max(1L, req.sinceVersion() + Math.max(1, count));
-        List<Map<String, Object>> actions = List.of(
-                Map.of(
-                        "actionType", "ALLOWLIST_DELTA",
-                        "zoneId", "MAIN_GATE",
-                        "cursorVersion", nextCursor
-                )
-        );
-        return V2HardwareSyncResponse.builder()
-                .apiVersion("2.0")
-                .controllerSerial(req.controllerSerial())
-                .cursorVersion(nextCursor)
-                .acceptedEventsCount(count)
-                .serverTimestamp(now.toString())
-                .actions(actions)
-                .build();
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "Hardware sync storage and command dispatch are not configured");
     }
 
     @Transactional

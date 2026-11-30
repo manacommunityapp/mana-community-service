@@ -7,6 +7,7 @@ import com.manacommunity.api.erpaudit.entity.MakerCheckerTest.*;
 import com.manacommunity.api.erpaudit.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -52,6 +53,7 @@ public class ErpAuditController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> seedDemo() {
         invoiceRepo.deleteAll(); webhookRepo.deleteAll(); makerCheckerRepo.deleteAll();
 

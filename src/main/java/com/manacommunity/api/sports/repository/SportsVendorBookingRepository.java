@@ -17,6 +17,8 @@ public interface SportsVendorBookingRepository extends JpaRepository<SportsVendo
 
     List<SportsVendorBooking> findByResidentIdOrderByBookingDateDesc(Long residentId);
 
+    List<SportsVendorBooking> findByResidentIdOrderByCreatedAtDesc(Long residentId);
+
     List<SportsVendorBooking> findByVenueIdAndBookingDateOrderByStartTimeAsc(Long venueId, LocalDate bookingDate);
 
     List<SportsVendorBooking> findByVenueIdOrderByBookingDateDesc(Long venueId);

@@ -155,7 +155,7 @@ public class SecurityConfig { // BUG FIX: was package-private
         config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         config.setAllowedHeaders(Arrays.asList(
                 "Authorization", "Content-Type", "X-Requested-With", "Accept",
-                "X-Idempotency-Key", "X-XSRF-TOKEN",
+                "Idempotency-Key", "X-Idempotency-Key", "X-XSRF-TOKEN",
                 "X-Community-ID", "X-Organization-Id", "X-Tenant-ID",
                 "X-Tower-Id", "X-Flat-Id", "X-Property-Id", "X-User-Id",
                 "X-Correlation-Id", "X-Correlation-ID", "X-Request-Id",
@@ -281,6 +281,8 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers("/api/v1/partners/delivery/**").permitAll()
                 // Insurance partner webhooks: authenticity is enforced by HMAC signature in InsuranceWebhookService.
                 .requestMatchers("/api/insurance/webhooks/**").permitAll()
+                // Exotel status callbacks: authenticity enforced via X-Exotel-Token in ExotelWebhookController.
+                .requestMatchers("/api/v1/integrations/exotel/webhook/**").permitAll()
                 // CRM portal inbound webhook: authenticated by X-Portal-Key header in CposCrmController.
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/cpos/crm/leads/inbound").permitAll()
                 .requestMatchers("/api/insurance/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)

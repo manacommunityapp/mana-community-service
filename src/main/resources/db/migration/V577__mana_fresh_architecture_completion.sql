@@ -105,6 +105,16 @@ CREATE TABLE IF NOT EXISTS manacommunity.fresh_product_stock (
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uk_fresh_product_stock_sku_loc UNIQUE (sku_id, location_id)
 );
+
+ALTER TABLE manacommunity.fresh_product_stock
+    ADD COLUMN IF NOT EXISTS sku_id VARCHAR(80),
+    ADD COLUMN IF NOT EXISTS location_id BIGINT,
+    ADD COLUMN IF NOT EXISTS available_qty NUMERIC(12,3) NOT NULL DEFAULT 0.000,
+    ADD COLUMN IF NOT EXISTS reserved_qty NUMERIC(12,3) NOT NULL DEFAULT 0.000,
+    ADD COLUMN IF NOT EXISTS damaged_qty NUMERIC(12,3) NOT NULL DEFAULT 0.000,
+    ADD COLUMN IF NOT EXISTS expiry_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+
 CREATE INDEX IF NOT EXISTS idx_fps_sku ON manacommunity.fresh_product_stock(sku_id);
 CREATE INDEX IF NOT EXISTS idx_fps_loc ON manacommunity.fresh_product_stock(location_id);
 
@@ -191,6 +201,14 @@ CREATE TABLE IF NOT EXISTS fresh_subscription_pause (
     status        VARCHAR(30) NOT NULL DEFAULT 'ACTIVE',
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE fresh_subscription_pause
+    ADD COLUMN IF NOT EXISTS basket_id BIGINT,
+    ADD COLUMN IF NOT EXISTS user_id BIGINT,
+    ADD COLUMN IF NOT EXISTS pause_until DATE,
+    ADD COLUMN IF NOT EXISTS extended_days INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS status VARCHAR(30) NOT NULL DEFAULT 'ACTIVE';
+
 CREATE INDEX IF NOT EXISTS idx_fsp_basket_dates ON fresh_subscription_pause(basket_id, pause_from, pause_until);
 
 -- 6. Daily Manifests (VendorPicklist & DeliveryRoute)
@@ -212,6 +230,17 @@ CREATE TABLE IF NOT EXISTS manacommunity.fresh_vendor_picklist (
     CONSTRAINT uk_fresh_picklist_vendor_date UNIQUE (vendor_id, manifest_date)
 );
 
+ALTER TABLE manacommunity.fresh_vendor_picklist
+    ADD COLUMN IF NOT EXISTS picklist_ref VARCHAR(80),
+    ADD COLUMN IF NOT EXISTS manifest_date DATE,
+    ADD COLUMN IF NOT EXISTS total_orders INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_items INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS items_json TEXT,
+    ADD COLUMN IF NOT EXISTS whatsapp_payload TEXT,
+    ADD COLUMN IF NOT EXISTS whatsapp_sent_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS pdf_content TEXT,
+    ADD COLUMN IF NOT EXISTS ops_editable_until TIMESTAMPTZ;
+
 CREATE TABLE IF NOT EXISTS manacommunity.fresh_delivery_route (
     id                  BIGSERIAL PRIMARY KEY,
     route_ref           VARCHAR(80) NOT NULL UNIQUE,
@@ -228,6 +257,18 @@ CREATE TABLE IF NOT EXISTS manacommunity.fresh_delivery_route (
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE manacommunity.fresh_delivery_route
+    ADD COLUMN IF NOT EXISTS route_ref VARCHAR(80),
+    ADD COLUMN IF NOT EXISTS community_id BIGINT,
+    ADD COLUMN IF NOT EXISTS runner_user_id BIGINT,
+    ADD COLUMN IF NOT EXISTS runner_name VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS manifest_date DATE,
+    ADD COLUMN IF NOT EXISTS slot_label VARCHAR(80),
+    ADD COLUMN IF NOT EXISTS total_stops INT NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS cod_cash_to_collect NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+    ADD COLUMN IF NOT EXISTS route_stops_json TEXT,
+    ADD COLUMN IF NOT EXISTS ops_editable_until TIMESTAMPTZ;
 
 -- 7. Product Substitution Rules & Live Customer Approval Offers + Delivery Attempts + Photo Refunds
 ALTER TABLE product_substitute

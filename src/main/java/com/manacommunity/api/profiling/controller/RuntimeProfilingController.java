@@ -10,6 +10,7 @@ import com.manacommunity.api.profiling.repository.*;
 import com.manacommunity.api.profiling.service.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -51,6 +52,7 @@ public class RuntimeProfilingController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
         LocalDateTime now = LocalDateTime.now();
 

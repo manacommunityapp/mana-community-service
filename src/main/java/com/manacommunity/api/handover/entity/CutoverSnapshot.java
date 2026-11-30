@@ -12,6 +12,10 @@ import java.time.LocalDateTime;
 @Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
 public class CutoverSnapshot extends BaseAuditEntity {
 
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
     public enum CutoverStatus {
         DRAFT, BUILDER_SUBMITTED, RWA_REVIEW, DISPUTED, ARBITRATION,
         OPENING_BALANCE_FROZEN, CUTOVER_COMPLETE, RECONCILED

@@ -15,7 +15,10 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/posts")
@@ -25,6 +28,22 @@ public class FeedController {
     private final LoggedInUserService loggedInUserService;
     private final FeedService feedService;
     private final EngagementService engagementService;
+    private final SimpMessagingTemplate messagingTemplate;
+
+    private void publishFeedChange(AppUser user, String action, Long entityId) {
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if (communityId == null) return;
+        messagingTemplate.convertAndSend(
+                "/topic/community/" + communityId + "/feed",
+                Map.of(
+                        "module", "FEED",
+                        "action", action,
+                        "communityId", communityId,
+                        "entityId", entityId,
+                        "timestamp", Instant.now().toString()
+                )
+        );
+    }
 
     @GetMapping({"", "/stream"})
     public ResponseEntity<Page<PostResponse>> getFeed(
@@ -94,6 +113,7 @@ public class FeedController {
         AppUser currentUser = loggedInUserService.resolve(principal);
         PostResponse response = feedService.createPost(currentUser, request);
         engagementService.recordActivity(currentUser, "POST", 10);
+        publishFeedChange(currentUser, "POST_CREATED", response.id());
         return ResponseEntity.ok(response);
     }
 
@@ -104,6 +124,7 @@ public class FeedController {
             @RequestBody UpdatePostRequest request) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         PostResponse response = feedService.updatePost(currentUser, id, request);
+        publishFeedChange(currentUser, "POST_UPDATED", id);
         return ResponseEntity.ok(response);
     }
 
@@ -113,6 +134,7 @@ public class FeedController {
             @PathVariable Long id) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         feedService.deletePost(currentUser, id);
+        publishFeedChange(currentUser, "POST_DELETED", id);
         return ResponseEntity.noContent().build();
     }
 
@@ -122,6 +144,7 @@ public class FeedController {
             @PathVariable Long id) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         PostResponse response = feedService.pinPost(currentUser, id);
+        publishFeedChange(currentUser, "POST_PINNED", id);
         return ResponseEntity.ok(response);
     }
 
@@ -133,6 +156,7 @@ public class FeedController {
         AppUser currentUser = loggedInUserService.resolve(principal);
         ReactionResponse response = feedService.toggleReaction(currentUser, id, request.reactionType());
         engagementService.recordActivity(currentUser, "REACTION_GIVEN", 2);
+        publishFeedChange(currentUser, "POST_REACTION_CHANGED", id);
         return ResponseEntity.ok(response);
     }
 
@@ -145,6 +169,7 @@ public class FeedController {
         if (response.liked()) {
             engagementService.recordActivity(currentUser, "POST_LIKED", 2);
         }
+        publishFeedChange(currentUser, "POST_LIKE_CHANGED", id);
         return ResponseEntity.ok(response);
     }
 
@@ -154,6 +179,7 @@ public class FeedController {
             @PathVariable Long id) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         PostResponse response = feedService.toggleBookmark(currentUser, id);
+        publishFeedChange(currentUser, "POST_BOOKMARK_CHANGED", id);
         return ResponseEntity.ok(response);
     }
 
@@ -178,6 +204,7 @@ public class FeedController {
         AppUser currentUser = loggedInUserService.resolve(principal);
         CommentLikeToggleResponse response = feedService.toggleCommentLike(currentUser, commentId);
         engagementService.recordActivity(currentUser, "COMMENT_LIKED", 2);
+        publishFeedChange(currentUser, "COMMENT_LIKE_CHANGED", commentId);
         return ResponseEntity.ok(response);
     }
 
@@ -194,6 +221,7 @@ public class FeedController {
         AppUser currentUser = loggedInUserService.resolve(principal);
         CommentResponse response = feedService.addComment(currentUser, id, request);
         engagementService.recordActivity(currentUser, "COMMENT", 5);
+        publishFeedChange(currentUser, "COMMENT_CREATED", id);
         return ResponseEntity.ok(response);
     }
 
@@ -203,6 +231,7 @@ public class FeedController {
             @PathVariable Long commentId) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         feedService.deleteComment(currentUser, commentId);
+        publishFeedChange(currentUser, "COMMENT_DELETED", commentId);
         return ResponseEntity.noContent().build();
     }
 
@@ -212,6 +241,7 @@ public class FeedController {
             @PathVariable Long commentId) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         CommentResponse response = feedService.pinComment(currentUser, commentId);
+        publishFeedChange(currentUser, "COMMENT_PINNED", commentId);
         return ResponseEntity.ok(response);
     }
 
@@ -221,6 +251,7 @@ public class FeedController {
             @PathVariable Long commentId) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         CommentResponse response = feedService.markAcceptedAnswer(currentUser, commentId);
+        publishFeedChange(currentUser, "COMMENT_ANSWER_CHANGED", commentId);
         return ResponseEntity.ok(response);
     }
 
@@ -231,6 +262,7 @@ public class FeedController {
             @RequestParam String option) {
         AppUser currentUser = loggedInUserService.resolve(principal);
         PostResponse response = feedService.voteOnPoll(currentUser, id, option);
+        publishFeedChange(currentUser, "POLL_VOTE_CHANGED", id);
         return ResponseEntity.ok(response);
     }
 
@@ -261,6 +293,7 @@ public class FeedController {
             reactionType = CommentReactionType.LIKE;
         }
         CommentReactionToggleResponse response = feedService.toggleCommentReaction(currentUser, commentId, reactionType);
+        publishFeedChange(currentUser, "COMMENT_REACTION_CHANGED", commentId);
         return ResponseEntity.ok(response);
     }
 

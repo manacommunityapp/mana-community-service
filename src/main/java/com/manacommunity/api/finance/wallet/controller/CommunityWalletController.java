@@ -17,6 +17,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 
 @Slf4j
 @RestController
@@ -40,17 +46,21 @@ public class CommunityWalletController {
     @GetMapping("/my/transactions")
     public ResponseEntity<ApiResponse<Page<CommunityWalletTransaction>>> getMyTransactions(
             @AuthenticationPrincipal UserPrincipal principal,
-            Pageable pageable) {
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        if (page < 0 || size < 1) throw new org.springframework.web.server.ResponseStatusException(
+                HttpStatus.BAD_REQUEST, "page must be non-negative and size must be positive");
         Long communityId = principal.getCommunityId();
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ApiResponse.ok(
-                walletService.getTransactionHistory(user.getId(), communityId, pageable)));
+                walletService.getTransactionHistory(user.getId(), communityId,
+                        PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.DESC, "initiatedAt")))));
     }
 
     @PostMapping("/topup")
     public ResponseEntity<ApiResponse<TopupInitResult>> initiateTopup(
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestBody TopupRequest req) {
+            @Valid @RequestBody TopupRequest req) {
         Long communityId = principal.getCommunityId();
         AppUser user = loggedInUserService.resolve(principal);
         TopupInitResult result = walletService.initiateTopup(user.getId(), communityId,
@@ -70,7 +80,7 @@ public class CommunityWalletController {
     @PostMapping("/topup/confirm")
     public ResponseEntity<ApiResponse<CommunityWalletTransaction>> confirmTopup(
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestBody ConfirmTopupPayload req) {
+            @Valid @RequestBody ConfirmTopupPayload req) {
         Long communityId = requireCommunityId(principal);
         AppUser user = loggedInUserService.resolve(principal);
         try {
@@ -97,15 +107,15 @@ public class CommunityWalletController {
      * fields; the signed triplet is required because the wallet is credited here.
      */
     public record ConfirmTopupPayload(
-            String externalTxnRef,
-            String razorpayOrderId,
-            String razorpayPaymentId,
-            String razorpaySignature) {}
+            @NotBlank @Size(max = 128) String externalTxnRef,
+            @NotBlank @Size(max = 128) String razorpayOrderId,
+            @NotBlank @Size(max = 128) String razorpayPaymentId,
+            @NotBlank @Size(max = 512) String razorpaySignature) {}
 
     @PostMapping("/pay/invoice")
     public ResponseEntity<ApiResponse<CommunityWalletTransaction>> payInvoice(
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestBody PayInvoiceRequest req) {
+            @Valid @RequestBody PayInvoiceRequest req) {
         Long communityId = principal.getCommunityId();
         AppUser user = loggedInUserService.resolve(principal);
         CommunityWalletTransaction txn = walletService.payInvoice(
@@ -116,7 +126,7 @@ public class CommunityWalletController {
     @PostMapping("/pay/booking")
     public ResponseEntity<ApiResponse<CommunityWalletTransaction>> payBooking(
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestBody PayBookingRequest req) {
+            @Valid @RequestBody PayBookingRequest req) {
         Long communityId = principal.getCommunityId();
         AppUser user = loggedInUserService.resolve(principal);
         CommunityWalletTransaction txn = walletService.payBooking(

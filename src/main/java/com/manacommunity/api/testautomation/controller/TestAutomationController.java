@@ -7,6 +7,7 @@ import com.manacommunity.api.testautomation.entity.HardwareSimulatorTest.*;
 import com.manacommunity.api.testautomation.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -52,6 +53,7 @@ public class TestAutomationController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> seedDemo() {
         apiRepo.deleteAll(); mobileRepo.deleteAll(); hwRepo.deleteAll();
 

@@ -18,7 +18,7 @@ import java.time.LocalTime;
 import java.util.List;
 
 @RestController("homeServiceBookingController")
-@RequestMapping({"/api/v1/home-services/bookings", "/v1/home-services/bookings"})
+@RequestMapping({"/api/v1/home-services/bookings", "/v1/home-services/bookings", "/api/home-services/bookings"})
 @RequiredArgsConstructor
 public class HomeServiceBookingController {
     private final HomeServiceBookingService bookingService;
@@ -70,6 +70,14 @@ public class HomeServiceBookingController {
         return ResponseEntity.ok(bookingService.completeWithOtp(id, otp));
     }
 
+    @PostMapping("/{id}/complete-photo")
+    public ResponseEntity<HomeServiceBookingEntity> completeWithPhoto(
+            @PathVariable String id,
+            @RequestBody(required = false) java.util.Map<String, String> body) {
+        String photoUrl = body != null ? body.get("photoUrl") : null;
+        return ResponseEntity.ok(bookingService.completeWithPhoto(id, photoUrl));
+    }
+
     @PostMapping("/{id}/pay")
     public ResponseEntity<HomeServiceBookingEntity> processPayment(
             @PathVariable String id,
@@ -87,7 +95,7 @@ public class HomeServiceBookingController {
         return ResponseEntity.ok(bookingService.processPayment(id, amount, paymentMethod));
     }
 
-    @GetMapping("/mine")
+    @GetMapping({"/mine", "/my"})
     public ResponseEntity<List<HomeServiceBookingEntity>> getMyBookings(
             @AuthenticationPrincipal UserPrincipal principal) {
         String residentId = principal != null ? String.valueOf(principal.getId()) : "1";

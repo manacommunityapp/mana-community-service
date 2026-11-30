@@ -162,7 +162,9 @@ public class PrivacyController {
     public ResponseEntity<?> requestAnonymization(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(Map.of("status", "ANONYMIZED", "userId", user.getId(), "message", "User PII scrubbed from public indexes"));
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        DataDeletionRequestDto request = dataDeletionService.submitRequest(user.getId(), "User requested anonymization", communityId);
+        return ResponseEntity.accepted().body(Map.of("status", "REQUESTED", "requestId", request.getId(), "message", "Anonymization request submitted for review."));
     }
 
     @GetMapping("/audit-log")
@@ -224,6 +226,7 @@ public class PrivacyController {
 
         DataRightsRequest req = DataRightsRequest.builder()
                 .userId(user.getId())
+                .communityId(user.getCommunity() != null ? user.getCommunity().getId() : null)
                 .userEmail(user.getEmail())
                 .rightType(rightType)
                 .description(description)
@@ -254,8 +257,12 @@ public class PrivacyController {
 
     @GetMapping("/admin/data-rights")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
-    public ResponseEntity<?> getAdminDataRightsRequests() {
-        return ResponseEntity.ok(rightsRepo.findByStatusOrderByCreatedAtAsc("PENDING"));
+    public ResponseEntity<?> getAdminDataRightsRequests(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser admin = loggedInUserService.resolve(principal);
+        if ("SUPER_ADMIN".equalsIgnoreCase(admin.getRole())) return ResponseEntity.ok(rightsRepo.findByStatusOrderByCreatedAtAsc("PENDING"));
+        Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
+        if (communityId == null) throw new org.springframework.security.access.AccessDeniedException("Community context is required.");
+        return ResponseEntity.ok(rightsRepo.findByCommunityIdAndStatusOrderByCreatedAtAsc(communityId, "PENDING"));
     }
 
     @PostMapping("/admin/data-rights/{id}/process")
@@ -265,8 +272,11 @@ public class PrivacyController {
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser admin = loggedInUserService.resolve(principal);
-        DataRightsRequest req = rightsRepo.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Request not found: " + id));
+        DataRightsRequest req = rightsRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Request not found: " + id));
+        if (!"SUPER_ADMIN".equalsIgnoreCase(admin.getRole())) {
+            Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
+            if (communityId == null || !communityId.equals(req.getCommunityId())) throw new org.springframework.security.access.AccessDeniedException("Request is outside the administrator community.");
+        }
         req.setStatus(Objects.toString(body.get("status"), "COMPLETED").toUpperCase());
         req.setAdminNotes(body.get("notes"));
         req.setProcessedBy(admin.getId());
@@ -310,6 +320,8 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if ("SUPER_ADMIN".equalsIgnoreCase(user.getRole())) return ResponseEntity.ok(dataDeletionService.getAllPendingRequests());
+        if (communityId == null) throw new org.springframework.security.access.AccessDeniedException("Community context is required.");
         return ResponseEntity.ok(dataDeletionService.getCommunityRequests(communityId));
     }
 
@@ -321,7 +333,8 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         String notes = (body != null) ? body.get("notes") : null;
-        return ResponseEntity.ok(dataDeletionService.processDeletion(id, user.getId(), notes));
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(dataDeletionService.processDeletion(id, user.getId(), notes, communityId, "SUPER_ADMIN".equalsIgnoreCase(user.getRole())));
     }
 
     @PostMapping("/admin/deletion-requests/{id}/reject")
@@ -332,7 +345,8 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         String notes = (body != null) ? body.get("notes") : null;
-        return ResponseEntity.ok(dataDeletionService.rejectRequest(id, user.getId(), notes));
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(dataDeletionService.rejectRequest(id, user.getId(), notes, communityId, "SUPER_ADMIN".equalsIgnoreCase(user.getRole())));
     }
 
     // ── Retention Policies ─────────────────────────────────────────────────
@@ -350,8 +364,11 @@ public class PrivacyController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public ResponseEntity<DataRetentionPolicyDto> updateRetentionPolicy(
             @PathVariable Long id,
-            @RequestBody DataRetentionPolicyDto dto) {
-        return ResponseEntity.ok(retentionService.updatePolicy(id, dto));
+            @RequestBody DataRetentionPolicyDto dto,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser admin = loggedInUserService.resolve(principal);
+        Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
+        return ResponseEntity.ok(retentionService.updatePolicy(id, dto, communityId, "SUPER_ADMIN".equalsIgnoreCase(admin.getRole())));
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────

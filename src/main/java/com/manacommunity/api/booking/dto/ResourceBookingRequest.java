@@ -25,4 +25,10 @@ public class ResourceBookingRequest {
     private Integer numberOfGuests;
     private List<Long> equipmentIds;
     private String couponCode;
+
+    private Boolean isRecurring;
+    /** DAILY, WEEKLY, BIWEEKLY, MONTHLY */
+    private String recurringPattern;
+    private Integer recurrenceCount;
+    private String recurrenceEndDate;
 }
