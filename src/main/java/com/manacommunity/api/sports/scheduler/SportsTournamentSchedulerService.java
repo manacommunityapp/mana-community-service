@@ -223,6 +223,75 @@ public class SportsTournamentSchedulerService {
     }
 
     @Transactional
+    public SportsMatchResponse updateKnockoutMatchParticipants(
+            Long matchId,
+            SportsMatchParticipantsUpdateRequest request) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+
+        if (match.getRound() != MatchRound.QUARTER_FINAL && match.getRound() != MatchRound.SEMI_FINAL) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Participants can only be changed for quarter-final or semi-final matches");
+        }
+
+        MatchStatus status = match.getStatus();
+        if (status != MatchStatus.DRAFT && status != MatchStatus.PUBLISHED
+                && status != MatchStatus.SCHEDULED && status != MatchStatus.CONFIRMED
+                && status != MatchStatus.POSTPONED && status != MatchStatus.RESCHEDULED) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Participants cannot be changed after a match has started or ended");
+        }
+        if (request.teamAId().equals(request.teamBId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "A team or player cannot be assigned to both sides of a match");
+        }
+
+        Long configId = match.getConfig().getId();
+        java.util.Set<Long> eligibleTeamIds = getConfigTeams(configId).stream()
+                .map(team -> team.get("id"))
+                .filter(Number.class::isInstance)
+                .map(Number.class::cast)
+                .map(Number::longValue)
+                .collect(java.util.stream.Collectors.toSet());
+        if (!eligibleTeamIds.contains(request.teamAId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "First participant must belong to this tournament");
+        }
+        if (!eligibleTeamIds.contains(request.teamBId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Second participant must belong to this tournament");
+        }
+        SportsAuctionTeam teamA = teamRepo.findById(request.teamAId())
+                .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamAId()));
+        SportsAuctionTeam teamB = teamRepo.findById(request.teamBId())
+                .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamBId()));
+
+        boolean participantAlreadyScheduledThisRound = matchRepo.findByConfigId(configId).stream()
+                .filter(other -> !matchId.equals(other.getId()) && other.getRound() == match.getRound())
+                .filter(other -> other.getStatus() != MatchStatus.BYE && other.getStatus() != MatchStatus.AUTO_ADVANCED)
+                .anyMatch(other -> {
+                    Long otherA = other.getTeamA() != null ? other.getTeamA().getId() : null;
+                    Long otherB = other.getTeamB() != null ? other.getTeamB().getId() : null;
+                    return request.teamAId().equals(otherA) || request.teamAId().equals(otherB)
+                            || request.teamBId().equals(otherA) || request.teamBId().equals(otherB);
+                });
+        if (participantAlreadyScheduledThisRound) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "A selected participant is already assigned to another match in this round");
+        }
+
+        LocalDateTime requestedSchedule = parseDateTime(request.scheduledAt());
+        if (!requestedSchedule.equals(match.getScheduledAt())) {
+            match = rescheduleMatch(matchId, request.scheduledAt(), null, null);
+        }
+        match.setTeamA(teamA);
+        match.setTeamB(teamB);
+        match.setPlaceholderTeamA(null);
+        match.setPlaceholderTeamB(null);
+        return toMatchResponse(matchRepo.save(match));
+    }
+
+    @Transactional
     public SportsBatchRescheduleResponse batchReschedule(Long configId, SportsBatchRescheduleRequest req) {
         Long targetConfigId = configId != null ? configId : req.configId();
         List<SportsTournamentMatch> matches;
