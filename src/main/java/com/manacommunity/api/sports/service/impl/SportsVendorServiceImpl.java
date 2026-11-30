@@ -251,6 +251,41 @@ public class SportsVendorServiceImpl implements SportsVendorService {
     }
 
     @Override
+    @Transactional
+    public BookingResponse cancelBooking(Long bookingId, Long residentId) {
+        SportsVendorBooking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("Booking not found: " + bookingId));
+        if (!booking.getResidentId().equals(residentId)) {
+            throw new com.manacommunity.api.exception.InvalidInputException("Not authorized to cancel this booking");
+        }
+        if ("CANCELLED".equals(booking.getBookingStatus())) {
+            throw new com.manacommunity.api.exception.InvalidInputException("Booking already cancelled");
+        }
+        if ("CHECKED_IN".equals(booking.getBookingStatus()) || "COMPLETED".equals(booking.getBookingStatus())) {
+            throw new com.manacommunity.api.exception.InvalidInputException("Cannot cancel a booking that is already " + booking.getBookingStatus().toLowerCase());
+        }
+        booking.setBookingStatus("CANCELLED");
+        bookingRepository.save(booking);
+
+        // Re-open the slot if it was marked as booked
+        slotRepository.findById(booking.getSlotId()).ifPresent(slot -> {
+            if ("BOOKED".equals(slot.getStatus())) {
+                slot.setStatus("AVAILABLE");
+                slotRepository.save(slot);
+            }
+        });
+
+        return toBookingResponse(booking);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<BookingResponse> getMyBookings(Long residentId) {
+        return bookingRepository.findByResidentIdOrderByCreatedAtDesc(residentId)
+                .stream().map(this::toBookingResponse).collect(Collectors.toList());
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Map<String, Object> getDashboardStats(Long vendorId) {
         long totalBookings = bookingRepository.count();

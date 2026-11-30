@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 import static com.manacommunity.api.constants.permissions.SportsPermissions.VIEW_SPORTS_MAIN;
+import static com.manacommunity.api.constants.permissions.SportsPermissions.VIEW_SPORTS_MENU;
 
 @RestController
 @RequestMapping("/api/sports/dashboard")
@@ -30,6 +31,14 @@ public class SportsDashboardController {
     private final LoggedInUserService loggedInUserService;
     private final PermissionCheckService permissionCheckService;
     private final NotificationManagementService notificationService;
+
+    @GetMapping("/all")
+    public ResponseEntity<SportsDashboardResponse> getAll(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(dashboardService.getAll(user));
+    }
 
     @GetMapping("/stats")
     public ResponseEntity<Stats> getStats(

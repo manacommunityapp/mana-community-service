@@ -41,6 +41,24 @@ public class SportsDashboardService {
     private SportsDashboardCacheService dashboardCacheService;
 
     @Transactional(readOnly = true)
+    public SportsDashboardResponse getAll(AppUser user) {
+        Stats stats = getStats(user);
+        List<UpcomingEvent> upcoming = getUpcomingEvents(user);
+        List<TournamentCard> open = getOpenTournaments(user);
+        List<TournamentCard> closed = getClosedTournaments(user);
+        List<MyRegistration> myRegs = getMyRegistrations(user);
+
+        List<SportsDashboardResponse.EventCard> openCards = open.stream()
+                .flatMap(t -> t.events().stream())
+                .toList();
+        List<SportsDashboardResponse.EventCard> closedCards = closed.stream()
+                .flatMap(t -> t.events().stream())
+                .toList();
+
+        return new SportsDashboardResponse(stats, openCards, closedCards, upcoming, myRegs, open);
+    }
+
+    @Transactional(readOnly = true)
     public Stats getStats(AppUser user) {
         boolean isSuperAdmin = user.hasRole(ROLE_SUPER_ADMIN);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;

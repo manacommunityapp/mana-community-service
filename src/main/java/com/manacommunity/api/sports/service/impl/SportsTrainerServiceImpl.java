@@ -196,6 +196,42 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
     }
 
     @Override
+    @Transactional
+    public TrainerSlotBookingResponse rescheduleBooking(Long bookingId, Long newSlotId, Long userId, TrainerSlotBookingRequest request) {
+        TrainerSlotBooking oldBooking = bookingRepo.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found: " + bookingId));
+        if (!oldBooking.getUserId().equals(userId)) {
+            throw new InvalidInputException("Not authorized to reschedule this booking");
+        }
+        if ("CANCELLED".equals(oldBooking.getStatus())) {
+            throw new InvalidInputException("Cannot reschedule a cancelled booking");
+        }
+
+        // Cancel old booking
+        oldBooking.setStatus("CANCELLED");
+        oldBooking.setCancelledAt(LocalDateTime.now());
+        bookingRepo.save(oldBooking);
+
+        TrainerSlot oldSlot = oldBooking.getSlot();
+        if ("BOOKED".equals(oldSlot.getStatus())) {
+            oldSlot.setStatus("OPEN");
+        }
+        oldSlot.setBookedCount(Math.max(0, oldSlot.getBookedCount() - 1));
+        slotRepo.save(oldSlot);
+
+        // Book new slot
+        return bookSlot(newSlotId, userId, request);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SportsTrainerResponse myApplication(Long communityId, Long userId) {
+        return trainerRepo.findByCommunity_IdAndUserIdAndStatusNot(communityId, userId, "REJECTED")
+                .map(this::toResponse)
+                .orElse(null);
+    }
+
+    @Override
     public List<TrainerSlotBookingResponse> myBookings(Long userId, Long communityId) {
         return bookingRepo.findByUserIdAndCommunityIdOrderByBookedAtDesc(userId, communityId)
                 .stream().map(this::toBookingResponse).collect(Collectors.toList());
