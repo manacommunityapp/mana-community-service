@@ -11,6 +11,7 @@ import com.manacommunity.api.visitor.repository.VisitorPassRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -177,31 +178,41 @@ public class DataRetentionService {
         int days = policy.getRetentionPeriodDays();
         LocalDateTime cutoff = LocalDateTime.now().minusDays(days);
 
-        // Fetch all completed/cancelled orders and filter by age in-memory
-        // (avoids complex JPQL across community boundary; runs at 2 AM)
-        List<MarketOrder> oldOrders = marketOrderRepo.findAll(Pageable.unpaged()).stream()
-                .filter(o -> o.getCreatedAt() != null && o.getCreatedAt().isBefore(cutoff))
-                .filter(o -> o.getStatus() == MarketOrder.OrderStatus.COMPLETED
-                          || o.getStatus() == MarketOrder.OrderStatus.CANCELLED
-                          || o.getStatus() == MarketOrder.OrderStatus.REFUNDED)
-                .filter(o -> o.getDeliveryAddress() != null)  // only rows still containing PII
-                .toList();
+        int pageNumber = 0;
+        int totalAnonymized = 0;
+        Page<MarketOrder> page;
+        do {
+            page = marketOrderRepo.findAll(PageRequest.of(pageNumber, RETENTION_BATCH_SIZE));
+            List<MarketOrder> expiredBatch = page.getContent().stream()
+                    .filter(o -> o.getCreatedAt() != null && o.getCreatedAt().isBefore(cutoff))
+                    .filter(o -> o.getStatus() == MarketOrder.OrderStatus.COMPLETED
+                              || o.getStatus() == MarketOrder.OrderStatus.CANCELLED
+                              || o.getStatus() == MarketOrder.OrderStatus.REFUNDED)
+                    .filter(o -> o.getDeliveryAddress() != null)  // only rows still containing PII
+                    .toList();
 
-        if (oldOrders.isEmpty()) return;
+            if (!expiredBatch.isEmpty()) {
+                for (MarketOrder order : expiredBatch) {
+                    // Always ANONYMIZE for orders — deleting financial records is a compliance risk
+                    order.setDeliveryAddress(null);
+                    marketOrderRepo.save(order);
+                }
+                totalAnonymized += expiredBatch.size();
+            }
+            pageNumber++;
+        } while (page.hasNext());
+
+        if (totalAnonymized == 0) {
+            return;
+        }
 
         log.info("Enforcing retention for {} marketplace orders older than {} days (action: {})",
-                oldOrders.size(), days, policy.getActionOnExpiry());
-
-        for (MarketOrder order : oldOrders) {
-            // Always ANONYMIZE for orders — deleting financial records is a compliance risk
-            order.setDeliveryAddress(null);
-            marketOrderRepo.save(order);
-        }
+                totalAnonymized, days, policy.getActionOnExpiry());
 
         privacyAuditService.record(
                 AuditAction.DELETE_PERSONAL_DATA.name(),
                 "MARKETPLACE_ORDER_BATCH",
-                "COUNT:" + oldOrders.size(),
+                "COUNT:" + totalAnonymized,
                 policy.getCommunityId(),
                 "Retention policy enforcement: " + policy.getDataCategory()
         );

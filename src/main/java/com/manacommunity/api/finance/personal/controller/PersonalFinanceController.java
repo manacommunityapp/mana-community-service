@@ -209,6 +209,14 @@ public class PersonalFinanceController {
         return ResponseEntity.ok(financeService.getBills(user));
     }
 
+    @PostMapping({"/api/v1/personal-finance/bills", "/personal-finance/bills"})
+    public ResponseEntity<PersonalBillDto> createBill(
+            @Valid @RequestBody PersonalBillDto dto,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(financeService.createBill(dto, user));
+    }
+
     @PostMapping({"/api/v1/personal-finance/bills/{id}/mark-paid", "/personal-finance/bills/{id}/mark-paid"})
     public ResponseEntity<Void> markBillPaid(
             @PathVariable("id") String id,
@@ -216,6 +224,32 @@ public class PersonalFinanceController {
         AppUser user = loggedInUserService.resolve(principal);
         financeService.markBillPaid(id, user);
         return ResponseEntity.ok().build();
+    }
+
+    // ─── Receipts ────────────────────────────────────────────────────────────────
+
+    @GetMapping({"/api/v1/personal-finance/receipts", "/personal-finance/receipts"})
+    public ResponseEntity<List<PersonalReceiptDto>> getReceipts(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(financeService.getReceipts(user));
+    }
+
+    @PostMapping({"/api/v1/personal-finance/receipts", "/personal-finance/receipts"})
+    public ResponseEntity<PersonalReceiptDto> uploadReceipt(
+            @Valid @RequestBody PersonalReceiptDto dto,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(financeService.uploadReceipt(dto, user));
+    }
+
+    @DeleteMapping({"/api/v1/personal-finance/receipts/{id}", "/personal-finance/receipts/{id}"})
+    public ResponseEntity<Map<String, Boolean>> deleteReceipt(
+            @PathVariable("id") String id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        financeService.deleteReceipt(id, user);
+        return ResponseEntity.ok(Map.of("success", true));
     }
 
     // ─── Installments & Loans (P3) ──────────────────────────────────────────────

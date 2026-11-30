@@ -4,6 +4,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -16,9 +18,11 @@ import java.time.Instant;
 public class VendorPanRegistryEntity {
 
     @Id
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "pan", nullable = false, length = 10)
     private String pan;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "entity_type_char", nullable = false, length = 1)
     private String entityTypeChar;
 

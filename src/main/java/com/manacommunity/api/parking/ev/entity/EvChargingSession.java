@@ -9,7 +9,7 @@ import lombok.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-@Entity
+@Entity(name = "ParkingEvChargingSession")
 @Table(name = "ev_charging_session")
 @Getter
 @Setter

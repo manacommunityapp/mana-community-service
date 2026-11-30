@@ -17,10 +17,10 @@ public interface BookingWaitlistRepository extends JpaRepository<BookingWaitlist
 
     Optional<BookingWaitlist> findBySlotIdAndResidentId(Long slotId, Long residentId);
 
-    @Query("SELECT w FROM BookingWaitlist w WHERE w.status = 'OFFERED' AND w.offerExpiresAt < :now")
+    @Query("SELECT w FROM AmenityBookingWaitlist w WHERE w.status = 'OFFERED' AND w.offerExpiresAt < :now")
     List<BookingWaitlist> findExpiredOffers(@Param("now") Instant now);
 
-    @Query("SELECT MAX(w.position) FROM BookingWaitlist w WHERE w.slotId = :slotId")
+    @Query("SELECT MAX(w.position) FROM AmenityBookingWaitlist w WHERE w.slotId = :slotId")
     Optional<Integer> findMaxPosition(@Param("slotId") Long slotId);
 
     long countBySlotIdAndStatus(Long slotId, String status);

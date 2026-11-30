@@ -1,6 +1,6 @@
 -- Asset registry with warranty tracking and Annual Maintenance Contracts.
 CREATE TABLE IF NOT EXISTS helpdesk_asset (
-    id                   BIGINT AUTO_INCREMENT PRIMARY KEY,
+    id                   BIGSERIAL PRIMARY KEY,
     community_id         BIGINT         NOT NULL,
     asset_tag            VARCHAR(50)    NOT NULL,
     name                 VARCHAR(200)   NOT NULL,
@@ -16,15 +16,16 @@ CREATE TABLE IF NOT EXISTS helpdesk_asset (
     warranty_contact     VARCHAR(100),
     status               VARCHAR(20)    NOT NULL DEFAULT 'ACTIVE',
     notes                VARCHAR(1000),
-    created_at           DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    updated_at           DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    created_at           TIMESTAMP      NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMP      NOT NULL DEFAULT NOW(),
 
-    INDEX idx_asset_community (community_id),
-    UNIQUE INDEX idx_asset_tag (asset_tag)
+    CONSTRAINT uq_asset_tag UNIQUE (asset_tag)
 );
 
+CREATE INDEX IF NOT EXISTS idx_asset_community ON helpdesk_asset (community_id);
+
 CREATE TABLE IF NOT EXISTS helpdesk_asset_amc (
-    id                    BIGINT AUTO_INCREMENT PRIMARY KEY,
+    id                    BIGSERIAL PRIMARY KEY,
     asset_id              BIGINT         NOT NULL,
     vendor_name           VARCHAR(200)   NOT NULL,
     vendor_contact        VARCHAR(100),
@@ -35,9 +36,10 @@ CREATE TABLE IF NOT EXISTS helpdesk_asset_amc (
     renewal_reminder_days INT            NOT NULL DEFAULT 30,
     status                VARCHAR(20)    NOT NULL DEFAULT 'ACTIVE',
     notes                 VARCHAR(1000),
-    created_at            DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    updated_at            DATETIME(6)    NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+    created_at            TIMESTAMP      NOT NULL DEFAULT NOW(),
+    updated_at            TIMESTAMP      NOT NULL DEFAULT NOW(),
 
-    INDEX idx_amc_asset (asset_id),
     CONSTRAINT fk_amc_asset FOREIGN KEY (asset_id) REFERENCES helpdesk_asset (id)
 );
+
+CREATE INDEX IF NOT EXISTS idx_amc_asset ON helpdesk_asset_amc (asset_id);

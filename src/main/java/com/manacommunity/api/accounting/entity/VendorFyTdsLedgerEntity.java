@@ -4,6 +4,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
@@ -24,6 +26,7 @@ public class VendorFyTdsLedgerEntity {
     @Column(name = "fy_code", nullable = false, length = 10)
     private String fyCode;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "vendor_pan", nullable = false, length = 10)
     private String vendorPan;
 

@@ -88,6 +88,10 @@ public class Resource extends BaseAuditEntity {
     @Column(name = "cancellation_hours")
     private Integer cancellationHours;
 
+    @Column(name = "late_cancellation_fee_percent", precision = 5, scale = 2)
+    @Builder.Default
+    private java.math.BigDecimal lateCancellationFeePercent = new java.math.BigDecimal("25.00");
+
     @Column(name = "auto_cancel")
     @Builder.Default
     private boolean autoCancel = false;

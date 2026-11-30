@@ -3,6 +3,7 @@ package com.manacommunity.api.amenity.repository;
 import com.manacommunity.api.amenity.entity.FlatBookingQuota;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -23,4 +24,19 @@ public interface FlatBookingQuotaRepository extends JpaRepository<FlatBookingQuo
                                               @Param("flatNo") String flatNo,
                                               @Param("facilityId") Long facilityId,
                                               @Param("weekStart") LocalDate weekStart);
+
+    /**
+     * Atomically creates a zeroed quota row if none exists yet, eliminating first-insert race
+     * conditions before acquiring {@link #findForUpdate}.
+     */
+    @Modifying
+    @Query(value = "INSERT INTO flat_booking_quotas " +
+                   "(community_id, flat_no, facility_id, week_start, bookings_used, active_peak_bookings, version) " +
+                   "VALUES (:communityId, :flatNo, :facilityId, :weekStart, 0, 0, 0) " +
+                   "ON CONFLICT (community_id, flat_no, facility_id, week_start) DO NOTHING",
+           nativeQuery = true)
+    int insertIfAbsent(@Param("communityId") Long communityId,
+                       @Param("flatNo") String flatNo,
+                       @Param("facilityId") Long facilityId,
+                       @Param("weekStart") LocalDate weekStart);
 }

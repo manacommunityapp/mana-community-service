@@ -6,7 +6,7 @@ import lombok.*;
 import java.time.Instant;
 import java.time.LocalDate;
 
-@Entity
+@Entity(name = "FreshKitchenSubscriptionPause")
 @Table(name = "fresh_subscription_pause")
 @Getter
 @Setter

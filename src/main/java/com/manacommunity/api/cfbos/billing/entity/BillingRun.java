@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-@Entity
+@Entity(name = "CfbosBillingRun")
 @Table(name = "cfbos_billing_run")
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
 public class BillingRun {

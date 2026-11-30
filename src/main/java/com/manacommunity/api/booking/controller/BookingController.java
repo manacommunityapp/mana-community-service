@@ -175,6 +175,16 @@ public class BookingController {
                 .body(bookingService.createBooking(request, user, user.getCommunity()));
     }
 
+    @PostMapping("/bookings/recurring")
+    @PreAuthorize("hasAnyAuthority('View Resource Booking', 'View Amenities', 'Book Amenity')")
+    public ResponseEntity<List<ResourceBookingResponse>> createRecurringBookings(
+            @Valid @RequestBody ResourceBookingRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(bookingService.createRecurringBookings(request, user, user.getCommunity()));
+    }
+
     @GetMapping("/bookings/mine")
     @PreAuthorize("hasAnyAuthority('View Resource Booking', 'View Amenities')")
     public ResponseEntity<List<ResourceBookingResponse>> getMyBookings(
@@ -231,6 +241,26 @@ public class BookingController {
         AppUser user = loggedInUserService.resolve(principal);
         String reason = body.getOrDefault("reason", null);
         return ResponseEntity.ok(bookingService.cancelBooking(id, user.getId(), reason));
+    }
+
+    @PutMapping("/bookings/{id}/admin-cancel")
+    @PreAuthorize("hasAnyAuthority('Manage Resource Booking', 'Manage Resources')")
+    public ResponseEntity<ResourceBookingResponse> adminCancelBooking(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser actor = loggedInUserService.resolve(principal);
+        String reason = body != null ? body.get("reason") : null;
+        return ResponseEntity.ok(bookingService.adminCancelBooking(id, actor, reason));
+    }
+
+    @GetMapping("/bookings/{id}/audit-history")
+    @PreAuthorize("hasAnyAuthority('Manage Resource Booking', 'Manage Resources', 'View Booking Analytics')")
+    public ResponseEntity<List<com.manacommunity.api.booking.entity.BookingAuditLog>> getAuditHistory(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(bookingService.getAuditHistory(id));
     }
 
     @PutMapping("/bookings/{id}/approve")

@@ -50,6 +50,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.HashMap;
@@ -758,21 +759,49 @@ public class CashfreePaymentService {
 
     // ─── Webhook Signature Verification ──────────────────────────────────────
 
+    private static final long WEBHOOK_TOLERANCE_MS = 300_000L;
+
     /**
-     * Cashfree webhook signature: HMAC-SHA256(timestamp + "\n" + rawBody, secretKey),
-     * then Base64-encoded.
+     * Cashfree webhook signature: HMAC-SHA256(timestamp + rawBody, secretKey),
+     * then Base64-encoded, verified in constant time within a 5-minute replay window.
      */
     boolean verifyWebhookSignature(String payload, String signature, String timestamp) {
+        if (payload == null || signature == null || signature.isBlank()
+                || timestamp == null || timestamp.isBlank()) {
+            return false;
+        }
+        String secret = properties != null ? properties.getWebhookSecret() : null;
+        if (secret == null || secret.isBlank()) {
+            log.warn("Cashfree webhook secret is not configured; rejecting webhook");
+            return false;
+        }
+        if (!isWebhookTimestampFresh(timestamp.trim())) {
+            log.warn("Cashfree webhook timestamp outside allowed {}ms replay window", WEBHOOK_TOLERANCE_MS);
+            return false;
+        }
         try {
             String signedPayload = timestamp + payload;
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(
-                    properties.getWebhookSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+                    secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             byte[] hmac     = mac.doFinal(signedPayload.getBytes(StandardCharsets.UTF_8));
             String computed = Base64.getEncoder().encodeToString(hmac);
-            return computed.equals(signature);
+            return MessageDigest.isEqual(
+                    computed.getBytes(StandardCharsets.UTF_8),
+                    signature.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             log.debug("Webhook signature verification error: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean isWebhookTimestampFresh(String timestamp) {
+        try {
+            long parsed = Long.parseLong(timestamp);
+            // Cashfree emits epoch milliseconds (13 digits), though some callers pass epoch seconds (10 digits).
+            long timestampMs = parsed < 1_000_000_000_000L ? parsed * 1000L : parsed;
+            return Math.abs(System.currentTimeMillis() - timestampMs) <= WEBHOOK_TOLERANCE_MS;
+        } catch (NumberFormatException ex) {
             return false;
         }
     }

@@ -4,6 +4,8 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.*;
 
 @RestController
@@ -238,7 +240,31 @@ public class ExperiencesController {
         "WELCOME", "FLAT:100"
     );
 
-    // â”€â”€ Experiences â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    private static final Map<String, Experience> EXPERIENCES_STORE = new ConcurrentHashMap<>();
+    private static final Map<String, Booking> BOOKINGS_STORE = new ConcurrentHashMap<>();
+    private static final Map<String, WaitlistEntry> WAITLIST_STORE = new ConcurrentHashMap<>();
+    private static final Map<String, RefundRequest> REFUNDS_STORE = new ConcurrentHashMap<>();
+    private static final List<Review> REVIEWS_STORE = new CopyOnWriteArrayList<>();
+
+    static {
+        for (Experience e : MOCK_EXPERIENCES) {
+            EXPERIENCES_STORE.put(e.id(), e);
+        }
+        REVIEWS_STORE.addAll(MOCK_REVIEWS);
+        for (int i = 0; i < 3 && i < MOCK_EXPERIENCES.size(); i++) {
+            Experience e = MOCK_EXPERIENCES.get(i);
+            String bId = "EXP-" + (1001 + i);
+            BOOKINGS_STORE.put(bId, new Booking(
+                bId, e.id(), e.title(), e.category(), e.emoji(), e.backdropColor(),
+                "GENERAL", 2, e.priceIndividual() != null ? e.priceIndividual() * 2.0 : 0,
+                e.priceIndividual() != null ? e.priceIndividual() * 2.0 : 0, 0, null,
+                "CONFIRMED", LocalDate.now().minusDays(i + 1).format(DateTimeFormatter.ISO_LOCAL_DATE),
+                "EXP-QR-EXP-" + (1001 + i), "NONE", null
+            ));
+        }
+    }
+
+    // -- Experiences --
 
     @GetMapping
     public List<Experience> getExperiences(
@@ -246,7 +272,7 @@ public class ExperiencesController {
         @RequestParam(required = false) String category,
         @RequestParam(required = false) String query
     ) {
-        return MOCK_EXPERIENCES.stream()
+        return EXPERIENCES_STORE.values().stream()
             .filter(e -> featured == null || !featured || e.isFeatured())
             .filter(e -> category == null || e.category().equalsIgnoreCase(category))
             .filter(e -> query == null || e.title().toLowerCase().contains(query.toLowerCase())
@@ -256,11 +282,11 @@ public class ExperiencesController {
 
     @GetMapping("/{id}")
     public Map<String, Object> getExperience(@PathVariable String id) {
-        return MOCK_EXPERIENCES.stream()
-            .filter(e -> e.id().equals(id))
-            .findFirst()
-            .map(e -> Map.<String, Object>of("experience", e))
-            .orElse(Map.<String, Object>of("error", "Not found"));
+        Experience exp = EXPERIENCES_STORE.get(id);
+        if (exp != null) {
+            return Map.of("experience", exp);
+        }
+        return Map.of("error", "Not found");
     }
 
     // â”€â”€ Booking â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -268,7 +294,18 @@ public class ExperiencesController {
     @PostMapping("/book")
     public BookResult book(@RequestBody BookRequest req) {
         String bookingId = "EXP-" + System.currentTimeMillis();
-        double base = req.attendeeCount() * 200.0;
+        Experience exp = EXPERIENCES_STORE.get(req.experienceId());
+        double perTicket = 200.0;
+        if (exp != null) {
+            if ("GROUP".equalsIgnoreCase(req.ticketType()) && exp.priceGroup() != null) {
+                perTicket = exp.priceGroup().doubleValue();
+            } else if (exp.priceIndividual() != null) {
+                perTicket = exp.priceIndividual().doubleValue();
+            } else if (exp.isFree()) {
+                perTicket = 0.0;
+            }
+        }
+        double base = req.attendeeCount() * perTicket;
         double discount = 0;
         if (req.couponCode() != null && COUPON_CODES.containsKey(req.couponCode().toUpperCase())) {
             String[] parts = COUPON_CODES.get(req.couponCode().toUpperCase()).split(":");
@@ -277,26 +314,84 @@ public class ExperiencesController {
                 : Double.parseDouble(parts[1]);
         }
         double total = Math.max(0, base - discount);
-        String upi = "upi://pay?pa=manaexperiences@ybl&pn=ManaExperiences&am=" + total
-                   + "&cu=INR&tn=EXP+" + bookingId;
-        return new BookResult(bookingId, upi, total, discount,
-            req.couponCode(), "EXP-QR-" + bookingId, "CONFIRMED");
+        String upi = total > 0
+            ? "upi://pay?pa=manaexperiences@ybl&pn=ManaExperiences&am=" + total + "&cu=INR&tn=EXP+" + bookingId
+            : null;
+
+        Booking booking = new Booking(
+            bookingId,
+            req.experienceId(),
+            exp != null ? exp.title() : "Community Experience",
+            exp != null ? exp.category() : "WORKSHOPS",
+            exp != null ? exp.emoji() : "✨",
+            exp != null ? exp.backdropColor() : "#059669",
+            req.ticketType() != null ? req.ticketType() : "GENERAL",
+            req.attendeeCount() > 0 ? req.attendeeCount() : 1,
+            total,
+            base,
+            discount,
+            req.couponCode(),
+            "CONFIRMED",
+            LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
+            "EXP-QR-" + bookingId,
+            "NONE",
+            req.familyMembers()
+        );
+        BOOKINGS_STORE.put(bookingId, booking);
+
+        if (exp != null) {
+            int newCount = exp.registeredCount() + req.attendeeCount();
+            EXPERIENCES_STORE.put(exp.id(), new Experience(
+                exp.id(), exp.title(), exp.category(), exp.emoji(), exp.backdropColor(),
+                exp.description(), exp.organizerName(), exp.organizerVerified(),
+                exp.venue(), exp.venueArea(), exp.startDate(), exp.startTime(),
+                exp.durationMins(), exp.isFree(), exp.priceIndividual(), exp.priceGroup(),
+                exp.groupMinSize(), exp.groupCurrentSize(), exp.groupDeadline(),
+                exp.visibility(), exp.communityTag(), exp.capacity(), newCount,
+                exp.status(), exp.isFeatured(), exp.tags(), exp.ageSuitability(),
+                exp.refundPolicy()
+            ));
+        }
+
+        return new BookResult(bookingId, upi, total, discount, req.couponCode(), "EXP-QR-" + bookingId, "CONFIRMED");
     }
 
     @GetMapping("/my-bookings")
     public List<Booking> getMyBookings() {
-        List<Booking> bookings = new ArrayList<>();
-        for (int i = 0; i < 3 && i < MOCK_EXPERIENCES.size(); i++) {
-            Experience e = MOCK_EXPERIENCES.get(i);
-            bookings.add(new Booking(
-                "EXP-" + (1001 + i), e.id(), e.title(), e.category(), e.emoji(), e.backdropColor(),
-                "GENERAL", 2, e.priceIndividual() != null ? e.priceIndividual() * 2.0 : 0,
-                e.priceIndividual() != null ? e.priceIndividual() * 2.0 : 0, 0, null,
-                "CONFIRMED", LocalDate.now().minusDays(i + 1).format(DateTimeFormatter.ISO_LOCAL_DATE),
-                "EXP-QR-EXP-" + (1001 + i), "NONE", null
-            ));
+        return new ArrayList<>(BOOKINGS_STORE.values());
+    }
+
+    @PostMapping({"/bookings/{bookingId}/cancel", "/{bookingId}/cancel"})
+    public Map<String, Object> cancelBooking(@PathVariable String bookingId) {
+        Booking booking = BOOKINGS_STORE.get(bookingId);
+        if (booking != null) {
+            Booking updated = new Booking(
+                booking.bookingId(), booking.experienceId(), booking.experienceTitle(),
+                booking.category(), booking.emoji(), booking.backdropColor(),
+                booking.ticketType(), booking.attendeeCount(), booking.totalAmount(),
+                booking.originalAmount(), booking.discountAmount(), booking.couponCode(),
+                "CANCELLED", booking.bookedAt(), booking.qrData(), booking.refundStatus(),
+                booking.familyMembers()
+            );
+            BOOKINGS_STORE.put(bookingId, updated);
+
+            Experience exp = EXPERIENCES_STORE.get(booking.experienceId());
+            if (exp != null && exp.registeredCount() >= booking.attendeeCount()) {
+                EXPERIENCES_STORE.put(exp.id(), new Experience(
+                    exp.id(), exp.title(), exp.category(), exp.emoji(), exp.backdropColor(),
+                    exp.description(), exp.organizerName(), exp.organizerVerified(),
+                    exp.venue(), exp.venueArea(), exp.startDate(), exp.startTime(),
+                    exp.durationMins(), exp.isFree(), exp.priceIndividual(), exp.priceGroup(),
+                    exp.groupMinSize(), exp.groupCurrentSize(), exp.groupDeadline(),
+                    exp.visibility(), exp.communityTag(), exp.capacity(),
+                    Math.max(0, exp.registeredCount() - booking.attendeeCount()),
+                    exp.status(), exp.isFeatured(), exp.tags(), exp.ageSuitability(),
+                    exp.refundPolicy()
+                ));
+            }
+            return Map.of("success", true, "message", "Booking cancelled successfully");
         }
-        return bookings;
+        return Map.of("success", false, "message", "Booking not found");
     }
 
     // â”€â”€ P2: Commerce â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -317,71 +412,101 @@ public class ExperiencesController {
         return new CouponResult(true, code, parts[0], value, discountAmt, finalAmt, msg);
     }
 
-    @PostMapping("/waitlist")
-    public WaitlistEntry joinWaitlist(@RequestBody Map<String, Object> body) {
-        return new WaitlistEntry(
-            "WL-" + System.currentTimeMillis(),
-            (String) body.getOrDefault("experienceId", "exp-001"),
-            (int) (Math.random() * 10 + 1),
+    @PostMapping({"/waitlist", "/{id}/waitlist"})
+    public WaitlistEntry joinWaitlist(@PathVariable(required = false) String id, @RequestBody Map<String, Object> body) {
+        String expId = id != null ? id : (String) body.getOrDefault("experienceId", "exp-001");
+        long currentCount = WAITLIST_STORE.values().stream().filter(w -> w.experienceId().equals(expId)).count();
+        String waitlistId = "WL-" + System.currentTimeMillis();
+        WaitlistEntry entry = new WaitlistEntry(
+            waitlistId,
+            expId,
+            (int) (currentCount + 1),
             (String) body.getOrDefault("name", "Resident"),
             (String) body.getOrDefault("phone", ""),
             LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
         );
+        WAITLIST_STORE.put(waitlistId, entry);
+        return entry;
     }
 
-    @PostMapping("/refund")
-    public RefundRequest requestRefund(@RequestBody Map<String, Object> body) {
-        return new RefundRequest(
-            "RFD-" + System.currentTimeMillis(),
-            (String) body.getOrDefault("bookingId", ""),
-            (String) body.getOrDefault("reason", ""),
-            ((Number) body.getOrDefault("amount", 0)).doubleValue(),
+    @PostMapping({"/refund", "/bookings/{bookingId}/refund"})
+    public RefundRequest requestRefund(@PathVariable(required = false) String bookingId, @RequestBody Map<String, Object> body) {
+        String bId = bookingId != null ? bookingId : (String) body.getOrDefault("bookingId", "");
+        Booking booking = BOOKINGS_STORE.get(bId);
+        if (booking != null) {
+            BOOKINGS_STORE.put(bId, new Booking(
+                booking.bookingId(), booking.experienceId(), booking.experienceTitle(),
+                booking.category(), booking.emoji(), booking.backdropColor(),
+                booking.ticketType(), booking.attendeeCount(), booking.totalAmount(),
+                booking.originalAmount(), booking.discountAmount(), booking.couponCode(),
+                booking.status(), booking.bookedAt(), booking.qrData(), "REQUESTED",
+                booking.familyMembers()
+            ));
+        }
+        String refundId = "RFD-" + System.currentTimeMillis();
+        double amount = ((Number) body.getOrDefault("amount", booking != null ? booking.totalAmount() : 0)).doubleValue();
+        RefundRequest req = new RefundRequest(
+            refundId,
+            bId,
+            (String) body.getOrDefault("reason", "Resident requested refund"),
+            amount,
             "REQUESTED",
             LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
             5
         );
+        REFUNDS_STORE.put(refundId, req);
+        return req;
     }
 
-    @GetMapping("/organizer")
+    @GetMapping({"/organizer", "/my-organized"})
     public List<Experience> getOrganizerExperiences() {
-        return MOCK_EXPERIENCES.stream().limit(2).collect(Collectors.toList());
+        return EXPERIENCES_STORE.values().stream().filter(Experience::organizerVerified).limit(4).collect(Collectors.toList());
     }
 
-    @GetMapping("/organizer/{id}/report")
+    @GetMapping({"/organizer/{id}/report", "/{id}/organizer-report"})
     public OrganizerReport getOrganizerReport(@PathVariable String id) {
-        Experience exp = MOCK_EXPERIENCES.stream()
-            .filter(e -> e.id().equals(id))
-            .findFirst()
-            .orElse(MOCK_EXPERIENCES.get(0));
-        double revenue = exp.priceIndividual() != null ? exp.registeredCount() * exp.priceIndividual() : 0;
+        Experience exp = EXPERIENCES_STORE.getOrDefault(id, EXPERIENCES_STORE.values().iterator().next());
+        List<Booking> matchingBookings = BOOKINGS_STORE.values().stream()
+            .filter(b -> b.experienceId().equals(exp.id()))
+            .collect(Collectors.toList());
+
+        double revenue = matchingBookings.stream().mapToDouble(Booking::totalAmount).sum();
         double fee = revenue * 0.05;
-        List<Map<String, Object>> breakdown = List.of(
-            Map.of("type", "GENERAL", "count", exp.registeredCount() - 4, "revenue", (exp.registeredCount() - 4) * (exp.priceIndividual() != null ? exp.priceIndividual() : 0)),
-            Map.of("type", "FAMILY", "count", 2, "revenue", 2 * (exp.priceIndividual() != null ? exp.priceIndividual() * 3 : 0)),
-            Map.of("type", "GROUP", "count", 1, "revenue", exp.priceGroup() != null ? exp.priceGroup() : 0)
-        );
+        double refunds = matchingBookings.stream()
+            .filter(b -> "REQUESTED".equals(b.refundStatus()) || "PROCESSED".equals(b.refundStatus()))
+            .mapToDouble(Booking::totalAmount).sum();
+
         List<Map<String, Object>> attendees = new ArrayList<>();
-        String[] names = {"Rahul K", "Priya S", "Ananya R", "Vikram M", "Deepa N"};
-        String[] phones = {"98765-43210", "98765-43211", "98765-43212", "98765-43213", "98765-43214"};
-        for (int i = 0; i < 5; i++) {
+        for (Booking b : matchingBookings) {
             attendees.add(Map.of(
-                "bookingId", "EXP-" + (2001 + i),
-                "name", names[i], "phone", phones[i],
-                "ticketType", "GENERAL", "attendeeCount", 2,
-                "amountPaid", exp.priceIndividual() != null ? exp.priceIndividual() * 2 : 0,
-                "status", "CONFIRMED", "bookedAt", LocalDate.now().minusDays(i + 1).toString(),
-                "checkedIn", i < 3, "refundStatus", "NONE"
+                "bookingId", b.bookingId(),
+                "name", "Resident (" + b.ticketType() + ")",
+                "phone", "98765-00000",
+                "ticketType", b.ticketType(),
+                "attendeeCount", b.attendeeCount(),
+                "amountPaid", b.totalAmount(),
+                "status", b.status(),
+                "bookedAt", b.bookedAt(),
+                "checkedIn", true,
+                "refundStatus", b.refundStatus() != null ? b.refundStatus() : "NONE"
             ));
         }
+        List<Map<String, Object>> breakdown = List.of(
+            Map.of("type", "GENERAL", "count", matchingBookings.size(), "revenue", revenue)
+        );
+
         return new OrganizerReport(
             exp.id(), exp.title(), exp.emoji(), exp.backdropColor(),
-            exp.startDate(), exp.venue(), exp.capacity(), exp.registeredCount(), (int)(exp.registeredCount() * 0.6),
-            revenue, fee, revenue - fee, 0,
-            breakdown, 3, attendees
+            exp.startDate(), exp.venue(), exp.capacity(),
+            matchingBookings.stream().mapToInt(Booking::attendeeCount).sum(),
+            matchingBookings.size(),
+            revenue, fee, revenue - fee, refunds,
+            breakdown, (int) matchingBookings.stream().filter(b -> b.couponCode() != null).count(),
+            attendees
         );
     }
 
-    // â”€â”€ P3: Partners & Coaching â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    // -- P3: Partners & Coaching --
 
     @GetMapping("/partners")
     public List<Partner> getPartners(@RequestParam(required = false) String category) {
@@ -399,7 +524,7 @@ public class ExperiencesController {
 
     @GetMapping("/{id}/reviews")
     public List<Review> getReviews(@PathVariable String id) {
-        return MOCK_REVIEWS.stream()
+        return REVIEWS_STORE.stream()
             .filter(r -> r.experienceId().equals(id))
             .collect(Collectors.toList());
     }
@@ -411,7 +536,7 @@ public class ExperiencesController {
         String initials = parts.length >= 2
             ? parts[0].substring(0, 1) + parts[parts.length - 1].substring(0, 1)
             : (reviewerName.length() >= 2 ? reviewerName.substring(0, 2) : "RR");
-        return new Review(
+        Review review = new Review(
             "rv-" + System.currentTimeMillis(),
             req.experienceId(), reviewerName,
             initials.toUpperCase(), req.rating(), req.title(), req.body(),
@@ -419,6 +544,8 @@ public class ExperiencesController {
             LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE),
             0, true, 0
         );
+        REVIEWS_STORE.add(0, review);
+        return review;
     }
 
     // â”€â”€ P4: Mana Buddy AI â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -25,6 +26,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class DataDeletionService {
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final DataDeletionRequestRepository requestRepo;
     private final AppUserRepository userRepo;
@@ -104,7 +107,7 @@ public class DataDeletionService {
         String anonId = "anon_" + UUID.randomUUID().toString().substring(0, 8);
         targetUser.setFullName("Deactivated User (" + anonId + ")");
         targetUser.setEmail(anonId + "@deleted.manacommunity.com");
-        targetUser.setPhone("000000" + (1000 + (int)(Math.random() * 9000)));
+        targetUser.setPhone("000000" + (1000 + SECURE_RANDOM.nextInt(9000)));
         targetUser.setProfilePicUrl(null);
         targetUser.setGovtIdNumber(null);
         targetUser.setGovtIdType(null);

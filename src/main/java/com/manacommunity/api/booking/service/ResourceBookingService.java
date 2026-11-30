@@ -15,8 +15,11 @@ import com.manacommunity.api.payments.model.PaymentReferenceType;
 import com.manacommunity.api.payments.service.UnifiedPaymentOrderService;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,9 +33,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ResourceBookingService {
+
+    private static final int DEFAULT_PAYMENT_HOLD_MINUTES = 15;
+    private static final int MAX_RECURRENCE_OCCURRENCES = 52;
 
     private final ResourceBookingRepository bookingRepo;
     private final ResourceRepository resourceRepo;
@@ -48,6 +55,20 @@ public class ResourceBookingService {
     private final UnifiedPaymentOrderService paymentOrderService;
     private final ResourceMaintenanceRepository maintenanceRepo;
 
+    @Autowired(required = false)
+    private BookingAuditLogRepository bookingAuditLogRepo;
+
+    @Autowired(required = false)
+    private WaitlistService waitlistService;
+
+    public void setBookingAuditLogRepo(BookingAuditLogRepository bookingAuditLogRepo) {
+        this.bookingAuditLogRepo = bookingAuditLogRepo;
+    }
+
+    public void setWaitlistService(WaitlistService waitlistService) {
+        this.waitlistService = waitlistService;
+    }
+
     private static final List<BookingStatus> ACTIVE_STATUSES = List.of(
             BookingStatus.PENDING, BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN);
 
@@ -55,15 +76,72 @@ public class ResourceBookingService {
 
     @Transactional
     public ResourceBookingResponse createBooking(ResourceBookingRequest req, AppUser user, Community community) {
-        // 1. Load and validate resource
-        Resource resource = resourceRepo.findById(req.getResourceId())
-                .orElseThrow(() -> new IllegalArgumentException("Resource not found: " + req.getResourceId()));
+        if (Boolean.TRUE.equals(req.getIsRecurring())) {
+            List<ResourceBookingResponse> series = createRecurringBookings(req, user, community);
+            return series.get(0);
+        }
+        Resource resource = lockResource(req.getResourceId());
+        return createSingleOccurrence(resource, req, user, community, false, null, null);
+    }
 
+    @Transactional
+    public List<ResourceBookingResponse> createRecurringBookings(ResourceBookingRequest req, AppUser user, Community community) {
+        Resource resource = lockResource(req.getResourceId());
+        if (!resource.isRecurringBookingAllowed()) {
+            throw new IllegalStateException("Recurring bookings are not enabled for resource: " + resource.getName());
+        }
+
+        String pattern = req.getRecurringPattern() != null && !req.getRecurringPattern().isBlank()
+                ? req.getRecurringPattern().trim().toUpperCase()
+                : "WEEKLY";
+        List<LocalDate> dates = expandRecurrenceDates(
+                LocalDate.parse(req.getBookingDate()),
+                pattern,
+                req.getRecurrenceCount(),
+                req.getRecurrenceEndDate()
+        );
+
+        // Enforce quota rules across full recurrence series size before persisting any occurrence
+        validateBusinessRules(resource, user, dates.size());
+
+        List<ResourceBookingResponse> responses = new ArrayList<>();
+        Long parentBookingId = null;
+        for (int i = 0; i < dates.size(); i++) {
+            LocalDate occDate = dates.get(i);
+            ResourceBookingRequest occReq = new ResourceBookingRequest();
+            occReq.setResourceId(req.getResourceId());
+            occReq.setBookingDate(occDate.toString());
+            occReq.setStartTime(req.getStartTime());
+            occReq.setEndTime(req.getEndTime());
+            occReq.setPurpose(req.getPurpose());
+            occReq.setNumberOfGuests(req.getNumberOfGuests());
+            occReq.setEquipmentIds(req.getEquipmentIds());
+            occReq.setCouponCode(req.getCouponCode());
+
+            ResourceBookingResponse created = createSingleOccurrence(
+                    resource, occReq, user, community, true, pattern, parentBookingId);
+            if (i == 0) {
+                parentBookingId = created.getId();
+            }
+            responses.add(created);
+        }
+        return responses;
+    }
+
+    private ResourceBookingResponse createSingleOccurrence(
+            Resource resource,
+            ResourceBookingRequest req,
+            AppUser user,
+            Community community,
+            boolean isRecurring,
+            String recurringPattern,
+            Long parentBookingId
+    ) {
         if (resource.getStatus() != ResourceStatus.ACTIVE) {
             throw new IllegalStateException("Resource is not available for booking. Current status: " + resource.getStatus());
         }
 
-        // 2. Parse dates/times
+        // Parse dates/times
         LocalDate bookingDate = LocalDate.parse(req.getBookingDate());
         LocalTime startTime = LocalTime.parse(req.getStartTime());
         LocalTime endTime = LocalTime.parse(req.getEndTime());
@@ -73,39 +151,52 @@ public class ResourceBookingService {
             throw new IllegalArgumentException("End time must be after start time");
         }
 
-        // 3. Validate business rules
-        validateBusinessRules(resource, user);
-
-        // 4. Check for conflicts
-        List<ResourceBooking> conflicts = bookingRepo.findConflicting(
-                resource.getId(), bookingDate, startTime, endTime);
-        if (!conflicts.isEmpty()) {
-            throw new IllegalStateException("The requested time slot conflicts with an existing booking");
+        // Validate hall / room guest capacity if configured
+        if (resource.getCapacity() != null && req.getNumberOfGuests() != null
+                && req.getNumberOfGuests() > resource.getCapacity()) {
+            throw new IllegalArgumentException("Requested guests (" + req.getNumberOfGuests()
+                    + ") exceed resource capacity (" + resource.getCapacity() + ")");
         }
 
-        // 5. Check for holidays
+        // Validate business rules (for non-recurring single occurrence; series already checked aggregate count)
+        if (!isRecurring) {
+            validateBusinessRules(resource, user, 1);
+        }
+
+        // Check overlapping conflicts (including mandatory cleaning turnaround buffer & multi-unit capacity)
+        int cleaningMinutes = resource.getCleaningTimeMinutes() != null && resource.getCleaningTimeMinutes() > 0
+                ? resource.getCleaningTimeMinutes() : 0;
+        LocalTime conflictCheckEnd = addMinutesClampedToDayEnd(endTime, cleaningMinutes);
+        List<ResourceBooking> conflicts = bookingRepo.findConflicting(
+                resource.getId(), bookingDate, startTime, conflictCheckEnd);
+        int maxConcurrentSlots = (resource.getMaxCapacity() != null && resource.getMaxCapacity() > 1)
+                ? resource.getMaxCapacity() : 1;
+        if (conflicts.size() >= maxConcurrentSlots) {
+            throw new IllegalStateException("The requested time slot conflicts with an existing booking (capacity full)");
+        }
+
+        // Check for holidays
         if (holidayRepo.existsByResourceIdAndHolidayDate(resource.getId(), bookingDate)) {
             throw new IllegalStateException("The resource is not available on this date due to a holiday");
         }
 
-        // 6. Check for maintenance windows
+        // Check for maintenance windows
         LocalDateTime startDateTime = LocalDateTime.of(bookingDate, startTime);
-        LocalDateTime endDateTime = LocalDateTime.of(endDate != null ? endDate : bookingDate, endTime);
+        LocalDateTime endDateTime = LocalDateTime.of(endDate != null ? endDate : bookingDate, conflictCheckEnd);
         List<ResourceMaintenance> maintenanceWindows = maintenanceRepo.findOverlapping(
                 resource.getId(), startDateTime, endDateTime);
         if (!maintenanceWindows.isEmpty()) {
-            throw new IllegalStateException("The resource is under maintenance during the requested time");
+            throw new IllegalStateException("The resource is under maintenance/cleaning during the requested time");
         }
 
-        // 7. Generate booking number
+        // Generate booking number
         String bookingNumber = generateBookingNumber();
 
-        // 8. Calculate pricing
+        // Calculate pricing
         BigDecimal totalAmount = calculateTotalAmount(resource, bookingDate, startTime, endTime, req.getCouponCode());
         BigDecimal discountAmount = BigDecimal.ZERO;
         BigDecimal taxAmount = BigDecimal.ZERO;
 
-        // Calculate tax from pricing rules
         List<PricingRule> pricingRules = pricingRepo.findByResourceIdAndIsActiveTrueOrderByPricingTypeAsc(resource.getId());
         for (PricingRule rule : pricingRules) {
             if (rule.getPricingType() == PricingType.TAX && rule.getPercentage() != null) {
@@ -113,7 +204,6 @@ public class ResourceBookingService {
             }
         }
 
-        // Apply coupon discount
         if (req.getCouponCode() != null && !req.getCouponCode().isBlank()) {
             Coupon coupon = couponRepo.findByCodeAndIsActiveTrue(req.getCouponCode()).orElse(null);
             if (coupon != null) {
@@ -126,7 +216,7 @@ public class ResourceBookingService {
             finalAmount = BigDecimal.ZERO;
         }
 
-        // 9. Determine if approval is required
+        // Approval & payment hold setup
         boolean approvalRequired = resource.isApprovalRequired();
         List<ApprovalWorkflow> workflows = workflowRepo.findByResourceIdAndIsActiveTrueOrderByStepOrderAsc(resource.getId());
         if (!workflows.isEmpty()) {
@@ -135,8 +225,10 @@ public class ResourceBookingService {
 
         ApprovalStatus approvalStatus = approvalRequired ? ApprovalStatus.PENDING : ApprovalStatus.NOT_REQUIRED;
         BookingStatus bookingStatus = approvalRequired ? BookingStatus.PENDING : BookingStatus.CONFIRMED;
+        LocalDateTime holdExpiresAt = resource.isPaymentRequired()
+                ? LocalDateTime.now().plusMinutes(DEFAULT_PAYMENT_HOLD_MINUTES)
+                : null;
 
-        // 10. Create booking entity
         ResourceBooking booking = ResourceBooking.builder()
                 .bookingNumber(bookingNumber)
                 .resource(resource)
@@ -149,16 +241,19 @@ public class ResourceBookingService {
                 .numberOfGuests(req.getNumberOfGuests())
                 .status(bookingStatus)
                 .approvalStatus(approvalStatus)
+                .holdExpiresAt(holdExpiresAt)
                 .totalAmount(finalAmount)
                 .taxAmount(taxAmount)
                 .discountAmount(discountAmount)
                 .paymentStatus(resource.isPaymentRequired() ? PaymentStatus.PENDING : PaymentStatus.WAIVED)
+                .isRecurring(isRecurring)
+                .recurringPattern(recurringPattern)
+                .parentBookingId(parentBookingId)
                 .community(community)
                 .build();
 
         booking = bookingRepo.save(booking);
 
-        // Create approval records if workflow exists
         if (approvalRequired && !workflows.isEmpty()) {
             for (ApprovalWorkflow workflow : workflows) {
                 BookingApproval approval = BookingApproval.builder()
@@ -169,7 +264,6 @@ public class ResourceBookingService {
             }
         }
 
-        // 11. Handle equipment allocation
         if (req.getEquipmentIds() != null && !req.getEquipmentIds().isEmpty()) {
             for (Long equipmentId : req.getEquipmentIds()) {
                 Resource equipmentResource = resourceRepo.findById(equipmentId).orElse(null);
@@ -184,7 +278,6 @@ public class ResourceBookingService {
             }
         }
 
-        // Increment coupon usage if applied
         if (req.getCouponCode() != null && !req.getCouponCode().isBlank() && discountAmount.compareTo(BigDecimal.ZERO) > 0) {
             couponRepo.findByCodeAndIsActiveTrue(req.getCouponCode()).ifPresent(coupon -> {
                 coupon.setCurrentUses(coupon.getCurrentUses() + 1);
@@ -192,7 +285,6 @@ public class ResourceBookingService {
             });
         }
 
-        // 12. Return response
         return toResponse(booking);
     }
 
@@ -248,7 +340,7 @@ public class ResourceBookingService {
         return toResponse(booking);
     }
 
-    // ── Cancel ─────────────────────────────────────────────────────
+    // ── Cancel & Admin Overrides ────────────────────────────────────
 
     @Transactional
     public ResourceBookingResponse cancelBooking(Long id, Long userId, String reason) {
@@ -267,21 +359,78 @@ public class ResourceBookingService {
             throw new IllegalStateException("Cannot cancel a booking that is already checked in");
         }
 
+        String prevState = snapshotState(booking);
+        BigDecimal fee = calculateCancellationFee(booking, false);
+        BigDecimal refund = calculateRefundAmount(booking, fee);
+
         booking.setStatus(BookingStatus.CANCELLED);
         booking.setCancellationReason(reason);
         booking.setCancelledAt(LocalDateTime.now());
-        return toResponse(bookingRepo.save(booking));
+        booking.setCancellationFee(fee);
+        booking.setRefundAmount(refund);
+
+        Long refundOrderId = initiateIdempotentRefundIfEligible(booking, refund);
+        ResourceBooking saved = bookingRepo.save(booking);
+
+        recordAudit(saved, "USER_CANCEL", booking.getBookedBy(),
+                reason != null && !reason.isBlank() ? reason : "User cancelled",
+                prevState, snapshotState(saved), refundOrderId, refund);
+
+        if (waitlistService != null && saved.getResource() != null) {
+            waitlistService.notifyNextInWaitlist(saved.getResource().getId(), saved.getBookingDate());
+        }
+
+        return toResponse(saved);
     }
 
     @Transactional
     public ResourceBookingResponse adminCancelBooking(Long id, String reason) {
+        return adminCancelBooking(id, null, reason);
+    }
+
+    @Transactional
+    public ResourceBookingResponse adminCancelBooking(Long id, AppUser actor, String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Admin override reason is required");
+        }
+
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
 
+        if (booking.getStatus() == BookingStatus.CANCELLED) {
+            throw new IllegalStateException("Booking is already cancelled");
+        }
+
+        String prevState = snapshotState(booking);
+        // Admin override waives late cancellation fee and issues full refund if paid
+        BigDecimal fee = BigDecimal.ZERO;
+        BigDecimal refund = calculateRefundAmount(booking, fee);
+
         booking.setStatus(BookingStatus.CANCELLED);
-        booking.setCancellationReason(reason);
+        booking.setCancellationReason(reason.trim());
         booking.setCancelledAt(LocalDateTime.now());
-        return toResponse(bookingRepo.save(booking));
+        booking.setCancellationFee(fee);
+        booking.setRefundAmount(refund);
+
+        Long refundOrderId = initiateIdempotentRefundIfEligible(booking, refund);
+        ResourceBooking saved = bookingRepo.save(booking);
+
+        recordAudit(saved, "ADMIN_CANCEL_OVERRIDE", actor, reason.trim(),
+                prevState, snapshotState(saved), refundOrderId, refund);
+
+        if (waitlistService != null && saved.getResource() != null) {
+            waitlistService.notifyNextInWaitlist(saved.getResource().getId(), saved.getBookingDate());
+        }
+
+        return toResponse(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BookingAuditLog> getAuditHistory(Long bookingId) {
+        if (bookingAuditLogRepo == null) {
+            return List.of();
+        }
+        return bookingAuditLogRepo.findByBookingIdOrderByCreatedAtDesc(bookingId);
     }
 
     // ── Approval ───────────────────────────────────────────────────
@@ -443,7 +592,9 @@ public class ResourceBookingService {
         }
 
         int durationMinutes = resource.getBookingDurationMinutes() != null ? resource.getBookingDurationMinutes() : 60;
-        int bufferMinutes = resource.getBufferTimeMinutes() != null ? resource.getBufferTimeMinutes() : 0;
+        int explicitBuffer = resource.getBufferTimeMinutes() != null ? resource.getBufferTimeMinutes() : 0;
+        int cleaningBuffer = resource.getCleaningTimeMinutes() != null ? resource.getCleaningTimeMinutes() : 0;
+        int bufferMinutes = Math.max(explicitBuffer, cleaningBuffer);
         int slotIncrement = durationMinutes + bufferMinutes;
 
         if (slotIncrement <= 0) {
@@ -620,7 +771,7 @@ public class ResourceBookingService {
         return discount;
     }
 
-    private void validateBusinessRules(Resource resource, AppUser user) {
+    private void validateBusinessRules(Resource resource, AppUser user, int requestedOccurrences) {
         List<BusinessRule> rules = ruleRepo.findByResourceIdAndIsActiveTrue(resource.getId());
 
         for (BusinessRule rule : rules) {
@@ -635,7 +786,7 @@ public class ResourceBookingService {
                 }
                 long currentBookings = bookingRepo.countByBookedByIdAndResourceIdAndStatusIn(
                         user.getId(), resource.getId(), ACTIVE_STATUSES);
-                if (currentBookings >= maxBookings) {
+                if (currentBookings + requestedOccurrences > maxBookings) {
                     throw new IllegalStateException(
                             "You have reached the maximum number of active bookings (" + maxBookings + ") for this resource");
                 }
@@ -651,7 +802,7 @@ public class ResourceBookingService {
                     }
                 }
                 long activeBookings = bookingRepo.countByBookedByIdAndStatusIn(user.getId(), ACTIVE_STATUSES);
-                if (activeBookings >= maxActive) {
+                if (activeBookings + requestedOccurrences > maxActive) {
                     throw new IllegalStateException(
                             "You have reached the maximum number of active bookings (" + maxActive + ") across all resources");
                 }
@@ -662,11 +813,138 @@ public class ResourceBookingService {
         if (resource.getMaxBookingsPerUser() != null) {
             long currentBookings = bookingRepo.countByBookedByIdAndResourceIdAndStatusIn(
                     user.getId(), resource.getId(), ACTIVE_STATUSES);
-            if (currentBookings >= resource.getMaxBookingsPerUser()) {
+            if (currentBookings + requestedOccurrences > resource.getMaxBookingsPerUser()) {
                 throw new IllegalStateException(
                         "You have reached the maximum number of active bookings (" + resource.getMaxBookingsPerUser() + ") for this resource");
             }
         }
+    }
+
+    private Resource lockResource(Long resourceId) {
+        return resourceRepo.findByIdWithPessimisticLock(resourceId)
+                .or(() -> resourceRepo.findById(resourceId))
+                .orElseThrow(() -> new IllegalArgumentException("Resource not found: " + resourceId));
+    }
+
+    private LocalTime addMinutesClampedToDayEnd(LocalTime time, int minutes) {
+        if (minutes <= 0) {
+            return time;
+        }
+        LocalTime added = time.plusMinutes(minutes);
+        return added.isBefore(time) ? LocalTime.of(23, 59, 59) : added;
+    }
+
+    private List<LocalDate> expandRecurrenceDates(LocalDate startDate, String pattern,
+                                                    Integer requestedCount, String endDateStr) {
+        int maxCount = requestedCount != null && requestedCount > 0
+                ? Math.min(requestedCount, MAX_RECURRENCE_OCCURRENCES)
+                : (endDateStr != null && !endDateStr.isBlank() ? MAX_RECURRENCE_OCCURRENCES : 4);
+        LocalDate endLimit = endDateStr != null && !endDateStr.isBlank() ? LocalDate.parse(endDateStr) : null;
+
+        List<LocalDate> dates = new ArrayList<>();
+        LocalDate current = startDate;
+        for (int i = 0; i < maxCount; i++) {
+            if (endLimit != null && current.isAfter(endLimit)) {
+                break;
+            }
+            dates.add(current);
+            current = switch (pattern) {
+                case "DAILY" -> current.plusDays(1);
+                case "BIWEEKLY" -> current.plusWeeks(2);
+                case "MONTHLY" -> current.plusMonths(1);
+                default -> current.plusWeeks(1);
+            };
+        }
+        if (dates.isEmpty()) {
+            dates.add(startDate);
+        }
+        return dates;
+    }
+
+    private BigDecimal calculateCancellationFee(ResourceBooking booking, boolean adminOverride) {
+        if (adminOverride || booking.getTotalAmount() == null || booking.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
+            return BigDecimal.ZERO;
+        }
+        if (booking.getPaymentStatus() != PaymentStatus.PAID) {
+            return BigDecimal.ZERO;
+        }
+        Resource resource = booking.getResource();
+        int cutoffHours = resource != null && resource.getCancellationHours() != null ? resource.getCancellationHours() : 0;
+        if (cutoffHours <= 0 || booking.getBookingDate() == null || booking.getStartTime() == null) {
+            return BigDecimal.ZERO;
+        }
+        LocalDateTime bookingStart = LocalDateTime.of(booking.getBookingDate(), booking.getStartTime());
+        if (LocalDateTime.now().isAfter(bookingStart.minusHours(cutoffHours))) {
+            BigDecimal feePct = resource.getLateCancellationFeePercent() != null
+                    ? resource.getLateCancellationFeePercent()
+                    : new BigDecimal("25.00");
+            return booking.getTotalAmount()
+                    .multiply(feePct)
+                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private BigDecimal calculateRefundAmount(ResourceBooking booking, BigDecimal fee) {
+        if (booking.getPaymentStatus() != PaymentStatus.PAID || booking.getTotalAmount() == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal refund = booking.getTotalAmount().subtract(fee != null ? fee : BigDecimal.ZERO);
+        return refund.compareTo(BigDecimal.ZERO) > 0 ? refund : BigDecimal.ZERO;
+    }
+
+    private Long initiateIdempotentRefundIfEligible(ResourceBooking booking, BigDecimal refundAmount) {
+        if (booking.getPaymentOrderId() == null || refundAmount == null || refundAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            return null;
+        }
+        if (booking.getPaymentStatus() != PaymentStatus.PAID) {
+            return booking.getPaymentOrderId();
+        }
+        try {
+            PaymentOrder refundedOrder = paymentOrderService.initiateRefund(booking.getPaymentOrderId(), refundAmount);
+            booking.setPaymentStatus(PaymentStatus.REFUND_PENDING);
+            return refundedOrder != null ? refundedOrder.getId() : booking.getPaymentOrderId();
+        } catch (IllegalStateException alreadyRefundingOrInvalid) {
+            log.info("[BookingRefund] Skipping duplicate refund trigger for booking={} order={}: {}",
+                    booking.getId(), booking.getPaymentOrderId(), alreadyRefundingOrInvalid.getMessage());
+            booking.setPaymentStatus(PaymentStatus.REFUND_PENDING);
+            return booking.getPaymentOrderId();
+        }
+    }
+
+    private String snapshotState(ResourceBooking b) {
+        return String.format(
+                "{\"status\":\"%s\",\"paymentStatus\":\"%s\",\"totalAmount\":%s,\"cancellationFee\":%s,\"refundAmount\":%s,\"holdExpiresAt\":\"%s\"}",
+                b.getStatus(),
+                b.getPaymentStatus(),
+                b.getTotalAmount() != null ? b.getTotalAmount().toPlainString() : "null",
+                b.getCancellationFee() != null ? b.getCancellationFee().toPlainString() : "null",
+                b.getRefundAmount() != null ? b.getRefundAmount().toPlainString() : "null",
+                b.getHoldExpiresAt() != null ? b.getHoldExpiresAt().toString() : "null"
+        );
+    }
+
+    private void recordAudit(ResourceBooking booking, String action, AppUser actor, String reason,
+                             String prevState, String newState, Long refundOrderId, BigDecimal refundAmount) {
+        if (bookingAuditLogRepo == null) {
+            return;
+        }
+        Long commId = booking.getCommunity() != null ? booking.getCommunity().getId()
+                : (booking.getResource() != null && booking.getResource().getCommunity() != null
+                        ? booking.getResource().getCommunity().getId() : 0L);
+        bookingAuditLogRepo.save(BookingAuditLog.builder()
+                .bookingId(booking.getId())
+                .bookingNumber(booking.getBookingNumber())
+                .communityId(commId)
+                .action(action)
+                .actorUserId(actor != null ? actor.getId() : null)
+                .actorName(actor != null ? actor.getFullName() : "SYSTEM")
+                .reason(reason)
+                .previousStateJson(prevState)
+                .newStateJson(newState)
+                .refundOrderId(refundOrderId)
+                .refundAmount(refundAmount)
+                .build());
     }
 
     private boolean isRuleApplicable(PricingRule rule, LocalDate bookingDate) {
@@ -732,6 +1010,10 @@ public class ResourceBookingService {
                 .bookedByName(b.getBookedBy() != null ? b.getBookedBy().getFullName() : null)
                 .approvedByName(b.getApprovedBy() != null ? b.getApprovedBy().getFullName() : null)
                 .cancellationReason(b.getCancellationReason())
+                .cancellationFee(b.getCancellationFee())
+                .refundAmount(b.getRefundAmount())
+                .holdExpiresAt(formatDt(b.getHoldExpiresAt()))
+                .parentBookingId(b.getParentBookingId())
                 .equipment(equipmentList)
                 .createdAt(formatDt(b.getCreatedAt()))
                 .updatedAt(formatDt(b.getUpdatedAt()))
@@ -743,8 +1025,8 @@ public class ResourceBookingService {
     }
 
     /**
-     * Creates a {@code INITIATED} payment order for a resource booking and stores the FK.
-     * The booking's paymentStatus stays PENDING until the gateway webhook fires.
+     * Creates (or retrieves idempotently) an {@code INITIATED} payment order for a resource booking.
+     * Uses a deterministic idempotency key per booking so gateway retries remain idempotent.
      */
     @Transactional
     public PaymentOrder initiateBookingPayment(Long bookingId, BigDecimal fee,
@@ -753,14 +1035,24 @@ public class ResourceBookingService {
         ResourceBooking booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new RuntimeException("Booking not found: " + bookingId));
 
+        if (booking.getStatus() == BookingStatus.CANCELLED || booking.getStatus() == BookingStatus.REJECTED) {
+            throw new IllegalStateException("Cannot initiate payment for a cancelled/rejected booking: " + bookingId);
+        }
+
         booking.setTotalAmount(fee);
         booking.setPaymentStatus(PaymentStatus.INITIATED);
+        if (booking.getHoldExpiresAt() == null) {
+            booking.setHoldExpiresAt(LocalDateTime.now().plusMinutes(DEFAULT_PAYMENT_HOLD_MINUTES));
+        }
         bookingRepo.save(booking);
+
+        // Deterministic idempotency key scoped by bookingId (remains stable across network retries)
+        String stableIdempotencyKey = "AMENITY-BOOKING-" + bookingId;
 
         PaymentOrder order = paymentOrderService.createOrder(
                 CreatePaymentOrderRequest.builder()
                         .communityId(communityId)
-                        .idempotencyKey("AMENITY-" + bookingId + "-" + System.currentTimeMillis())
+                        .idempotencyKey(stableIdempotencyKey)
                         .gateway(gateway)
                         .referenceType(PaymentReferenceType.AMENITY_BOOKING)
                         .referenceId(bookingId)
@@ -774,14 +1066,90 @@ public class ResourceBookingService {
     }
 
     /**
-     * Marks a resource booking's paymentStatus to PAID after the gateway confirms capture.
-     * Called from webhook handlers or the unified payment confirmation listener — never from frontend.
+     * Scheduled worker releasing expired unpaid payment holds so abandoned checkouts
+     * never tie up resource inventory indefinitely.
+     */
+    @Scheduled(fixedDelayString = "${mana.booking.hold-expiry-poll-ms:60000}")
+    @Transactional
+    public int expireUnpaidHolds() {
+        List<ResourceBooking> expired = bookingRepo.findExpiredUnpaidHolds(LocalDateTime.now());
+        int released = 0;
+        for (ResourceBooking booking : expired) {
+            String prevState = snapshotState(booking);
+            booking.setStatus(BookingStatus.CANCELLED);
+            booking.setPaymentStatus(PaymentStatus.FAILED);
+            booking.setCancellationReason("PAYMENT_HOLD_EXPIRED");
+            booking.setCancelledAt(LocalDateTime.now());
+            ResourceBooking saved = bookingRepo.save(booking);
+
+            recordAudit(saved, "HOLD_EXPIRED", null, "Unpaid payment hold expired",
+                    prevState, snapshotState(saved), null, BigDecimal.ZERO);
+
+            if (waitlistService != null && saved.getResource() != null) {
+                waitlistService.notifyNextInWaitlist(saved.getResource().getId(), saved.getBookingDate());
+            }
+            released++;
+        }
+        if (released > 0) {
+            log.info("[BookingHoldScheduler] Expired {} unpaid temporary booking holds", released);
+        }
+        return released;
+    }
+
+    /**
+     * Marks a resource booking's paymentStatus to PAID after gateway capture, safely handling
+     * late webhooks that arrive after a payment hold already timed out or was cancelled.
      */
     @Transactional
     public ResourceBooking confirmBookingOnPaymentSuccess(Long bookingId, String paymentNote) {
         ResourceBooking booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new RuntimeException("Booking not found: " + bookingId));
+
+        if (booking.getStatus() == BookingStatus.CANCELLED) {
+            String prevState = snapshotState(booking);
+            // Late payment webhook arrived after hold timeout/cancellation
+            Resource resource = booking.getResource() != null ? lockResource(booking.getResource().getId()) : null;
+            boolean canRestore = "PAYMENT_HOLD_EXPIRED".equals(booking.getCancellationReason()) && resource != null;
+
+            if (canRestore) {
+                int cleaningMins = resource.getCleaningTimeMinutes() != null ? resource.getCleaningTimeMinutes() : 0;
+                LocalTime checkEnd = addMinutesClampedToDayEnd(booking.getEndTime(), cleaningMins);
+                List<ResourceBooking> conflicts = bookingRepo.findConflicting(
+                        resource.getId(), booking.getBookingDate(), booking.getStartTime(), checkEnd);
+                int maxSlots = (resource.getMaxCapacity() != null && resource.getMaxCapacity() > 1)
+                        ? resource.getMaxCapacity() : 1;
+
+                if (conflicts.size() < maxSlots) {
+                    booking.setStatus(resource.isApprovalRequired() && booking.getApprovalStatus() == ApprovalStatus.PENDING
+                            ? BookingStatus.PENDING : BookingStatus.CONFIRMED);
+                    booking.setPaymentStatus(PaymentStatus.PAID);
+                    booking.setHoldExpiresAt(null);
+                    booking.setCancellationReason(null);
+                    booking.setCancelledAt(null);
+                    booking.setPaymentNote(paymentNote);
+                    ResourceBooking restored = bookingRepo.save(booking);
+                    recordAudit(restored, "LATE_PAYMENT_RESTORED", null,
+                            "Restored expired hold on late capture while slot remained free",
+                            prevState, snapshotState(restored), null, null);
+                    return restored;
+                }
+            }
+
+            // Slot was taken by someone else or manually cancelled -> mark PAID momentarily then auto-refund
+            booking.setPaymentStatus(PaymentStatus.PAID);
+            BigDecimal refundAmt = booking.getTotalAmount() != null ? booking.getTotalAmount() : BigDecimal.ZERO;
+            Long refundOrderId = initiateIdempotentRefundIfEligible(booking, refundAmt);
+            booking.setRefundAmount(refundAmt);
+            booking.setPaymentNote("LATE_PAYMENT_AUTO_REFUND: " + (paymentNote != null ? paymentNote : ""));
+            ResourceBooking saved = bookingRepo.save(booking);
+            recordAudit(saved, "LATE_PAYMENT_AUTO_REFUND", null,
+                    "Late payment received after slot was taken/cancelled; auto-refund initiated",
+                    prevState, snapshotState(saved), refundOrderId, refundAmt);
+            return saved;
+        }
+
         booking.setPaymentStatus(PaymentStatus.PAID);
+        booking.setHoldExpiresAt(null);
         booking.setPaymentNote(paymentNote);
         return bookingRepo.save(booking);
     }

@@ -6,6 +6,7 @@ import com.manacommunity.api.amenity.repository.BookingWaitlistRepository;
 import com.manacommunity.api.amenity.repository.FacilitySlotRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,15 +28,16 @@ public class WaitlistPromotionService {
 
     @Transactional
     public WaitlistResult joinWaitlist(Long slotId, Long residentId, String flatNo) {
-        FacilitySlot slot = slotRepository.findById(slotId)
+        // Pessimistic lock on slot serializes position assignment and prevents duplicate joins under load
+        FacilitySlot slot = slotRepository.findByIdWithPessimisticLock(slotId)
                 .orElseThrow(() -> new IllegalArgumentException("Slot not found"));
 
-        if ("AVAILABLE".equals(slot.getStatus())) {
+        if (slot.hasAvailableCapacity()) {
             return new WaitlistResult(false, "Slot is available — book it directly instead of waitlisting", null);
         }
 
         Optional<BookingWaitlist> existing = waitlistRepository.findBySlotIdAndResidentId(slotId, residentId);
-        if (existing.isPresent()) {
+        if (existing.isPresent() && ("WAITING".equals(existing.get().getStatus()) || "OFFERED".equals(existing.get().getStatus()))) {
             return new WaitlistResult(false, "Already on the waitlist at position " + existing.get().getPosition(), existing.get().getPosition());
         }
 
@@ -61,7 +63,7 @@ public class WaitlistPromotionService {
         FacilitySlot slot = slotRepository.findByIdWithPessimisticLock(slotId)
                 .orElseThrow(() -> new IllegalArgumentException("Slot not found"));
 
-        if (!"AVAILABLE".equals(slot.getStatus())) {
+        if (!slot.hasAvailableCapacity()) {
             return new PromotionResult(false, "Slot is not available for promotion", null, null);
         }
 
@@ -79,8 +81,10 @@ public class WaitlistPromotionService {
         next.setOfferExpiresAt(now.plus(OFFER_WINDOW));
         waitlistRepository.save(next);
 
-        slot.setStatus("HELD");
-        slotRepository.save(slot);
+        if (slot.effectiveCapacity() == 1 || slot.effectiveBookedCount() == 0) {
+            slot.setStatus("HELD");
+            slotRepository.save(slot);
+        }
 
         log.info("Slot {} offered to resident {} (position {}), expires at {}",
                 slotId, next.getResidentId(), next.getPosition(), next.getOfferExpiresAt());
@@ -112,7 +116,7 @@ public class WaitlistPromotionService {
             return new SlotBookingService.BookingResult(false, "Offer has expired", null, slotId);
         }
 
-        if (!"HELD".equals(slot.getStatus()) && !"AVAILABLE".equals(slot.getStatus())) {
+        if (!"HELD".equals(slot.getStatus()) && !slot.hasAvailableCapacity()) {
             return new SlotBookingService.BookingResult(false, "Slot is no longer held for offer", null, slotId);
         }
 
@@ -123,6 +127,19 @@ public class WaitlistPromotionService {
         waitlistRepository.save(entry);
 
         return bookingService.bookSlot(slotId, residentId, entry.getFlatNo());
+    }
+
+    /**
+     * Background worker expiring timed-out 15-minute waitlist offers every minute
+     * and cascading the hold to the next queued resident automatically.
+     */
+    @Scheduled(fixedDelayString = "${mana.booking.waitlist-expiry-poll-ms:60000}")
+    @Transactional
+    public void scheduledProcessExpiredOffers() {
+        int promoted = processExpiredOffers();
+        if (promoted > 0) {
+            log.info("[WaitlistScheduler] Expired and cascaded {} slot offers", promoted);
+        }
     }
 
     @Transactional

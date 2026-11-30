@@ -53,6 +53,9 @@ public class ExpressPartnerWebhookService {
     private final ConcurrentHashMap<String, TokenBucket> partnerBuckets = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instant> processedEvents = new ConcurrentHashMap<>();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.partnerapi.repository.WebhookNonceJournalRepository durableNonceRepo;
+
     @org.springframework.beans.factory.annotation.Autowired
     public ExpressPartnerWebhookService(
             ExpressDeliveryPartnerService deliveryService,
@@ -108,7 +111,8 @@ public class ExpressPartnerWebhookService {
 
         evictIdempotencyIfOversized();
         Instant now = Instant.now(clock);
-        if (processedEvents.putIfAbsent(effectiveEventId, now) != null) {
+        if (processedEvents.putIfAbsent(effectiveEventId, now) != null
+                || isDurablyProcessed(normalizedPartner, effectiveEventId)) {
             return PartnerWebhookAckResponse.builder()
                     .eventId(effectiveEventId)
                     .partner(normalizedPartner)
@@ -118,6 +122,7 @@ public class ExpressPartnerWebhookService {
                     .message("Webhook event already accepted")
                     .build();
         }
+        persistDurableEvent(normalizedPartner, effectiveEventId, now);
 
         // 4. Hand off to isolated bulkhead executor; reject cleanly with 429 if saturated
         try {
@@ -205,6 +210,28 @@ public class ExpressPartnerWebhookService {
         byte[] expected = computeHmacSha256(signedInput, webhookSecret);
         if (!MessageDigest.isEqual(expected, provided)) {
             throw new WebhookSignatureException("HMAC webhook signature verification failed for " + partnerId);
+        }
+    }
+
+    private boolean isDurablyProcessed(String partnerId, String eventId) {
+        if (durableNonceRepo == null) return false;
+        try {
+            return durableNonceRepo.findByPartnerIdAndNonce("DELIVERY_" + partnerId, eventId).isPresent();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void persistDurableEvent(String partnerId, String eventId, Instant now) {
+        if (durableNonceRepo == null) return;
+        try {
+            durableNonceRepo.save(com.manacommunity.api.partnerapi.entity.WebhookNonceJournal.builder()
+                    .partnerId("DELIVERY_" + partnerId)
+                    .nonce(eventId)
+                    .expiresAt(now.plusSeconds(86400))
+                    .build());
+        } catch (Exception ignored) {
+            // Best-effort durable log alongside fast in-memory set
         }
     }
 

@@ -32,6 +32,7 @@ class PersonalFinancePrivacyTest {
     @Mock private PersonalRecurringRepository recurringRepository;
     @Mock private PersonalInstallmentRepository installmentRepository;
     @Mock private PersonalGoalRepository goalRepository;
+    @Mock private PersonalReceiptRepository receiptRepository;
 
     private PersonalFinanceServiceImpl financeService;
 
@@ -48,7 +49,8 @@ class PersonalFinancePrivacyTest {
                 billRepository,
                 recurringRepository,
                 installmentRepository,
-                goalRepository
+                goalRepository,
+                receiptRepository
         );
 
         user1 = AppUser.builder().id(101L).phone("1111111111").fullName("Alice").build();
