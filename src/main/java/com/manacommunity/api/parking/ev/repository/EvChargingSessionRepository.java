@@ -17,4 +17,5 @@ public interface EvChargingSessionRepository extends JpaRepository<EvChargingSes
     Optional<EvChargingSession> findFirstByChargerIdAndStatus(Long chargerId, EvChargingSession.SessionStatus status);
 
     Optional<EvChargingSession> findFirstByResidentIdAndStatus(Long residentId, EvChargingSession.SessionStatus status);
+    Optional<EvChargingSession> findByIdAndResidentId(Long id, Long residentId);
 }

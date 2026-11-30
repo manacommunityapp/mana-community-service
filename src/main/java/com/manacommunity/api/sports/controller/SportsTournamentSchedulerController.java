@@ -502,6 +502,18 @@ public class SportsTournamentSchedulerController {
         return ResponseEntity.ok(schedulerService.toMatchResponse(updated));
     }
 
+    @PutMapping("/match/{matchId}/participants")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<SportsMatchResponse> updateKnockoutMatchParticipants(
+            @PathVariable Long matchId,
+            @Valid @RequestBody SportsMatchParticipantsUpdateRequest request) {
+        SportsMatchResponse updated = schedulerService.updateKnockoutMatchParticipants(matchId, request);
+        if (feedService != null) {
+            feedService.broadcastLiveFeedUpdate();
+        }
+        return ResponseEntity.ok(updated);
+    }
+
     /**
      * POST /api/tournament/{configId}/matches/batch-reschedule
      * Batch reschedules remaining uncompleted matches (e.g. rain delay or postponement to new date).

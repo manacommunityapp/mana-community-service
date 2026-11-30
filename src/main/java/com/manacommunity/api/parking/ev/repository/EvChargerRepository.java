@@ -9,6 +9,7 @@ import java.util.Optional;
 public interface EvChargerRepository extends JpaRepository<EvCharger, Long> {
 
     List<EvCharger> findByCommunityIdOrderByCreatedAtDesc(Long communityId);
+    Optional<EvCharger> findByIdAndCommunityId(Long id, Long communityId);
 
     Optional<EvCharger> findByDeviceId(String deviceId);
 

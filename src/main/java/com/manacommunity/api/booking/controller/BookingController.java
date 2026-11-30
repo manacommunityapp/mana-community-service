@@ -24,6 +24,10 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 
 @RestController
 @RequestMapping("/api/resource-booking")
@@ -34,6 +38,9 @@ public class BookingController {
     public record PaymentConfirmationRequest(
             @NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal fee,
             @Size(max = 500) String note) {}
+    public record BookingDecisionRequest(@Size(max = 1000) String comments) {}
+    public record BookingRatingRequest(@NotNull @Min(1) @Max(5) Integer rating, @Size(max = 2000) String comment) {}
+    public record BlackoutRequest(@NotNull @Positive Long resourceId, @NotNull LocalDate date, @NotBlank @Size(max = 500) String reason) {}
 
     private final ResourceCategoryService categoryService;
     private final ResourceService resourceService;
@@ -283,10 +290,10 @@ public class BookingController {
     @PreAuthorize("hasAuthority('Approve Bookings')")
     public ResponseEntity<ResourceBookingResponse> approveBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody BookingDecisionRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String comments = body.getOrDefault("comments", null);
+        String comments = body.comments();
         return ResponseEntity.ok(bookingService.approveBooking(id, user, comments));
     }
 
@@ -294,10 +301,10 @@ public class BookingController {
     @PreAuthorize("hasAuthority('Approve Bookings')")
     public ResponseEntity<ResourceBookingResponse> rejectBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody BookingDecisionRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String comments = body.getOrDefault("comments", null);
+        String comments = body.comments();
         return ResponseEntity.ok(bookingService.rejectBooking(id, user, comments));
     }
 
@@ -332,12 +339,10 @@ public class BookingController {
     @PreAuthorize("hasAnyAuthority('View Resource Booking', 'View Amenities')")
     public ResponseEntity<ResourceBookingResponse> rateBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody BookingRatingRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Integer rating = (Integer) body.get("rating");
-        String comment = (String) body.get("comment");
-        return ResponseEntity.ok(bookingService.rateBooking(id, user.getId(), rating, comment));
+        return ResponseEntity.ok(bookingService.rateBooking(id, user.getId(), body.rating(), body.comment()));
     }
 
     // ── Waitlist ─────────────────────────────────────────────────
@@ -533,12 +538,12 @@ public class BookingController {
     @PostMapping("/blackout")
     @PreAuthorize("hasAuthority('Manage Maintenance')")
     public ResponseEntity<Map<String, Object>> createBlackoutDate(
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody BlackoutRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Long resId = body.get("resourceId") != null ? Long.valueOf(body.get("resourceId").toString()) : null;
-        String date = body.get("date") != null ? body.get("date").toString() : java.time.LocalDate.now().toString();
-        String reason = body.get("reason") != null ? body.get("reason").toString() : "Blackout date";
+        Long resId = body.resourceId();
+        String date = body.date().toString();
+        String reason = body.reason().trim();
 
         MaintenanceRequest req = new MaintenanceRequest();
         req.setResourceId(resId);

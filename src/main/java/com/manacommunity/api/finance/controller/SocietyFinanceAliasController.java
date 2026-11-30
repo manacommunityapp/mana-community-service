@@ -128,10 +128,8 @@ public class SocietyFinanceAliasController {
             @RequestParam(required = false) String status,
             @AuthenticationPrincipal UserPrincipal principal) {
         loggedInUserService.resolve(principal);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("content", List.of());
-        result.put("totalElements", 0);
-        return ResponseEntity.ok(result);
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+                "Society invoice listing is not configured on this route");
     }
 
     @PostMapping("/invoices")
@@ -139,20 +137,15 @@ public class SocietyFinanceAliasController {
             @RequestBody Map<String, Object> dto,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Map<String, Object> invoice = new LinkedHashMap<>();
-        invoice.put("id", "inv-" + System.currentTimeMillis());
-        invoice.put("invoiceNumber", "INV-" + System.currentTimeMillis());
-        invoice.put("unitNumber", dto.getOrDefault("unitNumber", user.getFlatNo()));
-        invoice.put("residentName", dto.getOrDefault("residentName", user.getFullName()));
-        invoice.put("status", "SENT");
-        invoice.put("createdAt", LocalDateTime.now().toString());
-        return ResponseEntity.ok(invoice);
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+                "Society invoice creation is not configured on this route");
     }
 
     @GetMapping("/vendors")
     public ResponseEntity<?> listVendors(@AuthenticationPrincipal UserPrincipal principal) {
         loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(List.of());
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+                "Society vendor listing is not configured on this route");
     }
 
     @PostMapping("/vendors")
@@ -160,12 +153,7 @@ public class SocietyFinanceAliasController {
             @RequestBody Map<String, Object> dto,
             @AuthenticationPrincipal UserPrincipal principal) {
         loggedInUserService.resolve(principal);
-        Map<String, Object> vendor = new LinkedHashMap<>();
-        vendor.put("id", "ven-" + System.currentTimeMillis());
-        vendor.put("vendorName", dto.getOrDefault("vendorName", ""));
-        vendor.put("category", dto.getOrDefault("category", ""));
-        vendor.put("isActive", true);
-        vendor.put("createdAt", LocalDateTime.now().toString());
-        return ResponseEntity.ok(vendor);
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+                "Society vendor creation is not configured on this route");
     }
 }
