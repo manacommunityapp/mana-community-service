@@ -6,8 +6,13 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: deploy-backend-prod
+  cancel-in-progress: true
+
 jobs:
-  deploy:
+  quality-gate:
+    name: Test, Verify & Package Backend
     runs-on: ubuntu-latest
 
     steps:
@@ -19,9 +24,33 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: maven
 
-      - name: Build Application
-        run: mvn clean package -DskipTests=true
+      - name: Run Tests, Integration Verification & Package JAR
+        run: mvn clean verify --batch-mode --no-transfer-progress
+
+      - name: Upload Verified JAR & Deploy Scripts
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-prod-bundle
+          path: |
+            target/*.jar
+            deploy/backend.service
+            deploy/deploy-backend.sh
+          retention-days: 1
+
+  deploy:
+    name: Deploy to Production Lightsail
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+
+    steps:
+      - name: Download Verified Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-prod-bundle
 
       - name: Copy JAR to Server
         uses: appleboy/scp-action@v0.1.7
@@ -35,9 +64,9 @@ jobs:
       - name: Copy Deployment Files to Server
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ secrets.DEV_LIGHTSAIL_HOST }}
-          username: ${{ secrets.DEV_LIGHTSAIL_USER }}
-          key: ${{ secrets.DEV_LIGHTSAIL_SSH_KEY }}
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ${{ secrets.LIGHTSAIL_USER }}
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
           source: "deploy/backend.service,deploy/deploy-backend.sh"
           target: "/tmp"
           

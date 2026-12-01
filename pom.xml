@@ -522,6 +522,22 @@
                         <include>**/unit/tenant/TenantSecurityFilterTest.java</include>
                         <include>**/security/dpdp/DpdpSecurityAndComplianceTest.java</include>
                         <include>**/audit/TamperResistantAuditLogTest.java</include>
+
+                        <!-- 5. Release Safety, Feature Flags, Chaos & Post-Mortem Resilience -->
+                        <include>**/unit/devops/TenantCanaryAndChaosGameDayTest.java</include>
+                        <include>**/unit/devops/LatencyBudgetAndSyntheticCanaryTest.java</include>
+                        <include>**/unit/service/OpsResilienceServicesTest.java</include>
+                        <include>**/unit/service/ProductionReadinessResilienceServiceTest.java</include>
+                        <include>**/unit/service/HighThroughputReliabilitySuiteTest.java</include>
+
+                        <!-- 6. Concurrency, Booking, Live Scoring, WebSockets & Contracts -->
+                        <include>**/slice/booking/SlotBooking500ConcurrencyTest.java</include>
+                        <include>**/unit/service/ConcurrencyAndStreamingDrillTest.java</include>
+                        <include>**/unit/service/SportsLiveScoringServiceTest.java</include>
+                        <include>**/unit/service/WebSocketAndSyncResilienceTest.java</include>
+                        <include>**/testing/contract/PolyglotContractVerifierTest.java</include>
+                        <include>**/testing/contract/FrontendBackendContractSyncTest.java</include>
+                        <include>**/testing/hardware/SerialPacketChaosHarnessTest.java</include>
                     </includes>
                 </configuration>
             </plugin>

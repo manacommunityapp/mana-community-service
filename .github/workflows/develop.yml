@@ -6,8 +6,13 @@ on:
       - develop
   workflow_dispatch:
 
+concurrency:
+  group: deploy-backend-develop
+  cancel-in-progress: true
+
 jobs:
-  deploy-dev:
+  quality-gate:
+    name: Test & Package Dev Backend
     runs-on: ubuntu-latest
 
     steps:
@@ -19,9 +24,31 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: maven
 
-      - name: Build Application
-        run: mvn clean package -DskipTests=true
+      - name: Run Tests & Package JAR
+        run: mvn clean package --batch-mode --no-transfer-progress
+
+      - name: Upload Verified Dev Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-dev-bundle
+          path: |
+            target/*.jar
+            deploy/backend-dev.service
+            deploy/deploy-backend.sh
+          retention-days: 1
+
+  deploy-dev:
+    name: Deploy Dev Application
+    needs: quality-gate
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Verified Dev Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-dev-bundle
 
       - name: Copy JAR to Server
         uses: appleboy/scp-action@v0.1.7

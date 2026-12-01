@@ -6,7 +6,6 @@ import com.manacommunity.api.booking.entity.ResourceMaintenance;
 import com.manacommunity.api.booking.repository.ResourceMaintenanceRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -273,13 +272,6 @@ public class SlotBookingService {
     private QuotaCheckResult checkAndReserveQuota(Facility facility, FacilitySlot slot, String flatNo) {
         LocalDate weekStart = slot.getSlotDate().with(DayOfWeek.MONDAY);
 
-        // Atomically insert zeroed row if supported by Postgres, preventing first-insert race
-        try {
-            quotaRepository.insertIfAbsent(facility.getCommunityId(), flatNo, facility.getId(), weekStart);
-        } catch (Exception ignored) {
-            // H2/Mockito fallback handled below
-        }
-
         FlatBookingQuota quota = quotaRepository.findForUpdate(
                 facility.getCommunityId(), flatNo, facility.getId(), weekStart)
                 .orElse(null);
@@ -293,13 +285,7 @@ public class SlotBookingService {
                     .bookingsUsed(0)
                     .activePeakBookings(0)
                     .build();
-            try {
-                quota = quotaRepository.save(newQuota);
-            } catch (DataIntegrityViolationException e) {
-                quota = quotaRepository.findForUpdate(
-                        facility.getCommunityId(), flatNo, facility.getId(), weekStart)
-                        .orElseThrow(() -> e);
-            }
+            quota = quotaRepository.save(newQuota);
         }
 
         if (quota.getBookingsUsed() >= facility.getMaxBookingsPerFlatPerWeek()) {
