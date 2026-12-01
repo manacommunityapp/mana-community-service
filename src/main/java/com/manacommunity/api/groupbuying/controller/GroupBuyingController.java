@@ -262,6 +262,40 @@ public class GroupBuyingController {
         return ResponseEntity.ok(groupBuyingService.getTowerGroups(user.getCommunity().getId(), user));
     }
 
+    @PostMapping("/tower-groups/{groupId}/join")
+    public ResponseEntity<BuyingGroupDto> joinTowerGroup(
+            @PathVariable Long groupId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.joinTowerGroup(groupId, user.getCommunity().getId(), user));
+    }
+
+    @GetMapping("/baskets")
+    public ResponseEntity<List<MonthlyBasketDto>> getMonthlyBaskets(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getMonthlyBaskets(user.getCommunity().getId(), user));
+    }
+
+    @PostMapping("/baskets/{basketId}/join")
+    public ResponseEntity<MonthlyBasketDto> joinMonthlyBasket(
+            @PathVariable Long basketId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.joinMonthlyBasket(basketId, user.getCommunity().getId(), user));
+    }
+
+    @GetMapping("/festival-campaigns")
+    public ResponseEntity<List<FestivalCampaignDto>> getFestivalCampaigns(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getFestivalCampaigns(user.getCommunity().getId()));
+    }
+
+    @GetMapping("/buy-again")
+    public ResponseEntity<List<BuyAgainItemDto>> getBuyAgainSuggestions(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getBuyAgainSuggestions(user.getCommunity().getId(), user));
+    }
+
     @PostMapping("/ai-query")
     public ResponseEntity<CommunityAiQueryResponse> queryCommunityAi(
             @Valid @RequestBody CommunityAiQueryRequest request,

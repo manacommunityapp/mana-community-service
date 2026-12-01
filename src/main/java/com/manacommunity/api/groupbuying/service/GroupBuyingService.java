@@ -1,5 +1,7 @@
 package com.manacommunity.api.groupbuying.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.commerce.core.model.CommerceChannel;
 import com.manacommunity.api.commerce.core.model.CommerceOrder;
 import com.manacommunity.api.commerce.core.model.CommerceOrderItem;
@@ -35,9 +37,13 @@ public class GroupBuyingService {
     private final OrderReviewRepository reviewRepository;
     private final OrderDisputeRepository disputeRepository;
     private final BuyingGroupRepository buyingGroupRepository;
+    private final BuyingGroupMemberRepository buyingGroupMemberRepository;
+    private final MonthlyCommunityBasketRepository monthlyBasketRepository;
+    private final MonthlyBasketSubscriptionRepository monthlyBasketSubscriptionRepository;
     private final GroupDealSettlementRepository settlementRepository;
     private final CommerceOrderRepository commerceOrderRepository;
     private final CommerceOrderItemRepository commerceOrderItemRepository;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final SecureRandom secureRandom = new SecureRandom();
 
     public List<GroupDealResponse> getDeals(Long communityId) {
@@ -911,8 +917,163 @@ public class GroupBuyingService {
     }
 
     public List<BuyingGroupDto> getTowerGroups(Long communityId, AppUser user) {
+        Set<Long> joinedIds = user != null && buyingGroupMemberRepository != null
+                ? buyingGroupMemberRepository.findByUserIdAndCommunityId(user.getId(), communityId)
+                        .stream().map(BuyingGroupMember::getGroupId).collect(Collectors.toSet())
+                : Collections.emptySet();
         return buyingGroupRepository.findByCommunityIdOrderByNameAsc(communityId)
-                .stream().map(this::mapToBuyingGroupDto).collect(Collectors.toList());
+                .stream()
+                .map(group -> mapToBuyingGroupDto(group, joinedIds.contains(group.getId())))
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public BuyingGroupDto joinTowerGroup(Long groupId, Long communityId, AppUser user) {
+        BuyingGroup group = buyingGroupRepository.findById(groupId)
+                .orElseThrow(() -> new IllegalArgumentException("Tower group not found: " + groupId));
+        if (!Objects.equals(group.getCommunityId(), communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Tower group is outside current community.");
+        }
+        if (buyingGroupMemberRepository.findByGroupIdAndUserId(groupId, user.getId()).isEmpty()) {
+            buyingGroupMemberRepository.save(BuyingGroupMember.builder()
+                    .groupId(groupId)
+                    .userId(user.getId())
+                    .communityId(communityId)
+                    .joinedAt(LocalDateTime.now())
+                    .build());
+            int currentCount = group.getMemberCount() != null ? group.getMemberCount() : 0;
+            group.setMemberCount(currentCount + 1);
+            group = buyingGroupRepository.save(group);
+        }
+        return mapToBuyingGroupDto(group, true);
+    }
+
+    public List<MonthlyBasketDto> getMonthlyBaskets(Long communityId, AppUser user) {
+        Set<Long> subscribedIds = user != null && monthlyBasketSubscriptionRepository != null
+                ? monthlyBasketSubscriptionRepository.findByUserIdAndCommunityId(user.getId(), communityId)
+                        .stream().map(MonthlyBasketSubscription::getBasketId).collect(Collectors.toSet())
+                : Collections.emptySet();
+        return monthlyBasketRepository.findByCommunityIdOrderByCreatedAtDesc(communityId)
+                .stream()
+                .map(basket -> mapToBasketDto(basket, subscribedIds.contains(basket.getId())))
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public MonthlyBasketDto joinMonthlyBasket(Long basketId, Long communityId, AppUser user) {
+        MonthlyCommunityBasket basket = monthlyBasketRepository.findById(basketId)
+                .orElseThrow(() -> new IllegalArgumentException("Monthly basket not found: " + basketId));
+        if (!Objects.equals(basket.getCommunityId(), communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Monthly basket is outside current community.");
+        }
+        if (monthlyBasketSubscriptionRepository.findByBasketIdAndUserId(basketId, user.getId()).isEmpty()) {
+            monthlyBasketSubscriptionRepository.save(MonthlyBasketSubscription.builder()
+                    .basketId(basketId)
+                    .userId(user.getId())
+                    .communityId(communityId)
+                    .subscribedAt(LocalDateTime.now())
+                    .build());
+            int committed = basket.getCommittedFamilies() != null ? basket.getCommittedFamilies() : 0;
+            basket.setCommittedFamilies(committed + 1);
+            basket.setUpdatedAt(LocalDateTime.now());
+            basket = monthlyBasketRepository.save(basket);
+        }
+        return mapToBasketDto(basket, true);
+    }
+
+    public List<FestivalCampaignDto> getFestivalCampaigns(Long communityId) {
+        List<GroupDeal> festivalDeals = dealRepository.findByCommunityIdAndIsFestivalDealTrue(communityId);
+        if (festivalDeals.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<String, List<GroupDeal>> byCategory = festivalDeals.stream()
+                .collect(Collectors.groupingBy(d -> d.getCategory() != null ? d.getCategory() : "FESTIVAL"));
+        List<Map<String, Object>> categorySummaries = byCategory.entrySet().stream()
+                .map(entry -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", entry.getKey().toLowerCase());
+                    m.put("name", entry.getKey());
+                    m.put("emoji", "🎉");
+                    m.put("dealsCount", entry.getValue().size());
+                    return m;
+                })
+                .collect(Collectors.toList());
+
+        LocalDateTime earliestEnd = festivalDeals.stream()
+                .map(GroupDeal::getDealEndsAt)
+                .filter(Objects::nonNull)
+                .min(LocalDateTime::compareTo)
+                .orElse(LocalDateTime.now().plusDays(7));
+        int daysRemaining = (int) Math.max(0, ChronoUnit.DAYS.between(LocalDateTime.now(), earliestEnd));
+
+        return List.of(FestivalCampaignDto.builder()
+                .id("festival-" + communityId)
+                .name("Community Festival Bulk Buying")
+                .tagline("Save more when celebrating together across " + festivalDeals.size() + " curated deals")
+                .bannerImage(festivalDeals.get(0).getImageUrl())
+                .festivalDate(earliestEnd.toLocalDate().toString())
+                .daysRemaining(daysRemaining)
+                .categories(categorySummaries)
+                .build());
+    }
+
+    public List<BuyAgainItemDto> getBuyAgainSuggestions(Long communityId, AppUser user) {
+        List<GroupBuyOrder> userOrders = orderRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        if (userOrders.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<GroupDeal> communityDeals = dealRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
+        Map<String, GroupDeal> activeDealsByTitle = communityDeals.stream()
+                .filter(d -> d.getDealStatus() == DealStatus.OPEN || d.getDealStatus() == DealStatus.PUBLISHED || d.getDealStatus() == DealStatus.TARGET_REACHED)
+                .collect(Collectors.toMap(
+                        d -> d.getTitle().trim().toLowerCase(),
+                        d -> d,
+                        (existing, replacement) -> existing
+                ));
+
+        Map<String, GroupBuyOrder> latestByProduct = new LinkedHashMap<>();
+        for (GroupBuyOrder order : userOrders) {
+            String key = order.getDealTitle() != null ? order.getDealTitle().trim().toLowerCase() : String.valueOf(order.getId());
+            latestByProduct.putIfAbsent(key, order);
+        }
+
+        List<BuyAgainItemDto> suggestions = new ArrayList<>();
+        for (Map.Entry<String, GroupBuyOrder> entry : latestByProduct.entrySet()) {
+            GroupBuyOrder order = entry.getValue();
+            GroupDeal originalDeal = order.getDeal();
+            GroupDeal activeMatch = activeDealsByTitle.get(entry.getKey());
+            if (activeMatch == null && originalDeal != null && (originalDeal.getDealStatus() == DealStatus.OPEN || originalDeal.getDealStatus() == DealStatus.PUBLISHED || originalDeal.getDealStatus() == DealStatus.TARGET_REACHED)) {
+                activeMatch = originalDeal;
+            }
+            long daysAgo = order.getCreatedAt() != null
+                    ? Math.max(0, ChronoUnit.DAYS.between(order.getCreatedAt(), LocalDateTime.now()))
+                    : 0;
+            BigDecimal currentPrice = activeMatch != null
+                    ? (activeMatch.getCurrentTierPrice() != null ? activeMatch.getCurrentTierPrice() : activeMatch.getCurrentPrice())
+                    : null;
+            BigDecimal savings = (currentPrice != null && order.getUnitPrice() != null && order.getUnitPrice().compareTo(currentPrice) > 0)
+                    ? order.getUnitPrice().subtract(currentPrice)
+                    : BigDecimal.ZERO;
+
+            suggestions.add(BuyAgainItemDto.builder()
+                    .id("ba-" + order.getId())
+                    .dealId(activeMatch != null ? String.valueOf(activeMatch.getId()) : (originalDeal != null ? String.valueOf(originalDeal.getId()) : String.valueOf(order.getId())))
+                    .title(order.getDealTitle())
+                    .productName(order.getDealTitle())
+                    .category(originalDeal != null ? originalDeal.getCategory() : "GROCERIES")
+                    .imageUrl(originalDeal != null && originalDeal.getImageUrl() != null ? originalDeal.getImageUrl() : "")
+                    .lastBoughtDaysAgo(daysAgo)
+                    .lastPurchasedAt(order.getCreatedAt() != null ? order.getCreatedAt().toString() : null)
+                    .lastPrice(order.getUnitPrice())
+                    .currentPrice(currentPrice)
+                    .currentDealPrice(currentPrice)
+                    .groupBuyPrice(currentPrice)
+                    .savings(savings)
+                    .isAvailable(activeMatch != null)
+                    .activeGroupBuyAvailable(activeMatch != null)
+                    .build());
+        }
+        return suggestions;
     }
 
     public CommunityAiQueryResponse queryCommunityAi(Long communityId, String query) {
@@ -1135,16 +1296,66 @@ public class GroupBuyingService {
     }
 
     private BuyingGroupDto mapToBuyingGroupDto(BuyingGroup group) {
+        return mapToBuyingGroupDto(group, false);
+    }
+
+    private BuyingGroupDto mapToBuyingGroupDto(BuyingGroup group, boolean isJoined) {
         return BuyingGroupDto.builder()
                 .id(group.getId())
+                .communityId(group.getCommunityId())
                 .name(group.getName())
+                .tower(group.getTower() != null ? group.getTower() : group.getName())
                 .towerName(group.getTower() != null ? group.getTower() : group.getName())
+                .block(group.getBlock())
                 .description(group.getDescription())
+                .memberCount(group.getMemberCount())
                 .membersCount(group.getMemberCount())
                 .activeDealsCount(group.getActiveDealsCount())
+                .totalSaved(group.getTotalSaved())
                 .totalSavingsAmount(group.getTotalSaved())
                 .topCategory("Society Essentials")
-                .isJoined(false)
+                .isMember(isJoined)
+                .isJoined(isJoined)
+                .build();
+    }
+
+    private MonthlyBasketDto mapToBasketDto(MonthlyCommunityBasket basket, boolean isSubscribed) {
+        List<Map<String, Object>> parsedItems = Collections.emptyList();
+        if (basket.getItemsJson() != null && !basket.getItemsJson().isBlank()) {
+            try {
+                parsedItems = objectMapper.readValue(basket.getItemsJson(), new TypeReference<List<Map<String, Object>>>() {});
+            } catch (Exception ignored) {
+                parsedItems = Collections.emptyList();
+            }
+        }
+        int savingsPct = 0;
+        if (basket.getMrpTotal() != null && basket.getMrpTotal().compareTo(BigDecimal.ZERO) > 0 && basket.getGroupPrice() != null) {
+            savingsPct = basket.getMrpTotal().subtract(basket.getGroupPrice())
+                    .multiply(BigDecimal.valueOf(100))
+                    .divide(basket.getMrpTotal(), 0, RoundingMode.HALF_UP)
+                    .intValue();
+        }
+        return MonthlyBasketDto.builder()
+                .id(String.valueOf(basket.getId()))
+                .name(basket.getName())
+                .title(basket.getTitle() != null ? basket.getTitle() : basket.getName())
+                .month(basket.getMonthLabel())
+                .category(basket.getCategory())
+                .tagline(basket.getTagline())
+                .description(basket.getDescription())
+                .imageUrl(basket.getImageUrl())
+                .items(parsedItems)
+                .mrpTotal(basket.getMrpTotal())
+                .groupPrice(basket.getGroupPrice())
+                .totalSavings(basket.getTotalSavings())
+                .targetFamilies(basket.getTargetFamilies())
+                .committedFamilies(basket.getCommittedFamilies())
+                .enrolledFamilies(basket.getCommittedFamilies())
+                .status(basket.getStatus())
+                .deliveryDate(basket.getDeliveryDate())
+                .cutoffDate(basket.getCutoffDate())
+                .isSubscribed(isSubscribed)
+                .savingsPct(savingsPct)
                 .build();
     }
 }

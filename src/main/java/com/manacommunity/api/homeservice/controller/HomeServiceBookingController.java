@@ -85,12 +85,13 @@ public class HomeServiceBookingController {
     @PostMapping("/{id}/complete-otp")
     public ResponseEntity<HomeServiceBookingEntity> completeWithOtp(
             @PathVariable String id,
+            @RequestParam(required = false) String otp,
             @RequestBody(required = false) java.util.Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
-        String otp = body != null ? body.get("otp") : null;
+        String resolvedOtp = (body != null && body.get("otp") != null) ? body.get("otp") : otp;
         return ResponseEntity.ok(bookingService.completeWithOtp(
-                id, otp, String.valueOf(actor.getId()), activeCommunityId()));
+                id, resolvedOtp, String.valueOf(actor.getId()), activeCommunityId()));
     }
 
     @PostMapping("/{id}/complete-photo")

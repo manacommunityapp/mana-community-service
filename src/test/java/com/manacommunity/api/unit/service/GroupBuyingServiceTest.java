@@ -47,6 +47,12 @@ class GroupBuyingServiceTest {
     @Mock
     private BuyingGroupRepository buyingGroupRepository;
     @Mock
+    private BuyingGroupMemberRepository buyingGroupMemberRepository;
+    @Mock
+    private MonthlyCommunityBasketRepository monthlyBasketRepository;
+    @Mock
+    private MonthlyBasketSubscriptionRepository monthlyBasketSubscriptionRepository;
+    @Mock
     private GroupDealSettlementRepository settlementRepository;
     @Mock
     private CommerceOrderRepository commerceOrderRepository;
@@ -194,10 +200,12 @@ class GroupBuyingServiceTest {
         payReq.setPaymentMethod("CASHFREE");
         payReq.setTransactionId("CF-TXN-123");
 
-        OrderPaymentResponse response = groupBuyingService.processOrderPayment("GBO-TEST-1", testUser, payReq);
+        org.springframework.web.server.ResponseStatusException ex = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> groupBuyingService.processOrderPayment("GBO-TEST-1", testUser, payReq));
 
-        assertNotNull(response);
-        verify(confirmationService).confirmPayment(eq(999L), eq("GBO-TEST-1"), eq("CF-TXN-123"), eq("CASHFREE"), eq(new BigDecimal("1170.00")));
+        assertEquals(503, ex.getStatusCode().value());
+        verifyNoInteractions(confirmationService);
     }
 
     @Test
@@ -246,21 +254,21 @@ class GroupBuyingServiceTest {
     @Test
     void testCommunityBuyingPowerMetrics() {
         when(orderRepository.findByCommunityIdOrderByCreatedAtDesc(1L)).thenReturn(Collections.emptyList());
+        when(dealRepository.findByCommunityIdOrderByCreatedAtDesc(1L)).thenReturn(Collections.emptyList());
 
         CommunitySavingsResponse savings = groupBuyingService.getCommunitySavings(1L);
 
         assertNotNull(savings);
-        assertEquals(BigDecimal.valueOf(184520), savings.getTotalSavedThisMonth());
-        assertEquals(1248, savings.getTotalOrders());
-        assertEquals(38, savings.getActiveDeals());
-        assertEquals(2450, savings.getTotalKgsBought());
-        assertEquals(BigDecimal.valueOf(147), savings.getAvgSavingPerOrder());
-        assertEquals(23.8, savings.getCollectiveDiscountPercent());
-        assertTrue(savings.getHeroMilestoneText().contains("₹18.4 lakh"));
+        assertEquals(BigDecimal.ZERO, savings.getTotalSavedThisMonth());
+        assertEquals(0, savings.getTotalOrders());
+        assertEquals(0, savings.getActiveDeals());
+        assertEquals(BigDecimal.ZERO, savings.getAvgSavingPerOrder());
+        assertEquals(0.0, savings.getCollectiveDiscountPercent());
+        assertTrue(savings.getHeroMilestoneText().contains("Verified paid group-buy savings"));
         assertNotNull(savings.getTopDealsThisMonth());
-        assertEquals(3, savings.getTopDealsThisMonth().size());
+        assertTrue(savings.getTopDealsThisMonth().isEmpty());
         assertNotNull(savings.getTowerLeaderboard());
-        assertEquals(3, savings.getTowerLeaderboard().size());
+        assertTrue(savings.getTowerLeaderboard().isEmpty());
     }
 
     @Test
@@ -287,5 +295,84 @@ class GroupBuyingServiceTest {
         assertNotNull(response);
         assertTrue(response.isSuccess());
         assertEquals(OrderStatus.PICKED_UP.name(), response.getOrder().getStatus());
+    }
+
+    @Test
+    void testJoinTowerGroupPersistsMembershipAndUpdatesCount() {
+        BuyingGroup group = BuyingGroup.builder()
+                .id(11L)
+                .communityId(1L)
+                .name("Tower A Collective")
+                .tower("Tower A")
+                .block("Block A")
+                .leaderId(101L)
+                .memberCount(5)
+                .build();
+
+        when(buyingGroupRepository.findById(11L)).thenReturn(Optional.of(group));
+        when(buyingGroupMemberRepository.findByGroupIdAndUserId(11L, 101L)).thenReturn(Optional.empty());
+        when(buyingGroupRepository.save(any(BuyingGroup.class))).thenAnswer(i -> i.getArgument(0));
+
+        BuyingGroupDto dto = groupBuyingService.joinTowerGroup(11L, 1L, testUser);
+
+        assertTrue(dto.getIsJoined());
+        assertTrue(dto.getIsMember());
+        assertEquals(6, dto.getMemberCount());
+        verify(buyingGroupMemberRepository, times(1)).save(any(BuyingGroupMember.class));
+    }
+
+    @Test
+    void testMonthlyBasketListAndJoin() {
+        MonthlyCommunityBasket basket = MonthlyCommunityBasket.builder()
+                .id(21L)
+                .communityId(1L)
+                .name("Essentials Basket")
+                .mrpTotal(new BigDecimal("2500.00"))
+                .groupPrice(new BigDecimal("1999.00"))
+                .totalSavings(new BigDecimal("501.00"))
+                .committedFamilies(10)
+                .build();
+
+        when(monthlyBasketSubscriptionRepository.findByUserIdAndCommunityId(101L, 1L)).thenReturn(Collections.emptyList());
+        when(monthlyBasketRepository.findByCommunityIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(basket));
+        when(monthlyBasketRepository.findById(21L)).thenReturn(Optional.of(basket));
+        when(monthlyBasketSubscriptionRepository.findByBasketIdAndUserId(21L, 101L)).thenReturn(Optional.empty());
+        when(monthlyBasketRepository.save(any(MonthlyCommunityBasket.class))).thenAnswer(i -> i.getArgument(0));
+
+        List<MonthlyBasketDto> baskets = groupBuyingService.getMonthlyBaskets(1L, testUser);
+        assertEquals(1, baskets.size());
+        assertFalse(baskets.get(0).getIsSubscribed());
+
+        MonthlyBasketDto joined = groupBuyingService.joinMonthlyBasket(21L, 1L, testUser);
+        assertTrue(joined.getIsSubscribed());
+        assertEquals(11, joined.getCommittedFamilies());
+        verify(monthlyBasketSubscriptionRepository, times(1)).save(any(MonthlyBasketSubscription.class));
+    }
+
+    @Test
+    void testFestivalCampaignsAndBuyAgainSuggestions() {
+        testDeal.setIsFestivalDeal(true);
+        testDeal.setDealStatus(DealStatus.OPEN);
+        testDeal.setDealEndsAt(LocalDateTime.now().plusDays(4));
+        when(dealRepository.findByCommunityIdAndIsFestivalDealTrue(1L)).thenReturn(List.of(testDeal));
+
+        List<FestivalCampaignDto> campaigns = groupBuyingService.getFestivalCampaigns(1L);
+        assertEquals(1, campaigns.size());
+        assertEquals("GROCERY", campaigns.get(0).getCategories().get(0).get("name"));
+
+        GroupBuyOrder pastOrder = GroupBuyOrder.builder()
+                .id(77L)
+                .deal(testDeal)
+                .dealTitle("Aashirvaad Atta 10 KG")
+                .unitPrice(new BigDecimal("610.00"))
+                .build();
+        pastOrder.setCreatedAt(LocalDateTime.now().minusDays(12));
+        when(orderRepository.findByUserIdOrderByCreatedAtDesc(101L)).thenReturn(List.of(pastOrder));
+        when(dealRepository.findByCommunityIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(testDeal));
+
+        List<BuyAgainItemDto> suggestions = groupBuyingService.getBuyAgainSuggestions(1L, testUser);
+        assertEquals(1, suggestions.size());
+        assertTrue(suggestions.get(0).getIsAvailable());
+        assertEquals(new BigDecimal("25.00"), suggestions.get(0).getSavings());
     }
 }
