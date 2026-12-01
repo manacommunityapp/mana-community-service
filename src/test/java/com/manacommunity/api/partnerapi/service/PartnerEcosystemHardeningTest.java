@@ -106,6 +106,29 @@ class PartnerEcosystemHardeningTest {
     }
 
     @Test
+    @DisplayName("Rejects partner keys without an explicit tenant allowlist")
+    void shouldFailClosedWhenPartnerKeyHasNoCommunityAllowlist() {
+        PartnerWebhookKey key = PartnerWebhookKey.builder()
+                .id(3L).partnerId("ZOMATO").keyId("zomato-unscoped")
+                .secretHex("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+                .status("ACTIVE").environment("LIVE").scopes("delivery:write")
+                .dailyQuota(10).build();
+        PartnerApiUsageDaily usage = PartnerApiUsageDaily.builder()
+                .partnerId("ZOMATO").usageDate(LocalDate.now(ZoneOffset.UTC))
+                .requestCount(0L).rejectedCount(0L).build();
+        when(keyRepo.findByKeyId("zomato-unscoped")).thenReturn(Optional.of(key));
+        when(usageRepo.findByPartnerIdAndUsageDate(eq("ZOMATO"), any())).thenReturn(Optional.of(usage));
+        when(usageRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        PartnerApiGovernanceService gov = new PartnerApiGovernanceService(keyRepo, usageRepo);
+
+        assertThatThrownBy(() -> gov.authorizeAndMeter("ZOMATO", "zomato-unscoped", "delivery:write", 42L, false))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting(e -> ((ResponseStatusException) e).getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    @Test
     @DisplayName("Simulates sandbox webhook HMAC and verifies it cleanly with PartnerHmacKeyRotationService")
     @SuppressWarnings("unchecked")
     void shouldSimulateSandboxHmacAndVerifyRequest() {

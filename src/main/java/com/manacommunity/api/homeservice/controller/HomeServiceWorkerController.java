@@ -32,16 +32,23 @@ public class HomeServiceWorkerController {
             @RequestParam(required = false) String category,
             @RequestParam(required = false) BigDecimal minRating,
             @RequestParam(required = false) HomeServiceVerificationStatus status) {
-        requireUser(principal);
-        return ResponseEntity.ok(workerService.getWorkers(activeCommunityId(), category, minRating, status));
+        AppUser actor = requireUser(principal);
+        HomeServiceVerificationStatus visibleStatus = isAdministrator(actor) ? status : HomeServiceVerificationStatus.VERIFIED;
+        return ResponseEntity.ok(workerService.getWorkers(activeCommunityId(), category, minRating, visibleStatus));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<HomeServiceWorkerEntity> getWorkerById(
             @PathVariable String id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        requireUser(principal);
-        return ResponseEntity.ok(workerService.getWorkerById(id, activeCommunityId()));
+        AppUser actor = requireUser(principal);
+        HomeServiceWorkerEntity worker = workerService.getWorkerById(id, activeCommunityId());
+        if (!isAdministrator(actor)
+                && !String.valueOf(actor.getId()).equals(worker.getUserId())
+                && (Boolean.FALSE.equals(worker.getActive()) || worker.getVerificationStatus() != HomeServiceVerificationStatus.VERIFIED)) {
+            throw new org.springframework.security.access.AccessDeniedException("Worker profile is not available.");
+        }
+        return ResponseEntity.ok(worker);
     }
 
     @GetMapping("/{id}/skills")

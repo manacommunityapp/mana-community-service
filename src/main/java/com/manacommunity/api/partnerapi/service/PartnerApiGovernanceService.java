@@ -82,8 +82,13 @@ public class PartnerApiGovernanceService {
                     "Missing required partner scope: " + requiredScope);
         }
 
-        // Community isolation check
-        if (communityId != null && key.getAllowedCommunityIds() != null && !key.getAllowedCommunityIds().isBlank()) {
+        // Community isolation is fail-closed whenever the operation names a tenant.
+        if (communityId != null) {
+            if (key.getAllowedCommunityIds() == null || key.getAllowedCommunityIds().isBlank()) {
+                recordRejected(key.getPartnerId());
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Partner key has no authorized community allowlist");
+            }
             boolean allowed = Arrays.stream(key.getAllowedCommunityIds().split(","))
                     .map(String::trim)
                     .anyMatch(id -> id.equals(String.valueOf(communityId)));

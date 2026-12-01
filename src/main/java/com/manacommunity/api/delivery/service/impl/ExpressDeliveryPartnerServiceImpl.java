@@ -462,12 +462,12 @@ public class ExpressDeliveryPartnerServiceImpl implements ExpressDeliveryPartner
                 .orElseGet(() -> ResidentDeliveryPreference.builder()
                         .communityId(communityId)
                         .flatNumber(flatNumber)
-                        .autoApproveSwiggy(true)
-                        .autoApproveZomato(true)
-                        .autoApproveBlinkit(true)
-                        .autoApproveZepto(true)
-                        .autoApproveAmazon(true)
-                        .autoApproveOther(true)
+                        .autoApproveSwiggy(false)
+                        .autoApproveZomato(false)
+                        .autoApproveBlinkit(false)
+                        .autoApproveZepto(false)
+                        .autoApproveAmazon(false)
+                        .autoApproveOther(false)
                         .defaultLeaveAtGate(false)
                         .deliveryInstructions("Please drop parcel at doorstep and ring bell once.")
                         .build());
@@ -486,12 +486,32 @@ public class ExpressDeliveryPartnerServiceImpl implements ExpressDeliveryPartner
                         .build());
 
         pref.setUserId(userId);
+        boolean autoApprovalChanged = dto.getAutoApproveSwiggy() != null || dto.getAutoApproveZomato() != null
+                || dto.getAutoApproveBlinkit() != null || dto.getAutoApproveZepto() != null
+                || dto.getAutoApproveAmazon() != null || dto.getAutoApproveOther() != null;
+        if (autoApprovalChanged && !Boolean.TRUE.equals(pref.getAutoApprovalOptedIn())) {
+            // Discard legacy default-true values when the resident first edits this preference.
+            pref.setAutoApproveSwiggy(false);
+            pref.setAutoApproveZomato(false);
+            pref.setAutoApproveBlinkit(false);
+            pref.setAutoApproveZepto(false);
+            pref.setAutoApproveAmazon(false);
+            pref.setAutoApproveOther(false);
+        }
         if (dto.getAutoApproveSwiggy() != null) pref.setAutoApproveSwiggy(dto.getAutoApproveSwiggy());
         if (dto.getAutoApproveZomato() != null) pref.setAutoApproveZomato(dto.getAutoApproveZomato());
         if (dto.getAutoApproveBlinkit() != null) pref.setAutoApproveBlinkit(dto.getAutoApproveBlinkit());
         if (dto.getAutoApproveZepto() != null) pref.setAutoApproveZepto(dto.getAutoApproveZepto());
         if (dto.getAutoApproveAmazon() != null) pref.setAutoApproveAmazon(dto.getAutoApproveAmazon());
         if (dto.getAutoApproveOther() != null) pref.setAutoApproveOther(dto.getAutoApproveOther());
+        if (autoApprovalChanged) {
+            pref.setAutoApprovalOptedIn(Boolean.TRUE.equals(pref.getAutoApproveSwiggy())
+                    || Boolean.TRUE.equals(pref.getAutoApproveZomato())
+                    || Boolean.TRUE.equals(pref.getAutoApproveBlinkit())
+                    || Boolean.TRUE.equals(pref.getAutoApproveZepto())
+                    || Boolean.TRUE.equals(pref.getAutoApproveAmazon())
+                    || Boolean.TRUE.equals(pref.getAutoApproveOther()));
+        }
         if (dto.getDefaultLeaveAtGate() != null) pref.setDefaultLeaveAtGate(dto.getDefaultLeaveAtGate());
         if (dto.getDeliveryInstructions() != null) pref.setDeliveryInstructions(dto.getDeliveryInstructions());
 
@@ -524,7 +544,7 @@ public class ExpressDeliveryPartnerServiceImpl implements ExpressDeliveryPartner
     }
 
     private boolean isPartnerAutoApproved(ResidentDeliveryPreference pref, DeliveryPartner partner) {
-        if (pref == null) return true; // Default fail-open for seamless delivery experience
+        if (pref == null || !Boolean.TRUE.equals(pref.getAutoApprovalOptedIn())) return false;
         return switch (partner) {
             case SWIGGY -> Boolean.TRUE.equals(pref.getAutoApproveSwiggy());
             case ZOMATO -> Boolean.TRUE.equals(pref.getAutoApproveZomato());
@@ -592,17 +612,19 @@ public class ExpressDeliveryPartnerServiceImpl implements ExpressDeliveryPartner
     }
 
     private ResidentDeliveryPreferenceDto mapToDto(ResidentDeliveryPreference p) {
+        boolean optedIn = Boolean.TRUE.equals(p.getAutoApprovalOptedIn());
         return ResidentDeliveryPreferenceDto.builder()
                 .id(p.getId())
                 .userId(p.getUserId())
                 .communityId(p.getCommunityId())
                 .flatNumber(p.getFlatNumber())
-                .autoApproveSwiggy(p.getAutoApproveSwiggy())
-                .autoApproveZomato(p.getAutoApproveZomato())
-                .autoApproveBlinkit(p.getAutoApproveBlinkit())
-                .autoApproveZepto(p.getAutoApproveZepto())
-                .autoApproveAmazon(p.getAutoApproveAmazon())
-                .autoApproveOther(p.getAutoApproveOther())
+                .autoApproveSwiggy(optedIn && Boolean.TRUE.equals(p.getAutoApproveSwiggy()))
+                .autoApproveZomato(optedIn && Boolean.TRUE.equals(p.getAutoApproveZomato()))
+                .autoApproveBlinkit(optedIn && Boolean.TRUE.equals(p.getAutoApproveBlinkit()))
+                .autoApproveZepto(optedIn && Boolean.TRUE.equals(p.getAutoApproveZepto()))
+                .autoApproveAmazon(optedIn && Boolean.TRUE.equals(p.getAutoApproveAmazon()))
+                .autoApproveOther(optedIn && Boolean.TRUE.equals(p.getAutoApproveOther()))
+                .autoApprovalOptedIn(optedIn)
                 .defaultLeaveAtGate(p.getDefaultLeaveAtGate())
                 .deliveryInstructions(p.getDeliveryInstructions())
                 .build();

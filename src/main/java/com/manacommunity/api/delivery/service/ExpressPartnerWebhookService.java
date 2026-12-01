@@ -60,7 +60,7 @@ public class ExpressPartnerWebhookService {
     public ExpressPartnerWebhookService(
             ExpressDeliveryPartnerService deliveryService,
             @Qualifier("partnerWebhookExecutor") Executor partnerWebhookExecutor,
-            @Value("${app.delivery.webhook.hmac-secret:mana-partner-webhook-dev-secret}") String webhookSecret) {
+            @Value("${app.delivery.webhook.hmac-secret:}") String webhookSecret) {
         this(deliveryService, partnerWebhookExecutor, webhookSecret, Clock.systemUTC(),
                 DEFAULT_BUCKET_CAPACITY, DEFAULT_REFILL_PER_SECOND);
     }
@@ -88,12 +88,26 @@ public class ExpressPartnerWebhookService {
             String eventId,
             String signatureHeader) {
 
+        return acceptNotification(rawPayload, request, partnerId, timestampHeader, eventId, signatureHeader, false);
+    }
+
+    public PartnerWebhookAckResponse acceptNotification(
+            String rawPayload,
+            PartnerWebhookNotifyRequest request,
+            String partnerId,
+            String timestampHeader,
+            String eventId,
+            String signatureHeader,
+            boolean signatureVerifiedByPartnerKey) {
+
         String normalizedPartner = (partnerId != null && !partnerId.isBlank())
                 ? partnerId.trim().toUpperCase(Locale.ROOT)
                 : (request.getPartner() != null ? request.getPartner().name() : "OTHER");
 
         // 1. Edge Security: HMAC-SHA256 + 300s Replay Window (Zero DB hits)
-        verifySignatureAndReplayWindow(rawPayload, timestampHeader, signatureHeader, normalizedPartner);
+        if (!signatureVerifiedByPartnerKey) {
+            verifySignatureAndReplayWindow(rawPayload, timestampHeader, signatureHeader, normalizedPartner);
+        }
 
         // 2. Per-Partner Token Bucket Rate Limiting (protects resident traffic from bursty retries)
         TokenBucket bucket = partnerBuckets.computeIfAbsent(
@@ -176,6 +190,10 @@ public class ExpressPartnerWebhookService {
             String timestampHeader,
             String signatureHeader,
             String partnerId) {
+
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            throw new WebhookSignatureException("Delivery webhook signing secret is not configured.");
+        }
 
         if (timestampHeader == null || timestampHeader.isBlank()
                 || signatureHeader == null || signatureHeader.isBlank()) {

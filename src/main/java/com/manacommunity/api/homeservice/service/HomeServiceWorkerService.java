@@ -5,9 +5,11 @@ import com.manacommunity.api.homeservice.model.enums.HomeServiceVerificationStat
 import com.manacommunity.api.homeservice.model.enums.HomeServiceWorkerType;
 import com.manacommunity.api.homeservice.repository.*;
 import com.manacommunity.api.homeservice.exception.HomeServiceNotFoundException;
+import com.manacommunity.api.config.tenant.TenantContext;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -154,18 +156,25 @@ public class HomeServiceWorkerService {
     @Transactional
     public HomeServiceWorkerEntity registerWorker(HomeServiceWorkerEntity worker, String communityId) {
         requireCommunity(communityId);
+        if (worker == null) throw new IllegalArgumentException("Worker details are required.");
         worker.setCommunityId(communityId);
-        if (worker.getId() == null) {
-            worker.setId(UUID.randomUUID().toString());
-        }
+        // Registration must never turn into an update of an existing worker by choosing its ID.
+        worker.setId(UUID.randomUUID().toString());
+        worker.setUserId(null);
+        worker.setVerificationStatus(HomeServiceVerificationStatus.PENDING);
+        worker.setPoliceVerified(false);
+        worker.setCommunityVerified(false);
+        worker.setSecurityVerified(false);
         worker.setCreatedAt(LocalDateTime.now());
         worker.setUpdatedAt(LocalDateTime.now());
         return workerRepository.save(worker);
     }
 
     @Transactional
-    public HomeServiceWorkerEntity updateVerification(String workerId, HomeServiceVerificationStatus status, boolean policeVerified, boolean communityVerified) {
+    public HomeServiceWorkerEntity updateVerification(String workerId, String communityId, HomeServiceVerificationStatus status, boolean policeVerified, boolean communityVerified) {
+        requireCommunity(communityId);
         HomeServiceWorkerEntity worker = workerRepository.findById(workerId).orElseThrow(() -> new HomeServiceNotFoundException("Worker not found: " + workerId));
+        if (!communityId.equals(worker.getCommunityId())) throw new AccessDeniedException("Worker is outside the active community.");
         worker.setVerificationStatus(status);
         worker.setPoliceVerified(policeVerified);
         worker.setCommunityVerified(communityVerified);
