@@ -16,6 +16,7 @@ import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -48,11 +49,13 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
         turnstile.setLastHeartbeat(LocalDateTime.now());
         turnstileRepository.save(turnstile);
 
-        Optional<BiometricUserEnrollment> enrollmentOpt = enrollmentRepository.findByFaceEmbeddingHash(request.getFaceEmbeddingHash());
+        // No trusted face verifier is configured in this service. Client supplied
+        // hashes, confidence, and liveness values are not proof of identity.
+        Optional<BiometricUserEnrollment> enrollmentOpt = Optional.empty();
 
         LocalDateTime now = LocalDateTime.now();
         var eval = ruleEngine.evaluate(
-                turnstile, enrollmentOpt, request.getConfidenceScore(), request.getLivenessScore(), now);
+                turnstile, enrollmentOpt, BigDecimal.ZERO, BigDecimal.ZERO, now);
 
         String personName = enrollmentOpt.map(BiometricUserEnrollment::getPersonName).orElse("Unknown Person");
         BiometricPersonType personType = enrollmentOpt.map(BiometricUserEnrollment::getPersonType).orElse(BiometricPersonType.VENDOR_WORKER);
@@ -66,7 +69,7 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
                 .personType(personType)
                 .personName(personName)
                 .unitNumber(unitNumber)
-                .confidenceScore(request.getConfidenceScore())
+                .confidenceScore(BigDecimal.ZERO)
                 .accessDecision(eval.decision())
                 .failureReason(eval.reason())
                 .snapshotUrl(request.getSnapshotUrl())
@@ -83,7 +86,7 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
                         "decision", eval.decision().name(),
                         "personName", personName,
                         "personType", personType.name(),
-                        "confidence", request.getConfidenceScore(),
+                        "confidence", BigDecimal.ZERO,
                         "relayUnlock", eval.unlockRelay(),
                         "timestamp", now.toString()
                 )
@@ -111,7 +114,7 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
                 .personName(personName)
                 .personType(personType)
                 .unitNumber(unitNumber)
-                .confidenceScore(request.getConfidenceScore())
+                .confidenceScore(BigDecimal.ZERO)
                 .message(eval.reason())
                 .build();
     }
@@ -205,13 +208,6 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
                 .snapshotUrl(request.getSnapshotUrl())
                 .build());
 
-        String shift = "Standard Day Shift (08:00 - 17:00)";
-        String workHours = "CLOCK_OUT".equalsIgnoreCase(request.getPunchType()) ? "8 hrs 15 mins" : null;
-        String agency = verifyResult.getPersonType() == BiometricPersonType.VENDOR_WORKER ? "Apex Facility Solutions Pvt Ltd" : null;
-
-        // Asynchronously evaluate AI TimeGuard anomalies (geo-jumps, buddy punching, spoofing)
-        timeGuardEvaluatorService.evaluatePunch(request, verifyResult, 1L, 1L);
-
         return KioskAttendanceResult.builder()
                 .turnstileIdentifier(verifyResult.getTurnstileIdentifier())
                 .decision(verifyResult.getDecision())
@@ -221,12 +217,9 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
                 .personType(verifyResult.getPersonType())
                 .unitNumber(verifyResult.getUnitNumber())
                 .confidenceScore(verifyResult.getConfidenceScore())
-                .message(verifyResult.getMessage() + ("CLOCK_IN".equalsIgnoreCase(request.getPunchType()) ? " [Clock-In Recorded]" : " [Clock-Out Recorded]"))
-                .shiftName(shift)
-                .workHoursToday(workHours)
+                .message(verifyResult.getMessage())
                 .punchType(request.getPunchType())
-                .contractorAgencyName(agency)
-                .autoAssignedShift(true)
+                .autoAssignedShift(false)
                 .build();
     }
 
@@ -241,13 +234,17 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
         int failed = 0;
         for (OfflinePunchRecordDto punch : request.getPunches()) {
             try {
-                verifyFace(VerifyFaceRequest.builder()
+                VerifyFaceResult result = verifyFace(VerifyFaceRequest.builder()
                         .turnstileIdentifier(punch.getTurnstileIdentifier())
                         .faceEmbeddingHash(punch.getFaceEmbeddingHash())
                         .confidenceScore(punch.getConfidenceScore() != null ? punch.getConfidenceScore() : java.math.BigDecimal.valueOf(0.95))
                         .snapshotUrl(punch.getSnapshotUrl())
                         .build());
-                synced++;
+                if (result.getDecision() == AccessDecision.GRANTED_OPEN) {
+                    synced++;
+                } else {
+                    failed++;
+                }
             } catch (Exception e) {
                 log.warn("Failed to replay offline punch {}: {}", punch.getId(), e.getMessage());
                 failed++;

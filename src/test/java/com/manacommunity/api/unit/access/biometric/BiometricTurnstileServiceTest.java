@@ -21,6 +21,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -76,11 +77,9 @@ public class BiometricTurnstileServiceTest {
     }
 
     @Test
-    @DisplayName("VerifyFace unlocks relay and broadcasts STOMP event")
-    void testVerifyFace() {
+    @DisplayName("Client supplied identity and scores never unlock the relay without a trusted verifier")
+    void testVerifyFaceFailsClosedWithoutTrustedVerifier() {
         when(turnstileRepository.findByTurnstileIdentifier("TS-01")).thenReturn(Optional.of(mockTurnstile));
-        when(enrollmentRepository.findByFaceEmbeddingHash("hash_sunita_123")).thenReturn(Optional.of(mockEnrollment));
-
         VerifyFaceRequest req = VerifyFaceRequest.builder()
                 .turnstileIdentifier("TS-01")
                 .faceEmbeddingHash("hash_sunita_123")
@@ -90,10 +89,13 @@ public class BiometricTurnstileServiceTest {
         VerifyFaceResult result = service.verifyFace(req);
 
         assertNotNull(result);
-        assertEquals(AccessDecision.GRANTED_OPEN, result.getDecision());
-        assertTrue(result.isRelayUnlock());
-        assertEquals("Sunita Devi", result.getPersonName());
+        assertNotEquals(AccessDecision.GRANTED_OPEN, result.getDecision());
+        assertFalse(result.isRelayUnlock());
+        assertEquals("Unknown Person", result.getPersonName());
+        assertEquals(BigDecimal.ZERO, result.getConfidenceScore());
         verify(accessLogRepository).save(any());
         verify(messagingTemplate).convertAndSend(anyString(), any(Object.class));
+        verify(enrollmentRepository, never()).findByFaceEmbeddingHash(anyString());
+        verify(messagingTemplate, never()).convertAndSend(contains("/relay"), any(Object.class));
     }
 }
