@@ -16,8 +16,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-// TODO: Wire paid health consultations/bookings to UnifiedPaymentOrderService.
-//  Create a payment_order with referenceType=HEALTH_BOOKING before redirecting to PG.
 @Service
 @Slf4j
 public class HealthGuardService {
@@ -413,15 +411,31 @@ public class HealthGuardService {
     @Transactional
     public com.manacommunity.api.payments.entity.PaymentOrder createHealthBookingPaymentOrder(
             Long userId, Long communityId, Long bookingId, java.math.BigDecimal amount) {
+        if (userId == null || communityId == null || bookingId == null || amount == null
+                || userId <= 0 || communityId <= 0 || bookingId <= 0 || amount.signum() <= 0) {
+            throw new IllegalArgumentException("Valid user, community, booking, and positive payment amount are required.");
+        }
+        com.manacommunity.api.user.model.AppUser user = appUserRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found."));
+        if (user.getCommunity() == null || !communityId.equals(user.getCommunity().getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Payment community does not match the user's community.");
+        }
+        AmbulanceBooking booking = ambulanceRepository.findByIdAndUserId(bookingId, userId)
+                .orElseThrow(() -> new IllegalArgumentException("Health booking not found for this user."));
+        if (booking.getStatus() != AmbulanceBookingStatus.REQUESTED) {
+            throw new IllegalStateException("Only requested health bookings can start payment.");
+        }
         if (paymentOrderServiceProvider == null) {
-            log.warn("[HealthPayment] PaymentOrderServiceProvider not injected");
-            return null;
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Health booking payments are unavailable because the payment service is not configured.");
         }
         com.manacommunity.api.payments.service.UnifiedPaymentOrderService paymentService =
                 paymentOrderServiceProvider.getIfAvailable();
         if (paymentService == null) {
-            log.warn("[HealthPayment] UnifiedPaymentOrderService bean unavailable");
-            return null;
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Health booking payments are unavailable because the payment service is not configured.");
         }
         String idempotencyKey = "HEALTH_BOOKING_" + bookingId + "_" + userId;
         com.manacommunity.api.payments.dto.CreatePaymentOrderRequest orderReq =
@@ -431,7 +445,7 @@ public class HealthGuardService {
                         .referenceType(com.manacommunity.api.payments.model.PaymentReferenceType.HEALTH_BOOKING)
                         .referenceId(bookingId)
                         .payerUserId(userId)
-                        .amount(amount != null ? amount : java.math.BigDecimal.valueOf(500.00))
+                        .amount(amount)
                         .currency("INR")
                         .build();
         return paymentService.createOrder(orderReq);

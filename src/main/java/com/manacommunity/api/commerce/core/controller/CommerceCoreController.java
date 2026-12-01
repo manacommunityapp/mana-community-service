@@ -14,6 +14,9 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -91,10 +94,10 @@ public class CommerceCoreController {
     @PostMapping("/orders/{orderNumber}/refund")
     public ResponseEntity<CommerceRefund> initiateRefund(
             @PathVariable String orderNumber,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody(required = false) RefundRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String reason = body.getOrDefault("reason", "Customer requested cancellation");
+        String reason = body != null && body.reason() != null ? body.reason() : "Customer requested cancellation";
         return ResponseEntity.ok(commerceService.processRefund(user, orderNumber, reason));
     }
 
@@ -185,7 +188,8 @@ public class CommerceCoreController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         CommerceOrderStatus statusEnum = parseStatus(status);
-        PageRequest pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+        org.springframework.data.domain.Pageable bounded = boundedPage(page, size);
+        PageRequest pageable = PageRequest.of(bounded.getPageNumber(), bounded.getPageSize(), Sort.by("createdAt").descending());
         return ResponseEntity.ok(commerceService.getAdminOrders(user, statusEnum, pageable));
     }
 
@@ -221,7 +225,8 @@ public class CommerceCoreController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        PageRequest pageable = PageRequest.of(page, size, Sort.by("cycleEndDate").descending());
+        org.springframework.data.domain.Pageable bounded = boundedPage(page, size);
+        PageRequest pageable = PageRequest.of(bounded.getPageNumber(), bounded.getPageSize(), Sort.by("cycleEndDate").descending());
         return ResponseEntity.ok(commerceService.getAdminSettlements(user, status, pageable));
     }
 
@@ -303,20 +308,17 @@ public class CommerceCoreController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(commerceService.getAdminDisputes(user, status,
-                org.springframework.data.domain.PageRequest.of(page, size)));
+        return ResponseEntity.ok(commerceService.getAdminDisputes(user, status, boundedPage(page, size)));
     }
 
     @PostMapping("/disputes/{disputeCode}/resolve")
     @PreAuthorize("hasAuthority('Manage Commerce Orders')")
     public ResponseEntity<CommerceDisputeDto> resolveDispute(
             @PathVariable String disputeCode,
-            @RequestBody java.util.Map<String, String> body,
+            @Valid @RequestBody ResolveDisputeRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String resolution = body.getOrDefault("resolution", "ACKNOWLEDGED");
-        String adminNote = body.getOrDefault("adminNote", "");
-        return ResponseEntity.ok(commerceService.resolveDispute(user, disputeCode, resolution, adminNote));
+        return ResponseEntity.ok(commerceService.resolveDispute(user, disputeCode, body.resolution(), body.adminNote()));
     }
 
     // ── Phase 14: Vendor Ratings ──────────────────────────────────────────────
@@ -341,6 +343,19 @@ public class CommerceCoreController {
     private CommerceOrderStatus parseStatus(String raw) {
         if (raw == null || raw.isBlank()) return null;
         try { return CommerceOrderStatus.valueOf(raw.toUpperCase()); }
-        catch (IllegalArgumentException e) { return null; }
+        catch (IllegalArgumentException e) { throw new IllegalArgumentException("Unsupported commerce order status."); }
     }
+
+    private org.springframework.data.domain.Pageable boundedPage(int page, int size) {
+        if (page < 0 || size < 1) {
+            throw new IllegalArgumentException("page must be non-negative and size must be positive.");
+        }
+        return PageRequest.of(page, Math.min(size, 100));
+    }
+
+    public record RefundRequest(@Size(max = 300) String reason) {}
+
+    public record ResolveDisputeRequest(
+            @NotBlank @Pattern(regexp = "(?i)REFUND|REJECTED|ACKNOWLEDGED") String resolution,
+            @Size(max = 2000) String adminNote) {}
 }
