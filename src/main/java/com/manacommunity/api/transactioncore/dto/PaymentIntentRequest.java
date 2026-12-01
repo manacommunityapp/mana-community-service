@@ -6,6 +6,8 @@ import com.manacommunity.api.transactioncore.enums.TransactionDomain;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -22,12 +24,14 @@ import java.util.Map;
 public class PaymentIntentRequest {
 
     @NotBlank(message = "Idempotency key is required")
+    @Size(max = 128)
     private String idempotencyKey;
 
     @NotNull(message = "Transaction domain is required")
     private TransactionDomain domain;
 
     @NotBlank(message = "Order/Reference ID is required")
+    @Size(max = 64)
     private String orderReferenceId;
 
     private Long communityId;
@@ -42,6 +46,7 @@ public class PaymentIntentRequest {
 
     @NotNull(message = "Total amount is required")
     @DecimalMin(value = "0.01", message = "Amount must be positive")
+    @Digits(integer = 12, fraction = 2)
     private BigDecimal amount;
 
     @Builder.Default
@@ -50,6 +55,8 @@ public class PaymentIntentRequest {
     @Builder.Default
     private PaymentRail preferredRail = PaymentRail.UPI;
 
+    @DecimalMin("0.00")
+    @Digits(integer = 12, fraction = 2)
     private BigDecimal walletDeductionAmount;
 
     @Builder.Default
