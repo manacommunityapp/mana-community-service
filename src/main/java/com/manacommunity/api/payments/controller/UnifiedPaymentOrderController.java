@@ -225,7 +225,7 @@ public class UnifiedPaymentOrderController {
             VerifyPaymentRequest req = new VerifyPaymentRequest();
             req.setRazorpayOrderId(order.getGatewayOrderId());
             req.setRazorpayPaymentId(order.getGatewayPaymentId());
-            var response = service.verifyPayment(req);
+            var response = service.verifyPayment(req, order.getCommunityId());
             if (response != null) {
                 String pgStatus = response.getStatus() != null ? response.getStatus() : "";
                 if ("PAID".equalsIgnoreCase(pgStatus) || "captured".equalsIgnoreCase(pgStatus)) {

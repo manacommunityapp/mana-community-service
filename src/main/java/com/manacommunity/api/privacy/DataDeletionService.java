@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -25,6 +26,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class DataDeletionService {
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final DataDeletionRequestRepository requestRepo;
     private final AppUserRepository userRepo;
@@ -81,19 +84,24 @@ public class DataDeletionService {
     }
 
     @Transactional(readOnly = true)
+    public List<DataDeletionRequestDto> getAllPendingRequests() {
+        return requestRepo.findByStatusOrderByRequestedAtDesc(DataDeletionRequest.DeletionStatus.PENDING).stream().map(this::toDto).toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<DataDeletionRequestDto> getCommunityRequests(Long communityId) {
         return requestRepo.findByCommunityIdAndStatusOrderByRequestedAtDesc(
                 communityId, DataDeletionRequest.DeletionStatus.PENDING)
                 .stream().map(this::toDto).toList();
     }
 
-    @Transactional
-    public DataDeletionRequestDto processDeletion(Long requestId, Long processedByUserId, String notes) {
-        DataDeletionRequest request = requestRepo.findById(requestId)
-                .orElseThrow(() -> new ResourceNotFoundException("DataDeletionRequest", requestId));
-
-        if (request.getStatus() == DataDeletionRequest.DeletionStatus.COMPLETED) {
-            throw new InvalidInputException("Request has already been processed.");
+@Transactional
+    public DataDeletionRequestDto processDeletion(Long requestId, Long processedByUserId, String notes, Long adminCommunityId, boolean superAdmin) {
+        DataDeletionRequest request = requestRepo.findById(requestId).orElseThrow(() -> new ResourceNotFoundException("DataDeletionRequest", requestId));
+        requireCommunityScope(request, adminCommunityId, superAdmin);
+        if (request.getStatus() != DataDeletionRequest.DeletionStatus.PENDING
+                && request.getStatus() != DataDeletionRequest.DeletionStatus.VERIFIED) {
+            throw new InvalidInputException("Request has already been processed or is not pending/verified.");
         }
 
         Long targetUserId = request.getUserId();
@@ -104,7 +112,7 @@ public class DataDeletionService {
         String anonId = "anon_" + UUID.randomUUID().toString().substring(0, 8);
         targetUser.setFullName("Deactivated User (" + anonId + ")");
         targetUser.setEmail(anonId + "@deleted.manacommunity.com");
-        targetUser.setPhone("000000" + (1000 + (int)(Math.random() * 9000)));
+        targetUser.setPhone("000000" + (1000 + SECURE_RANDOM.nextInt(9000)));
         targetUser.setProfilePicUrl(null);
         targetUser.setGovtIdNumber(null);
         targetUser.setGovtIdType(null);
@@ -164,11 +172,13 @@ public class DataDeletionService {
         return toDto(saved);
     }
 
-    @Transactional
-    public DataDeletionRequestDto rejectRequest(Long requestId, Long processedByUserId, String notes) {
+@Transactional
+    public DataDeletionRequestDto rejectRequest(Long requestId, Long processedByUserId, String notes, Long adminCommunityId, boolean superAdmin) {
         DataDeletionRequest request = requestRepo.findById(requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("DataDeletionRequest", requestId));
 
+        requireCommunityScope(request, adminCommunityId, superAdmin);
+        if (request.getStatus() != DataDeletionRequest.DeletionStatus.PENDING && request.getStatus() != DataDeletionRequest.DeletionStatus.VERIFIED) throw new InvalidInputException("Only pending deletion requests can be rejected.");
         request.setStatus(DataDeletionRequest.DeletionStatus.REJECTED);
         request.setProcessedAt(LocalDateTime.now());
         request.setProcessedBy(processedByUserId);
@@ -223,6 +233,10 @@ public class DataDeletionService {
         );
 
         return toDto(saved);
+    }
+
+    private void requireCommunityScope(DataDeletionRequest request, Long adminCommunityId, boolean superAdmin) {
+        if (!superAdmin && (adminCommunityId == null || !adminCommunityId.equals(request.getCommunityId()))) throw new org.springframework.security.access.AccessDeniedException("Deletion request is outside the administrator community.");
     }
 
     private DataDeletionRequestDto toDto(DataDeletionRequest r) {

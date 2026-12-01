@@ -1,6 +1,8 @@
 package com.manacommunity.api.helpdesk.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 @Data
@@ -9,12 +11,17 @@ import lombok.*;
 @AllArgsConstructor
 public class TicketRequest {
     @NotBlank(message = "Subject is required")
+    @Size(max = 200)
     private String subject;
 
     @NotBlank(message = "Description is required")
+    @Size(max = 10000)
     private String description;
 
+    @Pattern(regexp = "(?i)GENERAL|PLUMBING|ELECTRICAL|SECURITY|PARKING|NOISE|CLEANLINESS|ELEVATOR|OTHER")
     private String category;
+    @Pattern(regexp = "(?i)LOW|MEDIUM|HIGH|CRITICAL")
     private String priority;
+    @Size(max = 4000)
     private String attachments;
 }

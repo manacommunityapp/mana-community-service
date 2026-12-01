@@ -34,6 +34,8 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -179,9 +181,6 @@ public class SportsFeedService {
         // 2. Event-level explicit flag
         SportsTournamentConfig cfg = m.getConfig();
         SportsEvent event = cfg != null ? cfg.getEvent() : null;
-        if (event == null && cfg != null && cfg.getId() != null) {
-            event = eventRepo.findById(cfg.getId()).orElse(null);
-        }
         if (event != null && event.getShowInFeed() != null) return event.getShowInFeed();
 
         // 3. Tournament-level explicit flag
@@ -388,10 +387,6 @@ public class SportsFeedService {
         List<SportsTournamentMatch> candidates;
         if (targetCommunityId != null) {
             candidates = matchRepo.findFeedCandidatesByCommunityId(targetCommunityId, since);
-            // Fallback: If community-scoped candidates are empty, load candidates across communities
-            if (candidates.isEmpty()) {
-                candidates = matchRepo.findFeedCandidatesAll(since);
-            }
         } else {
             candidates = matchRepo.findFeedCandidatesAll(since);
         }
@@ -424,9 +419,6 @@ public class SportsFeedService {
         List<SportsTournamentMatch> matches;
         if (targetCommunityId != null) {
             matches = matchRepo.findUpcomingCandidatesByCommunityId(targetCommunityId, since, pageable);
-            if (matches.isEmpty()) {
-                matches = matchRepo.findUpcomingCandidatesAll(since, pageable);
-            }
         } else {
             matches = matchRepo.findUpcomingCandidatesAll(since, pageable);
         }
@@ -451,9 +443,6 @@ public class SportsFeedService {
         List<SportsTournamentMatch> matches;
         if (targetCommunityId != null) {
             matches = matchRepo.findRecentCompletedByCommunityId(targetCommunityId, pageable);
-            if (matches.isEmpty()) {
-                matches = matchRepo.findRecentCompletedAll(pageable);
-            }
         } else {
             matches = matchRepo.findRecentCompletedAll(pageable);
         }
@@ -464,13 +453,94 @@ public class SportsFeedService {
                 .toList();
     }
 
+    /**
+     * Consolidated read for the mobile matches strip and its two modals. The strip fills
+     * three slots in order: live, upcoming, then recently completed. This deliberately
+     * scopes queries to the authenticated user's community; only a principal without a
+     * community (for example, a super-admin) gets cross-community results.
+     */
+    @Transactional(readOnly = true)
+    public List<SportsFeedMatchResponse> getDashboardMatches(String view, int requestedLimit, Long communityId) {
+        int limit = Math.min(Math.max(requestedLimit, 1), 100);
+
+        if ("STRIP".equals(view)) {
+            int stripLimit = Math.min(limit, 3);
+            List<SportsFeedMatchResponse> live = loadLiveMatches(communityId, stripLimit).stream()
+                    .filter(this::isShownInFeed)
+                    .map(this::toFeedResponse)
+                    .toList();
+            if (live.size() >= stripLimit) return live;
+
+            List<SportsTournamentMatch> upcoming = loadUpcomingCandidates(communityId, 50);
+            List<SportsFeedMatchResponse> result = new java.util.ArrayList<>(live);
+            upcoming.stream()
+                    .filter(this::isShownInFeed)
+                    .map(this::toFeedResponse)
+                    .limit(stripLimit - live.size())
+                    .forEach(result::add);
+
+            if (result.size() < stripLimit) {
+                java.util.Set<Long> includedIds = result.stream()
+                        .map(SportsFeedMatchResponse::matchId)
+                        .collect(java.util.stream.Collectors.toSet());
+                loadRecentCompleted(communityId, 50).stream()
+                        .filter(this::isShownInFeed)
+                        .filter(m -> !includedIds.contains(m.getId()))
+                        .map(this::toFeedResponse)
+                        .limit(stripLimit - result.size())
+                        .forEach(result::add);
+            }
+            return List.copyOf(result.subList(0, Math.min(result.size(), stripLimit)));
+        }
+
+        if ("RESULTS".equals(view)) {
+            return loadRecentCompleted(communityId, limit).stream()
+                    .filter(this::isShownInFeed)
+                    .map(this::toFeedResponse)
+                    .toList();
+        }
+
+        Map<Long, SportsTournamentMatch> matches = new LinkedHashMap<>();
+        loadLiveMatches(communityId, limit).stream()
+                .filter(this::isShownInFeed)
+                .forEach(m -> matches.putIfAbsent(m.getId(), m));
+        loadUpcomingCandidates(communityId, limit).stream()
+                .filter(this::isShownInFeed)
+                .forEach(m -> matches.putIfAbsent(m.getId(), m));
+        loadRecentCompleted(communityId, limit).stream()
+                .filter(this::isShownInFeed)
+                .forEach(m -> matches.putIfAbsent(m.getId(), m));
+        return matches.values().stream().limit(limit).map(this::toFeedResponse).toList();
+    }
+
+    private List<SportsTournamentMatch> loadLiveMatches(Long communityId, int limit) {
+        if (limit <= 0) return List.of();
+        Pageable pageable = PageRequest.of(0, Math.min(limit, 100));
+        return communityId == null
+                ? matchRepo.findLiveFeedMatchesAll(pageable)
+                : matchRepo.findLiveFeedMatchesByCommunityId(communityId, pageable);
+    }
+
+    private List<SportsTournamentMatch> loadUpcomingCandidates(Long communityId, int limit) {
+        if (limit <= 0) return List.of();
+        LocalDateTime since = LocalDate.now().atStartOfDay();
+        Pageable pageable = PageRequest.of(0, Math.min(limit, 100));
+        return communityId == null
+                ? matchRepo.findUpcomingCandidatesAll(since, pageable)
+                : matchRepo.findUpcomingCandidatesByCommunityId(communityId, since, pageable);
+    }
+
+    private List<SportsTournamentMatch> loadRecentCompleted(Long communityId, int limit) {
+        Pageable pageable = PageRequest.of(0, Math.min(Math.max(limit, 1), 100));
+        return communityId == null
+                ? matchRepo.findRecentCompletedAll(pageable)
+                : matchRepo.findRecentCompletedByCommunityId(communityId, pageable);
+    }
+
     private SportsFeedMatchResponse toFeedResponse(SportsTournamentMatch m) {
         SportsMatchResponse r = schedulerService.toMatchResponse(m);
         SportsTournamentConfig cfg = m.getConfig();
         SportsEvent event = cfg != null ? cfg.getEvent() : null;
-        if (event == null && cfg != null && cfg.getId() != null) {
-            event = eventRepo.findById(cfg.getId()).orElse(null);
-        }
         SportsTournament t = event != null ? event.getTournament() : null;
 
         String sportName = cfg != null && cfg.getSport() != null ? cfg.getSport().getName()

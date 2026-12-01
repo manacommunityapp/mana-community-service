@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
 
 import com.manacommunity.api.user.model.AppUser;
 import static com.manacommunity.api.constants.PermissionConstants.ROLE_ADMIN;
@@ -175,6 +176,32 @@ public class SportsFeedController {
         Long communityId = principal.getCommunityId();
         ResolvedUser ctx = principal != null ? loggedInUserService.resolveContext(principal) : null;
         return ResponseEntity.ok(feedService.getRecentCompletedMatches(communityId, limit, ctx));
+    }
+
+    /**
+     * Consolidated feed endpoint used by the mobile matches strip and its modals.
+     * STRIP returns up to three matches, ordered live, upcoming, then recently completed.
+     * MATCHES and RESULTS return their respective modal datasets.
+     */
+    @GetMapping("/feed/matches")
+    public ResponseEntity<List<SportsFeedMatchResponse>> feedMatches(
+            @RequestParam(defaultValue = "STRIP") String view,
+            @RequestParam(defaultValue = "100") int limit,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Authentication required");
+        }
+        String normalizedView = view == null ? "STRIP" : view.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("STRIP", "MATCHES", "RESULTS").contains(normalizedView)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "view must be STRIP, MATCHES, or RESULTS");
+        }
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        Long communityId = principal.getCommunityId();
+        if (communityId == null && (ctx == null || !ctx.superAdmin())) {
+            throw new org.springframework.security.access.AccessDeniedException("Community context required");
+        }
+        return ResponseEntity.ok(feedService.getDashboardMatches(normalizedView, limit, communityId));
     }
 
     private static Boolean flag(Map<String, Object> body, String key) {

@@ -179,7 +179,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
-        List<String> effectivePerms = rolePermissionService.getEffectivePermissionsForUser(user);
+        List<String> effectivePerms = rolePermissionService.getEffectivePermissionsForUser(user, activeCommunityId);
 
         Set<String> enabledModules = null;
         if (!isSuperAdmin && activeCommunityId != null) {

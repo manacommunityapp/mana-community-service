@@ -219,19 +219,9 @@ public class IoTMeshService {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Sensor " + sensorId + " does not belong to active community " + activeCommunityId);
         }
-        // Stub: return last reading or 0
-        BigDecimal value = sensor.getLastReading() != null ? sensor.getLastReading() : BigDecimal.ZERO;
-        if (redisTemplate != null) {
-            try {
-                redisTemplate.opsForValue().set(
-                        sensorReadingKey(sensor.getCommunityId(), sensorId),
-                        value.toPlainString(),
-                        LAST_READING_TTL
-                );
-            } catch (Exception ignored) {}
-        }
-        log.info("STUB poll sensor={} returning {}", sensorId, value);
-        return value;
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Live sensor polling is unavailable because no sensor transport is configured.");
     }
 
     @Scheduled(fixedRate = 300_000)

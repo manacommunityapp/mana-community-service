@@ -12,6 +12,10 @@ import java.time.LocalDateTime;
 @Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
 public class CorpusFundTransaction extends BaseAuditEntity {
 
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
     public enum TransactionType {
         BUILDER_DEPOSIT, MAINTENANCE_EXPENSE, UTILITY_PAYMENT, STAFF_SALARY,
         REPAIR_FUND, SINKING_FUND, INSURANCE_PREMIUM, LEGAL_EXPENSE,

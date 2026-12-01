@@ -182,25 +182,30 @@ public class AuthController {
     }
 
     /**
-     * Logout. Extracts the access token from the Authorization header or HttpOnly cookie,
-     * records it in the token blacklist, and clears the authentication cookies.
+     * Logout. Extracts the access token and any active refresh token from headers, body,
+     * or HttpOnly cookies, records both in the token blacklist, and clears auth cookies.
      */
     @PostMapping("/logout")
     public ResponseEntity<String> logout(
             @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody(required = false) RefreshTokenRequest request,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
-        String accessToken = null;
+        String accessToken;
         String authHeader = httpRequest.getHeader("Authorization");
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             accessToken = authHeader.substring(7).trim();
         } else {
             accessToken = cookieAuthHelper.getCookieValue(httpRequest, CookieAuthHelper.ACCESS_TOKEN_COOKIE);
         }
+        String refreshToken = (request != null && request.getRefreshToken() != null && !request.getRefreshToken().isBlank())
+                ? request.getRefreshToken().trim()
+                : cookieAuthHelper.getCookieValue(httpRequest, CookieAuthHelper.REFRESH_TOKEN_COOKIE);
         authService.logout(
                 principal != null ? principal.getId() : null,
                 principal != null ? principal.getUsername() : null,
-                accessToken);
+                accessToken,
+                refreshToken);
 
         cookieAuthHelper.clearAuthCookies(httpResponse);
         return ResponseEntity.ok("Logged out.");

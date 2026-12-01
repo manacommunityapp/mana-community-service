@@ -4,6 +4,12 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.food.service.FoodPaymentService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -20,6 +26,12 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FoodPaymentController {
 
+    public record WalletCreditRequest(@NotNull @Positive Long userId,
+                                      @NotNull @DecimalMin("0.01") BigDecimal amount,
+                                      @NotBlank @Size(max = 50) String referenceType,
+                                      @NotNull @Positive Long referenceId,
+                                      @NotBlank @Size(max = 400) String reason) {}
+
     private final FoodPaymentService paymentService;
     private final LoggedInUserService loggedInUserService;
 
@@ -30,8 +42,7 @@ public class FoodPaymentController {
                                             @RequestParam(defaultValue = "20") int size) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
-        return ResponseEntity.ok(paymentService.getMyPayments(communityId, user.getId(),
-                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))));
+        return ResponseEntity.ok(paymentService.getMyPayments(communityId, user.getId(), boundedPage(page, size)));
     }
 
     @GetMapping("/wallet")
@@ -45,14 +56,11 @@ public class FoodPaymentController {
     @PostMapping("/wallet/credit")
     @PreAuthorize("hasAuthority('Manage Food Payments')")
     public ResponseEntity<?> credit(@AuthenticationPrincipal UserPrincipal principal,
-                                    @RequestBody Map<String, Object> request) {
+                                    @Valid @RequestBody WalletCreditRequest request) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
-        Long userId = Long.valueOf(request.get("userId").toString());
-        BigDecimal amount = new BigDecimal(request.get("amount").toString());
-        String referenceType = (String) request.get("referenceType");
-        Long referenceId = Long.valueOf(request.get("referenceId").toString());
-        return ResponseEntity.ok(paymentService.credit(communityId, userId, amount, referenceType, referenceId));
+        return ResponseEntity.ok(paymentService.credit(communityId, request.userId(), request.amount(),
+                request.referenceType().trim(), request.referenceId(), request.reason().trim()));
     }
 
     @GetMapping("/wallet/transactions")
@@ -62,7 +70,12 @@ public class FoodPaymentController {
                                               @RequestParam(defaultValue = "20") int size) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
-        return ResponseEntity.ok(paymentService.getTransactions(communityId, user.getId(),
-                PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"))));
+        return ResponseEntity.ok(paymentService.getTransactions(communityId, user.getId(), boundedPage(page, size)));
+    }
+
+    private static PageRequest boundedPage(int page, int size) {
+        if (page < 0 || size < 1) throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "page must be non-negative and size must be positive");
+        return PageRequest.of(page, Math.min(size, 100), Sort.by(Sort.Direction.DESC, "createdAt"));
     }
 }

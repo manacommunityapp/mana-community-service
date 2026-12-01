@@ -11,6 +11,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -122,6 +123,7 @@ public class DocumentController {
     }
 
     @PostMapping("/internal/versions/{versionId}/scan-result")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Void> scanResult(
             @PathVariable Long versionId,
             @RequestBody ScanResultRequest request) {

@@ -8,8 +8,10 @@ import com.manacommunity.api.profiling.entity.ProfilingRecommendation.*;
 import com.manacommunity.api.profiling.entity.ThreadPoolSnapshot.*;
 import com.manacommunity.api.profiling.repository.*;
 import com.manacommunity.api.profiling.service.*;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -29,6 +31,7 @@ public class RuntimeProfilingController {
     private final EventLoopSnapshotRepository eventLoopRepo;
     private final BrowserMemorySnapshotRepository browserRepo;
     private final ProfilingRecommendationRepository recsRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/jvm/dashboard")
     public ResponseEntity<?> getJvmDashboard() {
@@ -51,7 +54,9 @@ public class RuntimeProfilingController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
+        demoEndpointGuard.requireEnabled();
         LocalDateTime now = LocalDateTime.now();
 
         // =====================================================

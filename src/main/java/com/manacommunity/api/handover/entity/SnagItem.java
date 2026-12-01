@@ -12,6 +12,10 @@ import java.time.LocalDateTime;
 @Getter @Setter @Builder @NoArgsConstructor @AllArgsConstructor
 public class SnagItem extends BaseAuditEntity {
 
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
     public enum SnagCategory {
         CIVIL, PLUMBING, ELECTRICAL, PAINTING, CARPENTRY, WATERPROOFING,
         FLOORING, GLASS_ALUMINUM, HVAC, FIRE_SAFETY, ELEVATOR, LANDSCAPING

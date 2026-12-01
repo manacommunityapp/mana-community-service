@@ -4,10 +4,12 @@ import com.manacommunity.api.homeservice.dto.AdminAnalyticsDto;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceReportStatus;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceRequirementStatus;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceVerificationStatus;
+import com.manacommunity.api.homeservice.model.enums.HomeServiceBookingStatus;
 import com.manacommunity.api.homeservice.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import java.util.HashMap;
+import java.util.List;
 
 @Service("homeServiceAdminService")
 @RequiredArgsConstructor
@@ -31,7 +33,10 @@ public class HomeServiceAdminService {
                 .totalWorkers(workers.size())
                 .verifiedWorkers(verified)
                 .pendingVerifications(pending)
-                .activeBookings(bookingRepository.count())
+                .activeBookings(bookingRepository.countByCommunityIdAndStatusIn(communityId, List.of(
+                        HomeServiceBookingStatus.REQUESTED,
+                        HomeServiceBookingStatus.CONFIRMED,
+                        HomeServiceBookingStatus.IN_PROGRESS)))
                 .openRequirements(openReqs)
                 .activeIncidents(activeIncidents)
                 .workersByCategory(new HashMap<>())

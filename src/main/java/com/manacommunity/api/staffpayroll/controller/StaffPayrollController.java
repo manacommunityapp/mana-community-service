@@ -8,8 +8,10 @@ import com.manacommunity.api.staffpayroll.entity.SalaryAdvance.*;
 import com.manacommunity.api.staffpayroll.repository.*;
 import com.manacommunity.api.staffpayroll.service.AdvanceAmortizationService;
 import com.manacommunity.api.staffpayroll.service.ProRataWageEngine;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -31,6 +33,7 @@ public class StaffPayrollController {
     private final PayrollLedgerRepository payrollRepo;
     private final SalaryAdvanceRepository advanceRepo;
     private final AdvanceInstallmentRepository installmentRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/dashboard")
     public ResponseEntity<?> getDashboard() {
@@ -90,7 +93,9 @@ public class StaffPayrollController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
+        demoEndpointGuard.requireEnabled();
         // Staff 1: Sunita — Maid working at 3 flats with different salary cycles
         DomesticStaffProfile sunita = staffRepo.save(DomesticStaffProfile.builder()
                 .communityId(101L).fullName("Sunita Devi").staffCode("STF-001")

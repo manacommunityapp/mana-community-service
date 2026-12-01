@@ -34,6 +34,13 @@ public class PartnerHmacKeyRotationService {
     private final PartnerWebhookKeyRepository keyRepo;
     private final WebhookNonceJournalRepository nonceRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.platform.audit.AuditJournalService auditJournalService;
+
+    public void setAuditJournalService(com.manacommunity.api.platform.audit.AuditJournalService auditJournalService) {
+        this.auditJournalService = auditJournalService;
+    }
+
     @Builder
     public record VerificationResult(
             boolean valid,
@@ -46,6 +53,19 @@ public class PartnerHmacKeyRotationService {
 
     @Transactional
     public PartnerWebhookKey issueOrRotateKey(String partnerId, int graceHours) {
+        return issueOrRotateKey(partnerId, graceHours, "delivery:write,hardware:sync", 10000, 60, "LIVE", null, null);
+    }
+
+    @Transactional
+    public PartnerWebhookKey issueOrRotateKey(
+            String partnerId,
+            int graceHours,
+            String scopes,
+            Integer dailyQuota,
+            Integer rateLimitPerSec,
+            String environment,
+            String allowedCommunityIds,
+            Instant expiresAt) {
         String normPartner = partnerId.trim().toUpperCase(Locale.ROOT);
         Instant now = Instant.now();
         int effectiveGraceHours = graceHours > 0 ? graceHours : 168; // Default 7 days grace
@@ -64,12 +84,35 @@ public class PartnerHmacKeyRotationService {
         RNG.nextBytes(rawSecret);
         String keyId = normPartner.toLowerCase(Locale.ROOT) + "-k" + nextVersion;
 
-        return keyRepo.save(PartnerWebhookKey.builder()
+        PartnerWebhookKey saved = keyRepo.save(PartnerWebhookKey.builder()
                 .partnerId(normPartner)
                 .keyId(keyId)
                 .secretHex(HexFormat.of().formatHex(rawSecret))
                 .status("ACTIVE")
+                .scopes(scopes != null && !scopes.isBlank() ? scopes.trim() : "delivery:write,hardware:sync")
+                .dailyQuota(dailyQuota != null && dailyQuota > 0 ? dailyQuota : 10000)
+                .rateLimitPerSec(rateLimitPerSec != null && rateLimitPerSec > 0 ? rateLimitPerSec : 60)
+                .environment("SANDBOX".equalsIgnoreCase(environment) ? "SANDBOX" : "LIVE")
+                .allowedCommunityIds(allowedCommunityIds)
+                .expiresAt(expiresAt)
                 .build());
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness("PARTNER_KEY_ISSUED", "PartnerWebhookKey",
+                    saved.getKeyId(), null, Map.of(
+                            "partnerId", normPartner,
+                            "environment", saved.getEnvironment(),
+                            "scopes", saved.getScopes(),
+                            "dailyQuota", saved.getDailyQuota()));
+        }
+        return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public List<PartnerWebhookKey> listKeys(String partnerId) {
+        if (partnerId != null && !partnerId.isBlank()) {
+            return keyRepo.findByPartnerIdOrderByCreatedAtDesc(partnerId.trim().toUpperCase(Locale.ROOT));
+        }
+        return keyRepo.findAllByOrderByCreatedAtDesc();
     }
 
     @Transactional
@@ -78,7 +121,12 @@ public class PartnerHmacKeyRotationService {
                 .orElseThrow(() -> new IllegalArgumentException("Key ID not found: " + keyId));
         key.setStatus("REVOKED");
         key.setRevokedReason(reason != null ? reason : "COMPROMISED_FIRMWARE_QUARANTINE");
-        return keyRepo.save(key);
+        PartnerWebhookKey saved = keyRepo.save(key);
+        if (auditJournalService != null) {
+            auditJournalService.recordBusiness("PARTNER_KEY_REVOKED", "PartnerWebhookKey",
+                    saved.getKeyId(), null, Map.of("partnerId", saved.getPartnerId(), "reason", saved.getRevokedReason()));
+        }
+        return saved;
     }
 
     @Transactional
@@ -137,6 +185,11 @@ public class PartnerHmacKeyRotationService {
             return VerificationResult.builder().valid(false).statusCode("KEY_REVOKED")
                     .partnerId(normPartner).keyId(key.getKeyId()).keyStatus("REVOKED")
                     .reason("Signing key revoked: " + key.getRevokedReason()).build();
+        }
+        if (key.getExpiresAt() != null && now.isAfter(key.getExpiresAt())) {
+            return VerificationResult.builder().valid(false).statusCode("KEY_REVOKED")
+                    .partnerId(normPartner).keyId(key.getKeyId()).keyStatus("EXPIRED")
+                    .reason("Signing key expired at " + key.getExpiresAt()).build();
         }
         if ("ROTATING_GRACE".equalsIgnoreCase(key.getStatus())
                 && key.getGraceUntil() != null && now.isAfter(key.getGraceUntil())) {

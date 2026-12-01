@@ -1,7 +1,7 @@
 package com.manacommunity.api.tenancy.service;
 
 import com.manacommunity.api.dailyhelp.entity.FlatStaffContract;
-import com.manacommunity.api.dailyhelp.repository.DailyHelpRepositories.FlatStaffContractRepository;
+import com.manacommunity.api.dailyhelp.repository.FlatStaffContractRepository;
 import com.manacommunity.api.recovery.entity.RfidTagSnapshotEntity;
 import com.manacommunity.api.recovery.repository.RfidTagSnapshotRepository;
 import com.manacommunity.api.social.entity.SocialGroup;

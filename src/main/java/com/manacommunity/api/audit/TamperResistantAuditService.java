@@ -6,12 +6,14 @@ import com.manacommunity.api.security.AuditAction;
 import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.CorrelationIdFilter;
 import com.manacommunity.api.user.security.UserPrincipal;
+import jakarta.annotation.PostConstruct;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -25,7 +27,9 @@ import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Centralized, tamper-resistant audit logging service for mana-community-service.
@@ -33,8 +37,8 @@ import java.util.Optional;
  * WHO, WHAT, WHEN, WHERE, TENANT, RESOURCE, OLD VALUE, NEW VALUE, IP, DEVICE, CORRELATION ID.
  *
  * <p>The HMAC signing key is loaded from {@code app.audit.hmac-secret} (environment override:
- * {@code APP_AUDIT_HMAC_SECRET}).  The fallback default is intentionally weak and should
- * always be overridden in staging/production via the environment variable.</p>
+ * {@code APP_AUDIT_HMAC_SECRET}).  The fallback default is permitted only in dev/test/local profiles;
+ * non-dev profiles fail fast on startup unless a strong (&ge; 32-byte) secret is configured.</p>
  */
 @Service
 @Slf4j
@@ -42,15 +46,42 @@ public class TamperResistantAuditService {
 
     private static final Logger AUDIT = LoggerFactory.getLogger("AUDIT");
     private static final String GENESIS_PREV_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
+    static final String DEFAULT_WEAK_HMAC_SECRET = "mana-audit-tamper-resistant-immutable-secret-key-2026";
+    private static final Set<String> DEV_PROFILES = Set.of("dev", "test", "local", "default");
 
     private final AuditLogRepository auditLogRepository;
     private final String hmacSecret;
+
+    @Autowired(required = false)
+    private Environment environment;
 
     public TamperResistantAuditService(
             AuditLogRepository auditLogRepository,
             @org.springframework.beans.factory.annotation.Value("${app.audit.hmac-secret:mana-audit-tamper-resistant-immutable-secret-key-2026}") String hmacSecret) {
         this.auditLogRepository = auditLogRepository;
         this.hmacSecret = hmacSecret;
+    }
+
+    @PostConstruct
+    void validateHmacSecretOnStartup() {
+        if (environment != null) {
+            validateHmacSecret(environment.getActiveProfiles());
+        }
+    }
+
+    void validateHmacSecret(String[] activeProfiles) {
+        boolean isDevProfile = activeProfiles == null
+                || activeProfiles.length == 0
+                || Arrays.stream(activeProfiles).anyMatch(DEV_PROFILES::contains);
+        if (isDevProfile) {
+            return;
+        }
+        if (hmacSecret == null || hmacSecret.isBlank()
+                || DEFAULT_WEAK_HMAC_SECRET.equals(hmacSecret)
+                || hmacSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException(
+                    "APP_AUDIT_HMAC_SECRET (app.audit.hmac-secret) must be configured with a strong >= 32-byte secret outside dev/test/local profiles");
+        }
     }
 
     public static String sha256Hex(String data) {

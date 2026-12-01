@@ -7,8 +7,10 @@ import com.manacommunity.api.guardops.entity.GuardProfile.*;
 import com.manacommunity.api.guardops.entity.ShiftRoster.*;
 import com.manacommunity.api.guardops.repository.*;
 import com.manacommunity.api.guardops.service.*;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -30,6 +32,7 @@ public class GuardOpsController {
     private final HandoverChecklistItemRepository checklistRepo;
     private final DeltaSyncCursorRepository cursorRepo;
     private final GamificationEventRepository gamificationRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/handover/dashboard")
     public ResponseEntity<?> getHandoverDashboard() {
@@ -63,7 +66,9 @@ public class GuardOpsController {
     public ResponseEntity<?> getLeaderboard() { return ResponseEntity.ok(gamificationRepo.findAll()); }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
+        demoEndpointGuard.requireEnabled();
         LocalDate today = LocalDate.now();
         LocalDateTime now = LocalDateTime.now();
 

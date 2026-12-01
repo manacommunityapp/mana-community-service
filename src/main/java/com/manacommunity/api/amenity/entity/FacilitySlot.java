@@ -51,6 +51,32 @@ public class FacilitySlot {
     @Builder.Default
     private Boolean isPeakHour = false;
 
+    @Column(nullable = false)
+    @Builder.Default
+    private Integer capacity = 1;
+
+    @Column(name = "booked_count", nullable = false)
+    @Builder.Default
+    private Integer bookedCount = 0;
+
     @Version
     private Long version;
+
+    public int effectiveCapacity() {
+        return capacity != null && capacity > 0 ? capacity : 1;
+    }
+
+    public int effectiveBookedCount() {
+        if (bookedCount != null && bookedCount > 0) {
+            return bookedCount;
+        }
+        return "BOOKED".equals(status) ? 1 : 0;
+    }
+
+    public boolean hasAvailableCapacity() {
+        if ("HELD".equals(status)) {
+            return false;
+        }
+        return effectiveBookedCount() < effectiveCapacity();
+    }
 }

@@ -8,4 +8,5 @@ import java.util.List;
 @Repository("homeServiceReviewRepository")
 public interface HomeServiceReviewRepository extends JpaRepository<HomeServiceReviewEntity, String> {
     List<HomeServiceReviewEntity> findByRevieweeWorkerIdOrderByCreatedAtDesc(String revieweeWorkerId);
+    boolean existsByBookingIdAndReviewerUserId(String bookingId, String reviewerUserId);
 }

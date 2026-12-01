@@ -34,4 +34,12 @@ public interface RolePermissionService {
 
     /** Returns the effective permission keys for a user, properly scoped to their community. */
     List<String> getEffectivePermissionsForUser(AppUser user);
+
+    /**
+     * Returns the effective permission keys for a user scoped to the active community context
+     * (used for multi-community users switching community context via JWT or header).
+     */
+    default List<String> getEffectivePermissionsForUser(AppUser user, Long activeCommunityId) {
+        return getEffectivePermissionsForUser(user);
+    }
 }

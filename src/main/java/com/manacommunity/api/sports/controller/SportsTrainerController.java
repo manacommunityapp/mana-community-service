@@ -128,6 +128,32 @@ public class SportsTrainerController {
         return ResponseEntity.ok(trainerService.cancelBooking(bookingId, user.getId()));
     }
 
+    @PostMapping("/trainer-bookings/{bookingId}/reschedule")
+    public ResponseEntity<TrainerSlotBookingResponse> rescheduleBooking(
+            @PathVariable Long bookingId,
+            @RequestParam Long newSlotId,
+            @RequestBody TrainerSlotBookingRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(trainerService.rescheduleBooking(bookingId, newSlotId, user.getId(), request));
+    }
+
+    // ── Trainer Application Status ──────────────────────────────────────────
+
+    @GetMapping("/trainers/my-application")
+    public ResponseEntity<SportsTrainerResponse> myApplication(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = principal.getCommunityId();
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
+        AppUser user = loggedInUserService.resolve(principal);
+        SportsTrainerResponse response = trainerService.myApplication(communityId, user.getId());
+        if (response == null) {
+            return ResponseEntity.noContent().build();
+        }
+        return ResponseEntity.ok(response);
+    }
+
     @GetMapping("/trainer-bookings/my")
     public ResponseEntity<List<TrainerSlotBookingResponse>> myBookings(
             @AuthenticationPrincipal UserPrincipal principal) {

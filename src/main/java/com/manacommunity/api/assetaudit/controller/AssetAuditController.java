@@ -11,6 +11,7 @@ import com.manacommunity.api.assetaudit.repository.HousekeepingTaskRepository;
 import com.manacommunity.api.assetaudit.repository.SocietyAssetRepository;
 import com.manacommunity.api.assetaudit.service.AssetLifecycleService;
 import com.manacommunity.api.assetaudit.service.HousekeepingWorkflowService;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -31,6 +32,7 @@ public class AssetAuditController {
     private final SocietyAssetRepository assetRepo;
     private final AssetInspectionRepository inspectionRepo;
     private final HousekeepingTaskRepository taskRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/assets/dashboard")
     public ResponseEntity<?> getAssetDashboard() {
@@ -113,6 +115,7 @@ public class AssetAuditController {
 
     @PostConstruct
     public void seedDemoData() {
+        if (!demoEndpointGuard.isEnabled()) return;
         if (assetRepo.count() > 0) return;
 
         // Seed assets

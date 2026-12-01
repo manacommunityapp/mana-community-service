@@ -69,7 +69,7 @@ class DataRetentionServiceTest {
                     .actionOnExpiry("DELETE")
                     .build();
 
-            DataRetentionPolicyDto result = service.updatePolicy(1L, update);
+            DataRetentionPolicyDto result = service.updatePolicy(1L, update, null, true);
 
             assertThat(result.getRetentionPeriodDays()).isEqualTo(180);
             assertThat(result.getActionOnExpiry()).isEqualTo("DELETE");
@@ -90,7 +90,7 @@ class DataRetentionServiceTest {
                     .actionOnExpiry("anonymize")
                     .build();
 
-            DataRetentionPolicyDto result = service.updatePolicy(2L, update);
+            DataRetentionPolicyDto result = service.updatePolicy(2L, update, null, true);
 
             assertThat(result.getActionOnExpiry()).isEqualTo("ANONYMIZE");
         }
@@ -105,7 +105,7 @@ class DataRetentionServiceTest {
             when(policyRepo.findById(3L)).thenReturn(Optional.of(existing));
             when(policyRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            service.updatePolicy(3L, DataRetentionPolicyDto.builder().isActive(false).build());
+            service.updatePolicy(3L, DataRetentionPolicyDto.builder().isActive(false).build(), null, true);
 
             verify(auditService).record(any(), any(), anyString(), anyString());
         }

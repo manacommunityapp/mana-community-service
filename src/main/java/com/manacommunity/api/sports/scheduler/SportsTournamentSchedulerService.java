@@ -223,6 +223,208 @@ public class SportsTournamentSchedulerService {
     }
 
     @Transactional
+    public SportsMatchResponse updateKnockoutMatchParticipants(
+            Long matchId,
+            SportsMatchParticipantsUpdateRequest request) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+
+        if (match.getRound() != MatchRound.QUARTER_FINAL && match.getRound() != MatchRound.SEMI_FINAL) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Participants can only be changed for quarter-final or semi-final matches");
+        }
+
+        MatchStatus status = match.getStatus();
+        if (status != MatchStatus.DRAFT && status != MatchStatus.PUBLISHED
+                && status != MatchStatus.SCHEDULED && status != MatchStatus.CONFIRMED
+                && status != MatchStatus.POSTPONED && status != MatchStatus.RESCHEDULED) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Participants cannot be changed after a match has started or ended");
+        }
+        if (request.teamAId().equals(request.teamBId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "A team or player cannot be assigned to both sides of a match");
+        }
+
+        Long configId = match.getConfig().getId();
+        java.util.Set<Long> eligibleTeamIds = getConfigTeams(configId).stream()
+                .map(team -> team.get("id"))
+                .filter(Number.class::isInstance)
+                .map(Number.class::cast)
+                .map(Number::longValue)
+                .collect(java.util.stream.Collectors.toSet());
+        if (!eligibleTeamIds.contains(request.teamAId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "First participant must belong to this tournament");
+        }
+        if (!eligibleTeamIds.contains(request.teamBId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Second participant must belong to this tournament");
+        }
+        SportsAuctionTeam teamA = teamRepo.findById(request.teamAId())
+                .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamAId()));
+        SportsAuctionTeam teamB = teamRepo.findById(request.teamBId())
+                .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamBId()));
+
+        Long currentMatchId = match.getId();
+        MatchRound currentMatchRound = match.getRound();
+        boolean participantAlreadyScheduledThisRound = matchRepo.findByConfigId(configId).stream()
+                .filter(other -> !currentMatchId.equals(other.getId()) && other.getRound() == currentMatchRound)
+                .filter(other -> other.getStatus() != MatchStatus.BYE && other.getStatus() != MatchStatus.AUTO_ADVANCED)
+                .anyMatch(other -> {
+                    Long otherA = other.getTeamA() != null ? other.getTeamA().getId() : null;
+                    Long otherB = other.getTeamB() != null ? other.getTeamB().getId() : null;
+                    return request.teamAId().equals(otherA) || request.teamAId().equals(otherB)
+                            || request.teamBId().equals(otherA) || request.teamBId().equals(otherB);
+                });
+        if (participantAlreadyScheduledThisRound) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "A selected participant is already assigned to another match in this round");
+        }
+
+        LocalDateTime requestedSchedule = parseDateTime(request.scheduledAt());
+        if (!requestedSchedule.equals(match.getScheduledAt())) {
+            match = rescheduleMatch(matchId, request.scheduledAt(), null, null);
+        }
+        match.setTeamA(teamA);
+        match.setTeamB(teamB);
+        match.setPlaceholderTeamA(null);
+        match.setPlaceholderTeamB(null);
+        return toMatchResponse(matchRepo.save(match));
+    }
+
+    @Transactional
+    public SportsMatchResponse adminFixKnockoutMatch(Long matchId, SportsMatchAdminFixRequest request) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (match.getGroup() != null || match.getRound() == MatchRound.GROUP_STAGE
+                || match.getRound() == MatchRound.LEAGUE_MATCH || match.getRound() == MatchRound.SWISS_ROUND) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Bracket fixes are only available for knockout matches");
+        }
+        Long configId = match.getConfig().getId();
+
+        // 1) Re-link the next round
+        if (request.nextMatchId() != null) {
+            SportsTournamentMatch next = matchRepo.findById(request.nextMatchId())
+                    .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", request.nextMatchId()));
+            if (!next.getConfig().getId().equals(configId) || next.getId().equals(matchId)) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Next match must be another match in the same tournament");
+            }
+            String slot = request.nextSlot() == null ? "" : request.nextSlot().trim().toUpperCase();
+            if (!slot.equals("A") && !slot.equals("B")) {
+                throw new com.manacommunity.api.exception.InvalidInputException("nextSlot must be A or B");
+            }
+            for (SportsTournamentMatch other : matchRepo.findByConfigId(configId)) {
+                boolean changed = false;
+                if (matchId.equals(other.getWinnerFeedFromMatchA())) { other.setWinnerFeedFromMatchA(null); changed = true; }
+                if (matchId.equals(other.getWinnerFeedFromMatchB())) { other.setWinnerFeedFromMatchB(null); changed = true; }
+                if (changed) matchRepo.save(other);
+            }
+            Long occupant = slot.equals("A") ? next.getWinnerFeedFromMatchA() : next.getWinnerFeedFromMatchB();
+            if (occupant != null && !occupant.equals(matchId)) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "That slot of the next match is already fed by another match");
+            }
+            if (slot.equals("A")) next.setWinnerFeedFromMatchA(matchId); else next.setWinnerFeedFromMatchB(matchId);
+            match.setWinnerAdvancesToMatchId(next.getId());
+            matchRepo.save(next);
+            matchRepo.save(match);
+        }
+
+        SportsTournamentMatch nextMatch = match.getWinnerAdvancesToMatchId() == null ? null
+                : matchRepo.findById(match.getWinnerAdvancesToMatchId()).orElse(null);
+        java.util.Set<MatchStatus> startedOrDone = java.util.EnumSet.of(
+                MatchStatus.IN_PROGRESS, MatchStatus.LIVE, MatchStatus.SUSPENDED, MatchStatus.RESUMED,
+                MatchStatus.COMPLETED, MatchStatus.ABANDONED, MatchStatus.NO_RESULT, MatchStatus.FORFEITED,
+                MatchStatus.WALKOVER);
+
+        // 2) Reset result
+        if (Boolean.TRUE.equals(request.resetResult())) {
+            if (nextMatch != null && startedOrDone.contains(nextMatch.getStatus())) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Cannot reset: the next-round match has already started or finished. Reset that match first");
+            }
+            matchResultRepo.findByMatchId(matchId).ifPresent(matchResultRepo::delete);
+            match.setWinner(null);
+            match.setWinnerName(null);
+            match.setWinnerSide(null);
+            match.setScoreTeamA(null);
+            match.setScoreTeamB(null);
+            match.setResultType(null);
+            match.setWinMargin(null);
+            match.setStartedAt(null);
+            match.setCompletedAt(null);
+            match.setStatus(MatchStatus.PUBLISHED);
+            if (nextMatch != null) {
+                String label = "Match " + match.getMatchNumber() + " (Winner)";
+                if (matchId.equals(nextMatch.getWinnerFeedFromMatchA())) {
+                    nextMatch.setTeamA(null);
+                    nextMatch.setPlaceholderTeamA(label);
+                } else if (matchId.equals(nextMatch.getWinnerFeedFromMatchB())) {
+                    nextMatch.setTeamB(null);
+                    nextMatch.setPlaceholderTeamB(label);
+                }
+                matchRepo.save(nextMatch);
+            }
+            matchRepo.save(match);
+        }
+
+        // 3) Record winner and advance
+        if (request.winnerTeamId() != null) {
+            SportsAuctionTeam a = match.getTeamA();
+            SportsAuctionTeam b = match.getTeamB();
+            SportsAuctionTeam winner;
+            String side;
+            if (a != null && request.winnerTeamId().equals(a.getId())) { winner = a; side = "A"; }
+            else if (b != null && request.winnerTeamId().equals(b.getId())) { winner = b; side = "B"; }
+            else {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Winner must be one of the two participants of this match");
+            }
+            if (nextMatch != null && startedOrDone.contains(nextMatch.getStatus())
+                    && !(winner.equals(side.equals("A") ? nextMatch.getTeamA() : nextMatch.getTeamB()))) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Cannot change the winner: the next-round match has already started or finished");
+            }
+            if (nextMatch == null && match.getRound() != MatchRound.FINAL && match.getRound() != MatchRound.SUPER_FINAL
+                    && match.getRound() != MatchRound.GRAND_FINAL && match.getRound() != MatchRound.THIRD_PLACE) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "This match has no next-round link. Set the next match and slot first");
+            }
+            Boolean sideA = null;
+            if (nextMatch != null) {
+                if (matchId.equals(nextMatch.getWinnerFeedFromMatchA())) sideA = true;
+                else if (matchId.equals(nextMatch.getWinnerFeedFromMatchB())) sideA = false;
+                else throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Next match is not linked to this match. Set the next match and slot first");
+            }
+            match.setWinner(winner);
+            match.setWinnerName(winner.getTeamName());
+            match.setWinnerSide(side);
+            match.setStatus(MatchStatus.COMPLETED);
+            if (match.getCompletedAt() == null) match.setCompletedAt(LocalDateTime.now());
+            matchRepo.save(match);
+            SportsMatchResult result = matchResultRepo.findByMatchId(matchId)
+                    .orElseGet(() -> SportsMatchResult.builder().match(match).build());
+            result.setResultType(com.manacommunity.api.sports.model.ResultType.WIN);
+            matchResultRepo.save(result);
+            if (nextMatch != null) {
+                if (sideA) {
+                    nextMatch.setTeamA(winner);
+                    nextMatch.setPlaceholderTeamA(winner.getTeamName());
+                } else {
+                    nextMatch.setTeamB(winner);
+                    nextMatch.setPlaceholderTeamB(winner.getTeamName());
+                }
+                matchRepo.save(nextMatch);
+            }
+        }
+        return toMatchResponse(matchRepo.findById(matchId).orElse(match));
+    }
+
+    @Transactional
     public SportsBatchRescheduleResponse batchReschedule(Long configId, SportsBatchRescheduleRequest req) {
         Long targetConfigId = configId != null ? configId : req.configId();
         List<SportsTournamentMatch> matches;

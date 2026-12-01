@@ -37,4 +37,6 @@ public interface SportsTournamentRepository extends JpaRepository<SportsTourname
     long countByRegistrationStatusIn(List<SportsEventStatus> statuses);
     long countByCommunityIdAndRegistrationStatusIn(Long communityId, List<SportsEventStatus> statuses);
 
+    Optional<SportsTournament> findByIdAndCommunityId(Long id, Long communityId);
+
 }

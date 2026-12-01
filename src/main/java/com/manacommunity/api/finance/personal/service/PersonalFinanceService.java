@@ -25,7 +25,11 @@ public interface PersonalFinanceService {
     PersonalRecurringDto createRecurring(CreatePersonalRecurringDto dto, AppUser user);
     PersonalRecurringDto toggleRecurring(String id, AppUser user);
     List<PersonalBillDto> getBills(AppUser user);
+    PersonalBillDto createBill(PersonalBillDto dto, AppUser user);
     void markBillPaid(String id, AppUser user);
+    List<PersonalReceiptDto> getReceipts(AppUser user);
+    PersonalReceiptDto uploadReceipt(PersonalReceiptDto dto, AppUser user);
+    void deleteReceipt(String receiptId, AppUser user);
     PersonalReportPeriodDto getReport(AppUser user, String period);
     List<PersonalTransactionDto> getManaProjections(AppUser user);
     PersonalTransactionDto autoProjectTransaction(AppUser user, BigDecimal amount, String sourceModule, String sourceType, String sourceId, String sourceLabel, String categoryName, String categoryIcon, String categoryColor);

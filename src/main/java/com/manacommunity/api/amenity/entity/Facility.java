@@ -75,6 +75,10 @@ public class Facility extends BaseAuditEntity {
     @Builder.Default
     private Integer cancellationCutoffHours = 2;
 
+    /** Optional FK bridging this legacy Facility config to a canonical {@code resource} record. */
+    @Column(name = "linked_resource_id")
+    private Long linkedResourceId;
+
     @Column(nullable = false)
     @Builder.Default
     private Boolean active = true;

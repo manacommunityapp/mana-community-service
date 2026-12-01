@@ -8,10 +8,10 @@ import com.manacommunity.api.commerce.core.repository.CommercePaymentRepository;
 import com.manacommunity.api.groupbuying.model.*;
 import com.manacommunity.api.groupbuying.repository.GroupBuyOrderRepository;
 import com.manacommunity.api.groupbuying.repository.GroupDealRepository;
-import com.manacommunity.api.transactioncore.adapter.GroupBuyingTransactionAdapter;
+import com.manacommunity.api.payments.entity.CashfreeOrder;
+import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,41 +28,70 @@ public class GroupBuyPaymentConfirmationService {
     private final GroupBuyOrderRepository orderRepository;
     private final CommerceOrderRepository commerceOrderRepository;
     private final CommercePaymentRepository commercePaymentRepository;
-    @Autowired(required = false)
-    private GroupBuyingTransactionAdapter transactionAdapter;
-
+    private final CashfreeOrderRepository cashfreeOrderRepository;
     @Transactional
     public void confirmPayment(Long commerceOrderId, String cfOrderId, String cfPaymentId, String paymentMethod, BigDecimal amount) {
-        GroupBuyOrder order = orderRepository.findByCommerceOrderId(commerceOrderId)
-                .orElse(null);
-
-        if (order == null) {
-            log.warn("confirmPayment: No GroupBuyOrder found for commerceOrderId={}", commerceOrderId);
-            return;
+        if (commerceOrderId == null || cfOrderId == null || cfOrderId.isBlank()
+                || cfPaymentId == null || cfPaymentId.isBlank() || amount == null || amount.signum() <= 0) {
+            throw new IllegalArgumentException("Verified Cashfree order, payment, and positive amount are required.");
         }
+        CashfreeOrder cashfreeOrder = cashfreeOrderRepository.findByManaOrderId(cfOrderId)
+                .orElseThrow(() -> new IllegalArgumentException("Cashfree order does not exist."));
+        if (!"PAID".equalsIgnoreCase(cashfreeOrder.getStatus())
+                || !"GROUP_BUY_ORDER".equalsIgnoreCase(cashfreeOrder.getReferenceType())
+                || !commerceOrderId.equals(cashfreeOrder.getReferenceId())
+                || !cfPaymentId.equals(cashfreeOrder.getCfPaymentId())
+                || cashfreeOrder.getAmount() == null || cashfreeOrder.getAmount().compareTo(amount) != 0) {
+            throw new IllegalStateException("Cashfree payment record does not match the group-buy order.");
+        }
+        GroupBuyOrder order = orderRepository.findByCommerceOrderId(commerceOrderId)
+                .orElseThrow(() -> new IllegalArgumentException("Group-buy order not found for commerceOrderId=" + commerceOrderId));
 
         if (order.getStatus() == OrderStatus.CONFIRMED && "PAID".equals(order.getPaymentStatus())) {
-            log.info("confirmPayment: Order {} is already CONFIRMED and PAID, skipping.", order.getOrderNumber());
-            return;
+            if (cfPaymentId.equals(order.getTransactionId())) return;
+            throw new IllegalStateException("Group-buy order is already paid by another transaction.");
+        }
+
+        if (order.getStatus() != OrderStatus.PENDING_PAYMENT || !"INITIATED".equalsIgnoreCase(order.getPaymentStatus())) {
+            throw new IllegalStateException("Group-buy order is not awaiting payment.");
+        }
+        if (order.getTotalAmount() == null || order.getTotalAmount().compareTo(amount) != 0) {
+            throw new IllegalArgumentException("Cashfree payment amount does not match the group-buy order total.");
+        }
+        CommerceOrder commerceOrder = order.getCommerceOrder();
+        if (commerceOrder == null || !commerceOrderId.equals(commerceOrder.getId())
+                || commerceOrder.getTotalAmount() == null || commerceOrder.getTotalAmount().compareTo(amount) != 0
+                || commerceOrder.getBuyer() == null || order.getUser() == null
+                || !commerceOrder.getBuyer().getId().equals(order.getUser().getId())) {
+            throw new IllegalStateException("Commerce order does not match the group-buy payment.");
+        }
+        if (cashfreeOrder.getUser() == null || cashfreeOrder.getCommunity() == null
+                || !cashfreeOrder.getUser().getId().equals(order.getUser().getId())
+                || order.getCommunity() == null
+                || !cashfreeOrder.getCommunity().getId().equals(order.getCommunity().getId())) {
+            throw new IllegalStateException("Cashfree payer or community does not match the group-buy order.");
         }
 
         Long dealId = order.getDeal() != null ? order.getDeal().getId() : null;
         if (dealId == null) {
-            log.warn("confirmPayment: Order {} has no associated deal", order.getOrderNumber());
-            return;
+            throw new IllegalStateException("Group-buy order has no associated deal.");
         }
 
         GroupDeal deal = dealRepository.findByIdForUpdate(dealId)
                 .orElseThrow(() -> new IllegalArgumentException("Deal not found: " + dealId));
 
         int qty = order.getQuantity();
+        if (qty < 1 || deal.getReservedQty() == null || deal.getReservedQty() < qty) {
+            throw new IllegalStateException("Group-buy inventory reservation is no longer valid.");
+        }
+        if (deal.getInventoryRemaining() != null && deal.getInventoryRemaining() < qty) {
+            throw new IllegalStateException("Group-buy inventory is no longer available.");
+        }
 
         // 1. Update deal reservations and committed quantities
-        if (deal.getReservedQty() != null && deal.getReservedQty() > 0) {
-            deal.setReservedQty(Math.max(0, deal.getReservedQty() - qty));
-        }
-        deal.setCommittedQty(deal.getCommittedQty() + qty);
-        deal.setCurrentParticipants(deal.getCurrentParticipants() + 1);
+        deal.setReservedQty(deal.getReservedQty() - qty);
+        deal.setCommittedQty((deal.getCommittedQty() != null ? deal.getCommittedQty() : 0) + qty);
+        deal.setCurrentParticipants((deal.getCurrentParticipants() != null ? deal.getCurrentParticipants() : 0) + 1);
         if (deal.getInventoryRemaining() != null) {
             deal.setInventoryRemaining(Math.max(0, deal.getInventoryRemaining() - qty));
         }
@@ -92,40 +121,38 @@ public class GroupBuyPaymentConfirmationService {
         order.setStatus(OrderStatus.CONFIRMED);
         order.setPaymentStatus("PAID");
         order.setPaymentMethod(paymentMethod != null ? paymentMethod : "CASHFREE");
-        order.setTransactionId(cfPaymentId != null ? cfPaymentId : (cfOrderId != null ? cfOrderId : "TXN-" + System.currentTimeMillis()));
+        order.setTransactionId(cfPaymentId);
         order.setPaymentTimestamp(LocalDateTime.now());
         order.setReservedUntil(null);
         order.setEscrowHoldAmount(order.getTotalAmount());
         orderRepository.save(order);
 
         // 3. Update CommerceOrder
-        CommerceOrder co = order.getCommerceOrder();
-        if (co == null && commerceOrderId != null) {
-            co = commerceOrderRepository.findById(commerceOrderId).orElse(null);
-        }
-        if (co != null) {
-            co.setStatus(CommerceOrderStatus.CONFIRMED);
-            co.setPaymentStatus("PAID");
-            co.setPaymentMethod(paymentMethod != null ? paymentMethod : "CASHFREE");
-            co.setHandoverOtp(order.getDeliveryOtp());
-            co.setQrToken(order.getQrToken());
-            commerceOrderRepository.save(co);
+        commerceOrder.setStatus(CommerceOrderStatus.CONFIRMED);
+        commerceOrder.setPaymentStatus("PAID");
+        commerceOrder.setPaymentMethod(paymentMethod != null ? paymentMethod : "CASHFREE");
+        commerceOrder.setHandoverOtp(order.getDeliveryOtp());
+        commerceOrder.setQrToken(order.getQrToken());
+        commerceOrderRepository.save(commerceOrder);
 
-            // Record CommercePayment
-            try {
-                CommercePayment payment = CommercePayment.builder()
-                        .order(co)
-                        .paymentRef(cfPaymentId != null ? cfPaymentId : "CF-" + order.getOrderNumber() + "-" + System.currentTimeMillis())
-                        .gateway("CASHFREE")
-                        .paymentMethod(paymentMethod != null ? paymentMethod : "UPI")
-                        .amount(amount != null ? amount : order.getTotalAmount())
-                        .status("CAPTURED")
-                        .capturedAt(LocalDateTime.now())
-                        .build();
-                commercePaymentRepository.save(payment);
-            } catch (Exception e) {
-                log.warn("Failed to record CommercePayment for order {}: {}", order.getOrderNumber(), e.getMessage());
+        var existingPayment = commercePaymentRepository.findByOrderId(commerceOrder.getId());
+        if (existingPayment.isPresent()) {
+            CommercePayment payment = existingPayment.get();
+            if (!cfPaymentId.equals(payment.getPaymentRef()) || payment.getAmount().compareTo(amount) != 0
+                    || !"CAPTURED".equalsIgnoreCase(payment.getStatus())) {
+                throw new IllegalStateException("A different payment is already recorded for this commerce order.");
             }
+        } else {
+            CommercePayment payment = CommercePayment.builder()
+                    .order(commerceOrder)
+                    .paymentRef(cfPaymentId)
+                    .gateway("CASHFREE")
+                    .paymentMethod(paymentMethod != null ? paymentMethod : "CASHFREE")
+                    .amount(amount)
+                    .status("CAPTURED")
+                    .capturedAt(LocalDateTime.now())
+                    .build();
+            commercePaymentRepository.save(payment);
         }
 
         // 4. Trigger retroactive tier refunds if unlocked
@@ -142,41 +169,34 @@ public class GroupBuyPaymentConfirmationService {
         BigDecimal priceDiff = oldPrice.subtract(newTierPrice);
         if (priceDiff.compareTo(BigDecimal.ZERO) <= 0) return;
 
-        int refundedCount = 0;
-        BigDecimal totalRefunded = BigDecimal.ZERO;
+        int pendingOrdersRepriced = 0;
+        int paidOrdersAwaitingProviderRefund = 0;
 
         for (GroupBuyOrder ord : priorOrders) {
-            if (ord.getStatus() != OrderStatus.CANCELLED && ord.getStatus() != OrderStatus.REFUNDED && "PAID".equals(ord.getPaymentStatus())) {
+            if (ord.getStatus() == OrderStatus.PENDING_PAYMENT
+                    && "INITIATED".equalsIgnoreCase(ord.getPaymentStatus())) {
                 BigDecimal orderRefund = priceDiff.multiply(BigDecimal.valueOf(ord.getQuantity()));
-                BigDecimal currentTierRefund = ord.getTierPriceRefundAmount() != null ? ord.getTierPriceRefundAmount() : BigDecimal.ZERO;
-                ord.setTierPriceRefundAmount(currentTierRefund.add(orderRefund));
-
                 BigDecimal currentSavings = ord.getSavingsAmount() != null ? ord.getSavingsAmount() : BigDecimal.ZERO;
                 ord.setSavingsAmount(currentSavings.add(orderRefund));
                 ord.setUnitPrice(newTierPrice);
                 ord.setTotalAmount(newTierPrice.multiply(BigDecimal.valueOf(ord.getQuantity())));
                 orderRepository.save(ord);
-
                 if (ord.getCommerceOrder() != null) {
                     CommerceOrder co = ord.getCommerceOrder();
                     co.setTotalAmount(ord.getTotalAmount());
                     co.setSavingsAmount(ord.getSavingsAmount());
                     commerceOrderRepository.save(co);
                 }
-
-                if (transactionAdapter != null && ord.getTransactionId() != null) {
-                    try {
-                        transactionAdapter.refundTierSavingsDelta(ord.getTransactionId(), orderRefund, deal.getTitle());
-                    } catch (Exception e) {
-                        log.warn("Tier savings auto-refund via Transaction Core warning: {}", e.getMessage());
-                    }
-                }
-
-                refundedCount++;
-                totalRefunded = totalRefunded.add(orderRefund);
+                pendingOrdersRepriced++;
+            } else if ("PAID".equalsIgnoreCase(ord.getPaymentStatus())) {
+                paidOrdersAwaitingProviderRefund++;
             }
         }
-        log.info("★ Tier unlocked for deal '{}' (New Price: ₹{}) — Auto-refunded ₹{} across {} orders.",
-                deal.getTitle(), newTierPrice, totalRefunded, refundedCount);
+        if (paidOrdersAwaitingProviderRefund > 0) {
+            log.warn("Tier price dropped for deal '{}' but {} paid orders require a configured payment-provider refund; their charged totals were preserved.",
+                    deal.getTitle(), paidOrdersAwaitingProviderRefund);
+        }
+        log.info("Tier unlocked for deal '{}' (New Price: ₹{}); repriced {} unpaid reserved orders.",
+                deal.getTitle(), newTierPrice, pendingOrdersRepriced);
     }
 }

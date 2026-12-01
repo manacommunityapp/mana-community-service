@@ -81,8 +81,8 @@ class AuthServiceTest {
             when(blockConfigService.validateBlockAndFlat(anyLong(), any(), any())).thenReturn(true);
             when(passwordEncoder.encode(req.getPassword())).thenReturn("hashed");
             when(roleRepository.findByNameIgnoreCaseAndCommunityId(anyString(), anyLong())).thenReturn(Optional.of(role));
-            when(jwtTokenProvider.generateToken(any(), any())).thenReturn("mock-token-123");
-            when(jwtTokenProvider.generateRefreshToken(any())).thenReturn("mock-refresh-123");
+            when(jwtTokenProvider.generateTokenForContext(any(), any(), any(), any(), any(), any())).thenReturn("mock-token-123");
+            when(jwtTokenProvider.generateRefreshTokenForContext(any(), any(), any(), any(), any())).thenReturn("mock-refresh-123");
             when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> {
                 AppUser u = inv.getArgument(0);
                 u.setId(99L);
@@ -112,8 +112,8 @@ class AuthServiceTest {
             when(blockConfigService.validateBlockAndFlat(anyLong(), any(), any())).thenReturn(true);
             when(passwordEncoder.encode(req.getPassword())).thenReturn("hashed");
             when(roleRepository.findByNameIgnoreCaseAndCommunityId(anyString(), anyLong())).thenReturn(Optional.of(role));
-            when(jwtTokenProvider.generateToken(any(), any())).thenReturn("mock-token-tenant");
-            when(jwtTokenProvider.generateRefreshToken(any())).thenReturn("mock-refresh-tenant");
+            when(jwtTokenProvider.generateTokenForContext(any(), any(), any(), any(), any(), any())).thenReturn("mock-token-tenant");
+            when(jwtTokenProvider.generateRefreshTokenForContext(any(), any(), any(), any(), any())).thenReturn("mock-refresh-tenant");
             when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> {
                 AppUser u = inv.getArgument(0);
                 u.setId(100L);
@@ -190,8 +190,8 @@ class AuthServiceTest {
             when(passwordEncoder.encode(anyString())).thenReturn("hashed");
             when(roleRepository.findByNameIgnoreCaseAndCommunityId(anyString(), anyLong()))
                     .thenReturn(Optional.of(TestDataBuilder.memberRole()));
-            when(jwtTokenProvider.generateToken(any(), any())).thenReturn("mock-token-123");
-            when(jwtTokenProvider.generateRefreshToken(any())).thenReturn("mock-refresh-123");
+            when(jwtTokenProvider.generateTokenForContext(any(), any(), any(), any(), any(), any())).thenReturn("mock-token-123");
+            when(jwtTokenProvider.generateRefreshTokenForContext(any(), any(), any(), any(), any())).thenReturn("mock-refresh-123");
             when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> {
                 AppUser u = inv.getArgument(0);
                 u.setId(1L);
@@ -222,8 +222,8 @@ class AuthServiceTest {
 
             when(userRepository.findByEmailIgnoreCase(user.getEmail())).thenReturn(Optional.of(user));
             when(passwordEncoder.matches("password123", "hashed")).thenReturn(true);
-            when(jwtTokenProvider.generateToken(any(), any())).thenReturn("mock-token-123");
-            when(jwtTokenProvider.generateRefreshToken(any())).thenReturn("mock-refresh-123");
+            when(jwtTokenProvider.generateTokenForContext(any(), any(), any(), any(), any(), any())).thenReturn("mock-token-123");
+            when(jwtTokenProvider.generateRefreshTokenForContext(any(), any(), any(), any(), any())).thenReturn("mock-refresh-123");
 
             AuthResponse response = authService.loginUser(req);
 
@@ -244,8 +244,8 @@ class AuthServiceTest {
             when(userRepository.findByEmailIgnoreCase(user.getEmail())).thenReturn(Optional.of(user));
             when(rsaKeyService.decryptPassword("mock-rsa-ciphertext")).thenReturn("password123");
             when(passwordEncoder.matches("password123", "hashed")).thenReturn(true);
-            when(jwtTokenProvider.generateToken(any(), any())).thenReturn("mock-token-123");
-            when(jwtTokenProvider.generateRefreshToken(any())).thenReturn("mock-refresh-123");
+            when(jwtTokenProvider.generateTokenForContext(any(), any(), any(), any(), any(), any())).thenReturn("mock-token-123");
+            when(jwtTokenProvider.generateRefreshTokenForContext(any(), any(), any(), any(), any())).thenReturn("mock-refresh-123");
 
             AuthResponse response = authService.loginUser(req);
 

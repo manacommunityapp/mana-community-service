@@ -7,9 +7,14 @@ import com.manacommunity.api.iot.edge.repository.PrepaidMeterAccountRepository;
 import com.manacommunity.api.iot.edge.service.BarrierAccessService;
 import com.manacommunity.api.iot.edge.service.DeviceHeartbeatService;
 import com.manacommunity.api.iot.edge.service.PrepaidMeterDeductionService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -20,6 +25,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/iot-edge")
 @RequiredArgsConstructor
+@Validated
 public class IoTEdgeController {
 
     private final DeviceHeartbeatService heartbeatService;
@@ -109,18 +115,19 @@ public class IoTEdgeController {
     // ── Barrier Access Control ──
 
     @GetMapping("/barrier/validate")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<BarrierAccessService.BarrierDecision> validateBarrierAccess(
-            @RequestParam Long communityId,
-            @RequestParam String credentialType,
-            @RequestParam String credentialValue) {
+            @RequestParam @Positive Long communityId,
+            @RequestParam @NotBlank @Size(max = 20) String credentialType,
+            @RequestParam @NotBlank @Size(max = 100) String credentialValue) {
         return ResponseEntity.ok(barrierService.validateAccess(communityId, credentialType, credentialValue));
     }
 
     @PostMapping("/barrier/{communityId}/sync-cache")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<Map<String, String>> syncBarrierCache(
-            @PathVariable Long communityId,
-            @RequestBody List<BarrierAccessService.CacheEntry> entries) {
+            @PathVariable @Positive Long communityId,
+            @Valid @RequestBody List<BarrierAccessService.@Valid CacheEntry> entries) {
         barrierService.syncCacheForCommunity(communityId, entries);
         return ResponseEntity.ok(Map.of("status", "synced", "count", String.valueOf(entries.size())));
     }

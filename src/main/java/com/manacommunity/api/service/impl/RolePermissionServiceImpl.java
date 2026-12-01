@@ -261,6 +261,15 @@ public class RolePermissionServiceImpl implements RolePermissionService {
     @Override
     @Transactional(readOnly = true)
     public List<String> getEffectivePermissionsForUser(AppUser user) {
+        Long defaultCommunityId = (user != null && user.getCommunity() != null)
+                ? user.getCommunity().getId()
+                : null;
+        return getEffectivePermissionsForUser(user, defaultCommunityId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> getEffectivePermissionsForUser(AppUser user, Long activeCommunityId) {
         if (user == null || user.getId() == null) {
             return java.util.Collections.emptyList();
         }
@@ -274,8 +283,10 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                     .toList();
         }
 
-        // 2. Resolve community-scoped permissions for the user's roles
-        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        // 2. Resolve community-scoped permissions for the active community (fallback to user's home community)
+        Long communityId = activeCommunityId != null
+                ? activeCommunityId
+                : (user.getCommunity() != null ? user.getCommunity().getId() : null);
         Map<String, List<String>> activeRolePerms = getAllRolePermissions(communityId);
 
         java.util.Set<String> effective = new java.util.LinkedHashSet<>();

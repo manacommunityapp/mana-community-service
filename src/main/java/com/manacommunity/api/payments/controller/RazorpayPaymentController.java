@@ -77,9 +77,9 @@ public class RazorpayPaymentController {
     public ResponseEntity<PaymentOrderResponse> verifyPayment(
             @Valid @RequestBody VerifyPaymentRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        // Auth required — prevents unauthenticated callers from probing the endpoint.
-        loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(paymentService.verifyPayment(req));
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(paymentService.verifyPayment(req, communityId));
     }
 
     /**

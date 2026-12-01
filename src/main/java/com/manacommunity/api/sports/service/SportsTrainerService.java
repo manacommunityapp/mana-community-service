@@ -30,6 +30,12 @@ public interface SportsTrainerService {
     /** Resident cancels their booking */
     TrainerSlotBookingResponse cancelBooking(Long bookingId, Long userId);
 
+    /** Resident reschedules their booking to a different slot */
+    TrainerSlotBookingResponse rescheduleBooking(Long bookingId, Long newSlotId, Long userId, TrainerSlotBookingRequest request);
+
+    /** Resident checks their own trainer application status */
+    SportsTrainerResponse myApplication(Long communityId, Long userId);
+
     /** Resident's own bookings */
     List<TrainerSlotBookingResponse> myBookings(Long userId, Long communityId);
 }

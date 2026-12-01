@@ -51,7 +51,9 @@ public class EvChargingService {
 
     @Transactional
     public EvChargingSessionResponse startSession(AppUser resident, StartChargingRequest request) {
-        EvCharger charger = chargerRepository.findById(request.chargerId())
+        Long communityId = resident.getCommunity() != null ? resident.getCommunity().getId() : null;
+        if (communityId == null) throw new InvalidInputException("Resident community is required");
+        EvCharger charger = chargerRepository.findByIdAndCommunityId(request.chargerId(), communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("EvCharger", request.chargerId()));
 
         if (charger.getStatus() != EvCharger.ChargerStatus.AVAILABLE) {
@@ -76,7 +78,10 @@ public class EvChargingService {
 
         ResidentVehicle vehicle = null;
         if (request.vehicleId() != null) {
-            vehicle = vehicleRepository.findById(request.vehicleId()).orElse(null);
+            vehicle = vehicleRepository.findById(request.vehicleId())
+                    .filter(v -> resident.getId().equals(v.getOwner().getId())
+                            && communityId.equals(v.getCommunity().getId()))
+                    .orElseThrow(() -> new ResourceNotFoundException("ResidentVehicle", request.vehicleId()));
         }
 
         double startMeter = request.currentMeterReading() != null ? request.currentMeterReading() : (charger.getLatestMeterKwh() != null ? charger.getLatestMeterKwh() : 0.0);
@@ -104,7 +109,7 @@ public class EvChargingService {
 
     @Transactional
     public EvChargingSessionResponse stopSession(AppUser resident, Long sessionId, StopChargingRequest request) {
-        EvChargingSession session = sessionRepository.findById(sessionId)
+        EvChargingSession session = sessionRepository.findByIdAndResidentId(sessionId, resident.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("EvChargingSession", sessionId));
 
         if (session.getStatus() != EvChargingSession.SessionStatus.ACTIVE) {
@@ -314,8 +319,8 @@ public class EvChargingService {
     }
 
     @Transactional(readOnly = true)
-    public EvLiveTelemetryResponse getLiveTelemetry(Long chargerId) {
-        EvCharger charger = chargerRepository.findById(chargerId)
+    public EvLiveTelemetryResponse getLiveTelemetry(Long chargerId, Long communityId) {
+        EvCharger charger = chargerRepository.findByIdAndCommunityId(chargerId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("EvCharger", chargerId));
 
         List<EvTelemetryHeartbeat> recent = heartbeatRepository.findTop20ByChargerIdOrderByTimestampDesc(chargerId);
@@ -343,6 +348,12 @@ public class EvChargingService {
                 .stream()
                 .map(EvChargingSessionResponse::from)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.Optional<EvChargingSessionResponse> getActiveSession(Long residentId) {
+        return sessionRepository.findFirstByResidentIdAndStatus(residentId, EvChargingSession.SessionStatus.ACTIVE)
+                .map(EvChargingSessionResponse::from);
     }
 
     @Transactional(readOnly = true)

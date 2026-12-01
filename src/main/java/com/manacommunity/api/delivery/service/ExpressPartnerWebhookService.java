@@ -53,11 +53,14 @@ public class ExpressPartnerWebhookService {
     private final ConcurrentHashMap<String, TokenBucket> partnerBuckets = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instant> processedEvents = new ConcurrentHashMap<>();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.partnerapi.repository.WebhookNonceJournalRepository durableNonceRepo;
+
     @org.springframework.beans.factory.annotation.Autowired
     public ExpressPartnerWebhookService(
             ExpressDeliveryPartnerService deliveryService,
             @Qualifier("partnerWebhookExecutor") Executor partnerWebhookExecutor,
-            @Value("${app.delivery.webhook.hmac-secret:mana-partner-webhook-dev-secret}") String webhookSecret) {
+            @Value("${app.delivery.webhook.hmac-secret:}") String webhookSecret) {
         this(deliveryService, partnerWebhookExecutor, webhookSecret, Clock.systemUTC(),
                 DEFAULT_BUCKET_CAPACITY, DEFAULT_REFILL_PER_SECOND);
     }
@@ -85,12 +88,26 @@ public class ExpressPartnerWebhookService {
             String eventId,
             String signatureHeader) {
 
+        return acceptNotification(rawPayload, request, partnerId, timestampHeader, eventId, signatureHeader, false);
+    }
+
+    public PartnerWebhookAckResponse acceptNotification(
+            String rawPayload,
+            PartnerWebhookNotifyRequest request,
+            String partnerId,
+            String timestampHeader,
+            String eventId,
+            String signatureHeader,
+            boolean signatureVerifiedByPartnerKey) {
+
         String normalizedPartner = (partnerId != null && !partnerId.isBlank())
                 ? partnerId.trim().toUpperCase(Locale.ROOT)
                 : (request.getPartner() != null ? request.getPartner().name() : "OTHER");
 
         // 1. Edge Security: HMAC-SHA256 + 300s Replay Window (Zero DB hits)
-        verifySignatureAndReplayWindow(rawPayload, timestampHeader, signatureHeader, normalizedPartner);
+        if (!signatureVerifiedByPartnerKey) {
+            verifySignatureAndReplayWindow(rawPayload, timestampHeader, signatureHeader, normalizedPartner);
+        }
 
         // 2. Per-Partner Token Bucket Rate Limiting (protects resident traffic from bursty retries)
         TokenBucket bucket = partnerBuckets.computeIfAbsent(
@@ -108,7 +125,8 @@ public class ExpressPartnerWebhookService {
 
         evictIdempotencyIfOversized();
         Instant now = Instant.now(clock);
-        if (processedEvents.putIfAbsent(effectiveEventId, now) != null) {
+        if (processedEvents.putIfAbsent(effectiveEventId, now) != null
+                || isDurablyProcessed(normalizedPartner, effectiveEventId)) {
             return PartnerWebhookAckResponse.builder()
                     .eventId(effectiveEventId)
                     .partner(normalizedPartner)
@@ -118,6 +136,7 @@ public class ExpressPartnerWebhookService {
                     .message("Webhook event already accepted")
                     .build();
         }
+        persistDurableEvent(normalizedPartner, effectiveEventId, now);
 
         // 4. Hand off to isolated bulkhead executor; reject cleanly with 429 if saturated
         try {
@@ -172,6 +191,10 @@ public class ExpressPartnerWebhookService {
             String signatureHeader,
             String partnerId) {
 
+        if (webhookSecret == null || webhookSecret.isBlank()) {
+            throw new WebhookSignatureException("Delivery webhook signing secret is not configured.");
+        }
+
         if (timestampHeader == null || timestampHeader.isBlank()
                 || signatureHeader == null || signatureHeader.isBlank()) {
             throw new WebhookSignatureException("Missing X-Timestamp or X-Signature header for " + partnerId);
@@ -205,6 +228,28 @@ public class ExpressPartnerWebhookService {
         byte[] expected = computeHmacSha256(signedInput, webhookSecret);
         if (!MessageDigest.isEqual(expected, provided)) {
             throw new WebhookSignatureException("HMAC webhook signature verification failed for " + partnerId);
+        }
+    }
+
+    private boolean isDurablyProcessed(String partnerId, String eventId) {
+        if (durableNonceRepo == null) return false;
+        try {
+            return durableNonceRepo.findByPartnerIdAndNonce("DELIVERY_" + partnerId, eventId).isPresent();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void persistDurableEvent(String partnerId, String eventId, Instant now) {
+        if (durableNonceRepo == null) return;
+        try {
+            durableNonceRepo.save(com.manacommunity.api.partnerapi.entity.WebhookNonceJournal.builder()
+                    .partnerId("DELIVERY_" + partnerId)
+                    .nonce(eventId)
+                    .expiresAt(now.plusSeconds(86400))
+                    .build());
+        } catch (Exception ignored) {
+            // Best-effort durable log alongside fast in-memory set
         }
     }
 

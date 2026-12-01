@@ -6,7 +6,7 @@ import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.LocalDateTime;
 
-@Entity
+@Entity(name = "ForumContentReport")
 @Table(name = "content_reports", uniqueConstraints = {
         @UniqueConstraint(name = "uq_content_report_user", columnNames = {"target_type", "target_id", "reporter_id"})
 })
