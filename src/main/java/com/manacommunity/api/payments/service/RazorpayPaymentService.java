@@ -172,8 +172,9 @@ public class RazorpayPaymentService {
      * @throws PaymentVerificationException if the signature is invalid
      */
     @Transactional
-    public PaymentOrderResponse verifyPayment(VerifyPaymentRequest req) {
+    public PaymentOrderResponse verifyPayment(VerifyPaymentRequest req, Long communityId) {
         RazorpayOrder order = orderRepository.findByRazorpayOrderId(req.getRazorpayOrderId())
+                .filter(o -> o.getCommunity() != null && communityId != null && o.getCommunity().getId().equals(communityId))
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Payment order", "razorpayOrderId", req.getRazorpayOrderId()));
 
