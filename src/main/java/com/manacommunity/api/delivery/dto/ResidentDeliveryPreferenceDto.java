@@ -17,6 +17,7 @@ public class ResidentDeliveryPreferenceDto {
     private Boolean autoApproveZepto;
     private Boolean autoApproveAmazon;
     private Boolean autoApproveOther;
+    private Boolean autoApprovalOptedIn;
     private Boolean defaultLeaveAtGate;
     private String deliveryInstructions;
 }

@@ -17,6 +17,7 @@ import lombok.*;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 import java.time.LocalDateTime;
+import java.util.Objects;
 
 @Entity @Table(name = "sports_tournament_match")
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
@@ -37,7 +38,7 @@ public class SportsTournamentMatch {
     private SportsTournamentConfig config;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "community_id")
+    @JoinColumn(name = "community_id", nullable = false)
     private com.manacommunity.api.model.Community community;
 
     // ── Bracket / group context ───────────────────────────────────
@@ -184,5 +185,24 @@ public class SportsTournamentMatch {
 
     private LocalDateTime createdAt;
 
-    @PrePersist void onCreate() { createdAt = LocalDateTime.now(); }
+    @PrePersist void onCreate() {
+        alignCommunityWithConfig();
+        createdAt = LocalDateTime.now();
+    }
+
+    @PreUpdate void onUpdate() { alignCommunityWithConfig(); }
+
+    private void alignCommunityWithConfig() {
+        if (config == null || config.getCommunity() == null) {
+            throw new IllegalStateException("A sports match must belong to a community-scoped tournament config");
+        }
+        if (community == null) {
+            community = config.getCommunity();
+            return;
+        }
+        if (community.getId() != null && config.getCommunity().getId() != null
+                && !Objects.equals(community.getId(), config.getCommunity().getId())) {
+            throw new IllegalStateException("Sports match and tournament config must belong to the same community");
+        }
+    }
 }

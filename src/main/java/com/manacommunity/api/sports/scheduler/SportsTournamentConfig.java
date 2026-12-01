@@ -18,6 +18,7 @@ import lombok.*;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 @Entity @Table(name = "sports_tournament_config")
 @Data @Builder(toBuilder = true) @NoArgsConstructor @AllArgsConstructor
@@ -34,7 +35,7 @@ public class SportsTournamentConfig {
     private SportsMeta sport;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "community_id")
+    @JoinColumn(name = "community_id", nullable = false)
     private Community community;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -110,8 +111,22 @@ public class SportsTournamentConfig {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
-    @PrePersist  void onCreate() { createdAt = updatedAt = LocalDateTime.now(); }
-    @PreUpdate   void onUpdate() { updatedAt = LocalDateTime.now(); }
+    @PrePersist  void onCreate() { alignCommunityWithEvent(); createdAt = updatedAt = LocalDateTime.now(); }
+    @PreUpdate   void onUpdate() { alignCommunityWithEvent(); updatedAt = LocalDateTime.now(); }
+
+    private void alignCommunityWithEvent() {
+        if (event != null && event.getCommunity() != null) {
+            if (community == null) {
+                community = event.getCommunity();
+            } else if (community.getId() != null && event.getCommunity().getId() != null
+                    && !Objects.equals(community.getId(), event.getCommunity().getId())) {
+                throw new IllegalStateException("Sports tournament config and event must belong to the same community");
+            }
+        }
+        if (community == null) {
+            throw new IllegalStateException("A sports tournament config must belong to a community");
+        }
+    }
 
     public enum TournamentStatus { DRAFT, ACTIVE, LIVE, COMPLETED, CANCELLED }
 }

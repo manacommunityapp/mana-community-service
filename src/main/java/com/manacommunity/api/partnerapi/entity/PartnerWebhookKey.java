@@ -34,6 +34,28 @@ public class PartnerWebhookKey {
     private String revokedReason;
 
     @Builder.Default
+    @Column(nullable = false, length = 500)
+    private String scopes = "delivery:write,hardware:sync";
+
+    @Builder.Default
+    @Column(name = "daily_quota", nullable = false)
+    private Integer dailyQuota = 10000;
+
+    @Builder.Default
+    @Column(name = "rate_limit_per_sec", nullable = false)
+    private Integer rateLimitPerSec = 60;
+
+    @Builder.Default
+    @Column(nullable = false, length = 16)
+    private String environment = "LIVE"; // LIVE | SANDBOX
+
+    @Column(name = "allowed_community_ids", length = 500)
+    private String allowedCommunityIds;
+
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
+    @Builder.Default
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 }

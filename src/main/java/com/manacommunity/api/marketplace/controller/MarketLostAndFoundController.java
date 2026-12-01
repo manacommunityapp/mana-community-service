@@ -21,19 +21,24 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping({"/api/marketplace/lost-and-found", "/api/v1/marketplace/lost-and-found"})
+@RequestMapping({
+    "/api/marketplace/lost-and-found",
+    "/api/v1/marketplace/lost-and-found",
+    "/api/lost-found",
+    "/api/v1/lost-found"
+})
 @RequiredArgsConstructor
 public class MarketLostAndFoundController {
 
     private final MarketLostAndFoundService lostAndFoundService;
     private final LoggedInUserService loggedInUserService;
 
-    @GetMapping
+    @GetMapping({"", "/items"})
     @PreAuthorize("hasAuthority('View Marketplace')")
     public ResponseEntity<Page<MarketLostAndFoundResponse>> getPosts(
             @RequestParam(required = false) MarketLostAndFound.PostType type,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "12") int size,
+            @RequestParam(defaultValue = "50") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
@@ -49,13 +54,13 @@ public class MarketLostAndFoundController {
         return ResponseEntity.ok(lostAndFoundService.getMyPosts(user.getId()));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping({"/{id}", "/items/{id}"})
     @PreAuthorize("hasAuthority('View Marketplace')")
     public ResponseEntity<MarketLostAndFoundResponse> getById(@PathVariable Long id) {
         return ResponseEntity.ok(lostAndFoundService.getById(id));
     }
 
-    @PostMapping
+    @PostMapping({"", "/items"})
     @PreAuthorize("hasAuthority('Create Listing')")
     public ResponseEntity<MarketLostAndFoundResponse> create(
             @Valid @RequestBody MarketLostAndFoundRequest req,
@@ -65,7 +70,7 @@ public class MarketLostAndFoundController {
                 .body(lostAndFoundService.create(req, user, user.getCommunity()));
     }
 
-    @PostMapping("/{id}/claim")
+    @PostMapping({"/{id}/claim", "/items/{id}/claim"})
     @PreAuthorize("hasAuthority('View Marketplace')")
     public ResponseEntity<MarketLostAndFoundResponse> claim(
             @PathVariable Long id,
@@ -74,7 +79,7 @@ public class MarketLostAndFoundController {
         return ResponseEntity.ok(lostAndFoundService.claimItem(id, user));
     }
 
-    @PutMapping("/{id}/resolve")
+    @RequestMapping(value = {"/{id}/resolve", "/items/{id}/resolve"}, method = {RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.POST})
     @PreAuthorize("hasAuthority('Create Listing')")
     public ResponseEntity<MarketLostAndFoundResponse> resolvePost(
             @PathVariable Long id,

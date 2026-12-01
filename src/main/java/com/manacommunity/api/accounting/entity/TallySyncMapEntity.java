@@ -4,6 +4,8 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -34,9 +36,11 @@ public class TallySyncMapEntity {
     @Column(name = "tally_alter_id", nullable = false)
     private long tallyAlterId = 0L;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "cloud_entry_hash", nullable = false, length = 64)
     private String cloudEntryHash;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "synced_payload_hash", nullable = false, length = 64)
     private String syncedPayloadHash;
 

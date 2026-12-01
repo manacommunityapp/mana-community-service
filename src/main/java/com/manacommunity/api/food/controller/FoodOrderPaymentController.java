@@ -19,6 +19,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -37,6 +39,8 @@ import java.util.Map;
 @PreAuthorize("isAuthenticated()")
 public class FoodOrderPaymentController {
 
+    public record PaymentOrderRequest(@Size(max = 20) String gateway) {}
+
     private final FoodOrderRepository foodOrderRepo;
     private final UnifiedPaymentOrderService paymentOrderService;
 
@@ -44,7 +48,7 @@ public class FoodOrderPaymentController {
     @PostMapping("/{orderId}/payment-order")
     public ResponseEntity<UnifiedPaymentOrderResponse> createPaymentOrder(
             @PathVariable Long orderId,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody PaymentOrderRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         FoodOrder foodOrder = foodOrderRepo.findByIdAndCommunityId(orderId, principal.getCommunityId())
@@ -57,8 +61,13 @@ public class FoodOrderPaymentController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Order has no payable amount");
         }
 
-        PaymentGateway gateway = PaymentGateway.valueOf(
-                body.getOrDefault("gateway", "CASHFREE").toUpperCase());
+        String gatewayName = body.gateway() == null || body.gateway().isBlank()
+                ? "CASHFREE" : body.gateway().trim().toUpperCase(java.util.Locale.ROOT);
+        final PaymentGateway gateway;
+        try { gateway = PaymentGateway.valueOf(gatewayName); }
+        catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported payment gateway");
+        }
 
         PaymentOrder order = paymentOrderService.createOrder(
                 CreatePaymentOrderRequest.builder()

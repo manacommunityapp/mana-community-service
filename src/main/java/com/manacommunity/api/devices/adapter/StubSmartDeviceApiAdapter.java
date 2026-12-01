@@ -12,13 +12,8 @@ public class StubSmartDeviceApiAdapter implements SmartDeviceApiAdapter {
 
     @Override
     public AdapterResult execute(SmartDevice device, String action) {
-        log.info("STUB device control: deviceId={} type={} vendor={} action={}",
+        log.warn("No vendor adapter configured; refusing device action: deviceId={} type={} vendor={} action={}",
                 device.getId(), device.getDeviceType(), device.getVendor(), action);
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-        return new AdapterResult("SUCCESS", null, 100);
+        return new AdapterResult("FAILED", "No vendor adapter is configured for this device", 0);
     }
 }

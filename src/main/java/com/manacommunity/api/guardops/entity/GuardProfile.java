@@ -6,7 +6,7 @@ import lombok.*;
 
 import java.time.LocalDate;
 
-@Entity
+@Entity(name = "GuardOpsProfile")
 @Table(name = "guard_profiles")
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
 public class GuardProfile extends BaseAuditEntity {

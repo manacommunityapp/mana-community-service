@@ -2,7 +2,7 @@
 -- A webhook is acknowledged after a durable INSERT; processing is async and idempotent.
 -- (gateway, account_id, event_id) is unique so duplicate deliveries are a no-op.
 
-CREATE TABLE gateway_webhook_inbox (
+CREATE TABLE IF NOT EXISTS gateway_webhook_inbox (
     id              BIGSERIAL    PRIMARY KEY,
     gateway         VARCHAR(20)  NOT NULL,
     account_id      VARCHAR(50)  NOT NULL,
@@ -17,6 +17,6 @@ CREATE TABLE gateway_webhook_inbox (
     CONSTRAINT uq_webhook_inbox_event UNIQUE (gateway, account_id, event_id)
 );
 
-CREATE INDEX idx_webhook_inbox_status     ON gateway_webhook_inbox (status);
-CREATE INDEX idx_webhook_inbox_received   ON gateway_webhook_inbox (received_at DESC);
-CREATE INDEX idx_webhook_inbox_gateway    ON gateway_webhook_inbox (gateway, account_id);
+CREATE INDEX IF NOT EXISTS idx_webhook_inbox_status     ON gateway_webhook_inbox (status);
+CREATE INDEX IF NOT EXISTS idx_webhook_inbox_received   ON gateway_webhook_inbox (received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_webhook_inbox_gateway    ON gateway_webhook_inbox (gateway, account_id);

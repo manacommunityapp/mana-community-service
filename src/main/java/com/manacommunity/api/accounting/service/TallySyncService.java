@@ -8,6 +8,8 @@ import com.manacommunity.api.accounting.repository.TallySyncMapRepository;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -72,6 +74,12 @@ public class TallySyncService {
                 .stream()
                 .map(this::toOutboxDto)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<TallyOutboxItemDto> getPendingOutbox(long societyId, Pageable pageable) {
+        return syncMapRepository.findBySocietyIdAndSyncStatusOrderByIdAsc(societyId, "PENDING", pageable)
+                .map(this::toOutboxDto);
     }
 
     @Transactional
@@ -179,6 +187,15 @@ public class TallySyncService {
                         c.getCreatedAt().toString()
                 ))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<TallySyncConflictDto> listOpenConflicts(long societyId, Pageable pageable) {
+        return conflictRepository.findBySocietyIdAndResolutionStatusOrderByCreatedAtDesc(societyId, "OPEN", pageable)
+                .map(c -> new TallySyncConflictDto(
+                        c.getConflictId().toString(), c.getSocietyId(), c.getVoucherId().toString(),
+                        c.getTallyGuid().toString(), c.getCloudSnapshotJson(), c.getTallySnapshotJson(),
+                        c.getResolutionStatus(), c.getCreatedAt().toString()));
     }
 
     @Transactional

@@ -11,8 +11,8 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 
 /**
- * Async scan stub — marks CLEAN for known-safe MIME types.
- * Replace with real ClamAV/Lambda integration via the scan-result callback endpoint.
+ * Fail-closed scan handoff. Until a content scanner is configured, documents stay
+ * unavailable for download and can only be released after a trusted scan callback.
  */
 @Service
 @RequiredArgsConstructor
@@ -25,23 +25,9 @@ public class DocumentScanService {
     public void scanAsync(Long versionId) {
         DocumentVersion version = versionRepo.findById(versionId).orElse(null);
         if (version == null) return;
-        try {
-            String ct = version.getContentType();
-            boolean safe = ct != null && (
-                    ct.startsWith("application/pdf") ||
-                    ct.startsWith("image/") ||
-                    ct.equals("application/msword") ||
-                    ct.startsWith("application/vnd.openxmlformats")
-            );
-            version.setScanStatus(safe ? DocScanStatus.CLEAN : DocScanStatus.SCAN_FAILED);
-            version.setScanCompletedAt(Instant.now());
-            versionRepo.save(version);
-            log.info("[DocScan] version {} → {}", versionId, version.getScanStatus());
-        } catch (Exception e) {
-            log.error("[DocScan] version {} scan failed", versionId, e);
-            version.setScanStatus(DocScanStatus.SCAN_FAILED);
-            version.setScanCompletedAt(Instant.now());
-            versionRepo.save(version);
-        }
+        version.setScanStatus(DocScanStatus.SCAN_FAILED);
+        version.setScanCompletedAt(Instant.now());
+        versionRepo.save(version);
+        log.warn("[DocScan] No content scanner configured; version {} remains blocked", versionId);
     }
 }

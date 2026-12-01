@@ -23,6 +23,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.DayOfWeek;
@@ -86,64 +88,8 @@ public class WellnessSubscriptionService {
 
     @Transactional
     public WellnessSubscriberDto subscribe(Long userId, WellnessSubscribeRequest request) {
-        AppUser user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResourceNotFoundException("AppUser", userId));
-
-        // Get or create cluster for the society
-        String society = request.getSocietyName() != null ? request.getSocietyName() : "Mana Premiere Residences";
-        WellnessCommunityCluster cluster = clusterService.getOrCreateCluster(society, "Hyderabad", request.getBlock());
-
-        Optional<WellnessSubscriberPreference> existingOpt = subscriberPrefRepository.findByUserId(userId);
-        boolean isNew = existingOpt.isEmpty() || !"ACTIVE".equalsIgnoreCase(existingOpt.get().getSubscriptionStatus());
-
-        WellnessSubscriberPreference pref = existingOpt.orElseGet(() -> {
-            WellnessSubscriberPreference newPref = new WellnessSubscriberPreference();
-            newPref.setUserId(userId);
-            return newPref;
-        });
-
-        pref.setPlanType(request.getPlanType() != null ? request.getPlanType().toUpperCase() : "BASIC");
-        pref.setPortionSize(request.getPortionSize() != null ? request.getPortionSize().toUpperCase() : "STANDARD");
-        pref.setGoalType(request.getGoalType());
-        if (request.getDislikedIngredients() != null) {
-            pref.setDislikedIngredients(request.getDislikedIngredients().toArray(new String[0]));
-        }
-        pref.setExtraNotes(request.getExtraNotes());
-        pref.setSubscriptionStatus("ACTIVE");
-        pref.setPauseFrom(null);
-        pref.setPauseUntil(null);
-        pref.setCluster(cluster);
-        pref.setCashfreeSubscriptionId("CF-SUB-MOCK-" + UUID.randomUUID().toString().substring(0, 8));
-
-        WellnessSubscriberPreference saved = subscriberPrefRepository.save(pref);
-
-        if (isNew) {
-            clusterService.incrementSubscriberCount(cluster.getId());
-        }
-
-        // Sync or initialize DailyBasket for this user
-        // Security: use the subscribing user's actual community, not the first in DB
-        Community community = user.getCommunity();
-        if (community != null) {
-            DailyBasket basket = basketRepository.findByUserIdAndCommunityId(userId, community.getId())
-                    .orElseGet(() -> {
-                        DailyBasket b = new DailyBasket();
-                        b.setUser(user);
-                        b.setCommunity(community);
-                        b.setIsActive(true);
-                        b.setIsPaused(false);
-                        b.setDeliverySlot("MORNING_06_00_08_00");
-                        String addr = (user.getFlatNo() != null ? "Flat " + user.getFlatNo() : "")
-                                + (user.getTower() != null ? ", " + user.getTower() : "")
-                                + (user.getBlock() != null ? ", " + user.getBlock() : "");
-                        b.setDeliveryAddress(addr.isBlank() ? "Apartment " + society : addr);
-                        return basketRepository.save(b);
-                    });
-            syncWellnessItemsIntoDailyBasket(basket, saved.getPlanType());
-        }
-
-        log.info("User {} subscribed to Wellness plan {} in cluster {}", userId, saved.getPlanType(), cluster.getSocietyName());
-        return toSubscriberDto(saved);
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "Wellness subscriptions are unavailable until Cashfree subscription creation and payment verification are configured.");
     }
 
     private void syncWellnessItemsIntoDailyBasket(DailyBasket basket, String planType) {

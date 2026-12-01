@@ -22,6 +22,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class MaintenanceService {
 
+    private static final int MAX_RECURRING_MAINTENANCE_OCCURRENCES = 12;
+
     private final ResourceMaintenanceRepository maintenanceRepo;
     private final ResourceRepository resourceRepo;
 
@@ -54,6 +56,7 @@ public class MaintenanceService {
             throw new IllegalStateException("Maintenance window overlaps with existing schedule");
         }
 
+        boolean recurring = Boolean.TRUE.equals(req.getIsRecurring());
         ResourceMaintenance maintenance = ResourceMaintenance.builder()
                 .resource(resource)
                 .startDate(startDate)
@@ -65,13 +68,65 @@ public class MaintenanceService {
                 .vendorName(req.getVendorName())
                 .vendorContact(req.getVendorContact())
                 .notes(req.getNotes())
-                .isRecurring(req.getIsRecurring() != null ? req.getIsRecurring() : false)
+                .isRecurring(recurring)
                 .recurringPattern(req.getRecurringPattern())
                 .community(community)
                 .createdBy(user)
                 .build();
 
-        return toResponse(maintenanceRepo.save(maintenance));
+        ResourceMaintenance savedParent = maintenanceRepo.save(maintenance);
+
+        if (recurring && req.getRecurringPattern() != null && !req.getRecurringPattern().isBlank()) {
+            expandRecurringMaintenance(savedParent, resource, req, user, community);
+        }
+
+        return toResponse(savedParent);
+    }
+
+    private void expandRecurringMaintenance(ResourceMaintenance parent, Resource resource,
+                                            MaintenanceRequest req, AppUser user, Community community) {
+        String pattern = req.getRecurringPattern().trim().toUpperCase();
+        LocalDateTime nextStart = parent.getStartDate();
+        LocalDateTime nextEnd = parent.getEndDate();
+
+        for (int i = 1; i < MAX_RECURRING_MAINTENANCE_OCCURRENCES; i++) {
+            nextStart = advanceDateTime(nextStart, pattern);
+            nextEnd = advanceDateTime(nextEnd, pattern);
+            if (nextStart == null) {
+                break;
+            }
+            if (!maintenanceRepo.findOverlapping(resource.getId(), nextStart, nextEnd).isEmpty()) {
+                continue;
+            }
+            ResourceMaintenance child = ResourceMaintenance.builder()
+                    .resource(resource)
+                    .startDate(nextStart)
+                    .endDate(nextEnd)
+                    .reason(parent.getReason())
+                    .maintenanceType(parent.getMaintenanceType())
+                    .status(MaintenanceStatus.PLANNED)
+                    .cost(parent.getCost())
+                    .vendorName(parent.getVendorName())
+                    .vendorContact(parent.getVendorContact())
+                    .notes(parent.getNotes())
+                    .isRecurring(true)
+                    .recurringPattern(pattern)
+                    .parentMaintenanceId(parent.getId())
+                    .community(community)
+                    .createdBy(user)
+                    .build();
+            maintenanceRepo.save(child);
+        }
+    }
+
+    private LocalDateTime advanceDateTime(LocalDateTime dt, String pattern) {
+        return switch (pattern) {
+            case "DAILY" -> dt.plusDays(1);
+            case "WEEKLY" -> dt.plusWeeks(1);
+            case "BIWEEKLY" -> dt.plusWeeks(2);
+            case "MONTHLY" -> dt.plusMonths(1);
+            default -> null;
+        };
     }
 
     @Transactional

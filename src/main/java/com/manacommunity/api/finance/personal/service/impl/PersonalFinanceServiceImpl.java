@@ -35,6 +35,7 @@ public class PersonalFinanceServiceImpl implements PersonalFinanceService {
     private final PersonalRecurringRepository recurringRepository;
     private final PersonalInstallmentRepository installmentRepository;
     private final PersonalGoalRepository goalRepository;
+    private final PersonalReceiptRepository receiptRepository;
 
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
     private static final DateTimeFormatter DISPLAY_MONTH_FMT = DateTimeFormatter.ofPattern("MMM");
@@ -570,6 +571,29 @@ public class PersonalFinanceServiceImpl implements PersonalFinanceService {
 
     @Override
     @Transactional
+    public PersonalBillDto createBill(PersonalBillDto dto, AppUser user) {
+        String id = dto.getId() != null && !dto.getId().isBlank() ? dto.getId() : "bill-" + UUID.randomUUID().toString().substring(0, 8);
+        LocalDate dueDate;
+        try {
+            dueDate = dto.getDueDate() != null ? LocalDate.parse(dto.getDueDate()) : LocalDate.now().plusDays(7);
+        } catch (Exception e) {
+            dueDate = LocalDate.now().plusDays(7);
+        }
+        PersonalBill bill = PersonalBill.builder()
+                .id(id)
+                .user(user)
+                .name(dto.getName() != null ? dto.getName() : "Bill")
+                .amount(dto.getAmount() != null ? dto.getAmount() : BigDecimal.ZERO)
+                .dueDate(dueDate)
+                .categoryId(dto.getCategoryId())
+                .isPaid(dto.isPaid())
+                .reminderDaysBefore(dto.getReminderDaysBefore() > 0 ? dto.getReminderDaysBefore() : 3)
+                .build();
+        return toBillDto(billRepository.save(bill));
+    }
+
+    @Override
+    @Transactional
     public void markBillPaid(String id, AppUser user) {
         PersonalBill bill = billRepository.findById(id)
                 .filter(b -> b.getUser().getId().equals(user.getId()))
@@ -577,6 +601,43 @@ public class PersonalFinanceServiceImpl implements PersonalFinanceService {
 
         bill.setIsPaid(true);
         billRepository.save(bill);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PersonalReceiptDto> getReceipts(AppUser user) {
+        return receiptRepository.findByUserIdOrderByCreatedAtDesc(user.getId())
+                .stream().map(this::toReceiptDto).collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional
+    public PersonalReceiptDto uploadReceipt(PersonalReceiptDto dto, AppUser user) {
+        String id = dto.getId() != null && !dto.getId().isBlank() ? dto.getId() : "rcpt-" + UUID.randomUUID().toString().substring(0, 8);
+        LocalDate date = null;
+        if (dto.getDate() != null && !dto.getDate().isBlank()) {
+            try {
+                date = LocalDate.parse(dto.getDate());
+            } catch (Exception ignored) {}
+        }
+        PersonalReceipt receipt = PersonalReceipt.builder()
+                .id(id)
+                .user(user)
+                .transactionId(dto.getTransactionId())
+                .name(dto.getName() != null ? dto.getName() : "Receipt")
+                .imageUrl(dto.getImageUrl() != null ? dto.getImageUrl() : "")
+                .amount(dto.getAmount())
+                .receiptDate(date)
+                .build();
+        return toReceiptDto(receiptRepository.save(receipt));
+    }
+
+    @Override
+    @Transactional
+    public void deleteReceipt(String receiptId, AppUser user) {
+        PersonalReceipt receipt = receiptRepository.findByIdAndUserId(receiptId, user.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Receipt not found: " + receiptId));
+        receiptRepository.delete(receipt);
     }
 
     // ─── Analytics & Reports ────────────────────────────────────────────────────
@@ -1087,6 +1148,18 @@ public class PersonalFinanceServiceImpl implements PersonalFinanceService {
                 .categoryId(b.getCategoryId())
                 .isPaid(Boolean.TRUE.equals(b.getIsPaid()))
                 .reminderDaysBefore(b.getReminderDaysBefore() != null ? b.getReminderDaysBefore() : 3)
+                .build();
+    }
+
+    private PersonalReceiptDto toReceiptDto(PersonalReceipt r) {
+        return PersonalReceiptDto.builder()
+                .id(r.getId())
+                .transactionId(r.getTransactionId())
+                .name(r.getName())
+                .imageUrl(r.getImageUrl())
+                .amount(r.getAmount())
+                .date(r.getReceiptDate() != null ? r.getReceiptDate().toString() : null)
+                .createdAt(r.getCreatedAt() != null ? r.getCreatedAt().toString() : null)
                 .build();
     }
 

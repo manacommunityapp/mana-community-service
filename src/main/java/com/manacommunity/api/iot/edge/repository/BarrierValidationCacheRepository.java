@@ -16,6 +16,8 @@ public interface BarrierValidationCacheRepository extends JpaRepository<BarrierV
 
     List<BarrierValidationCache> findByCommunityId(Long communityId);
 
+    void deleteByCommunityId(Long communityId);
+
     void deleteByValidUntilBefore(Instant before);
 
     long countByCommunityId(Long communityId);

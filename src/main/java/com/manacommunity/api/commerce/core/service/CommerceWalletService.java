@@ -33,17 +33,16 @@ public class CommerceWalletService {
 
     @Transactional
     public CommerceWalletDto topUp(AppUser user, BigDecimal amount, String referenceId) {
-        if (amount.compareTo(BigDecimal.ZERO) <= 0) throw new IllegalArgumentException("Amount must be positive.");
-        CommerceWallet wallet = getWallet(user);
-        wallet.setBalance(wallet.getBalance().add(amount));
-        wallet = walletRepository.save(wallet);
-        recordTxn(wallet, "TOPUP", amount, referenceId, "Wallet top-up");
-        return toDto(wallet, false);
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Wallet top-ups are unavailable until verified payment settlement is configured");
     }
 
     @Transactional
     public CommerceWalletDto debit(AppUser user, BigDecimal amount, String referenceId, String description) {
-        if (amount.compareTo(BigDecimal.ZERO) <= 0) throw new IllegalArgumentException("Amount must be positive.");
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) throw new IllegalArgumentException("Amount must be positive.");
+        if (referenceId == null || referenceId.isBlank() || description == null || description.isBlank()) {
+            throw new IllegalArgumentException("Reference ID and description are required.");
+        }
         CommerceWallet wallet = getWallet(user);
         if (wallet.getBalance().compareTo(amount) < 0) throw new IllegalStateException("Insufficient wallet balance.");
         wallet.setBalance(wallet.getBalance().subtract(amount));

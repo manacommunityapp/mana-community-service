@@ -7,10 +7,21 @@ import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +29,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import org.springframework.http.HttpStatus;
 
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -30,15 +42,51 @@ public class CposCrmController {
     private final CposCrmServiceImpl crmService;
     private final LoggedInUserService loggedInUserService;
 
+    public record StageRequest(@NotBlank @Pattern(regexp = "(?i)NEW|CONTACTED|QUALIFIED|SITE_VISIT|NEGOTIATION|CLOSED") String stage) {}
+    public record ActivityRequest(@NotBlank @Size(max = 40) String type, @NotBlank @Size(max = 4000) String note) {}
+    public record FollowUpRequest(@NotNull LocalDateTime followUpAt, @Size(max = 4000) String note) {}
+    public record RejectRequest(@NotBlank @Size(max = 1000) String reason) {}
+    public record AgentPoolRequest(@NotEmpty @Size(max = 100) List<@NotBlank @Size(max = 120) String> agents) {}
+    public record AssignRequest(@NotBlank @Size(max = 120) String agentName) {}
+    public record EmailTemplateRequest(@NotBlank @Size(max = 160) String name, @NotBlank @Size(max = 300) String subject, @NotBlank @Size(max = 50000) String body) {}
+    public record SendEmailRequest(@Email @Size(max = 320) String to, @Size(max = 300) String subject, @NotBlank @Size(max = 50000) String body) {}
+    public record CallRequest(@NotBlank @Pattern(regexp = "CONNECTED|MISSED|BUSY") String outcome, @Min(0) @Max(1440) Integer durationMin, @Size(max = 4000) String notes, LocalDateTime followUpAt) {}
+    public record TagRequest(@NotBlank @Size(max = 60) String name, @Pattern(regexp = "#[0-9a-fA-F]{6}") String color) {}
+    public record SalesTargetRequest(@NotBlank @Size(max = 120) String agentName, @Min(1) @Max(12) Integer month, @Min(2000) @Max(2200) Integer year, @Min(0) Integer targetLeadsClosed, @Min(0) Integer targetRevenueLakhs) {}
+    public record CampaignRequest(@NotBlank @Size(max = 300) String subject, @NotBlank @Size(max = 100000) String bodyHtml, @Size(max = 40) String filterStage, @Size(max = 80) String filterSource) {}
+    public record SmsRequest(@NotBlank @Size(max = 1600) String message) {}
+    public record ApprovalRequest(@NotBlank @Size(max = 2000) String reason) {}
+    public record ApprovalDecisionRequest(@NotNull Boolean approve, @Size(max = 2000) String comment) {}
+
+    private static Map<String, String> asStringMap(String... keyValues) {
+        Map<String, String> values = new LinkedHashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) values.put(keyValues[i], keyValues[i + 1]);
+        return values;
+    }
+
+    private static Map<String, Object> asObjectMap(Object... keyValues) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) values.put((String) keyValues[i], keyValues[i + 1]);
+        return values;
+    }
+
     // ── Leads ──────────────────────────────────────────────────────────────
 
     @GetMapping("/leads")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<CposCrmLeadDto>> getLeads(
+    public ResponseEntity<Page<CposCrmLeadDto>> getLeads(
             @RequestParam(required = false) String stage,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
+        if (page < 0 || size < 1) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "page must be non-negative and size must be positive");
+        String normalizedStage = stage != null && !stage.isBlank() ? stage.trim().toUpperCase(java.util.Locale.ROOT) : null;
+        if (normalizedStage != null && !List.of("NEW", "CONTACTED", "QUALIFIED", "SITE_VISIT", "NEGOTIATION", "CLOSED").contains(normalizedStage)) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid CRM lead stage");
+        }
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.getLeads(user, stage));
+        return ResponseEntity.ok(crmService.getLeads(user, normalizedStage, PageRequest.of(page, Math.min(size, 100))));
     }
 
     @GetMapping("/leads/{id}")
@@ -53,7 +101,7 @@ public class CposCrmController {
     @PostMapping("/leads")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmLeadDto> createLead(
-            @RequestBody CposCrmLeadRequest req,
+            @Valid @RequestBody CposCrmLeadRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(crmService.createLead(user, req));
@@ -63,42 +111,43 @@ public class CposCrmController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmLeadDto> updateStage(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody StageRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.updateStage(user, id, body.get("stage")));
+        return ResponseEntity.ok(crmService.updateStage(user, id, body.stage()));
     }
 
     @PostMapping("/leads/{id}/activities")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmActivityDto> addActivity(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody ActivityRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(
-                crmService.addActivity(user, id, body.get("type"), body.get("note")));
+                crmService.addActivity(user, id, body.type(), body.note()));
     }
 
     @PutMapping("/leads/{id}/followup")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmLeadDto> setFollowUp(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody FollowUpRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        LocalDateTime followUpAt = body.get("followUpAt") != null
-                ? LocalDateTime.parse(body.get("followUpAt"))
-                : null;
-        return ResponseEntity.ok(crmService.setFollowUp(user, id, followUpAt, body.get("note")));
+        return ResponseEntity.ok(crmService.setFollowUp(user, id, body.followUpAt(), body.note()));
     }
 
     @GetMapping("/leads/due-followups")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<CposCrmLeadDto>> getDueFollowUps(
+    public ResponseEntity<Page<CposCrmLeadDto>> getDueFollowUps(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
+        if (page < 0 || size < 1) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "page must be non-negative and size must be positive");
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.getDueFollowUps(user));
+        return ResponseEntity.ok(crmService.getDueFollowUps(user, PageRequest.of(page, Math.min(size, 100))));
     }
 
     @DeleteMapping("/leads/{id}")
@@ -132,9 +181,9 @@ public class CposCrmController {
     }
 
     @PostMapping("/brokers")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public ResponseEntity<CposBrokerDto> createBroker(
-            @RequestBody CposBrokerDto req,
+            @Valid @RequestBody CposBrokerDto req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(crmService.createBroker(user, req));
@@ -149,7 +198,7 @@ public class CposCrmController {
     }
 
     @PostMapping("/brokers/{brokerId}/link/{leadId}")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public ResponseEntity<CposBrokerCommissionDto> linkBroker(
             @PathVariable Long brokerId,
             @PathVariable Long leadId,
@@ -159,7 +208,7 @@ public class CposCrmController {
     }
 
     @PutMapping("/commissions/{id}/approve")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public ResponseEntity<CposBrokerCommissionDto> approveCommission(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -168,24 +217,23 @@ public class CposCrmController {
     }
 
     @RequestMapping(value = "/commissions/{id}/payout", method = {RequestMethod.POST, RequestMethod.PUT})
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public ResponseEntity<CposBrokerCommissionDto> payoutCommission(
             @PathVariable Long id,
-            @RequestBody(required = false) CposBrokerPayoutRequest req,
+            @Valid @RequestBody(required = false) CposBrokerPayoutRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(crmService.payoutCommission(user, id, req));
     }
 
     @PostMapping("/commissions/{id}/reject")
-    @PreAuthorize("isAuthenticated()")
+    @PreAuthorize("hasAnyRole('ADMIN','MANAGER')")
     public ResponseEntity<CposBrokerCommissionDto> rejectCommission(
             @PathVariable Long id,
-            @RequestBody(required = false) Map<String, String> body,
+            @Valid @RequestBody RejectRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String reason = body != null ? body.getOrDefault("reason", "Rejected by Admin") : "Rejected by Admin";
-        return ResponseEntity.ok(crmService.rejectCommission(user, id, reason));
+        return ResponseEntity.ok(crmService.rejectCommission(user, id, body.reason()));
     }
 
     // ── Portal Inbound Integration ─────────────────────────────────────────
@@ -201,10 +249,10 @@ public class CposCrmController {
     @PutMapping("/integrations/agents")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmInboundConfigDto> updateAgentPool(
-            @RequestBody Map<String, List<String>> body,
+            @Valid @RequestBody AgentPoolRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.updateInboundConfig(user, body.getOrDefault("agents", List.of())));
+        return ResponseEntity.ok(crmService.updateInboundConfig(user, body.agents()));
     }
 
     // ── RBAC / Team ────────────────────────────────────────────────────────
@@ -233,10 +281,10 @@ public class CposCrmController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmLeadDto> assignLead(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody AssignRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.assignLead(user, id, body.get("agentName")));
+        return ResponseEntity.ok(crmService.assignLead(user, id, body.agentName()));
     }
 
     // ── Export ────────────────────────────────────────────────────────────
@@ -268,20 +316,22 @@ public class CposCrmController {
     @PostMapping("/email-templates")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmEmailTemplateDto> createEmailTemplate(
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody EmailTemplateRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.createEmailTemplate(user, body));
+        return ResponseEntity.status(HttpStatus.CREATED).body(crmService.createEmailTemplate(user,
+                asStringMap("name", body.name(), "subject", body.subject(), "body", body.body())));
     }
 
     @PutMapping("/email-templates/{id}")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmEmailTemplateDto> updateEmailTemplate(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody EmailTemplateRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.updateEmailTemplate(user, id, body));
+        return ResponseEntity.ok(crmService.updateEmailTemplate(user, id,
+                asStringMap("name", body.name(), "subject", body.subject(), "body", body.body())));
     }
 
     @DeleteMapping("/email-templates/{id}")
@@ -298,10 +348,11 @@ public class CposCrmController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmActivityDto> sendLeadEmail(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody SendEmailRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.sendLeadEmail(user, id, body));
+        return ResponseEntity.ok(crmService.sendLeadEmail(user, id,
+                asStringMap("to", body.to(), "subject", body.subject(), "body", body.body())));
     }
 
     // ── Document Vault ─────────────────────────────────────────────────────
@@ -342,16 +393,10 @@ public class CposCrmController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmActivityDto> logCall(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody CallRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String outcome = (String) body.get("outcome");
-        Integer durationMin = body.get("durationMin") != null
-                ? ((Number) body.get("durationMin")).intValue() : null;
-        String notes = (String) body.get("notes");
-        LocalDateTime followUpAt = body.get("followUpAt") != null
-                ? LocalDateTime.parse((String) body.get("followUpAt")) : null;
-        return ResponseEntity.ok(crmService.logCall(user, id, outcome, durationMin, notes, followUpAt));
+        return ResponseEntity.ok(crmService.logCall(user, id, body.outcome(), body.durationMin(), body.notes(), body.followUpAt()));
     }
 
     // ── Duplicate check ────────────────────────────────────────────────────
@@ -392,11 +437,11 @@ public class CposCrmController {
     @PostMapping("/tags")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmTagDto> createTag(
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody TagRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(crmService.createTag(user, body.get("name"), body.get("color")));
+                .body(crmService.createTag(user, body.name(), body.color()));
     }
 
     @DeleteMapping("/tags/{tagId}")
@@ -445,17 +490,15 @@ public class CposCrmController {
     @PutMapping("/targets")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmSalesTargetDto> upsertSalesTarget(
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody SalesTargetRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         YearMonth now = YearMonth.now();
         return ResponseEntity.ok(crmService.upsertSalesTarget(
-                user,
-                (String) body.get("agentName"),
-                body.get("month") != null ? ((Number) body.get("month")).intValue() : now.getMonthValue(),
-                body.get("year")  != null ? ((Number) body.get("year")).intValue()  : now.getYear(),
-                body.get("targetLeadsClosed")  != null ? ((Number) body.get("targetLeadsClosed")).intValue()  : 0,
-                body.get("targetRevenueLakhs") != null ? ((Number) body.get("targetRevenueLakhs")).intValue() : 0));
+                user, body.agentName(), body.month() != null ? body.month() : now.getMonthValue(),
+                body.year() != null ? body.year() : now.getYear(),
+                body.targetLeadsClosed() != null ? body.targetLeadsClosed() : 0,
+                body.targetRevenueLakhs() != null ? body.targetRevenueLakhs() : 0));
     }
 
     // ── Leaderboard ────────────────────────────────────────────────────────
@@ -497,10 +540,11 @@ public class CposCrmController {
     @PostMapping("/email-campaigns")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CrmEmailCampaignDto> sendBulkEmailCampaign(
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody CampaignRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.sendBulkEmailCampaign(user, body));
+        return ResponseEntity.ok(crmService.sendBulkEmailCampaign(user,
+                asObjectMap("subject", body.subject(), "bodyHtml", body.bodyHtml(), "filterStage", body.filterStage(), "filterSource", body.filterSource())));
     }
 
     // ── SMS ────────────────────────────────────────────────────────────────
@@ -509,10 +553,10 @@ public class CposCrmController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> sendLeadSms(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody SmsRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        crmService.sendLeadSms(user, id, body.getOrDefault("message", ""));
+        crmService.sendLeadSms(user, id, body.message());
         return ResponseEntity.ok().build();
     }
 
@@ -530,22 +574,20 @@ public class CposCrmController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmLeadDto> requestApproval(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody ApprovalRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.requestApproval(user, id, body.getOrDefault("reason", "")));
+        return ResponseEntity.ok(crmService.requestApproval(user, id, body.reason()));
     }
 
     @PostMapping("/leads/{id}/approve")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmLeadDto> approveOrRejectLead(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody ApprovalDecisionRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        boolean approve = Boolean.TRUE.equals(body.get("approve"));
-        String comment = body.containsKey("comment") ? body.get("comment").toString() : null;
-        return ResponseEntity.ok(crmService.approveOrRejectLead(user, id, approve, comment));
+        return ResponseEntity.ok(crmService.approveOrRejectLead(user, id, body.approve(), body.comment()));
     }
 
     // ── Email Drip Sequences ───────────────────────────────────────────────
@@ -561,7 +603,7 @@ public class CposCrmController {
     @PostMapping("/drip-sequences")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CposCrmDripSequenceDto> createDripSequence(
-            @RequestBody CposCrmDripSequenceDto req,
+            @Valid @RequestBody CposCrmDripSequenceDto req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(crmService.createDripSequence(user, req));
@@ -585,7 +627,7 @@ public class CposCrmController {
     @PostMapping("/leads/inbound")
     public ResponseEntity<CposCrmLeadDto> inboundLead(
             @RequestHeader(value = "X-Portal-Key", required = false) String apiKey,
-            @RequestBody CposCrmInboundLeadRequest req) {
+            @Valid @RequestBody CposCrmInboundLeadRequest req) {
         if (apiKey == null || apiKey.isBlank()) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }

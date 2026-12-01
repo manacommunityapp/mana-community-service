@@ -62,6 +62,7 @@ class GroupBuyingServiceTest {
 
     private Community testCommunity;
     private AppUser testUser;
+    private AppUser vendorUser;
     private GroupDeal testDeal;
 
     @BeforeEach
@@ -74,6 +75,9 @@ class GroupBuyingServiceTest {
         testUser.setId(101L);
         testUser.setFullName("Rahul Sharma");
         testUser.setCommunity(testCommunity);
+
+        vendorUser = AppUser.builder().id(909L).fullName("Verified Vendor")
+                .email("vendor@test.com").role("VENDOR").community(testCommunity).build();
 
         testDeal = GroupDeal.builder()
                 .title("Aashirvaad Atta 10 KG")
@@ -91,6 +95,7 @@ class GroupBuyingServiceTest {
                 .pickupPoint("Clubhouse Ground Floor")
                 .pickupDate(LocalDateTime.now().plusDays(5))
                 .vendor("ITC Wholesale Direct")
+                .vendorId("VND-909")
                 .vendorRating(4.8)
                 .vendorVerified(true)
                 .pricingModel(PricingModel.THRESHOLD)
@@ -266,7 +271,8 @@ class GroupBuyingServiceTest {
                 .quantity(2)
                 .unitPrice(new BigDecimal("585.00"))
                 .totalAmount(new BigDecimal("1170.00"))
-                .status(OrderStatus.CONFIRMED)
+                .status(OrderStatus.READY_FOR_PICKUP)
+                .paymentStatus("PAID")
                 .qrToken("QR-TEST-123")
                 .build();
 
@@ -276,7 +282,7 @@ class GroupBuyingServiceTest {
         PickupVerificationRequest request = new PickupVerificationRequest();
         request.setQrToken("QR-TEST-123");
 
-        PickupVerificationResponse response = groupBuyingService.verifyPickupPass(request);
+        PickupVerificationResponse response = groupBuyingService.verifyPickupPass(vendorUser, request);
 
         assertNotNull(response);
         assertTrue(response.isSuccess());

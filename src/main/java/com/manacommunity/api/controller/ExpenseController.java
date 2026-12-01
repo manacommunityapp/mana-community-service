@@ -99,7 +99,7 @@ public class ExpenseController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @Valid @RequestBody ExpenseRequest req) {
-        return ResponseEntity.ok(expenseService.update(id, req, null, communityId(principal)));
+        return ResponseEntity.ok(expenseService.update(id, req, null, requireMember(principal)));
     }
 
     @PostMapping("/{id}/approve")

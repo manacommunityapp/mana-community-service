@@ -89,8 +89,8 @@ public class DocumentService {
 
         DocumentVersion current = versionRepo.findByDocumentIdAndCurrentTrue(documentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No current version"));
-        if (DocScanStatus.INFECTED.equals(current.getScanStatus()))
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Document failed security scan");
+        if (current.getScanStatus() != DocScanStatus.CLEAN)
+            throw new ResponseStatusException(HttpStatus.LOCKED, "Document is unavailable until its security scan passes");
 
         Duration expiry = Duration.ofMinutes(15);
         String url = s3Service.generatePresignedUrl(current.getS3Key(), current.getS3Bucket(), expiry);
@@ -109,7 +109,11 @@ public class DocumentService {
     public void recordScanResult(Long versionId, String result) {
         DocumentVersion version = versionRepo.findById(versionId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        version.setScanStatus("CLEAN".equalsIgnoreCase(result) ? DocScanStatus.CLEAN : DocScanStatus.INFECTED);
+        String normalized = result == null ? "" : result.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!"CLEAN".equals(normalized) && !"INFECTED".equals(normalized)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Scan result must be CLEAN or INFECTED");
+        }
+        version.setScanStatus("CLEAN".equals(normalized) ? DocScanStatus.CLEAN : DocScanStatus.INFECTED);
         version.setScanCompletedAt(Instant.now());
         versionRepo.save(version);
         if (DocScanStatus.INFECTED.equals(version.getScanStatus())) {

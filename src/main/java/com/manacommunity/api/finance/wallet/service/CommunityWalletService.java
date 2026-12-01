@@ -3,24 +3,35 @@ package com.manacommunity.api.finance.wallet.service;
 import com.manacommunity.api.finance.wallet.dto.WalletDtos.*;
 import com.manacommunity.api.finance.wallet.entity.*;
 import com.manacommunity.api.finance.wallet.repository.*;
+import com.manacommunity.api.repository.InvoiceRepository;
+import com.manacommunity.api.booking.repository.ResourceBookingRepository;
 import com.manacommunity.api.payments.config.RazorpayProperties;
 import com.manacommunity.api.payments.exception.PaymentVerificationException;
 import com.manacommunity.api.platform.audit.AuditJournalService;
+import com.manacommunity.api.payments.exception.PaymentGatewayException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.razorpay.Order;
+import com.razorpay.RazorpayClient;
+import com.razorpay.RazorpayException;
+import org.json.JSONObject;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
@@ -43,6 +54,15 @@ public class CommunityWalletService {
     private final CommunityWalletCreditLineRepository creditRepo;
     private final AuditJournalService audit;
     private final RazorpayProperties razorpayProperties;
+
+    @Autowired(required = false)
+    private RazorpayClient razorpayClient;
+
+    @Autowired(required = false)
+    private InvoiceRepository invoiceRepository;
+
+    @Autowired(required = false)
+    private ResourceBookingRepository bookingRepository;
 
     /** Used only to take row locks when consuming a top-up or reversing a transaction. */
     @PersistenceContext
@@ -132,41 +152,77 @@ public class CommunityWalletService {
 
     /**
      * Starts a top-up: persists a PENDING ledger row holding the requested amount and
-     * the gateway reference, and returns the payment URL.
+     * the gateway reference, and returns the Razorpay Checkout order details.
      *
      * <p>The amount lives in that row from now on — {@link #confirmTopup} reads it from
-     * there and never from the client. Payment-URL creation is still a stub; when a real
-     * gateway order is created here, the gateway's order id must be stored as the
+     * there and never from the client. The gateway's order id is stored as the
      * {@code externalTxnRef}, because confirmation requires the signed order id to match it.
      */
     @Transactional
     public TopupInitResult initiateTopup(Long residentId, Long communityId,
                                          BigDecimal amount, String paymentMethod) {
+        if (communityId == null) {
+            throw new IllegalArgumentException("A community is required for wallet top-ups");
+        }
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Top-up amount must be positive");
         }
-        CommunityResidentWallet wallet = getOrCreateWallet(residentId, communityId);
+        final BigDecimal normalizedAmount;
+        final long amountInMinorUnits;
+        try {
+            normalizedAmount = amount.setScale(2, RoundingMode.UNNECESSARY);
+            amountInMinorUnits = normalizedAmount.movePointRight(2).longValueExact();
+        } catch (ArithmeticException ex) {
+            throw new IllegalArgumentException("Top-up amount must fit in two decimal places and the gateway limit", ex);
+        }
+        if (!razorpayProperties.isEnabled() || !isGatewayVerificationConfigured() || razorpayClient == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Wallet top-ups are unavailable because the Razorpay gateway is not configured.");
+        }
 
-        String ref = "STUB-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase();
+        CommunityResidentWallet wallet = getOrCreateWallet(residentId, communityId);
+        String receipt = "wallet_" + residentId + "_" + UUID.randomUUID().toString().replace("-", "");
+        JSONObject orderRequest = new JSONObject()
+                .put("amount", amountInMinorUnits)
+                .put("currency", razorpayProperties.getCurrency())
+                .put("receipt", receipt)
+                .put("payment_capture", 1)
+                .put("notes", new JSONObject()
+                        .put("purpose", "COMMUNITY_WALLET_TOPUP")
+                        .put("residentId", residentId)
+                        .put("communityId", communityId));
+
+        final String orderId;
+        try {
+            Order order = razorpayClient.orders.create(orderRequest);
+            orderId = order.get("id");
+            if (orderId == null || orderId.isBlank()) {
+                throw new PaymentGatewayException("Payment gateway returned an invalid order.");
+            }
+        } catch (RazorpayException e) {
+            log.error("Failed to create wallet top-up order for resident={} community={}", residentId, communityId, e);
+            throw new PaymentGatewayException("Payment gateway could not create the top-up order.", e);
+        }
 
         CommunityWalletTransaction pending = CommunityWalletTransaction.builder()
                 .walletId(wallet.getId())
                 .communityId(wallet.getCommunityId())
                 .txnType(TXN_TYPE_TOPUP)
                 .direction("CREDIT")
-                .amount(amount)
-                .balanceAfter(wallet.getBalance())   // unchanged until the top-up is confirmed
+                .amount(normalizedAmount)
+                .balanceAfter(wallet.getBalance())
                 .description("Wallet top-up (awaiting gateway confirmation)")
-                .paymentMethod(paymentMethod)
-                .externalTxnRef(ref)
+                .paymentMethod("RAZORPAY")
+                .externalTxnRef(orderId)
                 .status(STATUS_PENDING)
                 .initiatedAt(OffsetDateTime.now())
                 .build();
         txnRepo.save(pending);
 
-        log.info("Topup initiated: resident={} community={} amount={} ref={}",
-                residentId, communityId, amount, ref);
-        return new TopupInitResult("https://pay.mana.app/stub?ref=" + ref, ref, STATUS_PENDING);
+        log.info("Wallet top-up order created: resident={} community={} amount={} orderId={}",
+                residentId, communityId, normalizedAmount, orderId);
+        return new TopupInitResult(null, orderId, STATUS_PENDING, orderId,
+                razorpayProperties.getKeyId(), normalizedAmount, razorpayProperties.getCurrency());
     }
 
     /**
@@ -253,8 +309,24 @@ public class CommunityWalletService {
     @Transactional
     public CommunityWalletTransaction payInvoice(Long residentId, Long communityId,
                                                    Long invoiceId, BigDecimal amount) {
+        requirePositiveAmount(amount);
+        if (invoiceRepository == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invoice payment integration is unavailable");
+        var invoice = invoiceRepository.findByIdAndCommunityId(invoiceId, communityId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found"));
+        if (invoice.getResident() == null || !residentId.equals(invoice.getResident().getId())) {
+            throw new AccessDeniedException("Invoice belongs to another resident");
+        }
+        if (!"UNPAID".equalsIgnoreCase(invoice.getStatus()) && !"OVERDUE".equalsIgnoreCase(invoice.getStatus())) {
+            throw new IllegalStateException("Invoice is not awaiting full payment");
+        }
+        if (invoice.getTotalAmount() == null || invoice.getTotalAmount().compareTo(amount) != 0) {
+            throw new IllegalArgumentException("Payment amount must match the invoice total");
+        }
         CommunityResidentWallet wallet = getOrCreateWallet(residentId, communityId);
         debit(wallet, amount, "INVOICE");
+        invoice.setStatus("PAID");
+        invoice.setPaidAt(java.time.LocalDateTime.now());
+        invoiceRepository.save(invoice);
         return recordLedger(wallet, "MAINTENANCE_PAYMENT", "DEBIT", amount,
                 "INVOICE", invoiceId, "Maintenance invoice #" + invoiceId, "WALLET", null);
     }
@@ -262,8 +334,28 @@ public class CommunityWalletService {
     @Transactional
     public CommunityWalletTransaction payBooking(Long residentId, Long communityId,
                                                   Long bookingId, BigDecimal amount) {
+        requirePositiveAmount(amount);
+        if (bookingRepository == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Booking payment integration is unavailable");
+        var booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
+        Long bookingCommunityId = booking.getResource() != null && booking.getResource().getCommunity() != null
+                ? booking.getResource().getCommunity().getId()
+                : booking.getCommunity() != null ? booking.getCommunity().getId() : null;
+        if (!communityId.equals(bookingCommunityId)) throw new AccessDeniedException("Booking belongs to another community");
+        if (booking.getBookedBy() == null || !residentId.equals(booking.getBookedBy().getId())) {
+            throw new AccessDeniedException("Booking belongs to another resident");
+        }
+        if (booking.getPaymentStatus() != com.manacommunity.api.booking.entity.enums.PaymentStatus.PENDING
+                && booking.getPaymentStatus() != com.manacommunity.api.booking.entity.enums.PaymentStatus.INITIATED) {
+            throw new IllegalStateException("Booking is not awaiting payment");
+        }
+        if (booking.getTotalAmount() == null || booking.getTotalAmount().compareTo(amount) != 0) {
+            throw new IllegalArgumentException("Payment amount must match the booking total");
+        }
         CommunityResidentWallet wallet = getOrCreateWallet(residentId, communityId);
         debit(wallet, amount, "BOOKING");
+        booking.setPaymentStatus(com.manacommunity.api.booking.entity.enums.PaymentStatus.PAID);
+        bookingRepository.save(booking);
         return recordLedger(wallet, "AMENITY_BOOKING", "DEBIT", amount,
                 "BOOKING", bookingId, "Amenity booking #" + bookingId, "WALLET", null);
     }
@@ -383,6 +475,7 @@ public class CommunityWalletService {
 
     /** Must run inside an active @Transactional. Deducts balance; uses credit if needed. */
     private void debit(CommunityResidentWallet wallet, BigDecimal amount, String context) {
+        requirePositiveAmount(amount);
         // Lock the row before reading so concurrent debits don't both see the same balance.
         entityManager.lock(wallet, LockModeType.PESSIMISTIC_WRITE);
         entityManager.refresh(wallet);
@@ -408,6 +501,12 @@ public class CommunityWalletService {
         }
         wallet.setUpdatedAt(OffsetDateTime.now());
         walletRepo.save(wallet);
+    }
+
+    private static void requirePositiveAmount(BigDecimal amount) {
+        if (amount == null || amount.signum() <= 0 || amount.scale() > 2) {
+            throw new IllegalArgumentException("Payment amount must be positive and use at most two decimal places");
+        }
     }
 
     /** Append ledger entry — Propagation.MANDATORY enforced by calling methods being @Transactional. */

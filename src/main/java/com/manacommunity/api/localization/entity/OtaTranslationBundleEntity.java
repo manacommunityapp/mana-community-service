@@ -28,6 +28,7 @@ public class OtaTranslationBundleEntity {
     @Column(name = "namespace", nullable = false, length = 60)
     private String namespace;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "version_hash", nullable = false, length = 64)
     private String versionHash;
 

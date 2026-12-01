@@ -514,6 +514,14 @@
                         <include>**/slice/controller/EventControllerTest.java</include>
                         <include>**/slice/controller/EventDonationControllerTest.java</include>
                         <include>**/slice/controller/EventVolunteerControllerTest.java</include>
+
+                        <!-- 4. Security, Privacy & Compliance tests -->
+                        <include>**/unit/service/SecurityComplianceHardeningTest.java</include>
+                        <include>**/security/UnifiedJwtSecurityTest.java</include>
+                        <include>**/unit/tenant/CrossTenantIdorSecurityTest.java</include>
+                        <include>**/unit/tenant/TenantSecurityFilterTest.java</include>
+                        <include>**/security/dpdp/DpdpSecurityAndComplianceTest.java</include>
+                        <include>**/audit/TamperResistantAuditLogTest.java</include>
                     </includes>
                 </configuration>
             </plugin>

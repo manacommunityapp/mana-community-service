@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
@@ -16,6 +17,9 @@ public class TenantGuardInterceptor implements HandlerInterceptor {
 
     private static final String ATTR_COMMUNITY = "guardCommunityId";
 
+    @Value("${mana.tenant.guard.acquire-timeout-ms:500}")
+    private long acquireTimeoutMs;
+
     private final TenantConnectionGuard guard;
 
     @Override
@@ -23,11 +27,12 @@ public class TenantGuardInterceptor implements HandlerInterceptor {
         Long communityId = TenantContext.getCommunityId();
         if (communityId == null) return true;
 
-        if (!guard.tryAcquire(communityId)) {
+        if (!guard.tryAcquire(communityId, acquireTimeoutMs)) {
             log.warn("Tenant connection limit reached: community={} inflight={}", communityId, guard.getInflight(communityId));
             response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
-            response.setContentType("application/json");
-            response.getWriter().write("{\"error\":\"Service busy — too many concurrent requests from this community\"}");
+            response.setHeader("Retry-After", "1");
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"error\":\"Service busy: too many concurrent requests from this community\"}");
             return false;
         }
         request.setAttribute(ATTR_COMMUNITY, communityId);

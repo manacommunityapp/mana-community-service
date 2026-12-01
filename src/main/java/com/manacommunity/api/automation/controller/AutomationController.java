@@ -2,7 +2,9 @@ package com.manacommunity.api.automation.controller;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -19,13 +21,7 @@ public class AutomationController {
     @GetMapping("/metrics")
     public ResponseEntity<Map<String, Object>> getMetrics(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(Map.of(
-                "totalRules", 0,
-                "activeRules", 0,
-                "executionsToday", 0,
-                "failedExecutions", 0,
-                "pendingDelayedTasks", 0
-        ));
+        throw unavailable();
     }
 
     // ── Rules ─────────────────────────────────────────────────────────────────
@@ -34,27 +30,24 @@ public class AutomationController {
     public ResponseEntity<List<Map<String, Object>>> getRules(
             @RequestParam(required = false) String domain,
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable();
     }
 
     @PostMapping("/rules")
     public ResponseEntity<Map<String, Object>> createRule(@RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of(
-                "id", System.currentTimeMillis(),
-                "status", "ACTIVE"
-        ));
+        throw unavailable();
     }
 
     @PutMapping("/rules/{id}")
     public ResponseEntity<Map<String, Object>> updateRule(
             @PathVariable Long id,
             @RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("success", true, "id", id));
+        throw unavailable();
     }
 
     @DeleteMapping("/rules/{id}")
     public ResponseEntity<Map<String, Object>> deleteRule(@PathVariable Long id) {
-        return ResponseEntity.ok(Map.of("success", true));
+        throw unavailable();
     }
 
     // ── Delayed tasks ─────────────────────────────────────────────────────────
@@ -62,7 +55,7 @@ public class AutomationController {
     @GetMapping("/delayed-tasks")
     public ResponseEntity<List<Map<String, Object>>> getPendingDelayedTasks(
             @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable();
     }
 
     // ── Execution logs ────────────────────────────────────────────────────────
@@ -71,6 +64,11 @@ public class AutomationController {
     public ResponseEntity<List<Map<String, Object>>> getLogs(
             @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) Long ruleId) {
-        return ResponseEntity.ok(List.of());
+        throw unavailable();
+    }
+
+    private static ResponseStatusException unavailable() {
+        return new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
+                "Automation rule persistence and execution services are not configured");
     }
 }

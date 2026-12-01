@@ -6,6 +6,7 @@ import com.manacommunity.api.procurement.service.AmcSchedulerService;
 import com.manacommunity.api.procurement.service.ThreeWayMatchingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -123,6 +124,7 @@ public class VendorProcurementController {
     // === Demo Data ===
 
     @PostMapping("/demo/seed/{communityId}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> seedDemoData(@PathVariable Long communityId) {
         // Create sample PO
         ProcPurchaseOrder po = new ProcPurchaseOrder();

@@ -71,6 +71,9 @@ public class ResourceMaintenance {
     @Column(name = "recurring_pattern", length = 100)
     private String recurringPattern;
 
+    @Column(name = "parent_maintenance_id")
+    private Long parentMaintenanceId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id", nullable = false)
     private Community community;

@@ -8,6 +8,8 @@ import com.manacommunity.api.accounting.entity.AuditLedgerEntryEntity;
 import com.manacommunity.api.accounting.repository.AuditLedgerEntryRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -91,6 +93,11 @@ public class ImmutableAuditChainService {
         return ledgerRepository.findBySocietyIdOrderBySeqNoAsc(societyId).stream()
                 .map(this::toDto)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<AuditLedgerEntryDto> listEntries(long societyId, Pageable pageable) {
+        return ledgerRepository.findBySocietyIdOrderBySeqNoAsc(societyId, pageable).map(this::toDto);
     }
 
     @Transactional(readOnly = true)

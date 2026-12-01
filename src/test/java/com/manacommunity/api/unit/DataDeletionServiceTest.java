@@ -138,7 +138,7 @@ class DataDeletionServiceTest {
             when(privacySettingsRepo.findByUserId(42L)).thenReturn(Optional.empty());
             when(requestRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            service.processDeletion(1L, 99L, "Processed by admin");
+            service.processDeletion(1L, 99L, "Processed by admin", null, true);
 
             ArgumentCaptor<AppUser> userCaptor = ArgumentCaptor.forClass(AppUser.class);
             verify(userRepo).save(userCaptor.capture());
@@ -165,7 +165,7 @@ class DataDeletionServiceTest {
             when(privacySettingsRepo.findByUserId(42L)).thenReturn(Optional.empty());
             when(requestRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            DataDeletionRequestDto result = service.processDeletion(1L, 99L, "notes");
+            DataDeletionRequestDto result = service.processDeletion(1L, 99L, "notes", null, true);
 
             assertThat(result.getStatus()).isEqualTo("COMPLETED");
             assertThat(result.getProcessedBy()).isEqualTo(99L);
@@ -185,7 +185,7 @@ class DataDeletionServiceTest {
             when(privacySettingsRepo.findByUserId(42L)).thenReturn(Optional.empty());
             when(requestRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            service.processDeletion(2L, 99L, null);
+            service.processDeletion(2L, 99L, null, null, true);
 
             ArgumentCaptor<AppUser> captor = ArgumentCaptor.forClass(AppUser.class);
             verify(userRepo).save(captor.capture());
@@ -202,7 +202,7 @@ class DataDeletionServiceTest {
                     .id(3L).userId(42L).status(DeletionStatus.COMPLETED).build();
             when(requestRepo.findById(3L)).thenReturn(Optional.of(completed));
 
-            assertThatThrownBy(() -> service.processDeletion(3L, 99L, null))
+            assertThatThrownBy(() -> service.processDeletion(3L, 99L, null, null, true))
                     .isInstanceOf(InvalidInputException.class)
                     .hasMessageContaining("already been processed");
         }
@@ -221,7 +221,7 @@ class DataDeletionServiceTest {
             when(requestRepo.findById(4L)).thenReturn(Optional.of(request));
             when(requestRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-            DataDeletionRequestDto result = service.rejectRequest(4L, 99L, "Insufficient evidence");
+            DataDeletionRequestDto result = service.rejectRequest(4L, 99L, "Insufficient evidence", null, true);
 
             assertThat(result.getStatus()).isEqualTo("REJECTED");
             assertThat(result.getNotes()).isEqualTo("Insufficient evidence");

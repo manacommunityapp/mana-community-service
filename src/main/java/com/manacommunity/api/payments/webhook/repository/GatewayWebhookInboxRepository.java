@@ -23,4 +23,6 @@ public interface GatewayWebhookInboxRepository extends JpaRepository<GatewayWebh
             String gateway, String accountId, Pageable pageable);
 
     List<GatewayWebhookInbox> findByStatusAndReceivedAtBefore(String status, LocalDateTime before);
+
+    long countByStatus(String status);
 }

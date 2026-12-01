@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +22,8 @@ import java.util.List;
  */
 @Slf4j
 @RestController
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RequestMapping("/api/v1/loans")
 public class LoanController {
 

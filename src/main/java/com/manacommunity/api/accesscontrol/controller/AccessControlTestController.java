@@ -1,5 +1,7 @@
 package com.manacommunity.api.accesscontrol.controller;
 
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.accesscontrol.entity.*;
 import com.manacommunity.api.accesscontrol.entity.SmartLockTest.*;
 import com.manacommunity.api.accesscontrol.entity.BiometricTest.*;
@@ -11,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
 
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RestController
 @RequestMapping("/api/access-control-test")
 @RequiredArgsConstructor

@@ -40,6 +40,10 @@ public class ResourceBookingResponse {
     private String bookedByName;
     private String approvedByName;
     private String cancellationReason;
+    private BigDecimal cancellationFee;
+    private BigDecimal refundAmount;
+    private String holdExpiresAt;
+    private Long parentBookingId;
     private List<EquipmentResponse> equipment;
     private String createdAt;
     private String updatedAt;
