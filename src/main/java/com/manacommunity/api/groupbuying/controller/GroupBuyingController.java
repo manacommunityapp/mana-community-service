@@ -9,12 +9,14 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
 @RequestMapping({"/api/group-buying", "/api/v1/group-buying"})
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class GroupBuyingController {
 
@@ -29,8 +31,10 @@ public class GroupBuyingController {
     }
 
     @GetMapping("/deals/{id}")
-    public ResponseEntity<GroupDealResponse> getDealById(@PathVariable Long id) {
-        return ResponseEntity.ok(groupBuyingService.getDealById(id));
+    public ResponseEntity<GroupDealResponse> getDealById(@PathVariable Long id,
+                                                          @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getDealById(id, user.getCommunity().getId()));
     }
 
     @GetMapping("/deals/almost-unlocked")
@@ -99,14 +103,18 @@ public class GroupBuyingController {
     @PatchMapping("/vendor/orders/{orderNumber}/fulfillment")
     public ResponseEntity<GroupOrderResponse> updateFulfillment(
             @PathVariable String orderNumber,
-            @Valid @RequestBody OrderFulfillmentUpdateRequest request) {
-        return ResponseEntity.ok(groupBuyingService.updateFulfillment(orderNumber, request));
+            @Valid @RequestBody OrderFulfillmentUpdateRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.updateFulfillment(orderNumber, user, request));
     }
 
     @PostMapping("/vendor/orders/verify-delivery")
     public ResponseEntity<GroupOrderResponse> verifyDelivery(
-            @Valid @RequestBody DeliveryVerificationRequest request) {
-        return ResponseEntity.ok(groupBuyingService.verifyDeliveryOtp(request));
+            @Valid @RequestBody DeliveryVerificationRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.verifyDeliveryOtp(user, request));
     }
 
     @GetMapping("/vendor/settlements")
@@ -129,15 +137,19 @@ public class GroupBuyingController {
     @PostMapping("/vendor/settlements/{id}/payout")
     public ResponseEntity<VendorSettlementResponse> payoutSettlement(
             @PathVariable Long id,
-            @RequestParam(required = false) String payoutReference) {
-        return ResponseEntity.ok(groupBuyingService.payoutSettlement(id, payoutReference));
+            @RequestParam(required = false) String payoutReference,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.payoutSettlement(id, user, payoutReference));
     }
 
     @PostMapping("/orders/{orderNumber}/authorize-collector")
     public ResponseEntity<AuthorizedCollectorResponse> authorizeCollector(
             @PathVariable String orderNumber,
-            @Valid @RequestBody AuthorizeCollectorRequest request) {
-        return ResponseEntity.ok(groupBuyingService.authorizeCollector(orderNumber, request));
+            @Valid @RequestBody AuthorizeCollectorRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.authorizeCollector(orderNumber, user, request));
     }
 
     @PostMapping("/reviews")
@@ -149,8 +161,10 @@ public class GroupBuyingController {
     }
 
     @GetMapping("/reviews/deal/{dealId}")
-    public ResponseEntity<List<OrderReviewResponse>> getDealReviews(@PathVariable String dealId) {
-        return ResponseEntity.ok(groupBuyingService.getReviewsForDeal(dealId));
+    public ResponseEntity<List<OrderReviewResponse>> getDealReviews(@PathVariable String dealId,
+                                                                     @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getReviewsForDeal(dealId, user.getCommunity().getId()));
     }
 
     @PostMapping("/disputes")
@@ -169,8 +183,10 @@ public class GroupBuyingController {
 
     @PostMapping("/orders/verify-pickup")
     public ResponseEntity<PickupVerificationResponse> verifyPickup(
-            @Valid @RequestBody PickupVerificationRequest request) {
-        return ResponseEntity.ok(groupBuyingService.verifyPickupPass(request));
+            @Valid @RequestBody PickupVerificationRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.verifyPickupPass(user, request));
     }
 
     @GetMapping("/vendor/deals")
@@ -209,8 +225,10 @@ public class GroupBuyingController {
     }
 
     @PostMapping("/demand/{id}/upvote")
-    public ResponseEntity<Void> upvoteDemand(@PathVariable Long id) {
-        groupBuyingService.upvoteDemand(id);
+    public ResponseEntity<Void> upvoteDemand(@PathVariable Long id,
+                                              @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        groupBuyingService.upvoteDemand(id, user);
         return ResponseEntity.ok().build();
     }
 
@@ -242,6 +260,40 @@ public class GroupBuyingController {
     public ResponseEntity<List<BuyingGroupDto>> getTowerGroups(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(groupBuyingService.getTowerGroups(user.getCommunity().getId(), user));
+    }
+
+    @PostMapping("/tower-groups/{groupId}/join")
+    public ResponseEntity<BuyingGroupDto> joinTowerGroup(
+            @PathVariable Long groupId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.joinTowerGroup(groupId, user.getCommunity().getId(), user));
+    }
+
+    @GetMapping("/baskets")
+    public ResponseEntity<List<MonthlyBasketDto>> getMonthlyBaskets(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getMonthlyBaskets(user.getCommunity().getId(), user));
+    }
+
+    @PostMapping("/baskets/{basketId}/join")
+    public ResponseEntity<MonthlyBasketDto> joinMonthlyBasket(
+            @PathVariable Long basketId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.joinMonthlyBasket(basketId, user.getCommunity().getId(), user));
+    }
+
+    @GetMapping("/festival-campaigns")
+    public ResponseEntity<List<FestivalCampaignDto>> getFestivalCampaigns(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getFestivalCampaigns(user.getCommunity().getId()));
+    }
+
+    @GetMapping("/buy-again")
+    public ResponseEntity<List<BuyAgainItemDto>> getBuyAgainSuggestions(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(groupBuyingService.getBuyAgainSuggestions(user.getCommunity().getId(), user));
     }
 
     @PostMapping("/ai-query")

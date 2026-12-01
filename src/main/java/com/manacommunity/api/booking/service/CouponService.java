@@ -8,6 +8,8 @@ import com.manacommunity.api.booking.repository.CouponRepository;
 import com.manacommunity.api.model.Community;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -23,6 +25,12 @@ public class CouponService {
     public List<CouponResponse> getCoupons(Long communityId) {
         return couponRepo.findByCommunityIdAndIsActiveTrueOrderByCreatedAtDesc(communityId)
                 .stream().map(this::toResponse).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Page<CouponResponse> getCoupons(Long communityId, Pageable pageable) {
+        return couponRepo.findByCommunityIdAndIsActiveTrueOrderByCreatedAtDesc(communityId, pageable)
+                .map(this::toResponse);
     }
 
     @Transactional

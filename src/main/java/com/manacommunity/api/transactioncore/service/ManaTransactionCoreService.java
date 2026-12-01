@@ -13,7 +13,6 @@ import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.transactioncore.dto.*;
 import com.manacommunity.api.transactioncore.entity.TransactionEscrow;
 import com.manacommunity.api.transactioncore.entity.TransactionIntent;
-import com.manacommunity.api.transactioncore.entity.TransactionSettlement;
 import com.manacommunity.api.transactioncore.enums.PaymentRail;
 import com.manacommunity.api.transactioncore.enums.RefundDestination;
 import com.manacommunity.api.transactioncore.enums.TransactionIntentStatus;
@@ -22,7 +21,6 @@ import com.manacommunity.api.notification.event.PaymentCapturedEvent;
 import com.manacommunity.api.transactioncore.event.TransactionCapturedEvent;
 import com.manacommunity.api.transactioncore.repository.TransactionEscrowRepository;
 import com.manacommunity.api.transactioncore.repository.TransactionIntentRepository;
-import com.manacommunity.api.transactioncore.repository.TransactionSettlementRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -41,7 +39,6 @@ public class ManaTransactionCoreService {
 
     private final TransactionIntentRepository intentRepository;
     private final TransactionEscrowRepository escrowRepository;
-    private final TransactionSettlementRepository settlementRepository;
     private final WalletEngine walletEngine;
     private final AccountingEngine accountingEngine;
     private final DocumentSequenceService documentSequenceService;
@@ -50,11 +47,46 @@ public class ManaTransactionCoreService {
 
     @Transactional
     public PaymentIntentResponse createPaymentIntent(PaymentIntentRequest request) {
+        if (request == null || request.getDomain() == null || request.getAmount() == null
+                || request.getAmount().signum() <= 0 || request.getIdempotencyKey() == null
+                || request.getIdempotencyKey().isBlank() || request.getIdempotencyKey().length() > 128
+                || request.getOrderReferenceId() == null || request.getOrderReferenceId().isBlank()
+                || request.getOrderReferenceId().length() > 64) {
+            throw new IllegalArgumentException("Valid domain, reference, idempotency key, and positive amount are required.");
+        }
+        BigDecimal walletAmount = request.getWalletDeductionAmount() != null
+                ? request.getWalletDeductionAmount() : BigDecimal.ZERO;
+        if (walletAmount.signum() < 0 || walletAmount.compareTo(request.getAmount()) > 0) {
+            throw new IllegalArgumentException("Wallet deduction must be between zero and the payment amount.");
+        }
+        if (request.getPayerId() == null || request.getPayerId() <= 0 || request.getCommunityId() == null
+                || request.getCommunityId() <= 0) {
+            throw new IllegalArgumentException("A valid payer and community are required for a payment intent.");
+        }
+        if (request.getCurrency() != null && !"INR".equalsIgnoreCase(request.getCurrency())) {
+            throw new IllegalArgumentException("Only INR payments are supported.");
+        }
+        if (request.isHoldInEscrow()) {
+            throw paymentIntegrationUnavailable();
+        }
+
         log.info("Creating PaymentIntent domain={} orderRef={} payerId={} amount={}",
                 request.getDomain(), request.getOrderReferenceId(), request.getPayerId(), request.getAmount());
 
         Optional<TransactionIntent> existing = intentRepository.findByIdempotencyKey(request.getIdempotencyKey());
         if (existing.isPresent()) {
+            if (!Objects.equals(existing.get().getPayerId(), request.getPayerId())
+                    || !Objects.equals(existing.get().getCommunityId(), request.getCommunityId())
+                    || existing.get().getAmount().compareTo(request.getAmount()) != 0
+                    || existing.get().getDomain() != request.getDomain()
+                    || !Objects.equals(existing.get().getOrderReferenceId(), request.getOrderReferenceId())
+                    || (existing.get().getWalletDeductionAmount() != null
+                    ? existing.get().getWalletDeductionAmount() : BigDecimal.ZERO).compareTo(walletAmount) != 0) {
+                throw new IllegalArgumentException("Idempotency key is already bound to a different payment.");
+            }
+            if (existing.get().getGatewayAmount() != null && existing.get().getGatewayAmount().signum() > 0) {
+                throw paymentIntegrationUnavailable();
+            }
             log.info("Returning existing PaymentIntent intentId={} for idempotencyKey={}",
                     existing.get().getIntentId(), request.getIdempotencyKey());
             return mapToResponse(existing.get());
@@ -63,11 +95,13 @@ public class ManaTransactionCoreService {
         String intentId = "TXN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase();
         String receiptNumber = "RCP-" + intentId.replace("TXN-", "");
 
-        BigDecimal walletAmount = request.getWalletDeductionAmount() != null ? request.getWalletDeductionAmount() : BigDecimal.ZERO;
         BigDecimal totalAmount = request.getAmount();
         BigDecimal gatewayAmount = totalAmount.subtract(walletAmount);
-        if (gatewayAmount.compareTo(BigDecimal.ZERO) < 0) {
-            gatewayAmount = BigDecimal.ZERO;
+        if (gatewayAmount.signum() > 0) {
+            throw paymentIntegrationUnavailable();
+        }
+        if (walletAmount.signum() <= 0) {
+            throw new IllegalArgumentException("A positive wallet deduction is required while gateway payments are unavailable.");
         }
 
         String splitsJson = null;
@@ -83,15 +117,10 @@ public class ManaTransactionCoreService {
             log.warn("Failed to serialize splits or metadata: {}", e.getMessage());
         }
 
-        Long payerId = request.getPayerId() != null ? request.getPayerId() : 0L;
+        Long payerId = request.getPayerId();
         String title = request.getTitle() != null && !request.getTitle().isBlank() ? request.getTitle() : "Mana " + request.getDomain() + " Payment";
-        String upiVpa = "mana.society@icici";
-        String encodedTitle = "";
-        try {
-            encodedTitle = java.net.URLEncoder.encode(title, java.nio.charset.StandardCharsets.UTF_8);
-        } catch (Exception ignored) {}
-        String upiIntentUri = String.format(java.util.Locale.US, "upi://pay?pa=%s&pn=Mana%%20Community&am=%.2f&cu=INR&tr=%s&tn=%s",
-                upiVpa, totalAmount, intentId, encodedTitle);
+        String upiVpa = null;
+        String upiIntentUri = null;
 
         TransactionIntent intent = TransactionIntent.builder()
                 .intentId(intentId)
@@ -106,9 +135,9 @@ public class ManaTransactionCoreService {
                 .payerUnit(request.getPayerUnit())
                 .title(title)
                 .amount(totalAmount)
-                .currency(request.getCurrency() != null ? request.getCurrency() : "INR")
+                .currency("INR")
                 .status(TransactionIntentStatus.INITIATED)
-                .paymentRail(request.getPreferredRail() != null ? request.getPreferredRail() : PaymentRail.UPI)
+                .paymentRail(PaymentRail.WALLET)
                 .walletDeductionAmount(walletAmount)
                 .gatewayAmount(gatewayAmount)
                 .upiVpa(upiVpa)
@@ -123,27 +152,21 @@ public class ManaTransactionCoreService {
                 .expiresAt(LocalDateTime.now().plusHours(24))
                 .build();
 
-        if (walletAmount.compareTo(BigDecimal.ZERO) > 0 && gatewayAmount.compareTo(BigDecimal.ZERO) == 0) {
-            walletEngine.debitWallet(payerId, walletAmount,
-                    WalletTransactionType.BILL_PAYMENT, request.getDomain().name(), 0L,
-                    "Payment for " + request.getDomain() + " ref #" + request.getOrderReferenceId());
-            boolean escrow = request.isHoldInEscrow();
-            intent.setStatus(escrow ? TransactionIntentStatus.ESCROW_HELD : TransactionIntentStatus.CAPTURED);
-            intent.setPaidAt(LocalDateTime.now());
-            if (!escrow) {
-                postCapturedJournalEntry(intent);
-            }
-        }
-
+        walletEngine.debitWallet(payerId, walletAmount,
+                WalletTransactionType.BILL_PAYMENT, request.getDomain().name(), 0L,
+                "Payment for " + request.getDomain() + " ref #" + request.getOrderReferenceId());
+        boolean escrow = request.isHoldInEscrow();
+        intent.setStatus(escrow ? TransactionIntentStatus.ESCROW_HELD : TransactionIntentStatus.CAPTURED);
+        intent.setPaidAt(LocalDateTime.now());
         TransactionIntent saved = intentRepository.save(intent);
-
-        if (saved.getStatus() == TransactionIntentStatus.CAPTURED || saved.getStatus() == TransactionIntentStatus.ESCROW_HELD) {
-            publishCaptureEvents(saved);
+        if (!escrow) {
+            postCapturedJournalEntry(saved);
+            saved = intentRepository.save(saved);
         }
 
         if (request.isHoldInEscrow()) {
             String escrowId = "ESC-" + intentId.replace("TXN-", "");
-            TransactionEscrow escrow = TransactionEscrow.builder()
+            TransactionEscrow escrowRecord = TransactionEscrow.builder()
                     .escrowId(escrowId)
                     .intentId(intentId)
                     .heldAmount(totalAmount)
@@ -152,25 +175,40 @@ public class ManaTransactionCoreService {
                     .status("HELD")
                     .createdAt(LocalDateTime.now())
                     .build();
-            escrowRepository.save(escrow);
+            escrowRepository.save(escrowRecord);
         }
 
-        return mapToResponse(saved);
-    }
+        publishCaptureEvents(saved);
 
-    @Transactional
-    public PaymentIntentResponse confirmPayment(String intentId, String gatewayPaymentId, String gatewayOrderId) {
-        return confirmPayment(ConfirmPaymentRequest.builder()
-                .intentId(intentId)
-                .gatewayPaymentId(gatewayPaymentId)
-                .gatewayOrderId(gatewayOrderId)
-                .build());
+        return mapToResponse(saved);
     }
 
     @Transactional
     public PaymentIntentResponse confirmPayment(ConfirmPaymentRequest req) {
         TransactionIntent intent = intentRepository.findByIntentId(req.getIntentId())
                 .orElseThrow(() -> new ResourceNotFoundException("TransactionIntent not found: " + req.getIntentId()));
+
+        if (req.getGatewayPaymentId() == null || req.getGatewayPaymentId().isBlank()
+                || req.getGatewayOrderId() == null || req.getGatewayOrderId().isBlank()) {
+            throw new IllegalArgumentException("Verified provider order and payment IDs are required.");
+        }
+        if (intent.getStatus() == TransactionIntentStatus.CAPTURED
+                || intent.getStatus() == TransactionIntentStatus.ESCROW_HELD) {
+            if (Objects.equals(intent.getGatewayPaymentId(), req.getGatewayPaymentId())
+                    && Objects.equals(intent.getGatewayOrderId(), req.getGatewayOrderId())) {
+                return mapToResponse(intent);
+            }
+            throw new IllegalStateException("Payment intent has already been captured by another transaction.");
+        }
+        if (intent.getStatus() != TransactionIntentStatus.INITIATED) {
+            throw new IllegalStateException("Only initiated payment intents can be captured.");
+        }
+
+        if (intent.getGatewayAmount() == null || intent.getGatewayAmount().signum() <= 0
+                || intent.getGatewayOrderId() == null
+                || !intent.getGatewayOrderId().equals(req.getGatewayOrderId())) {
+            throw paymentIntegrationUnavailable();
+        }
 
         if (req.getGatewayPaymentId() != null) {
             intent.setGatewayPaymentId(req.getGatewayPaymentId());
@@ -202,89 +240,36 @@ public class ManaTransactionCoreService {
 
     @Transactional
     public SettlementResult releaseEscrow(EscrowReleaseRequest request) {
-        log.info("Releasing escrow for intentId={}", request.getIntentId());
-
-        TransactionIntent intent = intentRepository.findByIntentId(request.getIntentId())
-                .orElseThrow(() -> new ResourceNotFoundException("TransactionIntent not found: " + request.getIntentId()));
-
-        TransactionEscrow escrow = escrowRepository.findByIntentId(request.getIntentId())
-                .orElseThrow(() -> new ResourceNotFoundException("Escrow record not found for intent: " + request.getIntentId()));
-
-        if (!"HELD".equals(escrow.getStatus()) && !"PARTIALLY_RELEASED".equals(escrow.getStatus())) {
-            throw new IllegalStateException("Escrow is not in HELD state. Current state: " + escrow.getStatus());
-        }
-
-        BigDecimal releaseAmount = request.getReleaseAmount() != null ? request.getReleaseAmount() : escrow.getHeldAmount();
-        escrow.setReleasedAmount(escrow.getReleasedAmount().add(releaseAmount));
-        escrow.setStatus(escrow.getReleasedAmount().compareTo(escrow.getHeldAmount()) >= 0 ? "RELEASED" : "PARTIALLY_RELEASED");
-        escrow.setVerificationCode(request.getVerificationCode());
-        escrow.setVerifiedBy(request.getVerifiedBy());
-        escrow.setReleasedAt(LocalDateTime.now());
-        escrow.setReleaseNotes(request.getReleaseReason());
-        escrowRepository.save(escrow);
-
-        List<PaymentSplit> splits = request.getFinalSplits();
-        if (splits == null || splits.isEmpty()) {
-            splits = deserializeSplits(intent.getSplitsJson());
-        }
-
-        String batchId = "BATCH-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        List<PaymentSplit> settledSplits = new ArrayList<>();
-
-        if (splits != null && !splits.isEmpty()) {
-            for (PaymentSplit split : splits) {
-                BigDecimal gross = split.getAmount() != null ? split.getAmount() : releaseAmount;
-                BigDecimal commission = split.getCommissionAmount() != null ? split.getCommissionAmount() : BigDecimal.ZERO;
-                BigDecimal tds = split.getTdsAmount() != null ? split.getTdsAmount() : BigDecimal.ZERO;
-                BigDecimal netPayout = gross.subtract(commission).subtract(tds);
-
-                TransactionSettlement settlement = TransactionSettlement.builder()
-                        .settlementId("SET-" + UUID.randomUUID().toString().substring(0, 10).toUpperCase())
-                        .batchId(batchId)
-                        .intentId(intent.getIntentId())
-                        .payeeId(split.getRecipientId() != null ? split.getRecipientId() : 0L)
-                        .payeeType(split.getRecipientType() != null ? split.getRecipientType() : "VENDOR")
-                        .payeeAccount(split.getRecipientAccount())
-                        .grossAmount(gross)
-                        .commissionAmount(commission)
-                        .tdsAmount(tds)
-                        .netPayoutAmount(netPayout)
-                        .status("SETTLED")
-                        .settledAt(LocalDateTime.now())
-                        .build();
-
-                settlementRepository.save(settlement);
-
-                split.setNetSettlementAmount(netPayout);
-                settledSplits.add(split);
-            }
-        }
-
-        intent.setStatus(TransactionIntentStatus.SETTLED);
-        intent.setUpdatedAt(LocalDateTime.now());
-        intentRepository.save(intent);
-
-        String journalRef = postSettlementJournalEntry(intent, releaseAmount);
-
-        return SettlementResult.builder()
-                .intentId(intent.getIntentId())
-                .settlementBatchId(batchId)
-                .status(TransactionIntentStatus.SETTLED)
-                .totalSettled(releaseAmount)
-                .splitsSettled(settledSplits)
-                .journalEntryNumber(journalRef)
-                .settledAt(LocalDateTime.now())
-                .message("Escrow released and settlement entries created successfully")
-                .build();
+        throw paymentIntegrationUnavailable();
     }
 
     @Transactional
     public RefundResult processRefund(RefundRequest request) {
+        if (request == null || request.getIntentId() == null || request.getIntentId().isBlank()
+                || request.getRefundAmount() == null || request.getRefundAmount().signum() <= 0
+                || request.getReason() == null || request.getReason().isBlank()) {
+            throw new IllegalArgumentException("Intent, positive refund amount, and reason are required.");
+        }
         log.info("Processing refund for intentId={} amount={} dest={}",
                 request.getIntentId(), request.getRefundAmount(), request.getDestination());
 
         TransactionIntent intent = intentRepository.findByIntentId(request.getIntentId())
                 .orElseThrow(() -> new ResourceNotFoundException("TransactionIntent not found: " + request.getIntentId()));
+
+        if (intent.getStatus() == TransactionIntentStatus.REFUNDED
+                || intent.getStatus() == TransactionIntentStatus.PARTIALLY_REFUNDED) {
+            throw new IllegalStateException("This payment has already been refunded.");
+        }
+        if (intent.getStatus() != TransactionIntentStatus.CAPTURED
+                && intent.getStatus() != TransactionIntentStatus.ESCROW_HELD) {
+            throw new IllegalStateException("Only captured payments can be refunded.");
+        }
+        if (request.getRefundAmount().compareTo(intent.getAmount()) != 0) {
+            throw new IllegalArgumentException("Only a full refund is supported until cumulative partial-refund tracking is configured.");
+        }
+        if (request.getDestination() != RefundDestination.WALLET_INSTANT) {
+            throw paymentIntegrationUnavailable();
+        }
 
         String refundId = "REF-" + UUID.randomUUID().toString().substring(0, 10).toUpperCase();
 
@@ -342,7 +327,7 @@ public class ManaTransactionCoreService {
                 .status(intent.getStatus())
                 .paymentRail(intent.getPaymentRail())
                 .gatewayOrderId(intent.getGatewayOrderId())
-                .gatewayKeyId("rzp_test_placeholder")
+                .gatewayKeyId(null)
                 .upiVpa(intent.getUpiVpa())
                 .upiIntentUri(intent.getUpiIntentUri())
                 .upiQrString(intent.getUpiIntentUri())
@@ -366,6 +351,8 @@ public class ManaTransactionCoreService {
 
     private void postCapturedJournalEntry(TransactionIntent intent) {
         try {
+            boolean walletFunded = intent.getGatewayAmount() == null || intent.getGatewayAmount().signum() == 0;
+            String debitAccount = walletFunded ? "2010" : "1002";
             JournalEntryRequest jeReq = JournalEntryRequest.builder()
                     .entryDate(LocalDate.now())
                     .sourceModule(SourceModule.PAYMENT)
@@ -374,10 +361,10 @@ public class ManaTransactionCoreService {
                     .narration("Captured payment for " + intent.getDomain() + " order #" + intent.getOrderReferenceId())
                     .lines(List.of(
                             JournalEntryRequest.LineRequest.builder()
-                                    .accountCode("1002")
+                                    .accountCode(debitAccount)
                                     .debitAmount(intent.getAmount())
                                     .creditAmount(BigDecimal.ZERO)
-                                    .narration("Debit Gateway In-Transit")
+                                    .narration(walletFunded ? "Debit Resident Wallet Liability" : "Debit Gateway In-Transit")
                                     .build(),
                             JournalEntryRequest.LineRequest.builder()
                                     .accountCode("4001")
@@ -388,40 +375,13 @@ public class ManaTransactionCoreService {
                     ))
                     .build();
             JournalEntry entry = accountingEngine.createAndPostJournalEntry(jeReq);
-            intent.setJournalEntryNumber(entry != null ? entry.getEntryNumber() : null);
+            if (entry == null || entry.getEntryNumber() == null || entry.getEntryNumber().isBlank()) {
+                throw new IllegalStateException("Accounting engine did not return a posted journal entry.");
+            }
+            intent.setJournalEntryNumber(entry.getEntryNumber());
         } catch (Exception e) {
-            log.warn("Could not post GL journal entry for capture: {}", e.getMessage());
-        }
-    }
-
-    private String postSettlementJournalEntry(TransactionIntent intent, BigDecimal amount) {
-        try {
-            JournalEntryRequest jeReq = JournalEntryRequest.builder()
-                    .entryDate(LocalDate.now())
-                    .sourceModule(SourceModule.VENDOR)
-                    .sourceDocumentType("TRANSACTION_SETTLEMENT")
-                    .sourceDocumentId(intent.getId())
-                    .narration("Escrow settlement release for " + intent.getDomain() + " order #" + intent.getOrderReferenceId())
-                    .lines(List.of(
-                            JournalEntryRequest.LineRequest.builder()
-                                    .accountCode("2050")
-                                    .debitAmount(amount)
-                                    .creditAmount(BigDecimal.ZERO)
-                                    .narration("Debit Escrow Holding")
-                                    .build(),
-                            JournalEntryRequest.LineRequest.builder()
-                                    .accountCode("1001")
-                                    .debitAmount(BigDecimal.ZERO)
-                                    .creditAmount(amount)
-                                    .narration("Credit Bank Payout")
-                                    .build()
-                    ))
-                    .build();
-            JournalEntry entry = accountingEngine.createAndPostJournalEntry(jeReq);
-            return entry != null ? entry.getEntryNumber() : null;
-        } catch (Exception e) {
-            log.warn("Could not post GL journal entry for settlement: {}", e.getMessage());
-            return null;
+            log.error("Could not post GL journal entry for capture: {}", e.getMessage(), e);
+            throw new IllegalStateException("Payment capture could not be recorded in the general ledger.", e);
         }
     }
 
@@ -450,21 +410,32 @@ public class ManaTransactionCoreService {
                     ))
                     .build();
             JournalEntry entry = accountingEngine.createAndPostJournalEntry(jeReq);
-            return entry != null ? entry.getEntryNumber() : null;
+            if (entry == null || entry.getEntryNumber() == null || entry.getEntryNumber().isBlank()) {
+                throw new IllegalStateException("Accounting engine did not return a posted journal entry.");
+            }
+            return entry.getEntryNumber();
         } catch (Exception e) {
-            log.warn("Could not post GL journal entry for refund: {}", e.getMessage());
-            return null;
+            log.error("Could not post GL journal entry for refund: {}", e.getMessage(), e);
+            throw new IllegalStateException("Refund could not be recorded in the general ledger.", e);
         }
     }
 
-    public ManaDigitalReceiptDto getDigitalReceipt(String receiptOrIntentNumber) {
+    public ManaDigitalReceiptDto getDigitalReceipt(String receiptOrIntentNumber, Long payerId) {
         TransactionIntent intent = intentRepository.findByReceiptNumber(receiptOrIntentNumber)
                 .or(() -> intentRepository.findByIntentId(receiptOrIntentNumber))
                 .orElseThrow(() -> new ResourceNotFoundException("Receipt not found for identifier: " + receiptOrIntentNumber));
+        if (!Objects.equals(intent.getPayerId(), payerId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Receipt belongs to another payer.");
+        }
+
+        if (intent.getStatus() != TransactionIntentStatus.CAPTURED
+                && intent.getStatus() != TransactionIntentStatus.ESCROW_HELD) {
+            throw new IllegalStateException("A receipt is available only after verified payment capture.");
+        }
 
         return ManaDigitalReceiptDto.builder()
                 .receiptNumber(intent.getReceiptNumber())
-                .receiptDate(intent.getPaidAt() != null ? intent.getPaidAt() : intent.getCreatedAt())
+                .receiptDate(intent.getPaidAt())
                 .transactionNumber(intent.getIntentId())
                 .orderReferenceId(intent.getOrderReferenceId())
                 .domain(intent.getDomain())
@@ -474,25 +445,34 @@ public class ManaTransactionCoreService {
                 .payerPhone(intent.getPayerPhone())
                 .paymentRail(intent.getPaymentRail())
                 .amount(intent.getAmount())
-                .taxAmount(BigDecimal.ZERO)
-                .convenienceFee(BigDecimal.ZERO)
+                .taxAmount(null)
+                .convenienceFee(null)
                 .totalAmount(intent.getAmount())
                 .utr(intent.getUtr())
                 .gatewayRef(intent.getGatewayPaymentId())
-                .societyName("Mana Residency Owners Association")
-                .societyGstin("29AABCM1234F1Z5")
-                .societyAddress("Sarjapur Main Road, Bengaluru, Karnataka 560035")
+                .societyName(null)
+                .societyGstin(null)
+                .societyAddress(null)
                 .notes(intent.getRemarks() != null ? intent.getRemarks() : intent.getTitle())
-                .verifiedStamp(true)
+                .verifiedStamp(false)
                 .build();
     }
 
     public List<PaymentIntentResponse> getMyTransactions(Long payerId, int page, int size) {
-        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(page, size,
+        if (payerId == null || payerId <= 0 || page < 0 || size < 1) {
+            throw new IllegalArgumentException("Valid payer and page values are required.");
+        }
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(page, Math.min(size, 100),
                 org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt"));
         return intentRepository.findByPayerId(payerId, pageable)
                 .map(this::mapToResponse)
                 .getContent();
+    }
+
+    private org.springframework.web.server.ResponseStatusException paymentIntegrationUnavailable() {
+        return new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "External payment, refund, and payout operations are unavailable until their verified provider integrations are configured.");
     }
 
     private void publishCaptureEvents(TransactionIntent intent) {

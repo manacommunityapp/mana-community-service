@@ -1,11 +1,12 @@
 package com.manacommunity.api.kyc.service;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
- * Dev/test stub — replace with real Aadhaar API credentials in production.
- * OTP "123456" always passes; anything else fails.
+ * Fail-closed KYC provider used until an Aadhaar authority client is configured.
  */
 @Slf4j
 @Component
@@ -13,14 +14,15 @@ public class StubKycApiClient implements KycApiClient {
 
     @Override
     public String initiateAadhaarOtp(String aadhaarHash) {
-        log.info("[STUB] Aadhaar OTP initiated for hash={}", aadhaarHash);
-        return "STUB-REF-" + System.currentTimeMillis();
+        log.error("Aadhaar verification is unavailable: no authority client is configured");
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "Aadhaar verification is currently unavailable.");
     }
 
     @Override
     public boolean verifyAadhaarOtp(String externalRef, String otp) {
-        boolean accepted = "123456".equals(otp);
-        log.info("[STUB] OTP verify ref={} accepted={}", externalRef, accepted);
-        return accepted;
+        log.error("Aadhaar verification is unavailable: no authority client is configured");
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                "Aadhaar verification is currently unavailable.");
     }
 }

@@ -6,7 +6,7 @@ import lombok.*;
 
 import java.time.LocalDateTime;
 
-@Entity
+@Entity(name = "GuardOpsShiftHandover")
 @Table(name = "shift_handovers")
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
 public class ShiftHandover extends BaseAuditEntity {

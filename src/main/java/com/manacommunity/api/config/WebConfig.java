@@ -1,5 +1,6 @@
 package com.manacommunity.api.config;
 
+import com.manacommunity.api.config.datasource.TenantGuardInterceptor;
 import com.manacommunity.api.platform.idempotency.IdempotencyInterceptor;
 import com.manacommunity.api.versioning.AppVersionGatingInterceptor;
 import com.manacommunity.api.versioning.DeprecationHeaderInterceptor;
@@ -24,6 +25,7 @@ public class WebConfig implements WebMvcConfigurer {
     private final RateLimitInterceptor rateLimitInterceptor;
     private final DeprecationHeaderInterceptor deprecationHeaderInterceptor;
     private final AppVersionGatingInterceptor appVersionGatingInterceptor;
+    private final TenantGuardInterceptor tenantGuardInterceptor;
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
@@ -37,6 +39,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(tenantGuardInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(idempotencyInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(deprecationHeaderInterceptor).addPathPatterns("/api/**");

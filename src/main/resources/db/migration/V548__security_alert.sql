@@ -1,6 +1,6 @@
 -- V548: Security alert table for gate HOLD events
 
-CREATE TABLE security_alert (
+CREATE TABLE IF NOT EXISTS security_alert (
     id               BIGSERIAL    PRIMARY KEY,
     community_id     BIGINT       NOT NULL,
     gate_id          VARCHAR(50)  NOT NULL,
@@ -19,6 +19,6 @@ CREATE TABLE security_alert (
     CONSTRAINT fk_security_alert_gate_event FOREIGN KEY (gate_event_id) REFERENCES gate_event (id)
 );
 
-CREATE INDEX idx_security_alert_community ON security_alert (community_id);
-CREATE INDEX idx_security_alert_status    ON security_alert (alert_status);
-CREATE INDEX idx_security_alert_created   ON security_alert (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_security_alert_community ON security_alert (community_id);
+CREATE INDEX IF NOT EXISTS idx_security_alert_status    ON security_alert (alert_status);
+CREATE INDEX IF NOT EXISTS idx_security_alert_created   ON security_alert (created_at DESC);

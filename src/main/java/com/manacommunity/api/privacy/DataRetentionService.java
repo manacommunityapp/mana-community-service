@@ -6,11 +6,15 @@ import com.manacommunity.api.privacy.dto.DataRetentionPolicyDto;
 import com.manacommunity.api.security.AuditAction;
 import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.AuditService;
+import com.manacommunity.api.config.tenant.TenantContext;
+import com.manacommunity.api.model.Community;
+import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.visitor.entity.VisitorPass;
 import com.manacommunity.api.visitor.repository.VisitorPassRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -40,16 +44,19 @@ public class DataRetentionService {
     @Autowired(required = false)
     private PlatformTransactionManager transactionManager;
 
+    @Autowired(required = false)
+    private CommunityRepository communityRepository;
+
     @Transactional(readOnly = true)
     public List<DataRetentionPolicyDto> getPolicies(Long communityId) {
         return policyRepo.findByCommunityIdOrCommunityIdIsNull(communityId)
                 .stream().map(this::toDto).toList();
     }
 
-    @Transactional
-    public DataRetentionPolicyDto updatePolicy(Long id, DataRetentionPolicyDto dto) {
-        DataRetentionPolicy policy = policyRepo.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Retention policy not found: " + id));
+@Transactional
+    public DataRetentionPolicyDto updatePolicy(Long id, DataRetentionPolicyDto dto, Long adminCommunityId, boolean superAdmin) {
+        DataRetentionPolicy policy = policyRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Retention policy not found: " + id));
+        if (!superAdmin && (adminCommunityId == null || !adminCommunityId.equals(policy.getCommunityId()))) throw new org.springframework.security.access.AccessDeniedException("Retention policy is outside the administrator community.");
 
         if (dto.getRetentionPeriodDays() != null && dto.getRetentionPeriodDays() > 0) {
             policy.setRetentionPeriodDays(dto.getRetentionPeriodDays());
@@ -81,17 +88,46 @@ public class DataRetentionService {
         List<DataRetentionPolicy> activePolicies = policyRepo.findByIsActiveTrue();
 
         for (DataRetentionPolicy policy : activePolicies) {
-            try {
-                switch (policy.getDataCategory().toUpperCase()) {
-                    case "VISITOR_LOGS"       -> enforceVisitorLogRetention(policy);
-                    case "MARKETPLACE_ORDERS" -> enforceMarketplaceOrderRetention(policy);
-                    default -> log.debug("No enforcer for retention category: {}", policy.getDataCategory());
-                }
-            } catch (Exception e) {
-                log.error("Error executing retention policy {}: {}", policy.getId(), e.getMessage());
+            if (policy.getCommunityId() != null) {
+                executePolicyForCommunity(policy, policy.getCommunityId());
+                continue;
+            }
+            if (communityRepository == null) {
+                log.error("Skipping global retention policy {}: community repository unavailable.", policy.getId());
+                continue;
+            }
+            for (Community community : communityRepository.findAll()) {
+                if (community.getId() != null) executePolicyForCommunity(policy, community.getId());
             }
         }
         log.info("Completed automated data retention enforcement.");
+    }
+
+    private void executePolicyForCommunity(DataRetentionPolicy policy, Long communityId) {
+        TenantContext previous = TenantContext.getRawContext();
+        TenantContext.setTenant(TenantContext.DEFAULT_ORG_ID, communityId);
+        DataRetentionPolicy scopedPolicy = DataRetentionPolicy.builder()
+                .id(policy.getId())
+                .communityId(communityId)
+                .dataCategory(policy.getDataCategory())
+                .retentionPeriodDays(policy.getRetentionPeriodDays())
+                .actionOnExpiry(policy.getActionOnExpiry())
+                .isActive(policy.getIsActive())
+                .description(policy.getDescription())
+                .createdAt(policy.getCreatedAt())
+                .updatedAt(policy.getUpdatedAt())
+                .build();
+        try {
+            switch (policy.getDataCategory().toUpperCase()) {
+                case "VISITOR_LOGS" -> enforceVisitorLogRetention(scopedPolicy);
+                case "MARKETPLACE_ORDERS" -> enforceMarketplaceOrderRetention(scopedPolicy);
+                default -> log.debug("No enforcer for retention category: {}", policy.getDataCategory());
+            }
+        } catch (Exception e) {
+            log.error("Error executing retention policy {} for community {}: {}", policy.getId(), communityId, e.getMessage());
+        } finally {
+            TenantContext.setContext(previous);
+        }
     }
 
     // ── Visitor Logs (Keyset-Chunked & Lock-Free Batches) ───────────────────────
@@ -177,31 +213,43 @@ public class DataRetentionService {
         int days = policy.getRetentionPeriodDays();
         LocalDateTime cutoff = LocalDateTime.now().minusDays(days);
 
-        // Fetch all completed/cancelled orders and filter by age in-memory
-        // (avoids complex JPQL across community boundary; runs at 2 AM)
-        List<MarketOrder> oldOrders = marketOrderRepo.findAll(Pageable.unpaged()).stream()
-                .filter(o -> o.getCreatedAt() != null && o.getCreatedAt().isBefore(cutoff))
-                .filter(o -> o.getStatus() == MarketOrder.OrderStatus.COMPLETED
-                          || o.getStatus() == MarketOrder.OrderStatus.CANCELLED
-                          || o.getStatus() == MarketOrder.OrderStatus.REFUNDED)
-                .filter(o -> o.getDeliveryAddress() != null)  // only rows still containing PII
-                .toList();
+        int pageNumber = 0;
+        int totalAnonymized = 0;
+        Page<MarketOrder> page;
+        do {
+            page = policy.getCommunityId() == null
+                    ? marketOrderRepo.findAll(PageRequest.of(pageNumber, RETENTION_BATCH_SIZE))
+                    : marketOrderRepo.findByCommunityId(policy.getCommunityId(), PageRequest.of(pageNumber, RETENTION_BATCH_SIZE));
+            List<MarketOrder> expiredBatch = page.getContent().stream()
+                    .filter(o -> o.getCreatedAt() != null && o.getCreatedAt().isBefore(cutoff))
+                    .filter(o -> o.getStatus() == MarketOrder.OrderStatus.COMPLETED
+                              || o.getStatus() == MarketOrder.OrderStatus.CANCELLED
+                              || o.getStatus() == MarketOrder.OrderStatus.REFUNDED)
+                    .filter(o -> o.getDeliveryAddress() != null)  // only rows still containing PII
+                    .toList();
 
-        if (oldOrders.isEmpty()) return;
+            if (!expiredBatch.isEmpty()) {
+                for (MarketOrder order : expiredBatch) {
+                    // Always ANONYMIZE for orders — deleting financial records is a compliance risk
+                    order.setDeliveryAddress(null);
+                    marketOrderRepo.save(order);
+                }
+                totalAnonymized += expiredBatch.size();
+            }
+            pageNumber++;
+        } while (page.hasNext());
+
+        if (totalAnonymized == 0) {
+            return;
+        }
 
         log.info("Enforcing retention for {} marketplace orders older than {} days (action: {})",
-                oldOrders.size(), days, policy.getActionOnExpiry());
-
-        for (MarketOrder order : oldOrders) {
-            // Always ANONYMIZE for orders — deleting financial records is a compliance risk
-            order.setDeliveryAddress(null);
-            marketOrderRepo.save(order);
-        }
+                totalAnonymized, days, policy.getActionOnExpiry());
 
         privacyAuditService.record(
                 AuditAction.DELETE_PERSONAL_DATA.name(),
                 "MARKETPLACE_ORDER_BATCH",
-                "COUNT:" + oldOrders.size(),
+                "COUNT:" + totalAnonymized,
                 policy.getCommunityId(),
                 "Retention policy enforcement: " + policy.getDataCategory()
         );

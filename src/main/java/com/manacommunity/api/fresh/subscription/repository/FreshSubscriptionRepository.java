@@ -16,10 +16,6 @@ public interface FreshSubscriptionRepository extends JpaRepository<FreshSubscrip
 
     List<FreshSubscription> findByStatus(FreshSubscription.Status status);
 
-    /** Active subscriptions whose delivery-days mask has the given day bit set. */
-    List<FreshSubscription> findByStatusAndDeliveryDaysMaskBitwiseAnd(
-            FreshSubscription.Status status, int dayBit);
-
     /** Active subscriptions not currently paused on the given date. */
     List<FreshSubscription> findByStatusAndEndDateIsNullOrEndDateGreaterThanEqual(
             FreshSubscription.Status status, LocalDate date);

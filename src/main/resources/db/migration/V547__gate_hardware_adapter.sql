@@ -1,6 +1,6 @@
--- V100: Gate hardware adapter — unified event log and RFID tag registry
+-- V547: Gate hardware adapter — unified event log and RFID tag registry
 
-CREATE TABLE gate_event (
+CREATE TABLE IF NOT EXISTS gate_event (
     id                  BIGSERIAL PRIMARY KEY,
     community_id        BIGINT       NOT NULL,
     gate_id             VARCHAR(50)  NOT NULL,
@@ -17,11 +17,11 @@ CREATE TABLE gate_event (
     CONSTRAINT fk_gate_event_community FOREIGN KEY (community_id) REFERENCES community (id)
 );
 
-CREATE INDEX idx_gate_event_community  ON gate_event (community_id);
-CREATE INDEX idx_gate_event_gate_id    ON gate_event (gate_id);
-CREATE INDEX idx_gate_event_created_at ON gate_event (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_gate_event_community  ON gate_event (community_id);
+CREATE INDEX IF NOT EXISTS idx_gate_event_gate_id    ON gate_event (gate_id);
+CREATE INDEX IF NOT EXISTS idx_gate_event_created_at ON gate_event (created_at DESC);
 
-CREATE TABLE rfid_tag_mapping (
+CREATE TABLE IF NOT EXISTS rfid_tag_mapping (
     id            BIGSERIAL    PRIMARY KEY,
     community_id  BIGINT       NOT NULL,
     rfid_tag_id   VARCHAR(100) NOT NULL,
@@ -35,4 +35,4 @@ CREATE TABLE rfid_tag_mapping (
     CONSTRAINT fk_rfid_mapping_community FOREIGN KEY (community_id) REFERENCES community (id)
 );
 
-CREATE INDEX idx_rfid_community ON rfid_tag_mapping (community_id);
+CREATE INDEX IF NOT EXISTS idx_rfid_community ON rfid_tag_mapping (community_id);

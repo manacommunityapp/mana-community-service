@@ -6,10 +6,8 @@ import com.manacommunity.api.commerce.core.repository.CommerceOrderRepository;
 import com.manacommunity.api.groupbuying.model.*;
 import com.manacommunity.api.groupbuying.repository.GroupBuyOrderRepository;
 import com.manacommunity.api.groupbuying.repository.GroupDealRepository;
-import com.manacommunity.api.payments.service.CashfreePaymentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,8 +23,6 @@ public class GroupBuyLifecycleScheduler {
     private final GroupDealRepository dealRepository;
     private final GroupBuyOrderRepository orderRepository;
     private final CommerceOrderRepository commerceOrderRepository;
-    private final ObjectProvider<CashfreePaymentService> cashfreePaymentService;
-    private final ObjectProvider<com.manacommunity.api.payments.repository.CashfreeOrderRepository> cashfreeOrderRepository;
 
     @Scheduled(fixedDelay = 60_000)
     @Transactional
@@ -95,7 +91,7 @@ public class GroupBuyLifecycleScheduler {
                         if (lockedDeal.getPricingModel() == PricingModel.THRESHOLD) {
                             lockedDeal.setDealStatus(DealStatus.TARGET_NOT_REACHED);
                             dealRepository.save(lockedDeal);
-                            log.warn("GroupBuyLifecycleScheduler: Deal '{}' TARGET_NOT_REACHED ({}/{}). Initiating refunds.",
+                            log.warn("GroupBuyLifecycleScheduler: Deal '{}' TARGET_NOT_REACHED ({}/{}).",
                                     lockedDeal.getTitle(), committed, target);
 
                             refundUnsuccessfulDealOrders(lockedDeal);
@@ -115,50 +111,35 @@ public class GroupBuyLifecycleScheduler {
 
     private void refundUnsuccessfulDealOrders(GroupDeal deal) {
         List<GroupBuyOrder> orders = orderRepository.findByDealId(deal.getId());
-        CashfreePaymentService cfService = cashfreePaymentService.getIfAvailable();
-        var cfOrderRepo = cashfreeOrderRepository.getIfAvailable();
+        boolean refundRequired = false;
 
         for (GroupBuyOrder ord : orders) {
             if (ord.getStatus() == OrderStatus.CONFIRMED && "PAID".equals(ord.getPaymentStatus())) {
-                ord.setStatus(OrderStatus.REFUNDED);
-                ord.setPaymentStatus("REFUNDED");
-                ord.setRefundAmount(ord.getTotalAmount());
-                ord.setRefundReason("Deal target not reached by cutoff time");
-                ord.setRefundTimestamp(LocalDateTime.now());
-                ord.setEscrowHoldAmount(java.math.BigDecimal.ZERO);
+                refundRequired = true;
+                log.error("Group-buy order {} requires a provider refund, but no verified refund integration is configured; paid and escrow state was preserved.", ord.getOrderNumber());
+            } else if (ord.getStatus() == OrderStatus.PENDING_PAYMENT
+                    && "INITIATED".equalsIgnoreCase(ord.getPaymentStatus())) {
+                ord.setStatus(OrderStatus.CANCELLED);
+                ord.setPaymentStatus("CANCELLED");
+                ord.setRefundReason("Deal target not reached before payment");
                 orderRepository.save(ord);
-
                 if (ord.getCommerceOrder() != null) {
-                    CommerceOrder co = ord.getCommerceOrder();
-                    co.setStatus(CommerceOrderStatus.REFUNDED);
-                    co.setPaymentStatus("REFUNDED");
-                    co.setCancellationReason("Deal target not reached by cutoff time");
-                    commerceOrderRepository.save(co);
-
-                    if (cfService != null && co.getId() != null) {
-                        try {
-                            String manaOrderIdToRefund = null;
-                            if (cfOrderRepo != null) {
-                                var cfOrderOpt = cfOrderRepo.findTopByReferenceTypeAndReferenceIdAndStatusOrderByCreatedAtDesc(
-                                        "GROUP_BUY_ORDER", co.getId(), "PAID");
-                                if (cfOrderOpt.isPresent()) {
-                                    manaOrderIdToRefund = cfOrderOpt.get().getManaOrderId();
-                                }
-                            }
-                            if (manaOrderIdToRefund == null && ord.getTransactionId() != null && ord.getTransactionId().startsWith("MANA-")) {
-                                manaOrderIdToRefund = ord.getTransactionId();
-                            }
-                            if (manaOrderIdToRefund != null) {
-                                cfService.initiateRefund(manaOrderIdToRefund, ord.getTotalAmount(), "Campaign target not reached");
-                            }
-                        } catch (Exception e) {
-                            log.warn("Auto-refund call to Cashfree for order {} skipped/failed: {}", co.getOrderNumber(), e.getMessage());
-                        }
-                    }
+                    CommerceOrder commerceOrder = ord.getCommerceOrder();
+                    commerceOrder.setStatus(CommerceOrderStatus.CANCELLED);
+                    commerceOrder.setPaymentStatus("CANCELLED");
+                    commerceOrder.setCancellationReason("Deal target not reached before payment");
+                    commerceOrderRepository.save(commerceOrder);
+                }
+                if (ord.getDeal() != null) {
+                    dealRepository.findByIdForUpdate(ord.getDeal().getId()).ifPresent(lockedDeal -> {
+                        int reserved = lockedDeal.getReservedQty() != null ? lockedDeal.getReservedQty() : 0;
+                        lockedDeal.setReservedQty(Math.max(0, reserved - ord.getQuantity()));
+                        dealRepository.save(lockedDeal);
+                    });
                 }
             }
         }
-        deal.setDealStatus(DealStatus.REFUNDED);
+        deal.setDealStatus(refundRequired ? DealStatus.REFUNDING : DealStatus.REFUNDED);
         dealRepository.save(deal);
     }
 }

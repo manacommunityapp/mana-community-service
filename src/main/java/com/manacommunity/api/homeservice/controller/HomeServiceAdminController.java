@@ -1,5 +1,6 @@
 package com.manacommunity.api.homeservice.controller;
 
+import com.manacommunity.api.config.tenant.TenantContext;
 import com.manacommunity.api.homeservice.dto.AdminAnalyticsDto;
 import com.manacommunity.api.homeservice.model.entity.HomeServiceWorkerEntity;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceVerificationStatus;
@@ -22,7 +23,7 @@ public class HomeServiceAdminController {
 
     @GetMapping("/analytics")
     public ResponseEntity<AdminAnalyticsDto> getAnalytics(@AuthenticationPrincipal UserPrincipal principal) {
-        String communityId = String.valueOf(principal.getCommunityId());
+        String communityId = String.valueOf(TenantContext.requireCommunityId());
         return ResponseEntity.ok(adminService.getAnalytics(communityId));
     }
 
@@ -32,6 +33,7 @@ public class HomeServiceAdminController {
             @RequestParam HomeServiceVerificationStatus status,
             @RequestParam(defaultValue = "true") boolean policeVerified,
             @RequestParam(defaultValue = "true") boolean communityVerified) {
-        return ResponseEntity.ok(workerService.updateVerification(workerId, status, policeVerified, communityVerified));
+        String communityId = String.valueOf(TenantContext.requireCommunityId());
+        return ResponseEntity.ok(workerService.updateVerification(workerId, communityId, status, policeVerified, communityVerified));
     }
 }

@@ -17,13 +17,30 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 
 @RestController
 @RequestMapping("/api/resource-booking")
 @RequiredArgsConstructor
 public class BookingController {
+
+    public record CancellationRequest(@Size(max = 500) String reason) {}
+    public record PaymentConfirmationRequest(
+            @NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal fee,
+            @Size(max = 500) String note) {}
+    public record BookingDecisionRequest(@Size(max = 1000) String comments) {}
+    public record BookingRatingRequest(@NotNull @Min(1) @Max(5) Integer rating, @Size(max = 2000) String comment) {}
+    public record BlackoutRequest(@NotNull @Positive Long resourceId, @NotNull LocalDate date, @NotBlank @Size(max = 500) String reason) {}
 
     private final ResourceCategoryService categoryService;
     private final ResourceService resourceService;
@@ -175,25 +192,39 @@ public class BookingController {
                 .body(bookingService.createBooking(request, user, user.getCommunity()));
     }
 
+    @PostMapping("/bookings/recurring")
+    @PreAuthorize("hasAnyAuthority('View Resource Booking', 'View Amenities', 'Book Amenity')")
+    public ResponseEntity<List<ResourceBookingResponse>> createRecurringBookings(
+            @Valid @RequestBody ResourceBookingRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(bookingService.createRecurringBookings(request, user, user.getCommunity()));
+    }
+
     @GetMapping("/bookings/mine")
     @PreAuthorize("hasAnyAuthority('View Resource Booking', 'View Amenities')")
-    public ResponseEntity<List<ResourceBookingResponse>> getMyBookings(
+    public ResponseEntity<Page<ResourceBookingResponse>> getMyBookings(
             @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         BookingStatus bookingStatus = status != null && !status.isBlank()
                 ? BookingStatus.valueOf(status.toUpperCase()) : null;
-        return ResponseEntity.ok(bookingService.getMyBookings(user.getId(), bookingStatus));
+        return ResponseEntity.ok(bookingService.getMyBookings(user.getId(), bookingStatus, boundedPage(page, size)));
     }
 
     @GetMapping("/bookings/today")
     @PreAuthorize("hasAuthority('Manage Resources')")
-    public ResponseEntity<List<ResourceBookingResponse>> getTodaysBookings(
+    public ResponseEntity<Page<ResourceBookingResponse>> getTodaysBookings(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        if (communityId == null) return ResponseEntity.ok(List.of());
-        return ResponseEntity.ok(bookingService.getTodaysBookings(communityId));
+        if (communityId == null) return ResponseEntity.ok(Page.empty(boundedPage(page, size)));
+        return ResponseEntity.ok(bookingService.getTodaysBookings(communityId, boundedPage(page, size)));
     }
 
     @GetMapping("/bookings")
@@ -209,7 +240,7 @@ public class BookingController {
         if (status != null && !status.isBlank()) {
             statuses = List.of(BookingStatus.valueOf(status.toUpperCase()));
         }
-        return ResponseEntity.ok(bookingService.getAllBookings(communityId, statuses, PageRequest.of(page, size)));
+        return ResponseEntity.ok(bookingService.getAllBookings(communityId, statuses, boundedPage(page, size)));
     }
 
     @GetMapping("/bookings/{id}")
@@ -226,21 +257,43 @@ public class BookingController {
     @PreAuthorize("hasAuthority('View Resource Booking')")
     public ResponseEntity<ResourceBookingResponse> cancelBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody(required = false) CancellationRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String reason = body.getOrDefault("reason", null);
+        String reason = body != null ? body.reason() : null;
         return ResponseEntity.ok(bookingService.cancelBooking(id, user.getId(), reason));
+    }
+
+    @PutMapping("/bookings/{id}/admin-cancel")
+    @PreAuthorize("hasAnyAuthority('Manage Resource Booking', 'Manage Resources')")
+    public ResponseEntity<ResourceBookingResponse> adminCancelBooking(
+            @PathVariable Long id,
+            @Valid @RequestBody(required = false) CancellationRequest body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser actor = loggedInUserService.resolve(principal);
+        String reason = body != null ? body.reason() : null;
+        return ResponseEntity.ok(bookingService.adminCancelBooking(id, actor, reason));
+    }
+
+    @GetMapping("/bookings/{id}/audit-history")
+    @PreAuthorize("hasAnyAuthority('Manage Resource Booking', 'Manage Resources', 'View Booking Analytics')")
+    public ResponseEntity<Page<com.manacommunity.api.booking.entity.BookingAuditLog>> getAuditHistory(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(bookingService.getAuditHistory(id, boundedPage(page, size)));
     }
 
     @PutMapping("/bookings/{id}/approve")
     @PreAuthorize("hasAuthority('Approve Bookings')")
     public ResponseEntity<ResourceBookingResponse> approveBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody BookingDecisionRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String comments = body.getOrDefault("comments", null);
+        String comments = body.comments();
         return ResponseEntity.ok(bookingService.approveBooking(id, user, comments));
     }
 
@@ -248,10 +301,10 @@ public class BookingController {
     @PreAuthorize("hasAuthority('Approve Bookings')")
     public ResponseEntity<ResourceBookingResponse> rejectBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody BookingDecisionRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String comments = body.getOrDefault("comments", null);
+        String comments = body.comments();
         return ResponseEntity.ok(bookingService.rejectBooking(id, user, comments));
     }
 
@@ -286,12 +339,10 @@ public class BookingController {
     @PreAuthorize("hasAnyAuthority('View Resource Booking', 'View Amenities')")
     public ResponseEntity<ResourceBookingResponse> rateBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody BookingRatingRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Integer rating = (Integer) body.get("rating");
-        String comment = (String) body.get("comment");
-        return ResponseEntity.ok(bookingService.rateBooking(id, user.getId(), rating, comment));
+        return ResponseEntity.ok(bookingService.rateBooking(id, user.getId(), body.rating(), body.comment()));
     }
 
     // ── Waitlist ─────────────────────────────────────────────────
@@ -487,12 +538,12 @@ public class BookingController {
     @PostMapping("/blackout")
     @PreAuthorize("hasAuthority('Manage Maintenance')")
     public ResponseEntity<Map<String, Object>> createBlackoutDate(
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody BlackoutRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Long resId = body.get("resourceId") != null ? Long.valueOf(body.get("resourceId").toString()) : null;
-        String date = body.get("date") != null ? body.get("date").toString() : java.time.LocalDate.now().toString();
-        String reason = body.get("reason") != null ? body.get("reason").toString() : "Blackout date";
+        Long resId = body.resourceId();
+        String date = body.date().toString();
+        String reason = body.reason().trim();
 
         MaintenanceRequest req = new MaintenanceRequest();
         req.setResourceId(resId);
@@ -526,11 +577,13 @@ public class BookingController {
 
     @GetMapping("/coupons")
     @PreAuthorize("hasAuthority('Manage Coupons')")
-    public ResponseEntity<List<CouponResponse>> getCoupons(
+    public ResponseEntity<Page<CouponResponse>> getCoupons(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        return ResponseEntity.ok(couponService.getCoupons(communityId));
+        return ResponseEntity.ok(couponService.getCoupons(communityId, boundedPage(page, size)));
     }
 
     @PostMapping("/coupons")
@@ -558,11 +611,11 @@ public class BookingController {
     @PreAuthorize("hasAuthority('Manage Resource Booking')")
     public ResponseEntity<Map<String, Object>> confirmPayment(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody PaymentConfirmationRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         loggedInUserService.resolve(principal);
-        java.math.BigDecimal fee = new java.math.BigDecimal(body.get("fee").toString());
-        String note = body.containsKey("note") ? body.get("note").toString() : null;
+        BigDecimal fee = body.fee();
+        String note = body.note();
         com.manacommunity.api.booking.entity.ResourceBooking booking =
                 bookingService.confirmBookingWithPayment(id, fee, note);
         return ResponseEntity.ok(Map.of(
@@ -595,5 +648,13 @@ public class BookingController {
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         return ResponseEntity.ok(dashboardService.getAnalytics(communityId, resourceId,
                 LocalDate.parse(from), LocalDate.parse(to)));
+    }
+
+    private static PageRequest boundedPage(int page, int size) {
+        if (page < 0 || size < 1) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "page must be non-negative and size must be positive");
+        }
+        return PageRequest.of(page, Math.min(size, 100));
     }
 }

@@ -2,7 +2,11 @@ package com.manacommunity.api.dailyhelp.service.impl;
 
 import com.manacommunity.api.dailyhelp.dto.DailyHelpDtos.*;
 import com.manacommunity.api.dailyhelp.entity.*;
-import com.manacommunity.api.dailyhelp.repository.DailyHelpRepositories.*;
+import com.manacommunity.api.dailyhelp.repository.FlatAttendanceSessionRepository;
+import com.manacommunity.api.dailyhelp.repository.FlatStaffContractRepository;
+import com.manacommunity.api.dailyhelp.repository.GlobalStaffProfileRepository;
+import com.manacommunity.api.dailyhelp.repository.SocietyStaffAffiliationRepository;
+import com.manacommunity.api.dailyhelp.repository.StaffMonthlySalaryLedgerRepository;
 import com.manacommunity.api.dailyhelp.service.DailyHelpAttendanceService;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;

@@ -431,6 +431,14 @@ public class AuthServiceImpl implements AuthService {
                     HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN");
         }
 
+        String refreshJti = jwtTokenProvider.getJti(refreshToken);
+        if (refreshJti != null && !refreshJti.isBlank() && tokenBlacklistService.isBlacklisted(refreshJti)) {
+            Long attemptedUserId = jwtTokenProvider.getUserId(refreshToken);
+            auditLog.record(AuditLogService.Action.TOKEN_REFRESH_FAILED, attemptedUserId, null);
+            throw new ManaCommunityException("Refresh token has already been used or revoked. Please log in again.",
+                    HttpStatus.UNAUTHORIZED, "REFRESH_TOKEN_REUSED");
+        }
+
         Long userId = jwtTokenProvider.getUserId(refreshToken);
         AppUser user = (userId == null) ? null : userRepository.findById(userId).orElse(null);
         if (user == null || Boolean.FALSE.equals(user.getIsActive())) {
@@ -445,6 +453,11 @@ public class AuthServiceImpl implements AuthService {
                     HttpStatus.UNAUTHORIZED, "TOKEN_INVALIDATED");
         }
 
+        // Single-use rotation: blacklist the consumed refresh token before issuing a replacement pair.
+        if (refreshJti != null && !refreshJti.isBlank()) {
+            tokenBlacklistService.blacklist(refreshJti, jwtTokenProvider.getExpiryMs(refreshToken));
+        }
+
         auditLog.record(AuditLogService.Action.TOKEN_REFRESH, user.getId(), user.getEmail());
         // Rotation: issue a brand-new access + refresh pair on every refresh.
         return buildAuthResponse(user, "Token refreshed.");
@@ -452,21 +465,33 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public void logout(Long userId, String email, String accessToken) {
-        // Blacklist the access token so it cannot be reused after logout.
-        // The jti uniquely identifies this specific token; entries auto-expire
-        // when the token's own expiry is reached.
-        if (accessToken != null && !accessToken.isBlank()) {
-            try {
-                String jti = jwtTokenProvider.getJti(accessToken);
-                long expiryMs = jwtTokenProvider.getExpiryMs(accessToken);
-                tokenBlacklistService.blacklist(jti, expiryMs);
-            } catch (Exception ex) {
-                // Do not fail logout if the token is already expired or malformed.
-                log.warn("Could not blacklist token on logout for userId={}: {}", userId, ex.getMessage());
-            }
-        }
+        logout(userId, email, accessToken, null);
+    }
+
+    @Override
+    public void logout(Long userId, String email, String accessToken, String refreshToken) {
+        // Blacklist both the access token and any active refresh token so neither can be reused
+        // after logout. Entries auto-expire when each token's own expiry is reached.
+        blacklistTokenSilently(userId, accessToken);
+        blacklistTokenSilently(userId, refreshToken);
         auditLog.record(AuditLogService.Action.LOGOUT, userId, email);
         sessionService.endSession(userId);
+    }
+
+    private void blacklistTokenSilently(Long userId, String token) {
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        try {
+            String jti = jwtTokenProvider.getJti(token);
+            if (jti != null && !jti.isBlank()) {
+                long expiryMs = jwtTokenProvider.getExpiryMs(token);
+                tokenBlacklistService.blacklist(jti, expiryMs);
+            }
+        } catch (Exception ex) {
+            // Do not fail logout if the token is already expired or malformed.
+            log.warn("Could not blacklist token on logout for userId={}: {}", userId, ex.getMessage());
+        }
     }
 
     /** Builds the standard auth payload with a fresh access + refresh token pair. */

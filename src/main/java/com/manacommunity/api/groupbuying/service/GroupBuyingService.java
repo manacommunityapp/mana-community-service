@@ -1,5 +1,7 @@
 package com.manacommunity.api.groupbuying.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.commerce.core.model.CommerceChannel;
 import com.manacommunity.api.commerce.core.model.CommerceOrder;
 import com.manacommunity.api.commerce.core.model.CommerceOrderItem;
@@ -7,15 +9,12 @@ import com.manacommunity.api.commerce.core.model.CommerceOrderStatus;
 import com.manacommunity.api.commerce.core.repository.CommerceOrderItemRepository;
 import com.manacommunity.api.commerce.core.repository.CommerceOrderRepository;
 import com.manacommunity.api.groupbuying.dto.*;
-import com.manacommunity.api.transactioncore.adapter.GroupBuyingTransactionAdapter;
-import com.manacommunity.api.transactioncore.dto.PaymentIntentResponse;
 import com.manacommunity.api.groupbuying.model.*;
 import com.manacommunity.api.groupbuying.repository.*;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,12 +37,13 @@ public class GroupBuyingService {
     private final OrderReviewRepository reviewRepository;
     private final OrderDisputeRepository disputeRepository;
     private final BuyingGroupRepository buyingGroupRepository;
+    private final BuyingGroupMemberRepository buyingGroupMemberRepository;
+    private final MonthlyCommunityBasketRepository monthlyBasketRepository;
+    private final MonthlyBasketSubscriptionRepository monthlyBasketSubscriptionRepository;
     private final GroupDealSettlementRepository settlementRepository;
     private final CommerceOrderRepository commerceOrderRepository;
     private final CommerceOrderItemRepository commerceOrderItemRepository;
-    private final GroupBuyPaymentConfirmationService confirmationService;
-    @Autowired(required = false)
-    private GroupBuyingTransactionAdapter transactionAdapter;
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private final SecureRandom secureRandom = new SecureRandom();
 
     public List<GroupDealResponse> getDeals(Long communityId) {
@@ -51,9 +51,12 @@ public class GroupBuyingService {
         return deals.stream().map(this::mapToDealResponse).collect(Collectors.toList());
     }
 
-    public GroupDealResponse getDealById(Long dealId) {
+    public GroupDealResponse getDealById(Long dealId, Long communityId) {
         GroupDeal deal = dealRepository.findById(dealId)
                 .orElseThrow(() -> new IllegalArgumentException("Deal not found: " + dealId));
+        if (deal.getCommunity() == null || !Objects.equals(deal.getCommunity().getId(), communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Deal is outside the current community.");
+        }
         return mapToDealResponse(deal);
     }
 
@@ -108,7 +111,20 @@ public class GroupBuyingService {
                 .orElseGet(() -> dealRepository.findById(dealId)
                         .orElseThrow(() -> new IllegalArgumentException("Deal not found: " + dealId)));
 
-        int qty = request.getQuantity() != null && request.getQuantity() > 0 ? request.getQuantity() : 1;
+        if (deal.getCommunity() == null || user == null || user.getCommunity() == null
+                || !Objects.equals(deal.getCommunity().getId(), user.getCommunity().getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Deal is outside the current community.");
+        }
+        if (!Boolean.TRUE.equals(deal.getVendorVerified())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "This deal cannot accept orders until the vendor has been verified.");
+        }
+
+        if (request.getQuantity() == null || request.getQuantity() < 1) {
+            throw new IllegalArgumentException("Order quantity must be at least one.");
+        }
+        int qty = request.getQuantity();
         enforceOrderFraudControls(deal, user, qty);
 
         BigDecimal unitPrice = deal.getCurrentTierPrice() != null ? deal.getCurrentTierPrice() : deal.getCurrentPrice();
@@ -209,27 +225,12 @@ public class GroupBuyingService {
     public OrderPaymentResponse processOrderPayment(String orderNumber, AppUser user, OrderPaymentRequest request) {
         GroupBuyOrder order = orderRepository.findByOrderNumber(orderNumber)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderNumber));
-
-        Long coId = order.getCommerceOrder() != null ? order.getCommerceOrder().getId() : null;
-        String txnId = request.getTransactionId() != null ? request.getTransactionId() : "TXN-" + UUID.randomUUID().toString().substring(0, 12).toUpperCase();
-
-        confirmationService.confirmPayment(coId, orderNumber, txnId, request.getPaymentMethod(), order.getTotalAmount());
-
-        order = orderRepository.findByOrderNumber(orderNumber).orElse(order);
-
-        log.info("✓ Payment processed for Group Order {}: {} via {} (Escrow Hold: ₹{})", 
-                orderNumber, order.getTotalAmount(), request.getPaymentMethod(), order.getEscrowHoldAmount());
-
-        return OrderPaymentResponse.builder()
-                .orderNumber(orderNumber)
-                .paymentStatus(order.getPaymentStatus())
-                .paymentMethod(order.getPaymentMethod())
-                .transactionId(order.getTransactionId())
-                .amountPaid(order.getTotalAmount())
-                .escrowHoldAmount(order.getEscrowHoldAmount())
-                .paymentTimestamp(order.getPaymentTimestamp())
-                .message("Payment successful and held in community escrow until fulfillment.")
-                .build();
+        if (order.getUser() == null || !order.getUser().getId().equals(user.getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Order belongs to another user.");
+        }
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Group-buy payment confirmation is accepted only after verified Cashfree webhook processing.");
     }
 
     // ── Retroactive Tier Price Drop Refund Engine ───────────────────────────
@@ -239,35 +240,35 @@ public class GroupBuyingService {
         BigDecimal priceDiff = oldPrice.subtract(newTierPrice);
         if (priceDiff.compareTo(BigDecimal.ZERO) <= 0) return;
 
-        int refundedCount = 0;
-        BigDecimal totalRefunded = BigDecimal.ZERO;
+        int pendingOrdersRepriced = 0;
+        int paidOrdersAwaitingProviderRefund = 0;
 
         for (GroupBuyOrder ord : priorOrders) {
-            if (ord.getStatus() != OrderStatus.CANCELLED && ord.getStatus() != OrderStatus.REFUNDED) {
+            if (ord.getStatus() == OrderStatus.PENDING_PAYMENT
+                    && "INITIATED".equalsIgnoreCase(ord.getPaymentStatus())) {
                 BigDecimal orderRefund = priceDiff.multiply(BigDecimal.valueOf(ord.getQuantity()));
-                BigDecimal currentTierRefund = ord.getTierPriceRefundAmount() != null ? ord.getTierPriceRefundAmount() : BigDecimal.ZERO;
-                ord.setTierPriceRefundAmount(currentTierRefund.add(orderRefund));
-                
                 BigDecimal currentSavings = ord.getSavingsAmount() != null ? ord.getSavingsAmount() : BigDecimal.ZERO;
                 ord.setSavingsAmount(currentSavings.add(orderRefund));
                 ord.setUnitPrice(newTierPrice);
                 ord.setTotalAmount(newTierPrice.multiply(BigDecimal.valueOf(ord.getQuantity())));
                 orderRepository.save(ord);
-
-                if (transactionAdapter != null && ord.getTransactionId() != null) {
-                    try {
-                        transactionAdapter.refundTierSavingsDelta(ord.getTransactionId(), orderRefund, deal.getTitle());
-                    } catch (Exception e) {
-                        log.warn("Tier savings auto-refund via Transaction Core warning: {}", e.getMessage());
-                    }
+                if (ord.getCommerceOrder() != null) {
+                    CommerceOrder commerceOrder = ord.getCommerceOrder();
+                    commerceOrder.setTotalAmount(ord.getTotalAmount());
+                    commerceOrder.setSavingsAmount(ord.getSavingsAmount());
+                    commerceOrderRepository.save(commerceOrder);
                 }
-
-                refundedCount++;
-                totalRefunded = totalRefunded.add(orderRefund);
+                pendingOrdersRepriced++;
+            } else if ("PAID".equalsIgnoreCase(ord.getPaymentStatus())) {
+                paidOrdersAwaitingProviderRefund++;
             }
         }
-        log.info("★ Tier unlocked for deal '{}' (New Price: ₹{}) — Auto-refunded ₹{} across {} orders.",
-                deal.getTitle(), newTierPrice, totalRefunded, refundedCount);
+        if (paidOrdersAwaitingProviderRefund > 0) {
+            log.warn("Tier price dropped for deal '{}' but {} paid orders require a configured payment-provider refund; their charged totals were preserved.",
+                    deal.getTitle(), paidOrdersAwaitingProviderRefund);
+        }
+        log.info("Tier unlocked for deal '{}' (New Price: ₹{}); repriced {} unpaid reserved orders.",
+                deal.getTitle(), newTierPrice, pendingOrdersRepriced);
     }
 
     // ── Order Cancellation & Refund ────────────────────────────────────────
@@ -276,65 +277,63 @@ public class GroupBuyingService {
         GroupBuyOrder order = orderRepository.findByOrderNumber(orderNumber)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderNumber));
 
-        if (!order.getUser().getId().equals(user.getId()) && !Boolean.TRUE.equals(user.getIsActive())) {
-            throw new SecurityException("Unauthorized to cancel this order");
+        if (order.getUser() == null || !order.getUser().getId().equals(user.getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the order owner can cancel this order.");
         }
 
         if (order.getStatus() == OrderStatus.OUT_FOR_DELIVERY || order.getStatus() == OrderStatus.DELIVERED || order.getStatus() == OrderStatus.PICKED_UP) {
             throw new IllegalStateException("Order is already " + order.getStatus() + " and cannot be cancelled. Please raise a dispute.");
         }
 
-        boolean wasPending = (order.getStatus() == OrderStatus.PENDING_PAYMENT);
+        boolean wasPending = order.getStatus() == OrderStatus.PENDING_PAYMENT
+                && "INITIATED".equalsIgnoreCase(order.getPaymentStatus());
+        if (!wasPending) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Paid group-buy cancellations are unavailable until Cashfree refunds are configured.");
+        }
 
         order.setStatus(OrderStatus.CANCELLED);
-        if (!wasPending) {
-            order.setRefundAmount(order.getTotalAmount());
-            order.setRefundReason(request.getReason());
-            order.setRefundTimestamp(LocalDateTime.now());
-            order.setPaymentStatus("REFUNDED");
-        } else {
-            order.setPaymentStatus("CANCELLED");
-        }
+        order.setPaymentStatus("CANCELLED");
         order.setEscrowHoldAmount(BigDecimal.ZERO);
         orderRepository.save(order);
 
         if (order.getCommerceOrder() != null) {
             CommerceOrder co = order.getCommerceOrder();
             co.setStatus(CommerceOrderStatus.CANCELLED);
+            co.setPaymentStatus("CANCELLED");
             commerceOrderRepository.save(co);
         }
 
         GroupDeal deal = order.getDeal();
         if (deal != null) {
-            if (wasPending) {
-                int newReserved = Math.max(0, (deal.getReservedQty() != null ? deal.getReservedQty() : 0) - order.getQuantity());
-                deal.setReservedQty(newReserved);
-            } else {
-                deal.setCommittedQty(Math.max(0, deal.getCommittedQty() - order.getQuantity()));
-                deal.setCurrentParticipants(Math.max(0, deal.getCurrentParticipants() - 1));
-            }
+            int newReserved = Math.max(0, (deal.getReservedQty() != null ? deal.getReservedQty() : 0) - order.getQuantity());
+            deal.setReservedQty(newReserved);
             dealRepository.save(deal);
         }
 
-        log.info("✓ Order {} cancelled. Refund of ₹{} initiated.", orderNumber, order.getRefundAmount());
+        log.info("Pending-payment group-buy order {} cancelled and its reservation released.", orderNumber);
         return mapToOrderResponse(order);
     }
 
     public List<GroupDealResponse> getVendorDeals(String vendorId, Long communityId) {
-        List<GroupDeal> deals;
-        if (vendorId != null && !vendorId.isBlank()) {
-            deals = dealRepository.findByVendorIdOrderByCreatedAtDesc(vendorId);
-        } else if (communityId != null) {
-            deals = dealRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
-        } else {
-            deals = dealRepository.findAll();
+        if (vendorId == null || vendorId.isBlank()) {
+            throw new org.springframework.security.access.AccessDeniedException("A vendor account is required.");
         }
+        List<GroupDeal> deals = dealRepository.findByVendorIdOrderByCreatedAtDesc(vendorId).stream()
+                .filter(deal -> deal.getCommunity() != null && Objects.equals(deal.getCommunity().getId(), communityId))
+                .collect(Collectors.toList());
         return deals.stream().map(this::mapToDealResponse).collect(Collectors.toList());
     }
 
     // ── Vendor Fulfillment & Doorstep Delivery ─────────────────────────────
     public List<GroupOrderResponse> getVendorOrders(String vendorId, Long communityId) {
-        List<GroupDeal> vendorDeals = dealRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
+        if (vendorId == null || vendorId.isBlank()) {
+            throw new org.springframework.security.access.AccessDeniedException("A vendor account is required.");
+        }
+        List<GroupDeal> vendorDeals = dealRepository.findByVendorIdOrderByCreatedAtDesc(vendorId).stream()
+                .filter(deal -> deal.getCommunity() != null && Objects.equals(deal.getCommunity().getId(), communityId))
+                .collect(Collectors.toList());
         List<Long> dealIds = vendorDeals.stream().map(GroupDeal::getId).collect(Collectors.toList());
         
         List<GroupBuyOrder> allOrders = new ArrayList<>();
@@ -345,16 +344,34 @@ public class GroupBuyingService {
     }
 
     @Transactional
-    public GroupOrderResponse updateFulfillment(String orderNumber, OrderFulfillmentUpdateRequest request) {
+    public GroupOrderResponse updateFulfillment(String orderNumber, AppUser vendorUser, OrderFulfillmentUpdateRequest request) {
         GroupBuyOrder order = orderRepository.findByOrderNumber(orderNumber)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderNumber));
 
+        requireOrderVendor(order, vendorUser);
+        if (!"PAID".equalsIgnoreCase(order.getPaymentStatus())) {
+            throw new IllegalStateException("Only paid orders can be fulfilled.");
+        }
+
         try {
             OrderStatus newStatus = OrderStatus.valueOf(request.getStatus().toUpperCase());
-            order.setStatus(newStatus);
-            if (newStatus == OrderStatus.DELIVERED || newStatus == OrderStatus.PICKED_UP) {
-                order.setDeliveryTimestamp(LocalDateTime.now());
+            if (!EnumSet.of(OrderStatus.PREPARING, OrderStatus.OUT_FOR_DELIVERY,
+                    OrderStatus.READY_FOR_PICKUP).contains(newStatus)) {
+                throw new IllegalArgumentException("Status is not a valid vendor fulfillment transition: " + newStatus);
             }
+            boolean allowedTransition = switch (order.getStatus()) {
+                case CONFIRMED -> newStatus == OrderStatus.PREPARING || newStatus == OrderStatus.READY_FOR_PICKUP;
+                case PREPARING -> newStatus == OrderStatus.OUT_FOR_DELIVERY || newStatus == OrderStatus.READY_FOR_PICKUP;
+                case OUT_FOR_DELIVERY -> newStatus == OrderStatus.OUT_FOR_DELIVERY;
+                case READY_FOR_PICKUP -> newStatus == OrderStatus.READY_FOR_PICKUP;
+                default -> false;
+            };
+            if (!allowedTransition) throw new IllegalStateException("Invalid fulfillment transition from " + order.getStatus() + " to " + newStatus);
+            if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.REFUNDED
+                    || order.getStatus() == OrderStatus.DELIVERED || order.getStatus() == OrderStatus.PICKED_UP) {
+                throw new IllegalStateException("Order can no longer be updated from " + order.getStatus());
+            }
+            order.setStatus(newStatus);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid status: " + request.getStatus());
         }
@@ -369,9 +386,15 @@ public class GroupBuyingService {
     }
 
     @Transactional
-    public GroupOrderResponse verifyDeliveryOtp(DeliveryVerificationRequest request) {
+    public GroupOrderResponse verifyDeliveryOtp(AppUser vendorUser, DeliveryVerificationRequest request) {
         GroupBuyOrder order = orderRepository.findByOrderNumber(request.getOrderNumber())
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + request.getOrderNumber()));
+
+        requireOrderVendor(order, vendorUser);
+        if (!"PAID".equalsIgnoreCase(order.getPaymentStatus())
+                || (order.getStatus() != OrderStatus.OUT_FOR_DELIVERY && order.getStatus() != OrderStatus.PREPARING)) {
+            throw new IllegalStateException("Only paid orders in fulfillment can be marked delivered.");
+        }
 
         if (order.getDeliveryOtp() == null || !order.getDeliveryOtp().trim().equals(request.getDeliveryOtp().trim())) {
             throw new IllegalArgumentException("Invalid Delivery OTP. Please verify with resident.");
@@ -387,9 +410,13 @@ public class GroupBuyingService {
 
     // ── Vendor Settlement Engine ───────────────────────────────────────────
     public List<VendorSettlementResponse> getVendorSettlements(Long communityId, String vendorId) {
-        List<GroupDealSettlement> settlements = vendorId != null 
-                ? settlementRepository.findByVendorIdOrderByCreatedAtDesc(vendorId)
-                : settlementRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
+        if (vendorId == null || vendorId.isBlank()) {
+            throw new org.springframework.security.access.AccessDeniedException("A vendor account is required.");
+        }
+        List<GroupDealSettlement> settlements = settlementRepository.findByVendorIdOrderByCreatedAtDesc(vendorId).stream()
+                .filter(settlement -> settlement.getCommunity() != null
+                        && Objects.equals(settlement.getCommunity().getId(), communityId))
+                .collect(Collectors.toList());
         return settlements.stream().map(this::mapToSettlementResponse).collect(Collectors.toList());
     }
 
@@ -397,11 +424,15 @@ public class GroupBuyingService {
     public VendorSettlementResponse generateDealSettlement(Long dealId, AppUser vendorUser) {
         GroupDeal deal = dealRepository.findById(dealId)
                 .orElseThrow(() -> new IllegalArgumentException("Deal not found: " + dealId));
+        if (!isVendor(deal, vendorUser)) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the deal's vendor can request its settlement.");
+        }
 
         List<GroupBuyOrder> orders = orderRepository.findByDealId(dealId)
                 .stream()
-                .filter(o -> o.getStatus() != OrderStatus.CANCELLED)
+                .filter(o -> "PAID".equalsIgnoreCase(o.getPaymentStatus()))
                 .collect(Collectors.toList());
+        if (orders.isEmpty()) throw new IllegalStateException("A settlement requires paid orders.");
 
         int totalOrders = orders.size();
         int totalQuantity = orders.stream().mapToInt(GroupBuyOrder::getQuantity).sum();
@@ -439,6 +470,9 @@ public class GroupBuyingService {
         settlement.setCommunityReserveAmount(communityReserve);
         settlement.setTierRefundsTotal(tierRefunds);
         settlement.setNetVendorPayout(netPayout);
+        if ("SETTLED".equalsIgnoreCase(settlement.getSettlementStatus())) {
+            throw new IllegalStateException("A settled deal cannot be recalculated.");
+        }
         settlement.setSettlementStatus("PENDING");
 
         settlementRepository.save(settlement);
@@ -452,31 +486,27 @@ public class GroupBuyingService {
     }
 
     @Transactional
-    public VendorSettlementResponse payoutSettlement(Long settlementId, String payoutReference) {
+    public VendorSettlementResponse payoutSettlement(Long settlementId, AppUser vendorUser, String payoutReference) {
         GroupDealSettlement settlement = settlementRepository.findById(settlementId)
                 .orElseThrow(() -> new IllegalArgumentException("Settlement not found: " + settlementId));
-
-        settlement.setSettlementStatus("SETTLED");
-        settlement.setPayoutReference(payoutReference != null ? payoutReference : "PAYOUT-" + UUID.randomUUID().toString().substring(0, 10).toUpperCase());
-        settlement.setSettledAt(LocalDateTime.now());
-        settlementRepository.save(settlement);
-
-        List<GroupBuyOrder> orders = orderRepository.findByDealId(settlement.getDeal().getId());
-        for (GroupBuyOrder ord : orders) {
-            ord.setIsSettled(true);
-            ord.setEscrowHoldAmount(BigDecimal.ZERO);
-            orderRepository.save(ord);
+        if (settlement.getDeal() == null || !isVendor(settlement.getDeal(), vendorUser)) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the settlement vendor can request a payout.");
         }
-
-        log.info("✓ Payout released for settlement {}: ₹{} (Ref: {})", settlementId, settlement.getNetVendorPayout(), settlement.getPayoutReference());
-        return mapToSettlementResponse(settlement);
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Group-buy settlement payouts are unavailable until a verified payout provider is configured.");
     }
 
     // ── Order Reviews, Disputes, and Pickup verification ───────────────────
     @Transactional
-    public AuthorizedCollectorResponse authorizeCollector(String orderNumber, AuthorizeCollectorRequest request) {
+    public AuthorizedCollectorResponse authorizeCollector(String orderNumber, AppUser user, AuthorizeCollectorRequest request) {
         GroupBuyOrder order = orderRepository.findByOrderNumber(orderNumber)
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderNumber));
+        requireOrderOwner(order, user);
+        if (order.getStatus() == OrderStatus.CANCELLED || order.getStatus() == OrderStatus.REFUNDED
+                || order.getStatus() == OrderStatus.PICKED_UP || order.getStatus() == OrderStatus.DELIVERED) {
+            throw new IllegalStateException("A collector cannot be authorized for an inactive or completed order.");
+        }
 
         String pin = String.format("%04d", (int) (Math.random() * 9000) + 1000);
         order.setCollectorName(request.getName());
@@ -495,6 +525,18 @@ public class GroupBuyingService {
 
     @Transactional
     public OrderReviewResponse submitReview(AppUser user, OrderReviewRequest request) {
+        GroupBuyOrder order = orderRepository.findByOrderNumber(request.getOrderId())
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + request.getOrderId()));
+        requireOrderOwner(order, user);
+        if (order.getDeal() == null || !String.valueOf(order.getDeal().getId()).equals(request.getDealId())) {
+            throw new IllegalArgumentException("Review deal does not match the order.");
+        }
+        if (order.getStatus() != OrderStatus.DELIVERED && order.getStatus() != OrderStatus.PICKED_UP) {
+            throw new IllegalStateException("Only completed orders can be reviewed.");
+        }
+        if (!reviewRepository.findByOrderId(request.getOrderId()).isEmpty()) {
+            throw new IllegalStateException("This order already has a review.");
+        }
         OrderReview review = OrderReview.builder()
                 .orderId(request.getOrderId())
                 .dealId(request.getDealId())
@@ -509,7 +551,17 @@ public class GroupBuyingService {
         return mapToReviewResponse(review);
     }
 
-    public List<OrderReviewResponse> getReviewsForDeal(String dealId) {
+    public List<OrderReviewResponse> getReviewsForDeal(String dealId, Long communityId) {
+        GroupDeal deal;
+        try {
+            deal = dealRepository.findById(Long.valueOf(dealId))
+                    .orElseThrow(() -> new IllegalArgumentException("Deal not found: " + dealId));
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Invalid deal ID: " + dealId);
+        }
+        if (deal.getCommunity() == null || !Objects.equals(deal.getCommunity().getId(), communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Deal is outside the current community.");
+        }
         return reviewRepository.findByDealIdOrderByCreatedAtDesc(dealId)
                 .stream().map(this::mapToReviewResponse).collect(Collectors.toList());
     }
@@ -532,6 +584,21 @@ public class GroupBuyingService {
                 .status("SUBMITTED")
                 .build();
 
+        GroupBuyOrder order = orderRepository.findByOrderNumber(request.getOrderId())
+                .orElseThrow(() -> new IllegalArgumentException("Order not found: " + request.getOrderId()));
+        requireOrderOwner(order, user);
+        if (order.getDeal() == null || !String.valueOf(order.getDeal().getId()).equals(request.getDealId())) {
+            throw new IllegalArgumentException("Dispute deal does not match the order.");
+        }
+        if (request.getClaimAmount() != null && request.getClaimAmount().compareTo(order.getTotalAmount()) > 0) {
+            throw new IllegalArgumentException("Dispute claim cannot exceed the order total.");
+        }
+        if (request.getRequestedResolution() != null
+                && !Set.of("REFUND", "REPLACEMENT", "EXCHANGE", "REPAIR", "OTHER")
+                .contains(request.getRequestedResolution().trim().toUpperCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Unsupported dispute resolution request.");
+        }
+
         disputeRepository.save(dispute);
         return mapToDisputeResponse(dispute);
     }
@@ -542,7 +609,7 @@ public class GroupBuyingService {
     }
 
     @Transactional
-    public PickupVerificationResponse verifyPickupPass(PickupVerificationRequest request) {
+    public PickupVerificationResponse verifyPickupPass(AppUser vendorUser, PickupVerificationRequest request) {
         GroupBuyOrder order = null;
         if (request.getQrToken() != null && !request.getQrToken().isEmpty()) {
             order = orderRepository.findByQrToken(request.getQrToken()).orElse(null);
@@ -558,6 +625,21 @@ public class GroupBuyingService {
                     .build();
         }
 
+        requireOrderVendor(order, vendorUser);
+        if (!"PAID".equalsIgnoreCase(order.getPaymentStatus())
+                || order.getStatus() != OrderStatus.READY_FOR_PICKUP) {
+            return PickupVerificationResponse.builder().valid(false).orderNumber(order.getOrderNumber())
+                    .message("Order is not paid and ready for pickup").build();
+        }
+
+        if (request.getQrToken() == null || order.getQrToken() == null
+                || !java.security.MessageDigest.isEqual(
+                        order.getQrToken().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        request.getQrToken().getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            return PickupVerificationResponse.builder().valid(false).orderNumber(order.getOrderNumber())
+                    .message("A valid pickup QR token is required").build();
+        }
+
         if (order.getStatus() == OrderStatus.PICKED_UP || order.getStatus() == OrderStatus.DELIVERED) {
             return PickupVerificationResponse.builder()
                     .valid(false)
@@ -566,8 +648,8 @@ public class GroupBuyingService {
                     .build();
         }
 
-        if (request.getCollectorPin() != null && !request.getCollectorPin().isEmpty()) {
-            if (!request.getCollectorPin().equals(order.getCollectorPin())) {
+        if (order.getCollectorPin() != null && !order.getCollectorPin().isBlank()) {
+            if (request.getCollectorPin() == null || !request.getCollectorPin().equals(order.getCollectorPin())) {
                 return PickupVerificationResponse.builder()
                         .valid(false)
                         .orderNumber(order.getOrderNumber())
@@ -596,6 +678,15 @@ public class GroupBuyingService {
 
     @Transactional
     public GroupDealResponse createVendorDeal(Long communityId, AppUser user, CreateVendorDealRequest request) {
+        requireVendorRole(user);
+        if (user.getCommunity() == null || !Objects.equals(user.getCommunity().getId(), communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Vendor deal must belong to the vendor's community.");
+        }
+        if (request.getMrp().compareTo(request.getCurrentPrice()) < 0
+                || request.getMrp().compareTo(request.getStandardPrice()) < 0
+                || request.getTargetQty() < 1) {
+            throw new IllegalArgumentException("MRP must not be below deal prices and target quantity must be positive.");
+        }
         Community comm = user.getCommunity();
         GroupDeal deal = GroupDeal.builder()
                 .community(comm)
@@ -605,8 +696,8 @@ public class GroupBuyingService {
                 .imageUrl(request.getImageUrl() != null ? request.getImageUrl() : "https://images.unsplash.com/photo-1542838132-92c53300491e?w=800")
                 .vendor(user.getFullName() != null ? user.getFullName() : "Community Vendor")
                 .vendorId(user.getId() != null ? "VND-" + user.getId() : "VND-LOCAL")
-                .vendorRating(4.9)
-                .vendorVerified(true)
+                .vendorRating(null)
+                .vendorVerified(false)
                 .pricingModel(PricingModel.THRESHOLD)
                 .pricingType(PricingType.QUANTITY)
                 .mrp(request.getMrp())
@@ -660,60 +751,83 @@ public class GroupBuyingService {
     }
 
     @Transactional
-    public void upvoteDemand(Long id) {
+    public void upvoteDemand(Long id, AppUser user) {
         CommunityDemand demand = demandRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Demand not found: " + id));
+        if (user == null || user.getCommunity() == null || demand.getCommunity() == null
+                || !Objects.equals(user.getCommunity().getId(), demand.getCommunity().getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Demand is outside the current community.");
+        }
+        if (demand.getStatus() != DemandStatus.OPEN) throw new IllegalStateException("Only open demands can be upvoted.");
         demand.setUpvotesCount(demand.getUpvotesCount() + 1);
         demand.setInterestedResidents(demand.getInterestedResidents() + 1);
         demandRepository.save(demand);
     }
 
+    private void requireOrderOwner(GroupBuyOrder order, AppUser user) {
+        if (user == null || order.getUser() == null || !Objects.equals(order.getUser().getId(), user.getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the order owner can perform this action.");
+        }
+    }
+
+    private void requireOrderVendor(GroupBuyOrder order, AppUser user) {
+        if (order.getDeal() == null || !isVendor(order.getDeal(), user)) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the order's vendor can perform this action.");
+        }
+    }
+
+    private boolean isVendor(GroupDeal deal, AppUser user) {
+        return user != null && hasVendorRole(user) && user.getId() != null
+                && Objects.equals(deal.getVendorId(), "VND-" + user.getId())
+                && deal.getCommunity() != null && user.getCommunity() != null
+                && Objects.equals(deal.getCommunity().getId(), user.getCommunity().getId());
+    }
+
+    private void requireVendorRole(AppUser user) {
+        if (!hasVendorRole(user)) {
+            throw new org.springframework.security.access.AccessDeniedException("An assigned vendor role is required.");
+        }
+    }
+
+    private boolean hasVendorRole(AppUser user) {
+        if (user == null) return false;
+        if ("VENDOR".equalsIgnoreCase(user.getRole())) return true;
+        return user.getUserRoles() != null && user.getUserRoles().stream()
+                .anyMatch(role -> role.getName() != null && "VENDOR".equalsIgnoreCase(role.getName()));
+    }
+
     public CommunitySavingsResponse getCommunitySavings(Long communityId) {
         List<GroupBuyOrder> orders = orderRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
-        if (orders == null || orders.isEmpty()) {
-            return CommunitySavingsResponse.builder()
-                    .totalSavedThisMonth(BigDecimal.valueOf(184520))
-                    .totalOrders(1248)
-                    .activeDeals(38)
-                    .totalKgsBought(2450)
-                    .topCategory("Direct Farm Groceries")
-                    .avgSavingPerOrder(BigDecimal.valueOf(147))
-                    .totalSavedAllTime(BigDecimal.valueOf(1845200))
-                    .collectiveDiscountPercent(23.8)
-                    .heroMilestoneText("Community collectively saved ₹18.4 lakh using Bulk Buying Power!")
-                    .topDealsThisMonth(List.of(
-                            CommunitySavingsResponse.TopDealSavingsDto.builder().dealTitle("Aashirvaad Superior MP Atta 10kg").participants(320).savings(BigDecimal.valueOf(44800)).build(),
-                            CommunitySavingsResponse.TopDealSavingsDto.builder().dealTitle("Organic Cold-Pressed Groundnut Oil 5L").participants(210).savings(BigDecimal.valueOf(52500)).build(),
-                            CommunitySavingsResponse.TopDealSavingsDto.builder().dealTitle("Kashmir Mogra Saffron 5g Box").participants(95).savings(BigDecimal.valueOf(33250)).build()
-                    ))
-                    .towerLeaderboard(List.of(
-                            CommunitySavingsResponse.TowerSavingsDto.builder().tower("Tower A (Emerald)").orders(420).totalSaved(BigDecimal.valueOf(68400)).build(),
-                            CommunitySavingsResponse.TowerSavingsDto.builder().tower("Tower B (Sapphire)").orders(380).totalSaved(BigDecimal.valueOf(59200)).build(),
-                            CommunitySavingsResponse.TowerSavingsDto.builder().tower("Tower C (Ruby)").orders(310).totalSaved(BigDecimal.valueOf(45800)).build()
-                    ))
-                    .build();
-        }
-
-        BigDecimal totalSavings = orders.stream()
+        List<GroupBuyOrder> paidOrders = orders.stream()
+                .filter(order -> "PAID".equalsIgnoreCase(order.getPaymentStatus()))
+                .collect(Collectors.toList());
+        BigDecimal totalSavings = paidOrders.stream()
                 .map(o -> o.getSavingsAmount() != null ? o.getSavingsAmount() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        BigDecimal totalSpend = orders.stream()
+        BigDecimal monthSavings = paidOrders.stream()
+                .filter(order -> order.getCreatedAt() != null
+                        && order.getCreatedAt().getYear() == LocalDateTime.now().getYear()
+                        && order.getCreatedAt().getMonth() == LocalDateTime.now().getMonth())
+                .map(order -> order.getSavingsAmount() != null ? order.getSavingsAmount() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal totalSpend = paidOrders.stream()
                 .map(GroupBuyOrder::getTotalAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        int participants = (int) orders.stream().map(o -> o.getUser().getId()).distinct().count();
+        int activeDeals = (int) dealRepository.findByCommunityIdOrderByCreatedAtDesc(communityId).stream()
+                .filter(deal -> deal.getDealStatus() == DealStatus.OPEN).count();
 
         return CommunitySavingsResponse.builder()
-                .totalSavedThisMonth(totalSavings)
-                .totalOrders(orders.size())
-                .activeDeals((int) dealRepository.count())
-                .avgSavingPerOrder(orders.size() > 0 ? totalSavings.divide(BigDecimal.valueOf(orders.size()), 2, RoundingMode.HALF_UP) : BigDecimal.ZERO)
-                .totalKgsBought(1250)
-                .topCategory("Organic Groceries & Staples")
-                .totalSavedAllTime(totalSavings.multiply(new BigDecimal("1.25")))
-                .collectiveDiscountPercent(22.5)
-                .heroMilestoneText("Community saved ₹" + totalSavings + " through bulk buying!")
+                .totalSavedThisMonth(monthSavings)
+                .totalOrders(paidOrders.size())
+                .activeDeals(activeDeals)
+                .avgSavingPerOrder(paidOrders.isEmpty() ? BigDecimal.ZERO
+                        : totalSavings.divide(BigDecimal.valueOf(paidOrders.size()), 2, RoundingMode.HALF_UP))
+                .totalKgsBought(null)
+                .topCategory(null)
+                .totalSavedAllTime(totalSavings)
+                .collectiveDiscountPercent(totalSpend.signum() == 0 ? 0.0
+                        : totalSavings.multiply(BigDecimal.valueOf(100)).divide(totalSpend.add(totalSavings), 2, RoundingMode.HALF_UP).doubleValue())
+                .heroMilestoneText("Verified paid group-buy savings: ₹" + totalSavings)
                 .topDealsThisMonth(Collections.emptyList())
                 .towerLeaderboard(Collections.emptyList())
                 .build();
@@ -721,15 +835,21 @@ public class GroupBuyingService {
 
     @Transactional
     public VendorOfferDto submitVendorOffer(Long demandId, AppUser vendorUser, SubmitVendorOfferRequest request) {
+        requireVendorRole(vendorUser);
         CommunityDemand demand = demandRepository.findById(demandId)
                 .orElseThrow(() -> new IllegalArgumentException("Demand not found: " + demandId));
+        if (demand.getCommunity() == null || vendorUser.getCommunity() == null
+                || !Objects.equals(demand.getCommunity().getId(), vendorUser.getCommunity().getId())
+                || demand.getStatus() != DemandStatus.OPEN) {
+            throw new IllegalStateException("Vendor offers require an open demand in the vendor's community.");
+        }
 
         CommunityDemandOffer offer = CommunityDemandOffer.builder()
                 .demand(demand)
                 .vendorId(vendorUser.getId() != null ? "VND-" + vendorUser.getId() : "VND-LOCAL")
                 .vendorName(vendorUser.getFullName() != null ? vendorUser.getFullName() : "Verified Supplier")
-                .vendorRating(4.8)
-                .vendorVerified(true)
+                .vendorRating(null)
+                .vendorVerified(false)
                 .offeredPrice(request.getOfferedPrice())
                 .minimumQty(request.getMinimumQty())
                 .maximumQty(request.getMaximumQty())
@@ -750,6 +870,10 @@ public class GroupBuyingService {
     public GroupDealResponse acceptVendorOffer(Long demandId, Long offerId, AppUser user) {
         CommunityDemand demand = demandRepository.findById(demandId)
                 .orElseThrow(() -> new IllegalArgumentException("Demand not found: " + demandId));
+        if (demand.getCreatedByUser() == null || !Objects.equals(demand.getCreatedByUser().getId(), user.getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the resident who created this demand can accept an offer.");
+        }
+        if (demand.getStatus() != DemandStatus.OPEN) throw new IllegalStateException("This demand is already closed.");
 
         CommunityDemandOffer selectedOffer = demand.getVendorOffers().stream()
                 .filter(o -> o.getId().equals(offerId))
@@ -767,8 +891,8 @@ public class GroupBuyingService {
                 .imageUrl("https://images.unsplash.com/photo-1542838132-92c53300491e?w=800")
                 .vendor(selectedOffer.getVendorName())
                 .vendorId(selectedOffer.getVendorId() != null ? selectedOffer.getVendorId() : "VND-LOCAL")
-                .vendorRating(selectedOffer.getVendorRating() != null ? selectedOffer.getVendorRating() : 4.8)
-                .vendorVerified(true)
+                .vendorRating(selectedOffer.getVendorRating())
+                .vendorVerified(Boolean.TRUE.equals(selectedOffer.getVendorVerified()))
                 .pricingModel(PricingModel.THRESHOLD)
                 .pricingType(PricingType.QUANTITY)
                 .mrp(selectedOffer.getOfferedPrice().multiply(new BigDecimal("1.30")).setScale(2, RoundingMode.HALF_UP))
@@ -793,8 +917,163 @@ public class GroupBuyingService {
     }
 
     public List<BuyingGroupDto> getTowerGroups(Long communityId, AppUser user) {
+        Set<Long> joinedIds = user != null && buyingGroupMemberRepository != null
+                ? buyingGroupMemberRepository.findByUserIdAndCommunityId(user.getId(), communityId)
+                        .stream().map(BuyingGroupMember::getGroupId).collect(Collectors.toSet())
+                : Collections.emptySet();
         return buyingGroupRepository.findByCommunityIdOrderByNameAsc(communityId)
-                .stream().map(this::mapToBuyingGroupDto).collect(Collectors.toList());
+                .stream()
+                .map(group -> mapToBuyingGroupDto(group, joinedIds.contains(group.getId())))
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public BuyingGroupDto joinTowerGroup(Long groupId, Long communityId, AppUser user) {
+        BuyingGroup group = buyingGroupRepository.findById(groupId)
+                .orElseThrow(() -> new IllegalArgumentException("Tower group not found: " + groupId));
+        if (!Objects.equals(group.getCommunityId(), communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Tower group is outside current community.");
+        }
+        if (buyingGroupMemberRepository.findByGroupIdAndUserId(groupId, user.getId()).isEmpty()) {
+            buyingGroupMemberRepository.save(BuyingGroupMember.builder()
+                    .groupId(groupId)
+                    .userId(user.getId())
+                    .communityId(communityId)
+                    .joinedAt(LocalDateTime.now())
+                    .build());
+            int currentCount = group.getMemberCount() != null ? group.getMemberCount() : 0;
+            group.setMemberCount(currentCount + 1);
+            group = buyingGroupRepository.save(group);
+        }
+        return mapToBuyingGroupDto(group, true);
+    }
+
+    public List<MonthlyBasketDto> getMonthlyBaskets(Long communityId, AppUser user) {
+        Set<Long> subscribedIds = user != null && monthlyBasketSubscriptionRepository != null
+                ? monthlyBasketSubscriptionRepository.findByUserIdAndCommunityId(user.getId(), communityId)
+                        .stream().map(MonthlyBasketSubscription::getBasketId).collect(Collectors.toSet())
+                : Collections.emptySet();
+        return monthlyBasketRepository.findByCommunityIdOrderByCreatedAtDesc(communityId)
+                .stream()
+                .map(basket -> mapToBasketDto(basket, subscribedIds.contains(basket.getId())))
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public MonthlyBasketDto joinMonthlyBasket(Long basketId, Long communityId, AppUser user) {
+        MonthlyCommunityBasket basket = monthlyBasketRepository.findById(basketId)
+                .orElseThrow(() -> new IllegalArgumentException("Monthly basket not found: " + basketId));
+        if (!Objects.equals(basket.getCommunityId(), communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Monthly basket is outside current community.");
+        }
+        if (monthlyBasketSubscriptionRepository.findByBasketIdAndUserId(basketId, user.getId()).isEmpty()) {
+            monthlyBasketSubscriptionRepository.save(MonthlyBasketSubscription.builder()
+                    .basketId(basketId)
+                    .userId(user.getId())
+                    .communityId(communityId)
+                    .subscribedAt(LocalDateTime.now())
+                    .build());
+            int committed = basket.getCommittedFamilies() != null ? basket.getCommittedFamilies() : 0;
+            basket.setCommittedFamilies(committed + 1);
+            basket.setUpdatedAt(LocalDateTime.now());
+            basket = monthlyBasketRepository.save(basket);
+        }
+        return mapToBasketDto(basket, true);
+    }
+
+    public List<FestivalCampaignDto> getFestivalCampaigns(Long communityId) {
+        List<GroupDeal> festivalDeals = dealRepository.findByCommunityIdAndIsFestivalDealTrue(communityId);
+        if (festivalDeals.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Map<String, List<GroupDeal>> byCategory = festivalDeals.stream()
+                .collect(Collectors.groupingBy(d -> d.getCategory() != null ? d.getCategory() : "FESTIVAL"));
+        List<Map<String, Object>> categorySummaries = byCategory.entrySet().stream()
+                .map(entry -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("id", entry.getKey().toLowerCase());
+                    m.put("name", entry.getKey());
+                    m.put("emoji", "🎉");
+                    m.put("dealsCount", entry.getValue().size());
+                    return m;
+                })
+                .collect(Collectors.toList());
+
+        LocalDateTime earliestEnd = festivalDeals.stream()
+                .map(GroupDeal::getDealEndsAt)
+                .filter(Objects::nonNull)
+                .min(LocalDateTime::compareTo)
+                .orElse(LocalDateTime.now().plusDays(7));
+        int daysRemaining = (int) Math.max(0, ChronoUnit.DAYS.between(LocalDateTime.now(), earliestEnd));
+
+        return List.of(FestivalCampaignDto.builder()
+                .id("festival-" + communityId)
+                .name("Community Festival Bulk Buying")
+                .tagline("Save more when celebrating together across " + festivalDeals.size() + " curated deals")
+                .bannerImage(festivalDeals.get(0).getImageUrl())
+                .festivalDate(earliestEnd.toLocalDate().toString())
+                .daysRemaining(daysRemaining)
+                .categories(categorySummaries)
+                .build());
+    }
+
+    public List<BuyAgainItemDto> getBuyAgainSuggestions(Long communityId, AppUser user) {
+        List<GroupBuyOrder> userOrders = orderRepository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        if (userOrders.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<GroupDeal> communityDeals = dealRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
+        Map<String, GroupDeal> activeDealsByTitle = communityDeals.stream()
+                .filter(d -> d.getDealStatus() == DealStatus.OPEN || d.getDealStatus() == DealStatus.PUBLISHED || d.getDealStatus() == DealStatus.TARGET_REACHED)
+                .collect(Collectors.toMap(
+                        d -> d.getTitle().trim().toLowerCase(),
+                        d -> d,
+                        (existing, replacement) -> existing
+                ));
+
+        Map<String, GroupBuyOrder> latestByProduct = new LinkedHashMap<>();
+        for (GroupBuyOrder order : userOrders) {
+            String key = order.getDealTitle() != null ? order.getDealTitle().trim().toLowerCase() : String.valueOf(order.getId());
+            latestByProduct.putIfAbsent(key, order);
+        }
+
+        List<BuyAgainItemDto> suggestions = new ArrayList<>();
+        for (Map.Entry<String, GroupBuyOrder> entry : latestByProduct.entrySet()) {
+            GroupBuyOrder order = entry.getValue();
+            GroupDeal originalDeal = order.getDeal();
+            GroupDeal activeMatch = activeDealsByTitle.get(entry.getKey());
+            if (activeMatch == null && originalDeal != null && (originalDeal.getDealStatus() == DealStatus.OPEN || originalDeal.getDealStatus() == DealStatus.PUBLISHED || originalDeal.getDealStatus() == DealStatus.TARGET_REACHED)) {
+                activeMatch = originalDeal;
+            }
+            long daysAgo = order.getCreatedAt() != null
+                    ? Math.max(0, ChronoUnit.DAYS.between(order.getCreatedAt(), LocalDateTime.now()))
+                    : 0;
+            BigDecimal currentPrice = activeMatch != null
+                    ? (activeMatch.getCurrentTierPrice() != null ? activeMatch.getCurrentTierPrice() : activeMatch.getCurrentPrice())
+                    : null;
+            BigDecimal savings = (currentPrice != null && order.getUnitPrice() != null && order.getUnitPrice().compareTo(currentPrice) > 0)
+                    ? order.getUnitPrice().subtract(currentPrice)
+                    : BigDecimal.ZERO;
+
+            suggestions.add(BuyAgainItemDto.builder()
+                    .id("ba-" + order.getId())
+                    .dealId(activeMatch != null ? String.valueOf(activeMatch.getId()) : (originalDeal != null ? String.valueOf(originalDeal.getId()) : String.valueOf(order.getId())))
+                    .title(order.getDealTitle())
+                    .productName(order.getDealTitle())
+                    .category(originalDeal != null ? originalDeal.getCategory() : "GROCERIES")
+                    .imageUrl(originalDeal != null && originalDeal.getImageUrl() != null ? originalDeal.getImageUrl() : "")
+                    .lastBoughtDaysAgo(daysAgo)
+                    .lastPurchasedAt(order.getCreatedAt() != null ? order.getCreatedAt().toString() : null)
+                    .lastPrice(order.getUnitPrice())
+                    .currentPrice(currentPrice)
+                    .currentDealPrice(currentPrice)
+                    .groupBuyPrice(currentPrice)
+                    .savings(savings)
+                    .isAvailable(activeMatch != null)
+                    .activeGroupBuyAvailable(activeMatch != null)
+                    .build());
+        }
+        return suggestions;
     }
 
     public CommunityAiQueryResponse queryCommunityAi(Long communityId, String query) {
@@ -819,8 +1098,8 @@ public class GroupBuyingService {
                 .matchedDemands(Collections.emptyList())
                 .suggestedAction(!matching.isEmpty() ? "JOIN_DEAL" : "CREATE_DEMAND")
                 .suggestedPrice(!matching.isEmpty() ? matching.get(0).getCurrentPrice() : null)
-                .estimatedCommunitySavings(new BigDecimal("350.00"))
-                .confidenceScore(0.95)
+                .estimatedCommunitySavings(null)
+                .confidenceScore(null)
                 .explanation(explanation)
                 .build();
     }
@@ -849,7 +1128,7 @@ public class GroupBuyingService {
                 .imageUrl(deal.getImageUrl())
                 .vendorName(deal.getVendor())
                 .vendorId(deal.getVendorId())
-                .vendorRating(deal.getVendorRating() != null ? deal.getVendorRating() : 4.8)
+                .vendorRating(deal.getVendorRating())
                 .vendorVerified(deal.getVendorVerified())
                 .pricingModel(deal.getPricingModel())
                 .pricingType(deal.getPricingType())
@@ -1017,16 +1296,66 @@ public class GroupBuyingService {
     }
 
     private BuyingGroupDto mapToBuyingGroupDto(BuyingGroup group) {
+        return mapToBuyingGroupDto(group, false);
+    }
+
+    private BuyingGroupDto mapToBuyingGroupDto(BuyingGroup group, boolean isJoined) {
         return BuyingGroupDto.builder()
                 .id(group.getId())
+                .communityId(group.getCommunityId())
                 .name(group.getName())
+                .tower(group.getTower() != null ? group.getTower() : group.getName())
                 .towerName(group.getTower() != null ? group.getTower() : group.getName())
+                .block(group.getBlock())
                 .description(group.getDescription())
+                .memberCount(group.getMemberCount())
                 .membersCount(group.getMemberCount())
                 .activeDealsCount(group.getActiveDealsCount())
+                .totalSaved(group.getTotalSaved())
                 .totalSavingsAmount(group.getTotalSaved())
                 .topCategory("Society Essentials")
-                .isJoined(false)
+                .isMember(isJoined)
+                .isJoined(isJoined)
+                .build();
+    }
+
+    private MonthlyBasketDto mapToBasketDto(MonthlyCommunityBasket basket, boolean isSubscribed) {
+        List<Map<String, Object>> parsedItems = Collections.emptyList();
+        if (basket.getItemsJson() != null && !basket.getItemsJson().isBlank()) {
+            try {
+                parsedItems = objectMapper.readValue(basket.getItemsJson(), new TypeReference<List<Map<String, Object>>>() {});
+            } catch (Exception ignored) {
+                parsedItems = Collections.emptyList();
+            }
+        }
+        int savingsPct = 0;
+        if (basket.getMrpTotal() != null && basket.getMrpTotal().compareTo(BigDecimal.ZERO) > 0 && basket.getGroupPrice() != null) {
+            savingsPct = basket.getMrpTotal().subtract(basket.getGroupPrice())
+                    .multiply(BigDecimal.valueOf(100))
+                    .divide(basket.getMrpTotal(), 0, RoundingMode.HALF_UP)
+                    .intValue();
+        }
+        return MonthlyBasketDto.builder()
+                .id(String.valueOf(basket.getId()))
+                .name(basket.getName())
+                .title(basket.getTitle() != null ? basket.getTitle() : basket.getName())
+                .month(basket.getMonthLabel())
+                .category(basket.getCategory())
+                .tagline(basket.getTagline())
+                .description(basket.getDescription())
+                .imageUrl(basket.getImageUrl())
+                .items(parsedItems)
+                .mrpTotal(basket.getMrpTotal())
+                .groupPrice(basket.getGroupPrice())
+                .totalSavings(basket.getTotalSavings())
+                .targetFamilies(basket.getTargetFamilies())
+                .committedFamilies(basket.getCommittedFamilies())
+                .enrolledFamilies(basket.getCommittedFamilies())
+                .status(basket.getStatus())
+                .deliveryDate(basket.getDeliveryDate())
+                .cutoffDate(basket.getCutoffDate())
+                .isSubscribed(isSubscribed)
+                .savingsPct(savingsPct)
                 .build();
     }
 }

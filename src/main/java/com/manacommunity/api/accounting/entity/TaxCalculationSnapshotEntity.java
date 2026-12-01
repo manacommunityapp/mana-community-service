@@ -66,6 +66,7 @@ public class TaxCalculationSnapshotEntity {
     @Column(name = "inputs_json", columnDefinition = "jsonb", nullable = false)
     private Map<String, Object> inputsJson;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "snapshot_sha256", nullable = false, length = 64)
     private String snapshotSha256;
 

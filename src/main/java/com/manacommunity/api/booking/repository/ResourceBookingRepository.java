@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
@@ -25,16 +26,28 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
 
     List<ResourceBooking> findByBookedByIdAndStatusOrderByBookingDateDesc(Long userId, BookingStatus status);
 
+    Page<ResourceBooking> findByBookedByIdOrderByBookingDateDescStartTimeDesc(Long userId, Pageable pageable);
+
+    Page<ResourceBooking> findByBookedByIdAndStatusOrderByBookingDateDescStartTimeDesc(
+            Long userId, BookingStatus status, Pageable pageable);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT b FROM ResourceBooking b WHERE b.resource.id = :resourceId " +
            "AND b.bookingDate = :date " +
-           "AND b.status IN ('CONFIRMED', 'CHECKED_IN') " +
+           "AND b.status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN') " +
            "AND b.startTime < :endTime AND b.endTime > :startTime")
     List<ResourceBooking> findConflicting(
             @Param("resourceId") Long resourceId,
             @Param("date") LocalDate date,
             @Param("startTime") LocalTime startTime,
             @Param("endTime") LocalTime endTime);
+
+    @Query("SELECT b FROM ResourceBooking b WHERE b.status IN ('PENDING', 'CONFIRMED') " +
+           "AND b.paymentStatus IN ('PENDING', 'INITIATED') " +
+           "AND b.holdExpiresAt IS NOT NULL AND b.holdExpiresAt < :now")
+    List<ResourceBooking> findExpiredUnpaidHolds(@Param("now") LocalDateTime now);
+
+    List<ResourceBooking> findByParentBookingIdOrderByBookingDateAsc(Long parentBookingId);
 
     @Query("SELECT b FROM ResourceBooking b WHERE b.resource.community.id = :communityId " +
            "AND b.bookingDate = :date " +
@@ -43,6 +56,16 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
     List<ResourceBooking> findTodaysByCommunity(
             @Param("communityId") Long communityId,
             @Param("date") LocalDate date);
+
+    @Query(value = "SELECT b FROM ResourceBooking b WHERE b.resource.community.id = :communityId " +
+            "AND b.bookingDate = :date AND b.status IN ('CONFIRMED', 'CHECKED_IN') " +
+            "ORDER BY b.resource.name, b.startTime",
+            countQuery = "SELECT COUNT(b) FROM ResourceBooking b WHERE b.resource.community.id = :communityId " +
+                    "AND b.bookingDate = :date AND b.status IN ('CONFIRMED', 'CHECKED_IN')")
+    Page<ResourceBooking> findTodaysByCommunity(
+            @Param("communityId") Long communityId,
+            @Param("date") LocalDate date,
+            Pageable pageable);
 
     long countByBookedByIdAndResourceIdAndStatusIn(Long userId, Long resourceId, List<BookingStatus> statuses);
 

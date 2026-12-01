@@ -5,7 +5,7 @@ import lombok.*;
 
 import java.time.Instant;
 
-@Entity
+@Entity(name = "AmenityBookingWaitlist")
 @Table(name = "booking_waitlist", indexes = {
     @Index(name = "idx_waitlist_slot", columnList = "slot_id, position"),
     @Index(name = "idx_waitlist_resident", columnList = "resident_id")

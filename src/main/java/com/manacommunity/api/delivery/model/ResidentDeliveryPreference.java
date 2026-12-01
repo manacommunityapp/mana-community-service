@@ -31,27 +31,31 @@ public class ResidentDeliveryPreference {
 
     @Column(name = "auto_approve_swiggy", nullable = false)
     @Builder.Default
-    private Boolean autoApproveSwiggy = true;
+    private Boolean autoApproveSwiggy = false;
 
     @Column(name = "auto_approve_zomato", nullable = false)
     @Builder.Default
-    private Boolean autoApproveZomato = true;
+    private Boolean autoApproveZomato = false;
 
     @Column(name = "auto_approve_blinkit", nullable = false)
     @Builder.Default
-    private Boolean autoApproveBlinkit = true;
+    private Boolean autoApproveBlinkit = false;
 
     @Column(name = "auto_approve_zepto", nullable = false)
     @Builder.Default
-    private Boolean autoApproveZepto = true;
+    private Boolean autoApproveZepto = false;
 
     @Column(name = "auto_approve_amazon", nullable = false)
     @Builder.Default
-    private Boolean autoApproveAmazon = true;
+    private Boolean autoApproveAmazon = false;
 
     @Column(name = "auto_approve_other", nullable = false)
     @Builder.Default
-    private Boolean autoApproveOther = true;
+    private Boolean autoApproveOther = false;
+
+    @Column(name = "auto_approval_opted_in", nullable = false)
+    @Builder.Default
+    private Boolean autoApprovalOptedIn = false;
 
     @Column(name = "default_leave_at_gate", nullable = false)
     @Builder.Default

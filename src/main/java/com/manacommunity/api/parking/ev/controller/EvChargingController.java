@@ -33,8 +33,7 @@ public class EvChargingController {
      */
     @PostMapping("/telemetry")
     public ResponseEntity<Void> recordTelemetry(@Valid @RequestBody EvTelemetryRequest request) {
-        evChargingService.processTelemetry(request);
-        return ResponseEntity.ok().build();
+        throw integrationUnavailable("EV telemetry requires a configured, authenticated charger webhook");
     }
 
     /**
@@ -45,9 +44,8 @@ public class EvChargingController {
     public ResponseEntity<EvChargingSessionResponse> startSession(
             @Valid @RequestBody StartChargingRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser resident = loggedInUserService.resolve(principal);
-        EvChargingSessionResponse response = evChargingService.startSession(resident, request);
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        loggedInUserService.resolve(principal);
+        throw integrationUnavailable("EV charging cannot start until charger telemetry is authenticated and configured");
     }
 
     /**
@@ -59,9 +57,8 @@ public class EvChargingController {
             @PathVariable Long sessionId,
             @Valid @RequestBody StopChargingRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser resident = loggedInUserService.resolve(principal);
-        EvChargingSessionResponse response = evChargingService.stopSession(resident, sessionId, request);
-        return ResponseEntity.ok(response);
+        loggedInUserService.resolve(principal);
+        throw integrationUnavailable("EV charging settlement requires a verified charger meter reading");
     }
 
     /**
@@ -79,8 +76,10 @@ public class EvChargingController {
      */
     @GetMapping("/chargers/{chargerId}/live")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<EvLiveTelemetryResponse> getLiveTelemetry(@PathVariable Long chargerId) {
-        return ResponseEntity.ok(evChargingService.getLiveTelemetry(chargerId));
+    public ResponseEntity<EvLiveTelemetryResponse> getLiveTelemetry(@PathVariable Long chargerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        LoggedInUserService.ResolvedUser user = loggedInUserService.resolveContext(principal);
+        return ResponseEntity.ok(evChargingService.getLiveTelemetry(chargerId, user.communityId()));
     }
 
     /**
@@ -98,47 +97,54 @@ public class EvChargingController {
     // /active-session) while the service uses /chargers and /sessions/*.
 
     @GetMapping("/stations")
-    public ResponseEntity<List<Map<String, Object>>> getStations(
-            @RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of());
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<EvChargerResponse>> getStations(@AuthenticationPrincipal UserPrincipal principal) {
+        LoggedInUserService.ResolvedUser user = loggedInUserService.resolveContext(principal);
+        return ResponseEntity.ok(evChargingService.getChargers(user.communityId()));
     }
 
     @GetMapping("/history")
-    public ResponseEntity<List<Map<String, Object>>> getHistory(
-            @RequestParam(required = false) Long userId) {
-        return ResponseEntity.ok(List.of());
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<EvChargingSessionResponse>> getHistory(@AuthenticationPrincipal UserPrincipal principal) {
+        LoggedInUserService.ResolvedUser user = loggedInUserService.resolveContext(principal);
+        return ResponseEntity.ok(evChargingService.getMySessions(user.user().getId()));
     }
 
     @PostMapping("/start")
-    public ResponseEntity<Map<String, Object>> startSessionFlat(
-            @RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of(
-                "sessionId", System.currentTimeMillis(),
-                "status", "CHARGING"
-        ));
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<EvChargingSessionResponse> startSessionFlat(
+            @Valid @RequestBody StartChargingRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        loggedInUserService.resolve(principal);
+        throw integrationUnavailable("EV charging cannot start until charger telemetry is authenticated and configured");
     }
 
     @PostMapping("/stop")
-    public ResponseEntity<Map<String, Object>> stopSessionFlat(
-            @RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of(
-                "success", true,
-                "status", "COMPLETED"
-        ));
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<EvChargingSessionResponse> stopSessionFlat(
+            @RequestParam Long sessionId,
+            @Valid @RequestBody StopChargingRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        loggedInUserService.resolve(principal);
+        throw integrationUnavailable("EV charging settlement requires a verified charger meter reading");
     }
 
     @PostMapping("/book")
-    public ResponseEntity<Map<String, Object>> bookSlot(
-            @RequestBody Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of(
-                "bookingId", System.currentTimeMillis(),
-                "status", "CONFIRMED"
-        ));
+    public ResponseEntity<?> bookSlot(@RequestBody(required = false) Object request) {
+        throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
+                "EV slot booking is unavailable because no reservation service is configured");
     }
 
     @GetMapping("/active-session")
-    public ResponseEntity<Map<String, Object>> getActiveSession(
-            @RequestParam(required = false) Long userId) {
-        return ResponseEntity.ok(Map.of("active", false));
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> getActiveSession(@AuthenticationPrincipal UserPrincipal principal) {
+        LoggedInUserService.ResolvedUser user = loggedInUserService.resolveContext(principal);
+        return ResponseEntity.ok(evChargingService.getActiveSession(user.user().getId())
+                .<Map<String, Object>>map(session -> Map.of("active", true, "session", session))
+                .orElseGet(() -> Map.of("active", false)));
+    }
+
+    private static org.springframework.web.server.ResponseStatusException integrationUnavailable(String message) {
+        return new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, message);
     }
 }

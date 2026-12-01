@@ -446,23 +446,9 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         if (order.getStatus() == CommerceOrderStatus.REFUNDED || order.getStatus() == CommerceOrderStatus.CANCELLED) {
             throw new IllegalStateException("Order is already refunded or cancelled.");
         }
-
-        String refundNumber = "REF-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        CommerceRefund refund = CommerceRefund.builder()
-                .refundNumber(refundNumber)
-                .orderId(order.getId())
-                .orderNumber(order.getOrderNumber())
-                .amount(order.getTotalAmount())
-                .reason(reason != null ? reason : "Order refund requested")
-                .status("PROCESSED")
-                .bankReference("UPI-REF-" + System.currentTimeMillis())
-                .build();
-
-        CommerceRefund saved = refundRepository.save(refund);
-        order.setStatus(CommerceOrderStatus.REFUNDED);
-        orderRepository.save(order);
-
-        return saved;
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Commerce refunds are unavailable until a verified payment-provider refund integration is configured.");
     }
 
     @Override
@@ -844,17 +830,21 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
             throw new AccessDeniedException("Dispute does not belong to your community.");
         }
 
-        dispute.setResolution(resolution);
+        if ("REFUND".equalsIgnoreCase(resolution)) {
+            processRefund(admin, dispute.getOrder().getOrderNumber(), "Admin resolved dispute: " + disputeCode);
+        }
+
+        if (resolution == null || !List.of("REFUND", "REJECTED", "ACKNOWLEDGED").contains(resolution.trim().toUpperCase())) {
+            throw new IllegalArgumentException("Unsupported dispute resolution.");
+        }
+        if (!"SUBMITTED".equalsIgnoreCase(dispute.getStatus())) {
+            throw new IllegalStateException("Only submitted disputes can be resolved.");
+        }
+        dispute.setResolution(resolution.trim().toUpperCase());
         dispute.setAdminNote(adminNote);
         dispute.setResolvedBy(admin);
         dispute.setResolvedAt(Instant.now());
         dispute.setStatus("RESOLVED");
-
-        if ("REFUND".equalsIgnoreCase(resolution)) {
-            try {
-                processRefund(admin, dispute.getOrder().getOrderNumber(), "Admin resolved dispute: " + disputeCode);
-            } catch (Exception ignored) {}
-        }
 
         CommerceDispute saved = disputeRepository.save(dispute);
         return toDisputeDto(saved);

@@ -8,6 +8,10 @@ import com.manacommunity.api.homeservice.model.enums.HomeServiceBidStatus;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceRequirementStatus;
 import com.manacommunity.api.homeservice.repository.HomeServiceRequirementRepository;
 import com.manacommunity.api.homeservice.repository.RequirementWorkerResponseRepository;
+import com.manacommunity.api.homeservice.repository.HomeServiceWorkerRepository;
+import com.manacommunity.api.config.tenant.TenantContext;
+import com.manacommunity.api.user.model.AppUser;
+import org.springframework.security.access.AccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,16 +24,20 @@ import java.util.UUID;
 public class HomeServiceRequirementService {
     private final HomeServiceRequirementRepository requirementRepository;
     private final RequirementWorkerResponseRepository responseRepository;
+    private final HomeServiceWorkerRepository workerRepository;
 
     @Transactional
-    public HomeServiceRequirementEntity createRequirement(HomeServiceRequirementRequest req) {
+    public HomeServiceRequirementEntity createRequirement(HomeServiceRequirementRequest req, AppUser actor) {
+        String communityId = String.valueOf(TenantContext.requireCommunityId());
+        if (actor.getCommunity() == null || !communityId.equals(String.valueOf(actor.getCommunity().getId()))) throw new AccessDeniedException("Resident is outside the active community.");
+        if (actor.getFlatNo() == null || actor.getFlatNo().isBlank()) throw new AccessDeniedException("A verified resident flat is required.");
         HomeServiceRequirementEntity entity = HomeServiceRequirementEntity.builder()
                 .id(UUID.randomUUID().toString())
-                .communityId(req.getCommunityId())
-                .residentUserId(req.getResidentUserId())
-                .residentName(req.getResidentName())
-                .flatNumber(req.getFlatNumber())
-                .tower(req.getTower())
+                .communityId(communityId)
+                .residentUserId(String.valueOf(actor.getId()))
+                .residentName(actor.getName())
+                .flatNumber(actor.getFlatNo())
+                .tower(actor.getTower())
                 .categoryId(req.getCategoryId())
                 .frequency(req.getFrequency())
                 .preferredDays(req.getPreferredDays() != null ? String.join(",", req.getPreferredDays()) : null)
@@ -52,13 +60,20 @@ public class HomeServiceRequirementService {
     }
 
     @Transactional
-    public RequirementWorkerResponseEntity submitBid(HomeServiceBidRequest req) {
+    public RequirementWorkerResponseEntity submitBid(HomeServiceBidRequest req, AppUser actor) {
+        String communityId = String.valueOf(TenantContext.requireCommunityId());
+        HomeServiceRequirementEntity requirement = requirementRepository.findById(req.getRequestId())
+                .orElseThrow(() -> new com.manacommunity.api.homeservice.exception.HomeServiceNotFoundException("Requirement not found."));
+        if (!communityId.equals(requirement.getCommunityId()) || requirement.getStatus() != HomeServiceRequirementStatus.OPEN) throw new AccessDeniedException("Requirement is unavailable in the active community.");
+        var worker = workerRepository.findById(req.getWorkerId())
+                .orElseThrow(() -> new com.manacommunity.api.homeservice.exception.HomeServiceNotFoundException("Worker not found."));
+        if (!communityId.equals(worker.getCommunityId()) || !String.valueOf(actor.getId()).equals(worker.getUserId())) throw new AccessDeniedException("Only a registered worker in this community can submit a bid.");
+        if (req.getProposedPrice() == null || req.getProposedPrice().signum() <= 0) throw new IllegalArgumentException("A positive proposed price is required.");
         RequirementWorkerResponseEntity bid = RequirementWorkerResponseEntity.builder()
                 .id(UUID.randomUUID().toString())
                 .requestId(req.getRequestId())
                 .workerId(req.getWorkerId())
-                .workerName(req.getWorkerName())
-                .workerPhone(req.getWorkerPhone())
+                .workerName(worker.getDisplayName())
                 .proposedPrice(req.getProposedPrice())
                 .message(req.getMessage())
                 .status(HomeServiceBidStatus.PENDING)
@@ -75,7 +90,15 @@ public class HomeServiceRequirementService {
         return bid;
     }
 
-    public List<RequirementWorkerResponseEntity> getBidsForRequirement(String requestId) {
+    public List<RequirementWorkerResponseEntity> getBidsForRequirement(String requestId, AppUser actor) {
+        String communityId = String.valueOf(TenantContext.requireCommunityId());
+        HomeServiceRequirementEntity requirement = requirementRepository.findById(requestId)
+                .orElseThrow(() -> new com.manacommunity.api.homeservice.exception.HomeServiceNotFoundException("Requirement not found."));
+        String role = actor.getRole() == null ? "" : actor.getRole().replace("ROLE_", "").toUpperCase();
+        boolean admin = role.equals("ADMIN") || role.equals("COMMUNITY_ADMIN") || role.equals("SUPER_ADMIN");
+        if (!communityId.equals(requirement.getCommunityId()) || (!admin && !String.valueOf(actor.getId()).equals(requirement.getResidentUserId()))) {
+            throw new AccessDeniedException("Only the requirement resident or an administrator can view bids.");
+        }
         return responseRepository.findByRequestIdOrderByCreatedAtAsc(requestId);
     }
 }

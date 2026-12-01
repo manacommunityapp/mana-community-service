@@ -48,6 +48,7 @@ public class TaxRuleVersionEntity {
     @Column(name = "rule_spec", columnDefinition = "jsonb", nullable = false)
     private Map<String, Object> ruleSpec;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "spec_sha256", nullable = false, length = 64)
     private String specSha256;
 }

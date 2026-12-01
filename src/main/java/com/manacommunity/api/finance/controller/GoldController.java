@@ -1,12 +1,16 @@
 package com.manacommunity.api.finance.controller;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
 
 @RestController
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RequestMapping("/api/v1/gold")
 public class GoldController {
 

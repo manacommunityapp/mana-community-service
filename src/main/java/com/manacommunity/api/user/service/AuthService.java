@@ -21,6 +21,13 @@ public interface AuthService {
      */
     void logout(Long userId, String email, String accessToken);
 
+    /**
+     * Blacklists both the access token and any active refresh token, then records a logout audit entry.
+     */
+    default void logout(Long userId, String email, String accessToken, String refreshToken) {
+        logout(userId, email, accessToken);
+    }
+
     boolean submitKyc(Long userId, KycRequest req);
 
     /** Sends a 6-digit OTP verification code to the supplied email address to verify it before signup. */

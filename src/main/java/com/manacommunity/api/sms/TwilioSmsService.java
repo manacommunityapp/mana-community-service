@@ -45,8 +45,8 @@ public class TwilioSmsService implements SmsService {
         }
 
         if (!props.isEnabled() || isBlank(props.getAccountSid())) {
-            log.info("[SMS DISABLED] Would send to {}: {}", normalizedPhone, truncate(body));
-            return SmsResult.ok("STUB-" + System.currentTimeMillis());
+            log.warn("SMS delivery is disabled or missing Twilio credentials; no message sent to {}", normalizedPhone);
+            return SmsResult.fail("SMS delivery is not configured");
         }
 
         return doSend(props.getFromNumber(), normalizedPhone, body, "SMS");
@@ -60,8 +60,8 @@ public class TwilioSmsService implements SmsService {
         }
 
         if (!props.isEnabled() || isBlank(props.getAccountSid())) {
-            log.info("[WHATSAPP DISABLED] Would send to {}: {}", normalizedPhone, truncate(body));
-            return SmsResult.ok("STUB-" + System.currentTimeMillis());
+            log.warn("WhatsApp delivery is disabled or missing Twilio credentials; no message sent to {}", normalizedPhone);
+            return SmsResult.fail("WhatsApp delivery is not configured");
         }
 
         String whatsappTo = "whatsapp:" + normalizedPhone;
@@ -112,10 +112,6 @@ public class TwilioSmsService implements SmsService {
             cleaned = props.getDefaultCountryCode() + cleaned;
         }
         return cleaned;
-    }
-
-    private String truncate(String s) {
-        return s != null && s.length() > 100 ? s.substring(0, 100) + "..." : s;
     }
 
     private boolean isBlank(String s) {

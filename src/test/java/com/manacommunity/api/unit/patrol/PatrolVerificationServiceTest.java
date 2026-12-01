@@ -4,7 +4,7 @@ import com.manacommunity.api.model.Community;
 import com.manacommunity.api.patrol.dto.PatrolDtos.*;
 import com.manacommunity.api.patrol.entity.PatrolCheckpointNode;
 import com.manacommunity.api.patrol.entity.PatrolScanAudit;
-import com.manacommunity.api.patrol.repository.PatrolRepositories.*;
+import com.manacommunity.api.patrol.repository.*;
 import com.manacommunity.api.patrol.service.impl.PatrolVerificationServiceImpl;
 import com.manacommunity.api.user.model.AppUser;
 import org.junit.jupiter.api.BeforeEach;

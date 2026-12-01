@@ -7,7 +7,7 @@ import lombok.*;
 import java.time.Instant;
 import java.time.LocalDate;
 
-@Entity
+@Entity(name = "FreshDispatchVendorPicklist")
 @Table(
     name = "fresh_vendor_picklist",
     schema = "manacommunity",

@@ -5,8 +5,10 @@ import com.manacommunity.api.testautomation.entity.ApiContractTest.*;
 import com.manacommunity.api.testautomation.entity.MobileUiTest.*;
 import com.manacommunity.api.testautomation.entity.HardwareSimulatorTest.*;
 import com.manacommunity.api.testautomation.repository.*;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -19,6 +21,7 @@ public class TestAutomationController {
     private final ApiContractTestRepository apiRepo;
     private final MobileUiTestRepository mobileRepo;
     private final HardwareSimulatorTestRepository hwRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     public record AutomationDashboard(
             long totalTests, long passed, long failed, long pending, double passRate,
@@ -52,7 +55,9 @@ public class TestAutomationController {
     }
 
     @PostMapping("/seed-demo")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> seedDemo() {
+        demoEndpointGuard.requireEnabled();
         apiRepo.deleteAll(); mobileRepo.deleteAll(); hwRepo.deleteAll();
 
         apiRepo.saveAll(List.of(

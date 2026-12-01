@@ -313,7 +313,8 @@ public class AdminController {
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<List<Map<String, Object>>> getPrivacyRequests(
             @RequestParam(required = false) String status) {
-        return ResponseEntity.ok(List.of());
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+                "Privacy request storage and workflow are not configured");
     }
 
     @PostMapping("/privacy/requests/{requestId}/approve")
@@ -321,7 +322,8 @@ public class AdminController {
     public ResponseEntity<Map<String, Object>> approvePrivacyRequest(
             @PathVariable Long requestId,
             @RequestBody(required = false) Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("success", true, "requestId", requestId, "status", "APPROVED"));
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+                "Privacy request storage and approval workflow are not configured");
     }
 
     @PostMapping("/privacy/requests/{requestId}/reject")
@@ -329,6 +331,7 @@ public class AdminController {
     public ResponseEntity<Map<String, Object>> rejectPrivacyRequest(
             @PathVariable Long requestId,
             @RequestBody(required = false) Map<String, Object> body) {
-        return ResponseEntity.ok(Map.of("success", true, "requestId", requestId, "status", "REJECTED"));
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+                "Privacy request storage and approval workflow are not configured");
     }
 }

@@ -8,4 +8,5 @@ import java.util.Optional;
 @Repository("homeServiceWorkerGatePassRecordRepository")
 public interface WorkerGatePassRecordRepository extends JpaRepository<WorkerGatePassRecordEntity, String> {
     Optional<WorkerGatePassRecordEntity> findTopByWorkerIdOrderByCreatedAtDesc(String workerId);
+    Optional<WorkerGatePassRecordEntity> findTopByWorkerIdAndCommunityIdOrderByCreatedAtDesc(String workerId, String communityId);
 }

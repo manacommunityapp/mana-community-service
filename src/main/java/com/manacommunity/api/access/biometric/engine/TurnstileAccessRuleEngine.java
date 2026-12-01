@@ -36,17 +36,27 @@ public class TurnstileAccessRuleEngine {
 
         // 1. Turnstile status check (Lockdown mode)
         if (turnstile.getStatus() == TurnstileStatus.LOCKDOWN) {
-            // Only security guards may pass during active lockdown
-            if (enrollmentOpt.isPresent() && enrollmentOpt.get().getPersonType() == BiometricPersonType.SECURITY_GUARD) {
+            // Emergency bypass still requires a live, enrolled guard match and a
+            // liveness result. Lockdown must not bypass revocation or spoof checks.
+            boolean verifiedGuard = enrollmentOpt.isPresent()
+                    && enrollmentOpt.get().getPersonType() == BiometricPersonType.SECURITY_GUARD
+                    && enrollmentOpt.get().getEnrollmentStatus() == EnrollmentStatus.ENROLLED
+                    && (enrollmentOpt.get().getExpirationDate() == null
+                        || !checkTime.isAfter(enrollmentOpt.get().getExpirationDate()))
+                    && confidenceScore != null
+                    && confidenceScore.compareTo(MIN_MATCH_CONFIDENCE) >= 0
+                    && livenessScore != null
+                    && livenessScore.compareTo(MIN_LIVENESS_SCORE) >= 0;
+            if (verifiedGuard) {
                 return new RuleEvaluation(AccessDecision.GRANTED_OPEN, true, "Emergency Security Bypass");
             }
             return new RuleEvaluation(AccessDecision.DENIED_LOCKDOWN, false, "Turnstile is in security lockdown");
         }
 
         // 2. Anti-spoofing liveness check (reject printed photos / phone screen replays)
-        if (livenessScore != null && livenessScore.compareTo(MIN_LIVENESS_SCORE) < 0) {
+        if (livenessScore == null || livenessScore.compareTo(MIN_LIVENESS_SCORE) < 0) {
             return new RuleEvaluation(AccessDecision.DENIED_UNENROLLED, false,
-                    "Anti-spoofing liveness failed (" + livenessScore + " < " + MIN_LIVENESS_SCORE + ")");
+                    "Anti-spoofing liveness is missing or failed (" + livenessScore + " < " + MIN_LIVENESS_SCORE + ")");
         }
 
         // 3. Confidence check
@@ -62,7 +72,7 @@ public class TurnstileAccessRuleEngine {
         BiometricUserEnrollment enrollment = enrollmentOpt.get();
 
         // 4. Enrollment status (revocation/expiry)
-        if (enrollment.getEnrollmentStatus() == EnrollmentStatus.REVOKED) {
+        if (enrollment.getEnrollmentStatus() != EnrollmentStatus.ENROLLED) {
             return new RuleEvaluation(AccessDecision.DENIED_REVOKED, false, "Biometric enrollment revoked");
         }
 
@@ -89,20 +99,27 @@ public class TurnstileAccessRuleEngine {
     }
 
     private boolean isWithinTimeWindow(LocalTime time, String startStr, String endStr) {
-        if (startStr == null || endStr == null) return true;
+        if (startStr == null || startStr.isBlank() || endStr == null || endStr.isBlank()) return false;
         try {
             LocalTime start = LocalTime.parse(startStr, TIME_FORMATTER);
             LocalTime end = LocalTime.parse(endStr, TIME_FORMATTER);
-            return !time.isBefore(start) && !time.isAfter(end);
+            if (start.equals(end)) return false;
+            if (start.isBefore(end)) return !time.isBefore(start) && !time.isAfter(end);
+            return !time.isBefore(start) || !time.isAfter(end);
         } catch (Exception e) {
-            return true;
+            return false;
         }
     }
 
     private boolean isDayAllowed(DayOfWeek day, String allowedDaysStr) {
-        if (allowedDaysStr == null || allowedDaysStr.isBlank()) return true;
-        String dayAbbr = day.name().substring(0, 3); // MON, TUE, etc.
-        return allowedDaysStr.toUpperCase().contains(dayAbbr);
+        if (allowedDaysStr == null || allowedDaysStr.isBlank()) return false;
+        String dayName = day.name();
+        for (String token : allowedDaysStr.toUpperCase(java.util.Locale.ROOT).split("[,;|\\s]+")) {
+            if (dayName.equals(token) || dayName.startsWith(token) && token.length() == 3) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public record RuleEvaluation(AccessDecision decision, boolean unlockRelay, String reason) {}

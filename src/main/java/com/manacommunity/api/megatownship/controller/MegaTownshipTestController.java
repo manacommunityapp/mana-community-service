@@ -1,5 +1,7 @@
 package com.manacommunity.api.megatownship.controller;
 
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.megatownship.entity.*;
 import com.manacommunity.api.megatownship.repository.*;
 import org.springframework.http.ResponseEntity;
@@ -7,6 +9,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RestController
 @RequestMapping("/api/mega-township-test")
 public class MegaTownshipTestController {
