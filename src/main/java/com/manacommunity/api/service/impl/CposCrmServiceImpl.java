@@ -70,20 +70,16 @@ public class CposCrmServiceImpl {
     // ── Leads ─────────────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
-    public List<CposCrmLeadDto> getLeads(AppUser user, String stage) {
+    public Page<CposCrmLeadDto> getLeads(AppUser user, String stage, org.springframework.data.domain.Pageable pageable) {
         Long communityId = user.getCommunity().getId();
-        List<CposCrmLead> leads;
+        Page<CposCrmLead> leads;
         if (isCrmAdmin(user)) {
-            leads = stage != null
-                    ? leadRepo.findByCommunityAndStage(communityId, stage, PageRequest.of(0, 200)).getContent()
-                    : leadRepo.findByCommunityIdAndDeletedFalseOrderByCreatedAtDesc(communityId);
+            leads = leadRepo.findByCommunityAndStage(communityId, stage, pageable);
         } else {
             String agentName = user.getFullName() != null ? user.getFullName() : user.getEmail();
-            leads = stage != null
-                    ? leadRepo.findByCommunityAndAssignedToAndStage(communityId, agentName, stage, PageRequest.of(0, 200)).getContent()
-                    : leadRepo.findByCommunityIdAndAssignedToAndDeletedFalseOrderByCreatedAtDesc(communityId, agentName);
+            leads = leadRepo.findByCommunityAndAssignedToAndStage(communityId, agentName, stage, pageable);
         }
-        return leads.stream().map(this::toLeadDto).collect(Collectors.toList());
+        return leads.map(this::toLeadDto);
     }
 
     @Transactional(readOnly = true)
@@ -710,13 +706,10 @@ public class CposCrmServiceImpl {
     }
 
     @Transactional(readOnly = true)
-    public List<CposCrmLeadDto> getDueFollowUps(AppUser user) {
-        LocalDateTime now = LocalDateTime.now();
-        return leadRepo.findByCommunityIdAndDeletedFalseOrderByCreatedAtDesc(user.getCommunity().getId())
-                .stream()
-                .filter(l -> l.getFollowUpAt() != null && !l.getFollowUpAt().isAfter(now))
-                .map(this::toLeadDto)
-                .collect(Collectors.toList());
+    public Page<CposCrmLeadDto> getDueFollowUps(AppUser user, org.springframework.data.domain.Pageable pageable) {
+        String assignedTo = isCrmAdmin(user) ? null : (user.getFullName() != null ? user.getFullName() : user.getEmail());
+        return leadRepo.findDueFollowUps(user.getCommunity().getId(), assignedTo, LocalDateTime.now(), pageable)
+                .map(this::toLeadDto);
     }
 
     private int computeScore(CposCrmLead l) {

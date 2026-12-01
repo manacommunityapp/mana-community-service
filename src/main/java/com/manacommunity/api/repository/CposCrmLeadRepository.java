@@ -63,6 +63,14 @@ public interface CposCrmLeadRepository extends JpaRepository<CposCrmLead, Long> 
             @Param("stage") String stage,
             Pageable pageable);
 
+    @Query("SELECT l FROM CposCrmLead l WHERE l.community.id = :communityId " +
+           "AND l.deleted = false AND l.followUpAt IS NOT NULL AND l.followUpAt <= :now " +
+           "AND (:assignedTo IS NULL OR l.assignedTo = :assignedTo) ORDER BY l.followUpAt ASC")
+    Page<CposCrmLead> findDueFollowUps(@Param("communityId") Long communityId,
+                                       @Param("assignedTo") String assignedTo,
+                                       @Param("now") java.time.LocalDateTime now,
+                                       Pageable pageable);
+
     @Query("SELECT DISTINCT l.assignedTo FROM CposCrmLead l " +
            "WHERE l.community.id = :communityId AND l.deleted = false " +
            "AND l.assignedTo IS NOT NULL ORDER BY l.assignedTo")

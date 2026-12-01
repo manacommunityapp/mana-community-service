@@ -6,6 +6,9 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +33,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Slf4j
 public class PersonalFinanceController {
+
+    public record ParseTextRequest(@NotBlank @Size(max = 2000) String text) {}
+    public record PayInstallmentRequest(@DecimalMin("0.01") BigDecimal amount, @Size(max = 80) String accountId) {}
 
     private final PersonalFinanceService financeService;
     private final LoggedInUserService loggedInUserService;
@@ -91,9 +97,11 @@ public class PersonalFinanceController {
             @RequestParam(value = "limit", defaultValue = "50") int limit,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        int safePage = Math.max(0, page);
-        int safeLimit = Math.max(1, Math.min(limit, 100));
-        return ResponseEntity.ok(financeService.getTransactions(user, type, categoryId, accountId, from, to, tag, safePage, safeLimit));
+        if (page < 0 || limit < 1) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,
+                    "page must be non-negative and limit must be positive");
+        }
+        return ResponseEntity.ok(financeService.getTransactions(user, type, categoryId, accountId, from, to, tag, page, Math.min(limit, 100)));
     }
 
     @GetMapping({"/api/v1/personal-finance/transactions/{id}", "/api/personal-finance/transactions/{id}", "/personal-finance/transactions/{id}"})
@@ -132,11 +140,10 @@ public class PersonalFinanceController {
     
     @PostMapping({"/api/v1/personal-finance/transactions/parse-text", "/api/personal-finance/transactions/parse-text", "/personal-finance/transactions/parse-text"})
     public ResponseEntity<CreatePersonalTransactionDto> parseNaturalLanguageText(
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody ParseTextRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String text = body != null ? body.get("text") : "";
-        return ResponseEntity.ok(financeService.parseNaturalLanguageText(text, user));
+        return ResponseEntity.ok(financeService.parseNaturalLanguageText(body.text(), user));
     }
 
     // ─── Dashboard Summary ──────────────────────────────────────────────────────
@@ -272,11 +279,11 @@ public class PersonalFinanceController {
     @PostMapping({"/api/v1/personal-finance/installments/{id}/pay", "/api/personal-finance/installments/{id}/pay", "/personal-finance/installments/{id}/pay"})
     public ResponseEntity<PersonalInstallmentDto> payInstallment(
             @PathVariable("id") String id,
-            @RequestBody(required = false) Map<String, Object> body,
+            @Valid @RequestBody(required = false) PayInstallmentRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        BigDecimal amount = body != null && body.get("amount") != null ? new BigDecimal(body.get("amount").toString()) : null;
-        String accountId = body != null && body.get("accountId") != null ? body.get("accountId").toString() : null;
+        BigDecimal amount = body != null ? body.amount() : null;
+        String accountId = body != null ? body.accountId() : null;
         return ResponseEntity.ok(financeService.payInstallment(id, amount, accountId, user));
     }
 
