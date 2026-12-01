@@ -19,6 +19,7 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
             Long communityId, String status, Pageable pageable);
 
     List<Invoice> findByResidentIdOrderByGeneratedAtDesc(Long residentId);
+    Page<Invoice> findByResidentIdOrderByGeneratedAtDesc(Long residentId, Pageable pageable);
 
     List<Invoice> findByExpenseId(Long expenseId);
 

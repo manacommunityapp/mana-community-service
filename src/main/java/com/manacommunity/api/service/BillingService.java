@@ -15,7 +15,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -102,8 +101,10 @@ public class BillingService {
             return 0;
         }
 
-        BigDecimal perResidentAmount = expense.getAmount()
-                .divide(BigDecimal.valueOf(residents.size()), 2, RoundingMode.CEILING);
+        BigDecimal totalExpense = expense.getAmount().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal perResidentBase = totalExpense.divide(BigDecimal.valueOf(residents.size()), 2, RoundingMode.DOWN);
+        long extraCents = totalExpense.subtract(perResidentBase.multiply(BigDecimal.valueOf(residents.size())))
+                .movePointRight(2).longValueExact();
 
         AtomicInteger sequence = new AtomicInteger(1);
         String datePrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
@@ -111,6 +112,10 @@ public class BillingService {
 
         int generated = 0;
         for (AppUser resident : residents) {
+            BigDecimal perResidentAmount = perResidentBase;
+            if (generated < extraCents) {
+                perResidentAmount = perResidentAmount.add(new BigDecimal("0.01"));
+            }
             GstBreakdown gst = calculateGst(perResidentAmount);
 
             String invoiceNumber = String.format("INV-%s-%04d", datePrefix, sequence.getAndIncrement());
@@ -146,11 +151,9 @@ public class BillingService {
      */
     @Transactional
     public Invoice markAsPaid(Long invoiceId, Long communityId) {
-        Invoice invoice = invoiceRepository.findByIdAndCommunityId(invoiceId, communityId)
-                .orElseThrow(() -> new IllegalArgumentException("Invoice not found: " + invoiceId));
-        invoice.setStatus("PAID");
-        invoice.setPaidAt(LocalDateTime.now());
-        return invoiceRepository.save(invoice);
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Invoices can only be marked paid by a verified payment or wallet settlement.");
     }
 
     public record GstBreakdown(
