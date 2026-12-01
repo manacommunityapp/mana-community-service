@@ -25,6 +25,9 @@ public class UserDataExportService {
     private final FamilyMemberRepository familyMemberRepo;
     private final VisitorPassRepository visitorPassRepo;
     private final MarketOrderRepository marketOrderRepo;
+    private final ConsentRecordRepository consentRepo;
+    private final DataRightsRequestRepository rightsRepo;
+    private final DataDeletionService dataDeletionService;
     private final UserPrivacySettingsService privacySettingsService;
     private final PrivacyAuditService privacyAuditService;
 
@@ -116,6 +119,9 @@ public class UserDataExportService {
                 .familyMembers(familyList)
                 .visitorPasses(visitorList)
                 .marketplaceOrders(orderList)
+                .consentHistory(consentRepo.findByUserId(userId))
+                .dataRightsRequests(rightsRepo.findByUserIdOrderByCreatedAtDesc(userId))
+                .deletionRequests(dataDeletionService.getUserRequests(userId))
                 .build();
     }
 }

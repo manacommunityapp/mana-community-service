@@ -91,6 +91,7 @@ public class HomeServiceWorkerService {
     }
 
     public List<HomeServiceWorkerEntity> getWorkers(String communityId, String category, BigDecimal minRating, HomeServiceVerificationStatus status) {
+        requireCommunity(communityId);
         List<HomeServiceWorkerEntity> workers = workerRepository.searchWorkers(communityId, minRating, status);
 
         // Enrich with primary skill / category
@@ -117,9 +118,10 @@ public class HomeServiceWorkerService {
         return workers;
     }
 
-    public HomeServiceWorkerEntity getWorkerById(String workerId) {
-        HomeServiceWorkerEntity worker = workerRepository.findById(workerId)
-                .orElseThrow(() -> new HomeServiceNotFoundException("Worker not found: " + workerId));
+    public HomeServiceWorkerEntity getWorkerById(String workerId, String communityId) {
+        requireCommunity(communityId);
+        HomeServiceWorkerEntity worker = workerRepository.findById(workerId).orElseThrow(() -> new HomeServiceNotFoundException("Worker not found: " + workerId));
+        if (!communityId.equals(worker.getCommunityId())) throw new AccessDeniedException("Worker is outside the active community.");
         List<WorkerServiceSkillEntity> skills = skillRepository.findByWorkerId(worker.getId());
         if (!skills.isEmpty()) {
             worker.setCategory(skills.get(0).getCategoryId());
@@ -127,20 +129,32 @@ public class HomeServiceWorkerService {
         return worker;
     }
 
-    public List<WorkerServiceSkillEntity> getWorkerSkills(String workerId) {
+    public List<WorkerServiceSkillEntity> getWorkerSkills(String workerId, String communityId) {
+        getWorkerById(workerId, communityId);
         return skillRepository.findByWorkerId(workerId);
     }
 
-    public List<WorkerAvailabilitySlotEntity> getWorkerSlots(String workerId) {
+    public List<WorkerAvailabilitySlotEntity> getWorkerSlots(String workerId, String communityId) {
+        getWorkerById(workerId, communityId);
         return slotRepository.findByWorkerId(workerId);
     }
 
-    public List<WorkerFlatAssignmentEntity> getWorkerFlats(String workerId) {
-        return assignmentRepository.findByWorkerIdAndActiveTrue(workerId);
+    public List<WorkerFlatAssignmentEntity> getWorkerFlats(String workerId, String communityId, Long actorUserId, boolean administrator) {
+        HomeServiceWorkerEntity worker = getWorkerById(workerId, communityId);
+        if (!administrator && (actorUserId == null || !String.valueOf(actorUserId).equals(worker.getUserId()))) throw new AccessDeniedException("Only the assigned worker or a community administrator can view assigned flats.");
+        return assignmentRepository.findByWorkerIdAndActiveTrue(workerId).stream()
+                .filter(assignment -> communityId.equals(assignment.getCommunityId())).toList();
+    }
+
+    private void requireCommunity(String communityId) {
+        Long activeCommunityId = TenantContext.getCommunityId();
+        if (activeCommunityId == null || !String.valueOf(activeCommunityId).equals(communityId)) throw new AccessDeniedException("Requested community does not match the active tenant.");
     }
 
     @Transactional
-    public HomeServiceWorkerEntity registerWorker(HomeServiceWorkerEntity worker) {
+    public HomeServiceWorkerEntity registerWorker(HomeServiceWorkerEntity worker, String communityId) {
+        requireCommunity(communityId);
+        worker.setCommunityId(communityId);
         if (worker.getId() == null) {
             worker.setId(UUID.randomUUID().toString());
         }
@@ -151,7 +165,7 @@ public class HomeServiceWorkerService {
 
     @Transactional
     public HomeServiceWorkerEntity updateVerification(String workerId, HomeServiceVerificationStatus status, boolean policeVerified, boolean communityVerified) {
-        HomeServiceWorkerEntity worker = getWorkerById(workerId);
+        HomeServiceWorkerEntity worker = workerRepository.findById(workerId).orElseThrow(() -> new HomeServiceNotFoundException("Worker not found: " + workerId));
         worker.setVerificationStatus(status);
         worker.setPoliceVerified(policeVerified);
         worker.setCommunityVerified(communityVerified);

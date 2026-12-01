@@ -61,6 +61,15 @@ public abstract class BaseWebMvcTest {
     protected com.manacommunity.api.platform.idempotency.IdempotencyInterceptor idempotencyInterceptor;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.manacommunity.api.config.datasource.TenantConnectionGuard tenantConnectionGuard;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.manacommunity.api.platform.tenant.TenantRateLimitService tenantRateLimitService;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected org.springframework.messaging.simp.SimpMessagingTemplate simpMessagingTemplate;
+
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.manacommunity.platform.ratelimit.RateLimitInterceptor rateLimitInterceptor;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean

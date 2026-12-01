@@ -11,6 +11,7 @@ import com.manacommunity.api.partnerapi.repository.PartnerWebhookKeyRepository;
 import com.manacommunity.api.partnerapi.repository.WebhookNonceJournalRepository;
 import com.manacommunity.api.payments.config.CashfreeProperties;
 import com.manacommunity.api.payments.config.RazorpayProperties;
+import com.manacommunity.api.payments.service.CashfreePaymentService;
 import com.manacommunity.api.payments.webhook.entity.GatewayWebhookInbox;
 import com.manacommunity.api.payments.webhook.repository.GatewayWebhookInboxRepository;
 import com.manacommunity.api.payments.webhook.service.GatewayWebhookInboxService;
@@ -52,6 +53,7 @@ class PartnerEcosystemHardeningTest {
     @Mock private GatewayWebhookInboxRepository inboxRepo;
     @Mock private ExotelCallSessionRepository exotelRepo;
     @Mock private PaymentWebhookReconciliationService reconciliationService;
+    @Mock private CashfreePaymentService cashfreePaymentService;
     @Mock private RazorpayProperties razorpayProperties;
     @Mock private AuditJournalService auditJournalService;
 
@@ -190,12 +192,13 @@ class PartnerEcosystemHardeningTest {
                 .eventId("evt_cf_77").eventType("PAYMENT_SUCCESS_WEBHOOK").payload(rawBody).status("RECEIVED").build();
         when(inboxRepo.save(any())).thenReturn(savedRow);
         when(inboxRepo.findById(55L)).thenReturn(Optional.of(savedRow));
-        when(reconciliationService.processCashfreeWebhook(any(), any(), any())).thenReturn(true);
+        doNothing().when(cashfreePaymentService).processWebhook(rawBody, sig, ts);
 
         PaymentWebhookReconciliationController controller = new PaymentWebhookReconciliationController(
                 reconciliationService, razorpayProperties, new ObjectMapper());
         ReflectionTestUtils.setField(controller, "cashfreeProperties", cfProps);
         ReflectionTestUtils.setField(controller, "webhookInboxService", inboxService);
+        ReflectionTestUtils.setField(controller, "cashfreePaymentService", cashfreePaymentService);
 
         var resp = controller.handleCashfree(rawBody, sig, ts);
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -211,8 +214,10 @@ class PartnerEcosystemHardeningTest {
 
         GatewayWebhookRetryScheduler retryScheduler = new GatewayWebhookRetryScheduler(inboxService, inboxRepo, new ObjectMapper());
         retryScheduler.setReconciliationService(reconciliationService);
+        retryScheduler.setCashfreePaymentService(cashfreePaymentService);
         assertThat(retryScheduler.processFailedWebhooks()).isEqualTo(1);
         assertThat(failedRow.getStatus()).isEqualTo("PROCESSED");
+        verify(cashfreePaymentService).processPreviouslyVerifiedWebhook(rawBody);
     }
 
     @Test

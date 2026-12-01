@@ -67,6 +67,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -286,7 +287,7 @@ class SecurityComplianceHardeningTest {
         expiredOrder.setCreatedAt(LocalDateTime.now().minusDays(120));
 
         when(policyRepo.findByIsActiveTrue()).thenReturn(List.of(policy));
-        when(orderRepo.findAll(any(Pageable.class)))
+        when(orderRepo.findByCommunityId(eq(5L), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(List.of(expiredOrder), PageRequest.of(0, 2000), 1));
 
         retentionService.executeRetentionEnforcement();

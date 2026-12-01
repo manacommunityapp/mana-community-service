@@ -99,8 +99,9 @@ public class DataDeletionService {
     public DataDeletionRequestDto processDeletion(Long requestId, Long processedByUserId, String notes, Long adminCommunityId, boolean superAdmin) {
         DataDeletionRequest request = requestRepo.findById(requestId).orElseThrow(() -> new ResourceNotFoundException("DataDeletionRequest", requestId));
         requireCommunityScope(request, adminCommunityId, superAdmin);
-        if (request.getStatus() == DataDeletionRequest.DeletionStatus.COMPLETED) {
-            throw new InvalidInputException("Request has already been processed.");
+        if (request.getStatus() != DataDeletionRequest.DeletionStatus.PENDING
+                && request.getStatus() != DataDeletionRequest.DeletionStatus.VERIFIED) {
+            throw new InvalidInputException("Request has already been processed or is not pending/verified.");
         }
 
         Long targetUserId = request.getUserId();

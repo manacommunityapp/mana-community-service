@@ -2,7 +2,7 @@ package com.manacommunity.api.unit.dailyhelp;
 
 import com.manacommunity.api.dailyhelp.dto.DailyHelpDtos.*;
 import com.manacommunity.api.dailyhelp.entity.*;
-import com.manacommunity.api.dailyhelp.repository.DailyHelpRepositories.*;
+import com.manacommunity.api.dailyhelp.repository.*;
 import com.manacommunity.api.dailyhelp.service.impl.DailyHelpAttendanceServiceImpl;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Community;

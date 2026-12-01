@@ -1,6 +1,13 @@
 ALTER TABLE manacommunity.data_rights_requests
     ADD COLUMN IF NOT EXISTS community_id BIGINT;
 
+UPDATE manacommunity.data_rights_requests request
+SET community_id = app_user.community_id
+FROM manacommunity.app_user app_user
+WHERE request.user_id = app_user.id
+  AND request.community_id IS NULL
+  AND app_user.community_id IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_drr_community_status_created
     ON manacommunity.data_rights_requests (community_id, status, created_at);
 

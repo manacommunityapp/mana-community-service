@@ -277,7 +277,11 @@ public class PrivacyController {
             Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
             if (communityId == null || !communityId.equals(req.getCommunityId())) throw new org.springframework.security.access.AccessDeniedException("Request is outside the administrator community.");
         }
-        req.setStatus(Objects.toString(body.get("status"), "COMPLETED").toUpperCase());
+        String nextStatus = Objects.toString(body.get("status"), "COMPLETED").toUpperCase();
+        if (!List.of("ACKNOWLEDGED", "IN_PROGRESS", "COMPLETED", "REJECTED").contains(nextStatus)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid data-rights request status."));
+        }
+        req.setStatus(nextStatus);
         req.setAdminNotes(body.get("notes"));
         req.setProcessedBy(admin.getId());
         return ResponseEntity.ok(rightsRepo.save(req));
