@@ -11,6 +11,7 @@ import com.manacommunity.api.childsecurity.entity.SchoolBusRoute.BusStatus;
 import com.manacommunity.api.childsecurity.repository.*;
 import com.manacommunity.api.childsecurity.service.BusNotificationPipeline;
 import com.manacommunity.api.childsecurity.service.ExitEscalationStateMachine;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -36,6 +37,7 @@ public class ChildSecurityController {
     private final SchoolBusRouteRepository busRouteRepo;
     private final BusBoardingLogRepository boardingRepo;
     private final BusGateEventRepository gateEventRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/exit/dashboard")
     public ResponseEntity<?> getExitDashboard() {
@@ -92,6 +94,7 @@ public class ChildSecurityController {
     @PostMapping("/seed-demo")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
+        demoEndpointGuard.requireEnabled();
         // --- School Bus Routes ---
         SchoolBusRoute route1 = busRouteRepo.save(SchoolBusRoute.builder()
                 .communityId("COMM-001").routeCode("RT-DPS-01").schoolName("Delhi Public School")

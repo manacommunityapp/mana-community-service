@@ -185,6 +185,8 @@ public class AmenityBookingController {
         }
         AppUser user = loggedInUserService != null ? loggedInUserService.resolve(principal) : principal.getUser();
         Long authUserId = user != null ? user.getId() : principal.getId();
+        boolean isAdmin = principal.getAuthorities().stream()
+                .anyMatch(authority -> "View Admin".equals(authority.getAuthority()));
         if (requestedResidentId != null && !requestedResidentId.equals(authUserId)) {
             throw new AccessDeniedException("Cannot act on behalf of another resident");
         }

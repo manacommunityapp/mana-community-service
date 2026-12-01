@@ -166,7 +166,7 @@ public class ManaTransactionCoreService {
 
         if (request.isHoldInEscrow()) {
             String escrowId = "ESC-" + intentId.replace("TXN-", "");
-            TransactionEscrow escrow = TransactionEscrow.builder()
+            TransactionEscrow escrowRecord = TransactionEscrow.builder()
                     .escrowId(escrowId)
                     .intentId(intentId)
                     .heldAmount(totalAmount)
@@ -175,7 +175,7 @@ public class ManaTransactionCoreService {
                     .status("HELD")
                     .createdAt(LocalDateTime.now())
                     .build();
-            escrowRepository.save(escrow);
+            escrowRepository.save(escrowRecord);
         }
 
         publishCaptureEvents(saved);

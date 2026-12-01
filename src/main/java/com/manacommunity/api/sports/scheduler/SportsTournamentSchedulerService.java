@@ -266,8 +266,10 @@ public class SportsTournamentSchedulerService {
         SportsAuctionTeam teamB = teamRepo.findById(request.teamBId())
                 .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamBId()));
 
+        Long currentMatchId = match.getId();
+        int currentMatchRound = match.getRound();
         boolean participantAlreadyScheduledThisRound = matchRepo.findByConfigId(configId).stream()
-                .filter(other -> !matchId.equals(other.getId()) && other.getRound() == match.getRound())
+                .filter(other -> !currentMatchId.equals(other.getId()) && other.getRound() == currentMatchRound)
                 .filter(other -> other.getStatus() != MatchStatus.BYE && other.getStatus() != MatchStatus.AUTO_ADVANCED)
                 .anyMatch(other -> {
                     Long otherA = other.getTeamA() != null ? other.getTeamA().getId() : null;

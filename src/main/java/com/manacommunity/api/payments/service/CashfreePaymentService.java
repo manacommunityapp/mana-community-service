@@ -351,6 +351,19 @@ public class CashfreePaymentService {
             throw new PaymentVerificationException("Webhook signature verification failed");
         }
 
+        processVerifiedWebhookPayload(payload);
+    }
+
+    /** Retries an inbox payload after its signature was verified on initial receipt. */
+    @Transactional
+    public void processPreviouslyVerifiedWebhook(String payload) {
+        if (payload == null || payload.isBlank()) {
+            throw new IllegalArgumentException("Webhook payload is required");
+        }
+        processVerifiedWebhookPayload(payload);
+    }
+
+    private void processVerifiedWebhookPayload(String payload) {
         JSONObject event     = new JSONObject(payload);
         String eventType     = event.optString("type", "");
         // Cashfree uses the event's cf_payment_id or order_id as a deduplication key.

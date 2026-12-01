@@ -3,6 +3,7 @@ package com.manacommunity.api.recovery.controller;
 import com.manacommunity.api.recovery.dto.RecoveryDtos.*;
 import com.manacommunity.api.recovery.service.GstAdaptiveBackfillService;
 import com.manacommunity.api.recovery.service.RfidPitrRecoveryService;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -19,6 +20,7 @@ public class RecoveryController {
 
     private final GstAdaptiveBackfillService backfillService;
     private final RfidPitrRecoveryService rfidRecoveryService;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     // ── Safe Production GST Backfill (AIMD Lag Throttling) ───────────────────
 
@@ -30,6 +32,7 @@ public class RecoveryController {
     @PostMapping("/backfill/seed-demo")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<GstBackfillJobDto> seedDemoDryRun(@RequestParam(required = false) String incidentRef) {
+        demoEndpointGuard.requireEnabled();
         return ResponseEntity.ok(backfillService.seedIncidentDryRunDemo(incidentRef));
     }
 
