@@ -3,6 +3,7 @@ package com.manacommunity.api.payments.webhook.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.cfbos.integrations.service.PaymentWebhookReconciliationService;
+import com.manacommunity.api.payments.service.CashfreePaymentService;
 import com.manacommunity.api.payments.webhook.entity.GatewayWebhookInbox;
 import com.manacommunity.api.payments.webhook.repository.GatewayWebhookInboxRepository;
 import lombok.RequiredArgsConstructor;
@@ -30,8 +31,15 @@ public class GatewayWebhookRetryScheduler {
     @Autowired(required = false)
     private PaymentWebhookReconciliationService reconciliationService;
 
+    @Autowired(required = false)
+    private CashfreePaymentService cashfreePaymentService;
+
     public void setReconciliationService(PaymentWebhookReconciliationService reconciliationService) {
         this.reconciliationService = reconciliationService;
+    }
+
+    public void setCashfreePaymentService(CashfreePaymentService cashfreePaymentService) {
+        this.cashfreePaymentService = cashfreePaymentService;
     }
 
     @Scheduled(fixedDelay = 120_000)
@@ -65,9 +73,13 @@ public class GatewayWebhookRetryScheduler {
             if (reconciliationService != null) {
                 if ("RAZORPAY".equalsIgnoreCase(row.getGateway())) {
                     reconciliationService.processRazorpayWebhook(parsed, "INBOX_RETRY");
-                } else if ("CASHFREE".equalsIgnoreCase(row.getGateway())) {
-                    reconciliationService.processCashfreeWebhook(parsed, "INBOX_RETRY", String.valueOf(System.currentTimeMillis()));
                 }
+            }
+            if ("CASHFREE".equalsIgnoreCase(row.getGateway())) {
+                if (cashfreePaymentService == null) {
+                    throw new IllegalStateException("Cashfree webhook processing is unavailable");
+                }
+                cashfreePaymentService.processPreviouslyVerifiedWebhook(row.getPayload());
             }
             inboxService.markProcessed(row.getId());
             return true;

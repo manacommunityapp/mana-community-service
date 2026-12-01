@@ -10,6 +10,7 @@ import com.manacommunity.api.noticeboard.statutory.entity.StatutoryNotice.*;
 import com.manacommunity.api.noticeboard.statutory.repository.*;
 import com.manacommunity.api.noticeboard.statutory.service.AudienceSegmentationEngine;
 import com.manacommunity.api.noticeboard.statutory.service.DeliveryTrackingService;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -33,6 +34,7 @@ public class StatutoryNoticeController {
     private final AudienceGroupRepository groupRepo;
     private final AudienceRuleRepository ruleRepo;
     private final AudienceMemberRepository memberRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/delivery/{noticeId}")
     public ResponseEntity<?> getDeliveryDashboard(@PathVariable Long noticeId) {
@@ -77,6 +79,7 @@ public class StatutoryNoticeController {
     @PostMapping("/seed-demo")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
+        demoEndpointGuard.requireEnabled();
         // --- Audience Groups ---
         AudienceGroup allResidents = groupRepo.save(AudienceGroup.builder()
                 .communityId("COMM-001").name("All Residents").description("Every flat owner and tenant")

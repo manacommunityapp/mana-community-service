@@ -5,6 +5,7 @@ import com.manacommunity.api.erpaudit.entity.InvoiceTestCase.*;
 import com.manacommunity.api.erpaudit.entity.PaymentWebhookTest.*;
 import com.manacommunity.api.erpaudit.entity.MakerCheckerTest.*;
 import com.manacommunity.api.erpaudit.repository.*;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -23,6 +24,7 @@ public class ErpAuditController {
     private final InvoiceTestCaseRepository invoiceRepo;
     private final PaymentWebhookTestRepository webhookRepo;
     private final MakerCheckerTestRepository makerCheckerRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     public record AuditDashboard(
             long totalTests, long passed, long failed, long pending,
@@ -55,6 +57,7 @@ public class ErpAuditController {
     @PostMapping("/seed-demo")
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<Map<String, Object>> seedDemo() {
+        demoEndpointGuard.requireEnabled();
         invoiceRepo.deleteAll(); webhookRepo.deleteAll(); makerCheckerRepo.deleteAll();
 
         // Invoice test cases

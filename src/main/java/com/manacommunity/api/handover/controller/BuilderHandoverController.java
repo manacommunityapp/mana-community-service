@@ -7,6 +7,7 @@ import com.manacommunity.api.handover.entity.CorpusFundTransaction.*;
 import com.manacommunity.api.handover.repository.*;
 import com.manacommunity.api.handover.service.CorpusCutoverService;
 import com.manacommunity.api.handover.service.SnagResolutionService;
+import com.manacommunity.api.config.DemoEndpointGuard;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -29,6 +30,7 @@ public class BuilderHandoverController {
     private final FlatInspectionRepository inspectionRepo;
     private final CorpusFundTransactionRepository txnRepo;
     private final CutoverSnapshotRepository snapshotRepo;
+    private final DemoEndpointGuard demoEndpointGuard;
 
     // ─── Snag Endpoints ───
 
@@ -126,6 +128,7 @@ public class BuilderHandoverController {
 
     @PostConstruct
     public void seedDemoData() {
+        if (!demoEndpointGuard.isEnabled()) return;
         if (snagRepo.count() > 0) return;
 
         // Seed snags across multiple flats

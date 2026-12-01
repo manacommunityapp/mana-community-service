@@ -127,7 +127,7 @@ public class IoTEdgeController {
     @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<Map<String, String>> syncBarrierCache(
             @PathVariable @Positive Long communityId,
-            @Valid @RequestBody List<@Valid BarrierAccessService.CacheEntry> entries) {
+            @Valid @RequestBody List<BarrierAccessService.@Valid CacheEntry> entries) {
         barrierService.syncCacheForCommunity(communityId, entries);
         return ResponseEntity.ok(Map.of("status", "synced", "count", String.valueOf(entries.size())));
     }
