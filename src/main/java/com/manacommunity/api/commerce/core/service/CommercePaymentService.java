@@ -26,10 +26,11 @@ import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.Base64;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 
@@ -45,10 +46,10 @@ public class CommercePaymentService {
     private final CommerceInventoryService inventoryService;
     private final CommerceNotificationService notificationService;
 
-    @Value("${app.razorpay.key-id:rzp_test_placeholder}")
+    @Value("${app.razorpay.key-id:}")
     private String razorpayKeyId;
 
-    @Value("${app.razorpay.key-secret:placeholder_secret}")
+    @Value("${app.razorpay.key-secret:}")
     private String razorpayKeySecret;
 
     @Value("${app.razorpay.enabled:false}")
@@ -73,16 +74,11 @@ public class CommercePaymentService {
             throw new IllegalStateException("Order is not in PENDING state: " + order.getStatus());
         }
 
+        requireGatewayConfigured();
+
         // Amount in paise (Razorpay uses smallest currency unit)
         long amountPaise = order.getTotalAmount().multiply(BigDecimal.valueOf(100)).longValue();
-
-        String razorpayOrderId;
-        if (razorpayEnabled) {
-            razorpayOrderId = createRazorpayOrder(amountPaise, order.getOrderNumber());
-        } else {
-            // Mock for dev/test — use a recognizable prefix
-            razorpayOrderId = "order_mock_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
-        }
+        String razorpayOrderId = createRazorpayOrder(amountPaise, order.getOrderNumber());
 
         // Persist pending payment record (idempotent — reuse if already initiated for this order)
         CommercePayment payment = paymentRepository.findByOrderId(order.getId())
@@ -130,6 +126,17 @@ public class CommercePaymentService {
 
         CommercePayment payment = paymentRepository.findByOrderId(order.getId())
                 .orElseThrow(() -> new IllegalStateException("No payment found for order: " + orderNumber));
+
+        requireGatewayConfigured();
+        if (!"INITIATED".equalsIgnoreCase(payment.getStatus())
+                || !"RAZORPAY".equalsIgnoreCase(payment.getGateway())
+                || payment.getRazorpayOrderId() == null
+                || !CommerceOrderStatus.PENDING.equals(order.getStatus())
+                || payment.getAmount() == null
+                || payment.getAmount().compareTo(order.getTotalAmount()) != 0
+                || !payment.getRazorpayOrderId().equals(req.getRazorpayOrderId())) {
+            throw new SecurityException("Payment does not match the active provider order.");
+        }
 
         // Verify HMAC-SHA256 signature: sign(razorpayOrderId + "|" + razorpayPaymentId)
         if (!verifySignature(req.getRazorpayOrderId(), req.getRazorpayPaymentId(), req.getRazorpaySignature())) {
@@ -212,10 +219,25 @@ public class CommercePaymentService {
             mac.init(new SecretKeySpec(razorpayKeySecret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             byte[] computed = mac.doFinal(payload.getBytes(StandardCharsets.UTF_8));
             String computedHex = HexFormat.of().formatHex(computed);
-            return computedHex.equals(signature);
+            byte[] expected = HexFormat.of().parseHex(computedHex);
+            byte[] supplied = HexFormat.of().parseHex(signature);
+            return MessageDigest.isEqual(expected, supplied);
         } catch (NoSuchAlgorithmException | InvalidKeyException e) {
             log.error("HMAC verification error", e);
             return false;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private void requireGatewayConfigured() {
+        if (!razorpayEnabled || razorpayKeyId == null || razorpayKeyId.isBlank()
+                || razorpayKeySecret == null || razorpayKeySecret.isBlank()
+                || razorpayKeyId.toLowerCase().contains("placeholder")
+                || razorpayKeySecret.toLowerCase().contains("placeholder")) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Commerce payments are unavailable until Razorpay credentials and the gateway are configured.");
         }
     }
 }

@@ -7,6 +7,7 @@ import com.manacommunity.api.dto.PagedResponse;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Expense;
 import com.manacommunity.api.repository.ExpenseRepository;
+import com.manacommunity.api.storage.FileStorageService;
 import com.manacommunity.api.user.model.AppUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,7 +18,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.util.UUID;
 
 /**
  * Business layer for community expenses. Every operation is scoped to the
@@ -39,20 +39,31 @@ public class ExpenseService {
 
     private final ExpenseRepository expenseRepository;
     private final BillingService billingService;
+    private final FileStorageService fileStorageService;
 
-    public ExpenseService(ExpenseRepository expenseRepository, BillingService billingService) {
+    public ExpenseService(ExpenseRepository expenseRepository, BillingService billingService,
+                          FileStorageService fileStorageService) {
         this.expenseRepository = expenseRepository;
         this.billingService = billingService;
+        this.fileStorageService = fileStorageService;
     }
 
     // ── Reads ───────────────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
     public PagedResponse<ExpenseResponse> list(Long communityId, String status, int page, int size) {
-        Pageable pageable = PageRequest.of(Math.max(page, 0), clampSize(size));
-        Page<Expense> result = (status != null && !status.isBlank())
+        if (page < 0 || size < 1) {
+            throw new IllegalArgumentException("page must be non-negative and size must be positive.");
+        }
+        String normalizedStatus = status == null || status.isBlank() ? null : status.trim().toUpperCase();
+        if (normalizedStatus != null && !java.util.Set.of(STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED)
+                .contains(normalizedStatus)) {
+            throw new IllegalArgumentException("Unsupported expense status filter.");
+        }
+        Pageable pageable = PageRequest.of(page, clampSize(size));
+        Page<Expense> result = (normalizedStatus != null)
                 ? expenseRepository.findByCommunityIdAndStatusOrderByCreatedAtDesc(
-                        communityId, status.toUpperCase(), pageable)
+                        communityId, normalizedStatus, pageable)
                 : expenseRepository.findByCommunityIdOrderByCreatedAtDesc(communityId, pageable);
         return PagedResponse.from(result, ExpenseResponse::from);
     }
@@ -90,7 +101,7 @@ public class ExpenseService {
                 .createdBy(creator)
                 .build();
 
-        applyReceipt(expense, receipt);
+        applyReceipt(expense, receipt, creator.getId());
 
         expense = expenseRepository.save(expense);
         log.info("Expense created: id={} community={} amount={} by user={}",
@@ -99,7 +110,8 @@ public class ExpenseService {
     }
 
     @Transactional
-    public ExpenseResponse update(Long id, ExpenseRequest req, MultipartFile receipt, Long communityId) {
+    public ExpenseResponse update(Long id, ExpenseRequest req, MultipartFile receipt, AppUser actor) {
+        Long communityId = actor.getCommunity().getId();
         Expense expense = require(id, communityId);
         if (!STATUS_PENDING.equalsIgnoreCase(expense.getStatus())) {
             throw new IllegalStateException("Only PENDING expenses can be edited (current: "
@@ -109,7 +121,7 @@ public class ExpenseService {
         expense.setAmount(req.amount());
         expense.setCategory(req.category().trim());
         expense.setDescription(req.description());
-        applyReceipt(expense, receipt);
+        applyReceipt(expense, receipt, actor.getId());
         return ExpenseResponse.from(expenseRepository.save(expense));
     }
 
@@ -150,18 +162,13 @@ public class ExpenseService {
                 .orElseThrow(() -> new ResourceNotFoundException("Expense", id));
     }
 
-    private void applyReceipt(Expense expense, MultipartFile receipt) {
+    private void applyReceipt(Expense expense, MultipartFile receipt, Long uploadedByUserId) {
         if (receipt == null || receipt.isEmpty()) {
             return;
         }
-        String original = receipt.getOriginalFilename();
-        String extension = (original != null && original.contains("."))
-                ? original.substring(original.lastIndexOf('.'))
-                : "";
-        String safeKey = UUID.randomUUID() + extension;
-        expense.setReceiptFileName(original);
-        // Mock — in production, upload to S3 using safeKey and store the returned URL.
-        expense.setReceiptUrl("https://mana-community-receipts.s3.ap-south-1.amazonaws.com/receipts/" + safeKey);
+        var stored = fileStorageService.store(receipt, uploadedByUserId, "expense-receipts");
+        expense.setReceiptFileName(stored.originalName());
+        expense.setReceiptUrl(stored.url());
     }
 
     private int clampSize(int size) {

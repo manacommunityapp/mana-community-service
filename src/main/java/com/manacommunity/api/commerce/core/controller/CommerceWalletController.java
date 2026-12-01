@@ -9,14 +9,22 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
-import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/commerce/wallet")
 @RequiredArgsConstructor
 public class CommerceWalletController {
+
+    public record WalletDebitRequest(@NotNull @DecimalMin("0.01") BigDecimal amount,
+                                     @NotBlank @Size(max = 120) String referenceId,
+                                     @NotBlank @Size(max = 300) String description) {}
 
     private final CommerceWalletService walletService;
     private final LoggedInUserService loggedInUserService;
@@ -29,23 +37,17 @@ public class CommerceWalletController {
     }
 
     @PostMapping("/topup")
-    public ResponseEntity<CommerceWalletDto> topUp(
-            @RequestBody Map<String, Object> body,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        BigDecimal amount = new BigDecimal(body.get("amount").toString());
-        String ref = body.getOrDefault("referenceId", "MANUAL").toString();
-        return ResponseEntity.ok(walletService.topUp(user, amount, ref));
+    public ResponseEntity<?> topUp(@AuthenticationPrincipal UserPrincipal principal) {
+        loggedInUserService.resolve(principal);
+        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Wallet top-ups are unavailable until verified payment settlement is configured");
     }
 
     @PostMapping("/debit")
     public ResponseEntity<CommerceWalletDto> debit(
-            @RequestBody Map<String, Object> body,
+            @Valid @RequestBody WalletDebitRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        BigDecimal amount = new BigDecimal(body.get("amount").toString());
-        String ref = body.getOrDefault("referenceId", "").toString();
-        String desc = body.getOrDefault("description", "Wallet payment").toString();
-        return ResponseEntity.ok(walletService.debit(user, amount, ref, desc));
+        return ResponseEntity.ok(walletService.debit(user, body.amount(), body.referenceId().trim(), body.description().trim()));
     }
 }

@@ -131,10 +131,8 @@ public class BillingService {
             invoiceRepository.save(invoice);
             generated++;
 
-            // Mock S3 PDF upload — replace with real AWS SDK call in production
-            String pdfKey = uploadInvoicePdf(invoice);
-            invoice.setPdfUrl(pdfKey);
-            invoiceRepository.save(invoice);
+            // PDF generation/storage is not configured in this service; leave the URL empty
+            // rather than exposing a fabricated S3 URL that cannot serve a real document.
         }
 
         log.info("Batch invoice generation complete: {} invoices for expense {} in community {}",
@@ -153,32 +151,6 @@ public class BillingService {
         invoice.setStatus("PAID");
         invoice.setPaidAt(LocalDateTime.now());
         return invoiceRepository.save(invoice);
-    }
-
-    /**
-     * Mock S3 PDF upload — generates a mock S3 key for the invoice PDF.
-     * In production, this would:
-     *  1. Render the invoice to PDF (using iText, OpenPDF, or Thymeleaf + Flying Saucer)
-     *  2. Upload to S3 via AWS SDK
-     *  3. Return the S3 object URL
-     */
-    private String uploadInvoicePdf(Invoice invoice) {
-        String s3Key = String.format("invoices/%s/%s/%s.pdf",
-                invoice.getCommunity().getId(),
-                LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM")),
-                invoice.getInvoiceNumber());
-
-        log.info("Mock S3 upload: s3://mana-community-invoices/{}", s3Key);
-
-        // Production implementation:
-        // PutObjectRequest putReq = PutObjectRequest.builder()
-        //     .bucket("mana-community-invoices")
-        //     .key(s3Key)
-        //     .contentType("application/pdf")
-        //     .build();
-        // s3Client.putObject(putReq, RequestBody.fromBytes(pdfBytes));
-
-        return "https://mana-community-invoices.s3.ap-south-1.amazonaws.com/" + s3Key;
     }
 
     public record GstBreakdown(

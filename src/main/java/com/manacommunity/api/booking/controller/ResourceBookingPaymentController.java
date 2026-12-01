@@ -16,6 +16,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.util.Map;
@@ -33,6 +35,8 @@ import java.util.Map;
 @PreAuthorize("isAuthenticated()")
 public class ResourceBookingPaymentController {
 
+    public record PaymentOrderRequest(@Size(max = 20) String gateway) {}
+
     private final ResourceBookingService bookingService;
     private final com.manacommunity.api.booking.repository.ResourceBookingRepository bookingRepo;
 
@@ -40,7 +44,7 @@ public class ResourceBookingPaymentController {
     @PostMapping("/{bookingId}/payment-order")
     public ResponseEntity<UnifiedPaymentOrderResponse> createPaymentOrder(
             @PathVariable Long bookingId,
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody PaymentOrderRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         ResourceBooking booking = bookingRepo.findById(bookingId)
@@ -56,8 +60,13 @@ public class ResourceBookingPaymentController {
                     "Booking has no payable amount");
         }
 
-        PaymentGateway gateway = PaymentGateway.valueOf(
-                body.getOrDefault("gateway", "CASHFREE").toUpperCase());
+        String gatewayName = body.gateway() == null || body.gateway().isBlank()
+                ? "CASHFREE" : body.gateway().trim().toUpperCase(java.util.Locale.ROOT);
+        final PaymentGateway gateway;
+        try { gateway = PaymentGateway.valueOf(gatewayName); }
+        catch (IllegalArgumentException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported payment gateway");
+        }
 
         PaymentOrder order = bookingService.initiateBookingPayment(
                 bookingId,
