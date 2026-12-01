@@ -78,7 +78,11 @@ public class FoodPaymentService {
 
     @Transactional
     public Map<String, Object> credit(Long communityId, Long userId, BigDecimal amount, String referenceType,
-                                             Long referenceId) {
+                                             Long referenceId, String reason) {
+        if (amount == null || amount.signum() <= 0) throw new IllegalArgumentException("Credit amount must be positive");
+        if (referenceType == null || referenceType.isBlank() || reason == null || reason.isBlank()) {
+            throw new IllegalArgumentException("Credit reference and audit reason are required");
+        }
         FoodWallet wallet = walletRepo.findByUserIdAndCommunityId(userId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Wallet", "userId", userId.toString()));
 
@@ -91,7 +95,7 @@ public class FoodPaymentService {
                 .amount(amount)
                 .referenceType(referenceType)
                 .referenceId(referenceId)
-                .description("Credit of " + amount + " for " + referenceType)
+                .description("Credit of " + amount + " for " + referenceType + ": " + reason.trim())
                 .balanceAfter(wallet.getBalance())
                 .build();
 

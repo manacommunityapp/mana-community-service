@@ -61,7 +61,7 @@ public class SportsTournamentPlayerPayment {
     @Enumerated(EnumType.STRING)
     @Column(name = "payment_status", length = 30)
     @Builder.Default
-    private PaymentStatus paymentStatus = PaymentStatus.PAID;
+    private PaymentStatus paymentStatus = PaymentStatus.UNPAID;
 
     @Column(precision = 10, scale = 2)
     @Builder.Default
@@ -107,7 +107,7 @@ public class SportsTournamentPlayerPayment {
     protected void onCreate() {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
-        if (paidAt == null) {
+        if (paidAt == null && paymentStatus == PaymentStatus.PAID) {
             paidAt = LocalDateTime.now();
         }
     }

@@ -7,6 +7,8 @@ import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -72,11 +74,19 @@ public class CposCrmController {
 
     @GetMapping("/leads")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<CposCrmLeadDto>> getLeads(
+    public ResponseEntity<Page<CposCrmLeadDto>> getLeads(
             @RequestParam(required = false) String stage,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
+        if (page < 0 || size < 1) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "page must be non-negative and size must be positive");
+        String normalizedStage = stage != null && !stage.isBlank() ? stage.trim().toUpperCase(java.util.Locale.ROOT) : null;
+        if (normalizedStage != null && !List.of("NEW", "CONTACTED", "QUALIFIED", "SITE_VISIT", "NEGOTIATION", "CLOSED").contains(normalizedStage)) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid CRM lead stage");
+        }
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.getLeads(user, stage));
+        return ResponseEntity.ok(crmService.getLeads(user, normalizedStage, PageRequest.of(page, Math.min(size, 100))));
     }
 
     @GetMapping("/leads/{id}")
@@ -130,10 +140,14 @@ public class CposCrmController {
 
     @GetMapping("/leads/due-followups")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<CposCrmLeadDto>> getDueFollowUps(
+    public ResponseEntity<Page<CposCrmLeadDto>> getDueFollowUps(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
+        if (page < 0 || size < 1) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "page must be non-negative and size must be positive");
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.getDueFollowUps(user));
+        return ResponseEntity.ok(crmService.getDueFollowUps(user, PageRequest.of(page, Math.min(size, 100))));
     }
 
     @DeleteMapping("/leads/{id}")
