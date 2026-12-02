@@ -5,7 +5,7 @@ Updated: 2026-12-02
 ## Git status
 
 All Education ERP & EduSys core parity changes (excluding external provider integrations) are implemented across:
-- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V626`, `EducationPdfRenderer`, 10 REST controllers, 11 services, `EducationModuleFixesTest` (14 tests), `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
+- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V627`, `EducationPdfRenderer`, 10 REST controllers, 11 services, `EducationModuleFixesTest` (14 tests), `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
 - **Web (`mana-community-app`, `main`)**: 10-tab workspace (`EducationHub.tsx` + 7 modular panels including `EducationExtendedPanel.tsx` & `EducationEnhancementsPanel.tsx`), full `educationService.ts`, and `src/services/__tests__/educationService.test.ts` (API parity suite across all controllers).
 - **Mobile (`mana-community-mobile`, `main`)**: 10-tab screen (`app/education/index.tsx` + `services/educationOfflineQueue.ts` + 7 modular panels under `components/education/*`) and full `services/educationService.ts`.
 
@@ -34,6 +34,11 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 - **AI / Syllabus-Assisted MCQ & Lesson-Plan Drafting (`V626`)**: Uses Spring AI `ChatClient` when configured (`AI_GENERATED`) with structured `SYLLABUS_TEMPLATE_DRAFT` fallback and optional auto-save into `education_question_bank` and `education_lesson_plans`.
 - **Web & Mobile UI Parity + `@WebMvcTest` Suite**: Full Web/Mobile UI parity across all 10 tabs plus `EducationControllersWebMvcTest` covering all 10 Education controllers.
 
+## Startup failure fix
+
+- The supplied startup log reported `Schema-validation: missing column [fund_owner_id] in table [finance_invoice_aud]`. `FinanceInvoice` maps four owner/linkage fields, but the Envers audit table had not been updated.
+- Added `V627__finance_invoice_audit_fund_ownership.sql` to add and backfill all four audit columns. The existing main branch uses migrations through V626, so this fix is V627.
+- Apply V627, then restart the application. Runtime confirmation is pending; Maven is unavailable in this environment and the offline Maven wrapper did not complete.
 ## Pending work (Intentionally deferred external integrations & live infra)
 
 ### 1. External provider integrations (explicitly excluded from this pass)
