@@ -39,9 +39,9 @@ class EducationLivePostgresIntegrationTest {
              Statement st = conn.createStatement()) {
             try (ResultSet rs = st.executeQuery(
                     "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE success = FALSE) AS failed " +
-                            "FROM manacommunity.flyway_schema_history WHERE version ~ '^6(1[5-9]|2[0-9]|3[0-5])$'")) {
+                            "FROM manacommunity.flyway_schema_history WHERE version ~ '^6(1[5-9]|2[0-9]|3[0-7])$'")) {
                 assertThat(rs.next()).isTrue();
-                assertThat(rs.getInt("total")).isGreaterThanOrEqualTo(20);
+                assertThat(rs.getInt("total")).isGreaterThanOrEqualTo(22);
                 assertThat(rs.getInt("failed")).isZero();
             }
 
@@ -59,6 +59,21 @@ class EducationLivePostgresIntegrationTest {
                  ResultSet rs = ps.executeQuery()) {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getInt(1)).isGreaterThanOrEqualTo(3);
+            }
+
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT COUNT(*) FROM information_schema.routine_privileges " +
+                            "WHERE routine_schema='manacommunity' AND routine_name='education_edusys_connector_lookup' AND grantee='PUBLIC'")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isZero();
+            }
+
+            try (ResultSet rs = st.executeQuery(
+                    "SELECT pg_get_function_result(p.oid) FROM pg_proc p " +
+                            "JOIN pg_namespace n ON n.oid=p.pronamespace " +
+                            "WHERE n.nspname='manacommunity' AND p.proname='education_edusys_connector_lookup'")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).doesNotContain("webhook_secret");
             }
         }
     }
