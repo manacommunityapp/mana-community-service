@@ -3,6 +3,7 @@ package com.manacommunity.api.academy;
 import com.manacommunity.api.academy.entity.*;
 import com.manacommunity.api.academy.repository.*;
 import com.manacommunity.api.academy.service.AcademyService;
+import com.manacommunity.api.education.service.EducationPaymentGatewayAdapter;
 import com.manacommunity.api.user.security.UserPrincipal;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -67,7 +69,7 @@ class AcademyServiceTest {
 
         assertThatThrownBy(() -> service.enroll(5L, resident, Map.of()))
                 .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("Payment reference is required");
+                .hasMessageContaining("Payment reference or verified gateway payment is required");
 
         AcademyProgram free = AcademyProgram.builder()
                 .id(6L).communityId(1L).title("Sunset Yoga").category("FITNESS")
@@ -148,5 +150,43 @@ class AcademyServiceTest {
         assertThat(certs).hasSize(1);
         assertThat(certs.get(0).get("verificationHash").toString()).hasSize(64);
         assertThat(en.getStatus()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void sharedPaymentGatewayAdapterSupportsPaidProgramOrderAndVerifiedEnroll() {
+        EducationPaymentGatewayAdapter gatewayAdapter = mock(EducationPaymentGatewayAdapter.class);
+        ReflectionTestUtils.setField(service, "paymentGatewayAdapter", gatewayAdapter);
+
+        AcademyProgram paid = AcademyProgram.builder()
+                .id(15L).communityId(1L).title("Robotics Camp").category("KIDS")
+                .status("OPEN").maxSeats(10).enrolledCount(0).fee(new BigDecimal("999.00"))
+                .build();
+        when(programRepo.findByIdAndCommunityId(15L, 1L)).thenReturn(Optional.of(paid));
+        when(enrollmentRepo.findByProgramIdAndUserId(15L, 10L)).thenReturn(Optional.empty());
+        when(enrollmentRepo.countByProgramIdAndStatusNot(15L, "CANCELLED")).thenReturn(0L);
+        when(gatewayAdapter.createOrder(eq(1L), eq(0L), eq(15L), eq(10L), any(), any(), eq(new BigDecimal("999.00")), eq("CASHFREE")))
+                .thenReturn(new EducationPaymentGatewayAdapter.GatewayOrderResult("CASHFREE", "CF-ORD-1", "SESS-1", null, "SANDBOX"));
+
+        Map<String, Object> order = service.createProgramPaymentOrder(15L, resident, "CASHFREE");
+        assertThat(order.get("gatewayOrderId")).isEqualTo("CF-ORD-1");
+        assertThat(order.get("provider")).isEqualTo("CASHFREE");
+
+        when(programRepo.findForUpdateByIdAndCommunityId(15L, 1L)).thenReturn(Optional.of(paid));
+        when(gatewayAdapter.verifyGatewayPayment("CASHFREE", "CF-ORD-1", "CF-PAY-1", null)).thenReturn("CF-PAY-1");
+        when(enrollmentRepo.save(any())).thenAnswer(inv -> {
+            AcademyEnrollment en = inv.getArgument(0);
+            en.setId(201L);
+            return en;
+        });
+        when(sessionRepo.findByProgramIdOrderBySessionOrderAsc(15L)).thenReturn(List.of());
+        when(attendanceRepo.findByEnrollmentIdOrderByCheckInTimeDesc(201L)).thenReturn(List.of());
+        when(certificateRepo.findByEnrollmentId(201L)).thenReturn(Optional.empty());
+
+        Map<String, Object> enrolled = service.enroll(15L, resident, Map.of(
+                "gatewayProvider", "CASHFREE",
+                "gatewayOrderId", "CF-ORD-1",
+                "gatewayPaymentId", "CF-PAY-1"
+        ));
+        assertThat(enrolled.get("paymentStatus")).isEqualTo("PAID");
     }
 }

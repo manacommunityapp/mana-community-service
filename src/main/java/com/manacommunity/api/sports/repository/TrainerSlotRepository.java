@@ -17,4 +17,6 @@ public interface TrainerSlotRepository extends JpaRepository<TrainerSlot, Long> 
 
     List<TrainerSlot> findByCommunityIdAndSlotDateBetweenAndStatusOrderBySlotDateAscStartTimeAsc(
             Long communityId, LocalDate from, LocalDate to, String status);
+
+    List<TrainerSlot> findByCommunityIdAndStatusOrderBySlotDateAscStartTimeAsc(Long communityId, String status);
 }

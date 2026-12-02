@@ -4,7 +4,9 @@ import com.manacommunity.api.academy.session.entity.AcademySession;
 import com.manacommunity.api.academy.session.entity.AcademySessionEnrollment;
 import com.manacommunity.api.academy.session.repository.AcademySessionEnrollmentRepository;
 import com.manacommunity.api.academy.session.repository.AcademySessionRepository;
+import com.manacommunity.api.education.service.EducationPaymentGatewayAdapter;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -14,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -22,6 +25,9 @@ public class AcademySessionService {
 
     private final AcademySessionRepository sessionRepo;
     private final AcademySessionEnrollmentRepository enrollmentRepo;
+
+    @Autowired(required = false)
+    private EducationPaymentGatewayAdapter paymentGatewayAdapter;
 
     public AcademySession createSession(AcademySession session) {
         session.setStatus("DRAFT");
@@ -75,11 +81,26 @@ public class AcademySessionService {
     }
 
     public AcademySessionEnrollment enroll(Long sessionId, Long studentId, Long communityId) {
+        return enroll(sessionId, studentId, communityId, Map.of());
+    }
+
+    public AcademySessionEnrollment enroll(Long sessionId, Long studentId, Long communityId, Map<String, Object> body) {
         AcademySession session = sessionRepo.findForUpdateByIdAndCommunityId(sessionId, communityId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Session not found"));
-        if (session.getPrice() != null && session.getPrice().signum() > 0) {
-            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
-                    "Paid academy enrollment is unavailable until a payment provider is configured");
+        boolean isPaid = session.getPrice() != null && session.getPrice().signum() > 0;
+        String paymentRef = body != null && body.get("paymentRef") != null ? String.valueOf(body.get("paymentRef")).trim() : null;
+        if (isPaid) {
+            String gwOrderId = body != null && body.get("gatewayOrderId") != null ? String.valueOf(body.get("gatewayOrderId")).trim() : null;
+            String gwPaymentId = body != null && body.get("gatewayPaymentId") != null ? String.valueOf(body.get("gatewayPaymentId")).trim() : null;
+            String gwSig = body != null && body.get("gatewaySignature") != null ? String.valueOf(body.get("gatewaySignature")).trim() : null;
+            String gwProvider = body != null && body.get("gatewayProvider") != null ? String.valueOf(body.get("gatewayProvider")).trim() : null;
+            if (gwOrderId != null && !gwOrderId.isBlank() && paymentGatewayAdapter != null) {
+                paymentRef = paymentGatewayAdapter.verifyGatewayPayment(gwProvider, gwOrderId, gwPaymentId, gwSig);
+            }
+            if (paymentRef == null || paymentRef.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
+                        "Payment reference or verified gateway payment is required for paid session enrollment");
+            }
         }
         if (!"PUBLISHED".equals(session.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Session is not open for enrollment");
@@ -94,7 +115,8 @@ public class AcademySessionService {
             AcademySessionEnrollment enrollment = enrollmentRepo.save(AcademySessionEnrollment.builder()
                     .sessionId(sessionId)
                     .studentId(studentId)
-                    .paymentStatus("FREE")
+                    .paymentStatus(isPaid ? "PAID" : "FREE")
+                    .paymentRef(paymentRef)
                     .build());
             session.setEnrolledCount(session.getEnrolledCount() + 1);
             if (session.getMaxSeats() != null && session.getEnrolledCount() >= session.getMaxSeats()) {

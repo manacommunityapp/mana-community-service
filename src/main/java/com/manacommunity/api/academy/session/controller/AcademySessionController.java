@@ -124,8 +124,10 @@ public class AcademySessionController {
     }
 
     @PostMapping("/{id}/enroll")
-    public ResponseEntity<AcademySessionEnrollment> enroll(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.enroll(id, principal.getId(), principal.getCommunityId()));
+    public ResponseEntity<AcademySessionEnrollment> enroll(@PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return ResponseEntity.ok(service.enroll(id, principal.getId(), principal.getCommunityId(), body));
     }
 
     @DeleteMapping("/enrollments/{id}")

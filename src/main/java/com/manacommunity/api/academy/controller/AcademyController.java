@@ -85,6 +85,20 @@ public class AcademyController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/checkout-options")
+    public ResponseEntity<Map<String, Object>> checkoutOptions(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(academyService.getCheckoutOptions(requireCommunity(principal)));
+    }
+
+    @PostMapping("/programs/{programId}/payment-order")
+    public ResponseEntity<Map<String, Object>> createPaymentOrder(
+            @PathVariable Long programId,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody(required = false) Map<String, String> body) {
+        String provider = body != null ? body.get("gatewayProvider") : null;
+        return ResponseEntity.ok(academyService.createProgramPaymentOrder(programId, principal, provider));
+    }
+
     @PostMapping("/programs/{programId}/enroll")
     public ResponseEntity<Map<String, Object>> enroll(
             @PathVariable Long programId,

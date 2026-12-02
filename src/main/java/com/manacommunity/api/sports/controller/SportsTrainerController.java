@@ -96,6 +96,19 @@ public class SportsTrainerController {
         return ResponseEntity.ok(trainerService.listSlots(id));
     }
 
+    @GetMapping("/trainer-slots")
+    public ResponseEntity<List<TrainerSlotResponse>> listCommunitySlots(
+            @RequestParam(required = false) String sport,
+            @RequestParam(required = false) java.time.LocalDate date,
+            @RequestParam(required = false) Long trainerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
+        if (trainerId != null) {
+            return ResponseEntity.ok(trainerService.listSlots(trainerId));
+        }
+        return ResponseEntity.ok(trainerService.listCommunityOpenSlots(principal.getCommunityId(), sport, date));
+    }
+
     @PostMapping("/trainer-slots")
     public ResponseEntity<TrainerSlotResponse> createSlot(
             @RequestBody TrainerSlotRequest request,

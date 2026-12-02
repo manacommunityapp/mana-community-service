@@ -113,6 +113,21 @@ class AcademyControllerTest extends BaseWebMvcTest {
                         .content("{\"fullName\":\"Resident Coach\",\"skills\":\"Chess\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("APPLIED"));
+
+        when(academyService.getCheckoutOptions(1L)).thenReturn(Map.of("primaryGateway", "CASHFREE"));
+        mockMvc.perform(get("/api/academy/checkout-options").with(resident))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.primaryGateway").value("CASHFREE"));
+
+        when(academyService.createProgramPaymentOrder(eq(9L), any(), eq("CASHFREE")))
+                .thenReturn(Map.of("provider", "CASHFREE", "gatewayOrderId", "CF-ORD-9"));
+        mockMvc.perform(post("/api/academy/programs/9/payment-order")
+                        .with(resident)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gatewayProvider\":\"CASHFREE\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.gatewayOrderId").value("CF-ORD-9"));
     }
 
     @Test

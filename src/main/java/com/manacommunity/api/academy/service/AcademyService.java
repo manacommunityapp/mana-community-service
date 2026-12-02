@@ -2,6 +2,7 @@ package com.manacommunity.api.academy.service;
 
 import com.manacommunity.api.academy.entity.*;
 import com.manacommunity.api.academy.repository.*;
+import com.manacommunity.api.education.service.EducationPaymentGatewayAdapter;
 import com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationRequest;
 import com.manacommunity.api.notification.orchestrator.NotificationEnums.DeliveryStrategy;
 import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory;
@@ -94,6 +95,9 @@ public class AcademyService {
 
     @Autowired(required = false)
     private UnifiedNotificationService notifications;
+
+    @Autowired(required = false)
+    private EducationPaymentGatewayAdapter paymentGatewayAdapter;
 
     @Value("${app.academy.qr-secret:mana-academy-qr-signing-key-v1}")
     private String qrSecret = "mana-academy-qr-signing-key-v1";
@@ -300,7 +304,59 @@ public class AcademyService {
         }
     }
 
-    // ── Enrollments & Roster ─────────────────────────────────────────────────
+    // ── Enrollments & Shared Payment Checkout ────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getCheckoutOptions(Long communityId) {
+        if (paymentGatewayAdapter == null) {
+            return Map.of(
+                    "primaryGateway", "CASHFREE",
+                    "gatewayOptions", List.of("CASHFREE"),
+                    "cashfreeConfigured", false,
+                    "razorpayConfigured", false,
+                    "manualPaymentEnabled", true,
+                    "manualPaymentModes", List.of("UPI", "BANK_TRANSFER", "CASH")
+            );
+        }
+        return paymentGatewayAdapter.resolveCheckoutOptions(communityId);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> createProgramPaymentOrder(Long programId, UserPrincipal principal, String requestedProvider) {
+        Long communityId = requireCommunity(principal);
+        AcademyProgram program = programRepo.findByIdAndCommunityId(programId, communityId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Academy program not found"));
+        if (!OPEN_ENROLL_STATUSES.contains(program.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Program is not open for enrollment");
+        }
+        if (program.getFee() == null || program.getFee().signum() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Program is free and does not require payment");
+        }
+        if (enrollmentRepo.findByProgramIdAndUserId(programId, principal.getId())
+                .filter(e -> !"CANCELLED".equalsIgnoreCase(e.getStatus())).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Already enrolled");
+        }
+        long activeEnrolled = enrollmentRepo.countByProgramIdAndStatusNot(programId, "CANCELLED");
+        if (program.getMaxSeats() > 0 && activeEnrolled >= program.getMaxSeats()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Program is full");
+        }
+        if (paymentGatewayAdapter == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Shared payment gateway adapter is not configured");
+        }
+        EducationPaymentGatewayAdapter.GatewayOrderResult order = paymentGatewayAdapter.createOrder(
+                communityId, 0L, programId, principal.getId(),
+                resolveUserEmail(principal), resolveUserPhone(principal),
+                program.getFee(), requestedProvider);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("programId", String.valueOf(programId));
+        out.put("amount", program.getFee());
+        out.put("provider", order.provider());
+        out.put("gatewayOrderId", order.gatewayOrderId());
+        out.put("paymentSessionId", order.paymentSessionId());
+        out.put("gatewayKeyId", order.gatewayKeyId());
+        out.put("environment", order.environment());
+        return out;
+    }
 
     @Transactional
     public Map<String, Object> enroll(Long programId, UserPrincipal principal, Map<String, Object> body) {
@@ -315,9 +371,18 @@ public class AcademyService {
         }
 
         String paymentRef = body != null ? str(body.get("paymentRef")) : null;
-        if (program.getFee() != null && program.getFee().signum() > 0 && (paymentRef == null || paymentRef.isBlank())) {
-            throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
-                    "Payment reference is required for paid program enrollment");
+        if (program.getFee() != null && program.getFee().signum() > 0) {
+            String gwOrderId = body != null ? str(body.get("gatewayOrderId")) : null;
+            String gwPaymentId = body != null ? str(body.get("gatewayPaymentId")) : null;
+            String gwSig = body != null ? str(body.get("gatewaySignature")) : null;
+            String gwProvider = body != null ? str(body.get("gatewayProvider")) : null;
+            if (gwOrderId != null && !gwOrderId.isBlank() && paymentGatewayAdapter != null) {
+                paymentRef = paymentGatewayAdapter.verifyGatewayPayment(gwProvider, gwOrderId, gwPaymentId, gwSig);
+            }
+            if (paymentRef == null || paymentRef.isBlank()) {
+                throw new ResponseStatusException(HttpStatus.PAYMENT_REQUIRED,
+                        "Payment reference or verified gateway payment is required for paid program enrollment");
+            }
         }
 
         Optional<AcademyEnrollment> existingOpt = enrollmentRepo.findByProgramIdAndUserId(programId, userId);

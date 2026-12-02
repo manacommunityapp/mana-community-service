@@ -291,6 +291,8 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/cpos/crm/leads/inbound").permitAll()
                 // Education campus RFID/biometric device event ingestion: authenticated via X-Education-Device and X-Education-Secret headers.
                 .requestMatchers(HttpMethod.POST, "/api/education/institutions/*/campus/device-events").permitAll()
+                // External EduSys webhook ingestion: authenticated via X-EduSys-Signature HMAC-SHA256 header.
+                .requestMatchers(HttpMethod.POST, "/api/education/edusys/webhooks/*").permitAll()
                 // Education public admission enquiry & guest micro-site portal (verified institutions only).
                 .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*/microsite").permitAll()
