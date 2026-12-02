@@ -1,0 +1,230 @@
+package com.manacommunity.api.education.service;
+
+import com.manacommunity.api.media.entity.MediaModule;
+import com.manacommunity.api.media.repository.MediaRepository;
+import com.manacommunity.api.model.Community;
+import com.manacommunity.api.repository.CommunityRepository;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.api.user.security.UserPrincipal;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/** Tenant-scoped workflows for Mana's education administration module. */
+@Service
+@RequiredArgsConstructor
+public class EducationAdminService {
+    private final JdbcTemplate jdbc;
+    private final CommunityRepository communities;
+    private final AppUserRepository users;
+    private final MediaRepository media;
+
+    @Transactional
+    public Map<String, Object> onboard(UserPrincipal actor, Map<String, Object> body) {
+        long communityId = community(actor);
+        Community community = communities.findById(communityId).orElseThrow(() -> notFound("Community not found"));
+        String communityType = community.getType() == null ? "" : community.getType().toUpperCase(Locale.ROOT);
+        if (!Set.of("SCHOOL", "COLLEGE").contains(communityType)) {
+            throw bad("Education onboarding requires a SCHOOL or COLLEGE community");
+        }
+        long userId = user(actor);
+        String name = required(body, "name");
+        String code = required(body, "code").toUpperCase(Locale.ROOT);
+        String institutionType = value(body,"institutionType","SCHOOL").toUpperCase(Locale.ROOT);
+        if(!Set.of("SCHOOL","PRESCHOOL","COACHING","COLLEGE","OTHER").contains(institutionType))throw bad("Unsupported institutionType");
+        String contactName = required(body, "contactName");
+        String contactEmail = required(body, "contactEmail");
+        Long id = insertId("""
+                INSERT INTO manacommunity.education_institutions
+                (community_id,name,code,institution_type,board,registration_number,contact_name,contact_email,contact_phone,address,created_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id
+                """, communityId, name, code, institutionType, body.get("board"),
+                body.get("registrationNumber"), contactName, contactEmail, body.get("contactPhone"), body.get("address"), userId);
+        jdbc.update("INSERT INTO manacommunity.education_institution_members(institution_id,community_id,user_id,role,status,created_by) VALUES (?,?,?,'OWNER','ACTIVE',?)", id, communityId, userId, userId);
+        String branchName = value(body,"primaryBranchName", name);
+        String branchCode = value(body,"primaryBranchCode", "MAIN").toUpperCase(Locale.ROOT);
+        jdbc.update("INSERT INTO manacommunity.education_branches(institution_id,community_id,code,name,address,city,created_by) VALUES (?,?,?,?,?,?,?)",
+                id, communityId, branchCode, branchName, body.get("primaryBranchAddress"), body.get("primaryBranchCity"), userId);
+        return institution(actor, id);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String,Object>> institutions(UserPrincipal actor) {
+        long communityId = community(actor);
+        return jdbc.queryForList("SELECT i.* FROM manacommunity.education_institutions i JOIN manacommunity.education_institution_members m ON m.institution_id=i.id AND m.community_id=i.community_id WHERE i.community_id=? AND m.user_id=? AND m.status='ACTIVE' ORDER BY i.created_at DESC", communityId, user(actor));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String,Object> institution(UserPrincipal actor, long id) {
+        Map<String,Object> row = one("SELECT * FROM manacommunity.education_institutions WHERE id=? AND community_id=?", id, community(actor));
+        requireMember(actor, id, false);
+        return row;
+    }
+
+    @Transactional
+    public Map<String,Object> addBranch(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        long cid=community(actor); requireAdmin(actor,institutionId); long uid=user(actor);
+        Long id=insertId("INSERT INTO manacommunity.education_branches(institution_id,community_id,code,name,address,city,created_by) VALUES (?,?,?,?,?,?,?) RETURNING id",
+                institutionId,cid,required(body,"code").toUpperCase(Locale.ROOT),required(body,"name"),body.get("address"),body.get("city"),uid);
+        return one("SELECT * FROM manacommunity.education_branches WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String,Object>> list(UserPrincipal actor,long institutionId,String kind) {
+        long cid=community(actor); if(Set.of("members","students","enrollments","verification").contains(kind))requireAdmin(actor,institutionId);else requireMember(actor,institutionId,false);
+        String table=switch(kind){case "branches"->"education_branches";case "members"->"education_institution_members";case "academic-years"->"education_academic_years";case "departments"->"education_departments";case "courses"->"education_courses";case "classes"->"education_classes";case "sections"->"education_sections";case "students"->"education_students";case "enrollments"->"education_student_enrollments";case "curricula"->"education_curricula";case "calendar"->"education_calendar_events";case "teacher-allocations"->"education_teacher_allocations";case "verification"->"education_verifications";default->throw notFound("Unknown education resource");};
+        return jdbc.queryForList("SELECT * FROM manacommunity."+table+" WHERE institution_id=? AND community_id=? ORDER BY id DESC",institutionId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> addMember(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        long cid=community(actor); requireAdmin(actor,institutionId); long uid=number(body,"userId");
+        if(users.findById(uid).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty()) throw bad("Member must belong to this community");
+        String role=value(body,"role","TEACHER").toUpperCase(Locale.ROOT);
+        if(!Set.of("ADMIN","TEACHER","STAFF").contains(role))throw bad("Member role must be ADMIN, TEACHER, or STAFF");
+        jdbc.update("INSERT INTO manacommunity.education_institution_members(institution_id,community_id,user_id,role,status,created_by) VALUES (?,?,?,?,'ACTIVE',?) ON CONFLICT (institution_id,user_id) DO UPDATE SET role=EXCLUDED.role,status='ACTIVE',updated_at=NOW()",institutionId,cid,uid,role,user(actor));
+        return one("SELECT * FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=?",institutionId,cid,uid);
+    }
+
+    @Transactional
+    public Map<String,Object> submitVerification(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        long cid=community(actor); requireAdmin(actor,institutionId);
+        List<UUID> ids=uuidList(body.get("mediaIds")); if(ids.isEmpty())throw bad("At least one uploaded evidence media ID is required");
+        List<com.manacommunity.api.media.entity.MediaObject> files=media.findByExternalIdInAndDeletedFalse(ids);
+        if(files.size()!=new HashSet<>(ids).size() || files.stream().anyMatch(m->m.getCommunityId()==null||!m.getCommunityId().equals(cid)||m.getModule()!=MediaModule.EDUCATION||!Long.toString(institutionId).equals(m.getModuleId())||!Objects.equals(m.getUploadedBy(),user(actor)))) throw bad("Evidence must be uploaded by you for this institution in the EDUCATION module");
+        Long vid=insertId("INSERT INTO manacommunity.education_verifications(institution_id,community_id,submitted_by) VALUES (?,?,?) RETURNING id",institutionId,cid,user(actor));
+        for(UUID mediaId:ids)jdbc.update("INSERT INTO manacommunity.education_verification_evidence(verification_id,community_id,media_id) VALUES (?,?,?)",vid,cid,mediaId);
+        jdbc.update("UPDATE manacommunity.education_institutions SET status='PENDING_VERIFICATION',rejection_reason=NULL,updated_at=NOW() WHERE id=? AND community_id=?",institutionId,cid);
+        return one("SELECT * FROM manacommunity.education_verifications WHERE id=? AND community_id=?",vid,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> reviewVerification(UserPrincipal actor,long institutionId,long verificationId,Map<String,Object> body) {
+        long cid=community(actor); if(!hasAuthority(actor,"ROLE_SUPER_ADMIN","SUPER_ADMIN"))throw forbidden("Only a super administrator can review institution verification");
+        String decision=required(body,"decision").toUpperCase(Locale.ROOT); if(!Set.of("APPROVED","REJECTED").contains(decision))throw bad("decision must be APPROVED or REJECTED");
+        Map<String,Object> verification=one("SELECT * FROM manacommunity.education_verifications WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",verificationId,institutionId,cid);
+        if(!"PENDING".equals(String.valueOf(verification.get("status"))))throw bad("Only pending verification can be reviewed");
+        String note=Objects.toString(body.get("reviewNote"),null);
+        jdbc.update("UPDATE manacommunity.education_verifications SET status=?,reviewed_by=?,reviewed_at=NOW(),review_note=? WHERE id=? AND community_id=?",decision,user(actor),note,verificationId,cid);
+        String institutionStatus=decision.equals("APPROVED")?"VERIFIED":"REJECTED";
+        jdbc.update("UPDATE manacommunity.education_institutions SET status=?,verified_by=?,verified_at=CASE WHEN ?='VERIFIED' THEN NOW() ELSE NULL END,rejection_reason=?,updated_at=NOW() WHERE id=? AND community_id=?",institutionStatus,user(actor),institutionStatus,decision.equals("REJECTED")?note:null,institutionId,cid);
+        return one("SELECT * FROM manacommunity.education_verifications WHERE id=? AND community_id=?",verificationId,cid);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String,Object>> verificationEvidence(UserPrincipal actor,long institutionId,long verificationId) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        one("SELECT id FROM manacommunity.education_verifications WHERE id=? AND institution_id=? AND community_id=?",verificationId,institutionId,cid);
+        return jdbc.queryForList("SELECT media_id,created_at FROM manacommunity.education_verification_evidence WHERE verification_id=? AND community_id=? ORDER BY id",verificationId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> create(UserPrincipal actor,long institutionId,String kind,Map<String,Object> b) {
+        long cid=community(actor); requireAdmin(actor,institutionId); long uid=user(actor); Long id;
+        switch(kind){
+            case "academic-years" -> { LocalDate start=date(b,"startsOn"), end=date(b,"endsOn"); if(!end.isAfter(start))throw bad("endsOn must be after startsOn"); Integer overlap=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_academic_years WHERE institution_id=? AND community_id=? AND starts_on<=? AND ends_on>=?",Integer.class,institutionId,cid,Date.valueOf(end),Date.valueOf(start)); if(overlap!=null&&overlap>0)throw bad("Academic years cannot overlap"); id=insertId("INSERT INTO manacommunity.education_academic_years(institution_id,community_id,name,starts_on,ends_on,created_by) VALUES (?,?,?,?,?,?) RETURNING id",institutionId,cid,required(b,"name"),Date.valueOf(start),Date.valueOf(end),uid); }
+            case "departments" -> id=insertId("INSERT INTO manacommunity.education_departments(institution_id,community_id,code,name,description,created_by) VALUES (?,?,?,?,?,?) RETURNING id",institutionId,cid,required(b,"code"),required(b,"name"),b.get("description"),uid);
+            case "courses" -> id=insertId("INSERT INTO manacommunity.education_courses(institution_id,community_id,department_id,code,name,description,grade_level,created_by) VALUES (?,?,?,?,?,?,?,?) RETURNING id",institutionId,cid,nullableNumber(b,"departmentId"),required(b,"code"),required(b,"name"),b.get("description"),b.get("gradeLevel"),uid);
+            case "classes" -> id=insertId("INSERT INTO manacommunity.education_classes(institution_id,community_id,branch_id,grade_level,name,code,created_by) VALUES (?,?,?,?,?,?,?) RETURNING id",institutionId,cid,number(b,"branchId"),required(b,"gradeLevel"),required(b,"name"),required(b,"code"),uid);
+            case "sections" -> {long branch=number(b,"branchId"), cls=number(b,"classId"), year=number(b,"academicYearId");one("SELECT id FROM manacommunity.education_classes WHERE id=? AND institution_id=? AND community_id=? AND branch_id=? AND active=true",cls,institutionId,cid,branch);one("SELECT id FROM manacommunity.education_academic_years WHERE id=? AND institution_id=? AND community_id=?",year,institutionId,cid);id=insertId("INSERT INTO manacommunity.education_sections(institution_id,community_id,branch_id,class_id,academic_year_id,name,capacity,created_by) VALUES (?,?,?,?,?,?,?,?) RETURNING id",institutionId,cid,branch,cls,year,required(b,"name"),optionalInt(b,"capacity",0),uid);}
+            case "students" -> { id=insertId("INSERT INTO manacommunity.education_students(institution_id,community_id,branch_id,admission_number,given_name,family_name,date_of_birth,gender,admission_date,preferred_name,email,phone,address,nationality,blood_group,emergency_contact_name,emergency_contact_phone,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,cid,number(b,"branchId"),required(b,"admissionNumber"),required(b,"givenName"),b.get("familyName"),nullableDate(b,"dateOfBirth"),b.get("gender"),nullableDate(b,"admissionDate")==null?Date.valueOf(LocalDate.now()):nullableDate(b,"admissionDate"),b.get("preferredName"),b.get("email"),b.get("phone"),b.get("address"),b.get("nationality"),b.get("bloodGroup"),b.get("emergencyContactName"),b.get("emergencyContactPhone"),uid);jdbc.update("UPDATE manacommunity.education_students SET student_code=? WHERE id=? AND institution_id=? AND community_id=?","STU-"+institutionId+"-"+id,id,institutionId,cid); addGuardians(actor,institutionId,id,b.get("guardianUserIds")); }
+            case "curricula" -> {long branch=number(b,"branchId"),cls=number(b,"classId"),course=number(b,"courseId"),year=number(b,"academicYearId");one("SELECT id FROM manacommunity.education_classes WHERE id=? AND institution_id=? AND community_id=? AND branch_id=?",cls,institutionId,cid,branch);one("SELECT id FROM manacommunity.education_courses WHERE id=? AND institution_id=? AND community_id=? AND active=true",course,institutionId,cid);one("SELECT id FROM manacommunity.education_academic_years WHERE id=? AND institution_id=? AND community_id=?",year,institutionId,cid);id=insertId("INSERT INTO manacommunity.education_curricula(institution_id,community_id,branch_id,class_id,course_id,academic_year_id,title,description,created_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,cid,branch,cls,course,year,required(b,"title"),b.get("description"),uid);}
+            case "calendar" -> {long branch=number(b,"branchId");Long year=nullableNumber(b,"academicYearId"),section=nullableNumber(b,"sectionId");String eventType=value(b,"eventType","OTHER").toUpperCase(Locale.ROOT),eventStatus=value(b,"status","DRAFT").toUpperCase(Locale.ROOT);if(!Set.of("TERM","EXAM","HOLIDAY","EVENT","DEADLINE","OTHER").contains(eventType)||!Set.of("DRAFT","PUBLISHED").contains(eventStatus))throw bad("Invalid calendar event type or status");if(section!=null){Map<String,Object>s=one("SELECT branch_id,academic_year_id FROM manacommunity.education_sections WHERE id=? AND institution_id=? AND community_id=?",section,institutionId,cid);if(!Objects.equals(((Number)s.get("branch_id")).longValue(),branch)||(year!=null&&!Objects.equals(((Number)s.get("academic_year_id")).longValue(),year)))throw bad("Calendar section must match the selected branch and academic year");}id=insertId("INSERT INTO manacommunity.education_calendar_events(institution_id,community_id,branch_id,academic_year_id,section_id,title,description,event_type,starts_at,ends_at,all_day,status,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,cid,branch,year,section,required(b,"title"),b.get("description"),eventType,timestamp(b,"startsAt"),timestamp(b,"endsAt"),Boolean.TRUE.equals(b.get("allDay")),eventStatus,uid);}
+            case "teacher-allocations" -> { long teacher=number(b,"teacherUserId"),branch=number(b,"branchId"),year=number(b,"academicYearId"),section=number(b,"sectionId"),course=number(b,"courseId"); if(jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND role='TEACHER' AND status='ACTIVE'",Long.class,institutionId,cid,teacher)==0)throw bad("Teacher must have an active TEACHER membership");one("SELECT id FROM manacommunity.education_sections WHERE id=? AND institution_id=? AND community_id=? AND branch_id=? AND academic_year_id=? AND active=true",section,institutionId,cid,branch,year);one("SELECT id FROM manacommunity.education_courses WHERE id=? AND institution_id=? AND community_id=? AND active=true",course,institutionId,cid);id=insertId("INSERT INTO manacommunity.education_teacher_allocations(institution_id,community_id,branch_id,academic_year_id,section_id,course_id,teacher_user_id,allocated_by) VALUES (?,?,?,?,?,?,?,?) RETURNING id",institutionId,cid,branch,year,section,course,teacher,uid);}
+            default -> throw notFound("Unknown education resource");
+        }
+        String table=switch(kind){case "academic-years"->"education_academic_years";case "departments"->"education_departments";case "courses"->"education_courses";case "classes"->"education_classes";case "sections"->"education_sections";case "students"->"education_students";case "curricula"->"education_curricula";case "calendar"->"education_calendar_events";default->"education_teacher_allocations";};
+        return one("SELECT * FROM manacommunity."+table+" WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> activateYear(UserPrincipal actor,long institutionId,long yearId) {
+        long cid=community(actor); requireAdmin(actor,institutionId);
+        one("SELECT id FROM manacommunity.education_academic_years WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",yearId,institutionId,cid);
+        jdbc.update("UPDATE manacommunity.education_academic_years SET status='COMPLETED',updated_at=NOW() WHERE institution_id=? AND community_id=? AND status='ACTIVE' AND id<>?",institutionId,cid,yearId);
+        jdbc.update("UPDATE manacommunity.education_academic_years SET status='ACTIVE',updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",yearId,institutionId,cid);
+        return one("SELECT * FROM manacommunity.education_academic_years WHERE id=? AND community_id=?",yearId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> changeStatus(UserPrincipal actor,long institutionId,String kind,long recordId,Map<String,Object>b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);String status=required(b,"status").toUpperCase(Locale.ROOT);
+        String table;Set<String> allowed;
+        switch(kind){case "branches"->{table="education_branches";allowed=Set.of("ACTIVE","INACTIVE");}case "academic-years"->{table="education_academic_years";allowed=Set.of("PLANNED","ACTIVE","COMPLETED");}case "students"->{table="education_students";allowed=Set.of("REJECTED","WITHDRAWN","GRADUATED");}case "curricula"->{table="education_curricula";allowed=Set.of("DRAFT","PUBLISHED","ARCHIVED");}case "calendar"->{table="education_calendar_events";allowed=Set.of("DRAFT","PUBLISHED","CANCELLED");}default->throw bad("Status changes are not supported for this resource");}
+        if(!allowed.contains(status))throw bad("Invalid status for "+kind);
+        if(kind.equals("students")){Map<String,Object> student=one("SELECT status FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",recordId,institutionId,cid);if(!"APPLIED".equals(String.valueOf(student.get("status"))))throw bad("Only an applied student can be rejected or withdrawn");jdbc.update("UPDATE manacommunity.education_students SET status=?,updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",status,recordId,institutionId,cid);}
+        else jdbc.update("UPDATE manacommunity."+table+" SET status=?,updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",status,recordId,institutionId,cid);
+        return one("SELECT * FROM manacommunity."+table+" WHERE id=? AND institution_id=? AND community_id=?",recordId,institutionId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> admit(UserPrincipal actor,long institutionId,long studentId,Map<String,Object>b) {
+        long cid=community(actor); requireAdmin(actor,institutionId); long uid=user(actor);
+        Map<String,Object> student=one("SELECT * FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",studentId,institutionId,cid);
+        if(!"APPLIED".equals(String.valueOf(student.get("status"))))throw bad("Only an applied student can be admitted");
+        long section=number(b,"sectionId"), year=number(b,"academicYearId"), branch=number(b,"branchId");
+        one("SELECT id FROM manacommunity.education_sections WHERE id=? AND institution_id=? AND community_id=? AND branch_id=? AND academic_year_id=? AND active=true",section,institutionId,cid,branch,year);
+        jdbc.update("UPDATE manacommunity.education_students SET status='ADMITTED',branch_id=?,updated_at=NOW() WHERE id=? AND community_id=?",branch,studentId,cid);
+        Long enrollment=insertId("INSERT INTO manacommunity.education_student_enrollments(institution_id,community_id,student_id,branch_id,section_id,academic_year_id,created_by) VALUES (?,?,?,?,?,?,?) RETURNING id",institutionId,cid,studentId,branch,section,year,uid);
+        return one("SELECT * FROM manacommunity.education_student_enrollments WHERE id=? AND community_id=?",enrollment,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> transfer(UserPrincipal actor,long institutionId,long studentId,Map<String,Object>b) {
+        long cid=community(actor); requireAdmin(actor,institutionId); long uid=user(actor); Date date=nullableDate(b,"transferDate"); if(date==null)date=Date.valueOf(LocalDate.now());
+        Map<String,Object> student=one("SELECT * FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",studentId,institutionId,cid);
+        if(!"ADMITTED".equals(String.valueOf(student.get("status"))))throw bad("Only an admitted student can be transferred");
+        Map<String,Object> old=one("SELECT * FROM manacommunity.education_student_enrollments WHERE student_id=? AND institution_id=? AND community_id=? AND status='ACTIVE' FOR UPDATE",studentId,institutionId,cid);
+        long branch=number(b,"branchId"),section=number(b,"sectionId"),year=number(b,"academicYearId");
+        one("SELECT id FROM manacommunity.education_sections WHERE id=? AND institution_id=? AND community_id=? AND branch_id=? AND academic_year_id=? AND active=true",section,institutionId,cid,branch,year);
+        jdbc.update("UPDATE manacommunity.education_student_enrollments SET status='TRANSFERRED',ended_on=?,transfer_reason=? WHERE id=? AND community_id=?",date,b.get("reason"),old.get("id"),cid);
+        Long newId=insertId("INSERT INTO manacommunity.education_student_enrollments(institution_id,community_id,student_id,branch_id,section_id,academic_year_id,status,enrolled_on,created_by) VALUES (?,?,?,?,?,?,'ACTIVE',?,?) RETURNING id",institutionId,cid,studentId,branch,section,year,date,uid);
+        jdbc.update("INSERT INTO manacommunity.education_student_transfers(institution_id,community_id,student_id,from_enrollment_id,to_enrollment_id,reason,transferred_on,transferred_by) VALUES (?,?,?,?,?,?,?,?)",institutionId,cid,studentId,old.get("id"),newId,b.get("reason"),date,uid);
+        jdbc.update("UPDATE manacommunity.education_students SET branch_id=?,status='ADMITTED',updated_at=NOW() WHERE id=? AND community_id=?",branch,studentId,cid);
+        return one("SELECT * FROM manacommunity.education_student_enrollments WHERE id=? AND community_id=?",newId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> addSyllabusUnit(UserPrincipal actor,long institutionId,long curriculumId,Map<String,Object>b) {
+        long cid=community(actor); requireAdmin(actor,institutionId); one("SELECT id FROM manacommunity.education_curricula WHERE id=? AND institution_id=? AND community_id=?",curriculumId,institutionId,cid);
+        Long id=insertId("INSERT INTO manacommunity.education_syllabus_units(curriculum_id,community_id,sequence_number,title,topics,learning_outcomes,starts_on,ends_on,created_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",curriculumId,cid,number(b,"sequenceNumber"),required(b,"title"),b.get("topics"),b.get("learningOutcomes"),nullableDate(b,"startsOn"),nullableDate(b,"endsOn"),user(actor));
+        return one("SELECT * FROM manacommunity.education_syllabus_units WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> syllabus(UserPrincipal actor,long institutionId,long curriculumId) { long cid=community(actor);requireMember(actor,institutionId,false);one("SELECT id FROM manacommunity.education_curricula WHERE id=? AND institution_id=? AND community_id=?",curriculumId,institutionId,cid);return jdbc.queryForList("SELECT * FROM manacommunity.education_syllabus_units WHERE curriculum_id=? AND community_id=? ORDER BY sequence_number",curriculumId,cid); }
+
+    private void addGuardians(UserPrincipal actor,long institutionId,long studentId,Object raw) {
+        if(raw==null)return; long cid=community(actor);
+        for(Object value:(List<?>)raw){long guardian=((Number)value).longValue(); if(users.findById(guardian).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty())throw bad("Guardian must belong to this community");jdbc.update("INSERT INTO manacommunity.education_student_guardians(institution_id,community_id,student_id,guardian_user_id,relationship,created_by) VALUES (?,?,?,?,'GUARDIAN',?)",institutionId,cid,studentId,guardian,user(actor));}
+    }
+    private void requireAdmin(UserPrincipal p,long institutionId){ requireMember(p,institutionId,true); }
+    private void requireMember(UserPrincipal p,long institutionId,boolean admin){long cid=community(p);if(hasAuthority(p,"ROLE_SUPER_ADMIN","SUPER_ADMIN"))return;String sql="SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'";String role;try{role=jdbc.queryForObject(sql,String.class,institutionId,cid,user(p));}catch(Exception e){throw forbidden("Active institution membership is required");}if(admin&&!Set.of("OWNER","ADMIN").contains(role))throw forbidden("Institution administrator role is required");}
+    private boolean hasAuthority(UserPrincipal p,String... names){Set<String>a=p.getAuthorities().stream().map(x->x.getAuthority().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());for(String n:names)if(a.contains(n))return true;return false;}
+    private long community(UserPrincipal p){if(p==null||p.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"An active community context is required");return p.getCommunityId();}
+    private long user(UserPrincipal p){if(p==null||p.getId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");return p.getId();}
+    private Long insertId(String sql,Object...args){return jdbc.queryForObject(sql,Long.class,args);}
+    private Map<String,Object> one(String sql,Object...args){try{return jdbc.queryForMap(sql,args);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw notFound("Education record not found");}}
+    private String required(Map<String,Object>b,String k){Object v=b.get(k);if(v==null||v.toString().isBlank())throw bad(k+" is required");return v.toString().trim();}
+    private String value(Map<String,Object>b,String k,String d){Object v=b.get(k);return v==null||v.toString().isBlank()?d:v.toString().trim();}
+    private long number(Map<String,Object>b,String k){Object v=b.get(k);if(!(v instanceof Number n))throw bad(k+" is required and must be numeric");return n.longValue();}
+    private Long nullableNumber(Map<String,Object>b,String k){Object v=b.get(k);return v==null?null:((Number)v).longValue();}
+    private int optionalInt(Map<String,Object>b,String k,int d){Object v=b.get(k);return v==null?d:((Number)v).intValue();}
+    private LocalDate date(Map<String,Object>b,String k){Date d=nullableDate(b,k);if(d==null)throw bad(k+" is required");return d.toLocalDate();}
+    private Date nullableDate(Map<String,Object>b,String k){Object v=b.get(k);if(v==null||v.toString().isBlank())return null;try{return Date.valueOf(LocalDate.parse(v.toString()));}catch(Exception e){throw bad(k+" must be an ISO date");}}
+    private Timestamp timestamp(Map<String,Object>b,String k){try{return Timestamp.from(OffsetDateTime.parse(required(b,k)).toInstant());}catch(Exception e){throw bad(k+" must be an ISO-8601 timestamp with offset");}}
+    private List<UUID> uuidList(Object raw){if(!(raw instanceof Collection<?> c))return List.of();try{return c.stream().map(v->UUID.fromString(v.toString())).toList();}catch(Exception e){throw bad("mediaIds must contain UUIDs");}}
+    private ResponseStatusException bad(String m){return new ResponseStatusException(HttpStatus.BAD_REQUEST,m);}
+    private ResponseStatusException forbidden(String m){return new ResponseStatusException(HttpStatus.FORBIDDEN,m);}
+    private ResponseStatusException notFound(String m){return new ResponseStatusException(HttpStatus.NOT_FOUND,m);}
+}

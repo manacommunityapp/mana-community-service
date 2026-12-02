@@ -10,6 +10,7 @@ import java.util.List;
 
 public interface GeneralLedgerEntryRepository extends JpaRepository<GeneralLedgerEntry, Long> {
 
+    @Query("SELECT e FROM GeneralLedgerEntry e WHERE e.communityId=:communityId AND e.fundOwnerType='COMMUNITY' AND e.fundOwnerId=:communityId ORDER BY e.entryDate DESC")
     List<GeneralLedgerEntry> findByCommunityIdOrderByEntryDateDesc(Long communityId);
 
     /**
@@ -22,18 +23,21 @@ public interface GeneralLedgerEntryRepository extends JpaRepository<GeneralLedge
                                                               String referenceType,
                                                               String referenceId);
 
+    boolean existsByCommunityIdAndFundOwnerTypeAndFundOwnerIdAndReferenceTypeAndReferenceId(
+            Long communityId, String fundOwnerType, Long fundOwnerId, String referenceType, String referenceId);
+
     @Query("SELECT COALESCE(SUM(e.credit), 0) FROM GeneralLedgerEntry e " +
-            "WHERE e.communityId = :communityId AND e.accountCode LIKE '3%' " +
+            "WHERE e.communityId = :communityId AND e.fundOwnerType = 'COMMUNITY' AND e.fundOwnerId = :communityId AND e.accountCode LIKE '3%' " +
             "AND e.entryDate BETWEEN :from AND :to")
     BigDecimal sumIncomeCredits(Long communityId, LocalDate from, LocalDate to);
 
     @Query("SELECT COALESCE(SUM(e.debit), 0) FROM GeneralLedgerEntry e " +
-            "WHERE e.communityId = :communityId AND e.accountCode LIKE '4%' " +
+            "WHERE e.communityId = :communityId AND e.fundOwnerType = 'COMMUNITY' AND e.fundOwnerId = :communityId AND e.accountCode LIKE '4%' " +
             "AND e.entryDate BETWEEN :from AND :to")
     BigDecimal sumExpenseDebits(Long communityId, LocalDate from, LocalDate to);
 
     @Query("SELECT COALESCE(SUM(e.credit), 0) FROM GeneralLedgerEntry e " +
-            "WHERE e.communityId = :communityId AND e.accountCode LIKE '3%' " +
+            "WHERE e.communityId = :communityId AND e.fundOwnerType = 'COMMUNITY' AND e.fundOwnerId = :communityId AND e.accountCode LIKE '3%' " +
             "AND e.entryDate BETWEEN :from AND :to")
     BigDecimal sumMonthlyCollections(Long communityId, LocalDate from, LocalDate to);
 }

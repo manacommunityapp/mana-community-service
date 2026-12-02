@@ -289,6 +289,8 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers("/api/v1/integrations/exotel/webhook/**").permitAll()
                 // CRM portal inbound webhook: authenticated by X-Portal-Key header in CposCrmController.
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/cpos/crm/leads/inbound").permitAll()
+                // Education campus RFID/biometric device event ingestion: authenticated via X-Education-Device and X-Education-Secret headers.
+                .requestMatchers(HttpMethod.POST, "/api/education/institutions/*/campus/device-events").permitAll()
                 .requestMatchers("/api/insurance/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 .requestMatchers("/api/payments/cashfree/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 // STOMP/WebSocket handshake — the CONNECT frame is authenticated

@@ -13,5 +13,6 @@ public enum MediaModule {
     COMPLAINT,
     ANNOUNCEMENT,
     DOCUMENT,
-    INTERIORS
+    INTERIORS,
+    EDUCATION
 }

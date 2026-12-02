@@ -80,8 +80,17 @@ public class GeneralLedgerEntryService {
                                 String referenceType,
                                 String referenceId,
                                 LocalDate entryDate) {
+        postDoubleEntry(communityId, "COMMUNITY", communityId, debitAccountCode, creditAccountCode,
+                amount, description, referenceType, referenceId, entryDate);
+    }
 
-        if (communityId == null) {
+    /** Post into an explicitly owned fund book (for example an education institution). */
+    public void postDoubleEntry(Long communityId, String fundOwnerType, Long fundOwnerId,
+                                String debitAccountCode, String creditAccountCode,
+                                BigDecimal amount, String description, String referenceType,
+                                String referenceId, LocalDate entryDate) {
+
+        if (communityId == null || fundOwnerType == null || fundOwnerType.isBlank() || fundOwnerId == null) {
             // Previously logged a warning and returned, which left the invoice with no
             // journal entry at all and nothing to recover from. A missing journal entry is
             // worse than a failed request, so throw. This runs on an @Async thread, where
@@ -106,15 +115,15 @@ public class GeneralLedgerEntryService {
         String safeRefId = referenceId != null && referenceId.length() > MAX_REFERENCE_ID_LENGTH
                 ? referenceId.substring(0, MAX_REFERENCE_ID_LENGTH) : referenceId;
 
-        if (ledgerRepo.existsByCommunityIdAndReferenceTypeAndReferenceId(
-                communityId, referenceType, safeRefId)) {
+        if (ledgerRepo.existsByCommunityIdAndFundOwnerTypeAndFundOwnerIdAndReferenceTypeAndReferenceId(
+                communityId, fundOwnerType, fundOwnerId, referenceType, safeRefId)) {
             log.info("Ledger entry for {}/{} in community {} already exists - skipping duplicate posting",
                     referenceType, safeRefId, communityId);
             return;
         }
 
         try {
-            self.getObject().writeDoubleEntry(communityId, debitAccountCode, creditAccountCode,
+            self.getObject().writeDoubleEntry(communityId, fundOwnerType, fundOwnerId, debitAccountCode, creditAccountCode,
                     amount, description, referenceType, safeRefId, entryDate);
         } catch (DataIntegrityViolationException alreadyPosted) {
             // The V504 unique index fired: a concurrent caller posted the same pair between
@@ -132,6 +141,8 @@ public class GeneralLedgerEntryService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void writeDoubleEntry(Long communityId,
+                                 String fundOwnerType,
+                                 Long fundOwnerId,
                                  String debitAccountCode,
                                  String creditAccountCode,
                                  BigDecimal amount,
@@ -142,6 +153,8 @@ public class GeneralLedgerEntryService {
 
         GeneralLedgerEntry debitRow = GeneralLedgerEntry.builder()
                 .communityId(communityId)
+                .fundOwnerType(fundOwnerType)
+                .fundOwnerId(fundOwnerId)
                 .entryDate(entryDate)
                 .accountCode(debitAccountCode)
                 .accountName(ACCOUNT_NAMES.getOrDefault(debitAccountCode, debitAccountCode))
@@ -154,6 +167,8 @@ public class GeneralLedgerEntryService {
 
         GeneralLedgerEntry creditRow = GeneralLedgerEntry.builder()
                 .communityId(communityId)
+                .fundOwnerType(fundOwnerType)
+                .fundOwnerId(fundOwnerId)
                 .entryDate(entryDate)
                 .accountCode(creditAccountCode)
                 .accountName(ACCOUNT_NAMES.getOrDefault(creditAccountCode, creditAccountCode))

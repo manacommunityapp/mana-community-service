@@ -1,0 +1,73 @@
+package com.manacommunity.api.education.controller;
+
+import com.manacommunity.api.education.service.EducationStudentService;
+import com.manacommunity.api.user.security.UserPrincipal;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/education")
+@RequiredArgsConstructor
+public class EducationStudentController {
+    private final EducationStudentService service;
+
+    @GetMapping("/institutions/{institutionId}/students/{studentId}")
+    public Map<String,Object> profile(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.profile(actor,institutionId,studentId);}
+
+    @PatchMapping("/institutions/{institutionId}/students/{studentId}")
+    public Map<String,Object> updateProfile(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.updateProfile(actor,institutionId,studentId,body);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/guardians") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> addGuardian(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.addGuardian(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/guardians")
+    public List<Map<String,Object>> guardians(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.guardians(actor,institutionId,studentId);}
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/guardians/{guardianId}/consent")
+    public Map<String,Object> guardianConsent(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long guardianId,@RequestBody Map<String,Object> body){return service.guardianConsent(actor,institutionId,studentId,guardianId,body.getOrDefault("decision","").toString());}
+    @GetMapping("/parents/me/children")
+    public List<Map<String,Object>> children(@AuthenticationPrincipal UserPrincipal actor){return service.children(actor);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/id-cards") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> issueIdCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.issueIdCard(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/id-cards")
+    public Map<String,Object> idCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.idCard(actor,institutionId,studentId);}
+    @DeleteMapping("/institutions/{institutionId}/students/{studentId}/id-cards")
+    public Map<String,Object> revokeIdCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.revokeIdCard(actor,institutionId,studentId);}
+    @GetMapping("/id-cards/verify/{token}")
+    public Map<String,Object> verifyIdCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable String token){return service.verifyIdCard(actor,token);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/documents") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> attachDocument(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.attachDocument(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/documents")
+    public List<Map<String,Object>> documents(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.documents(actor,institutionId,studentId);}
+    @PostMapping("/institutions/{institutionId}/documents/{documentId}/review")
+    public Map<String,Object> reviewDocument(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long documentId,@RequestBody Map<String,Object> body){return service.reviewDocument(actor,institutionId,documentId,body);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/attendance") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> recordAttendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.recordAttendance(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/attendance")
+    public List<Map<String,Object>> attendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.attendance(actor,institutionId,studentId);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/academic-records") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> addAcademicRecord(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.addAcademicRecord(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/academic-records")
+    public List<Map<String,Object>> academicHistory(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.academicHistory(actor,institutionId,studentId);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/parent-messages") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> sendParentMessage(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.sendParentMessage(actor,institutionId,studentId,body);}
+    @GetMapping("/parents/me/inbox")
+    public List<Map<String,Object>> parentInbox(@AuthenticationPrincipal UserPrincipal actor){return service.parentInbox(actor);}
+    @PostMapping("/parents/me/messages") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> sendParentReply(@AuthenticationPrincipal UserPrincipal actor,@RequestBody Map<String,Object> body){return service.sendParentReply(actor,body);}
+    @GetMapping("/institutions/{institutionId}/parent-messages/inbox")
+    public List<Map<String,Object>> staffInbox(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.staffInbox(actor,institutionId);}
+    @PostMapping("/parent-messages/{messageId}/read")
+    public Map<String,Object> markMessageRead(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long messageId){return service.markMessageRead(actor,messageId);}
+
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/transfer-history")
+    public List<Map<String,Object>> transferHistory(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.transferHistory(actor,institutionId,studentId);}
+}

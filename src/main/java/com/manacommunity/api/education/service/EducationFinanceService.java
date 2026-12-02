@@ -1,0 +1,255 @@
+package com.manacommunity.api.education.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manacommunity.api.finance.wallet.service.CommunityWalletService;
+import com.manacommunity.api.payments.config.RazorpayProperties;
+import org.springframework.context.ApplicationEventPublisher;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.razorpay.Order;
+import com.razorpay.RazorpayClient;
+import com.razorpay.RazorpayException;
+import com.razorpay.Refund;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Date;
+import java.time.LocalDate;
+import java.util.*;
+import java.util.stream.Collectors;
+import org.json.JSONObject;
+
+/** Education fee workflows backed by Mana's shared invoice and general-ledger tables. */
+@Service
+@RequiredArgsConstructor
+public class EducationFinanceService {
+    private static final String OWNER = "EDUCATION_INSTITUTION";
+    private final JdbcTemplate jdbc;
+    private final ApplicationEventPublisher events;
+    private final ObjectMapper mapper;
+    private final EducationDashboardService dashboard;
+    private final CommunityWalletService walletService;
+    private final RazorpayProperties razorpayProperties;
+    @Autowired(required = false)
+    private RazorpayClient razorpayClient;
+
+    @Transactional
+    public Map<String,Object> createStructure(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId); long year=number(body,"academicYearId");
+        one("SELECT id FROM manacommunity.education_academic_years WHERE id=? AND institution_id=? AND community_id=?",year,institutionId,s.communityId);
+        long id=insert("INSERT INTO manacommunity.education_fee_structures(institution_id,community_id,academic_year_id,name,currency,created_by) VALUES (?,?,?,?,?,?) RETURNING id",
+                institutionId,s.communityId,year,required(body,"name"),value(body,"currency","INR").toUpperCase(Locale.ROOT),s.userId);
+        audit(s,institutionId,s.userId,"CREATE","FEE_STRUCTURE",id,body);
+        return one("SELECT * FROM manacommunity.education_fee_structures WHERE id=? AND community_id=?",id,s.communityId);
+    }
+
+    @Transactional
+    public Map<String,Object> addFeeLine(UserPrincipal actor,long institutionId,long structureId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId); one("SELECT id FROM manacommunity.education_fee_structures WHERE id=? AND institution_id=? AND community_id=? AND status='DRAFT'",structureId,institutionId,s.communityId);
+        BigDecimal amount=money(body,"amount"); if(amount.signum()<0)throw bad("amount cannot be negative");
+        long id=insert("INSERT INTO manacommunity.education_fee_structure_lines(structure_id,community_id,fee_code,description,amount,account_code) VALUES (?,?,?,?,?,?) RETURNING id",
+                structureId,s.communityId,required(body,"feeCode").toUpperCase(Locale.ROOT),required(body,"description"),amount,value(body,"accountCode","4100"));
+        audit(s,institutionId,s.userId,"ADD_LINE","FEE_STRUCTURE",structureId,body);
+        return one("SELECT * FROM manacommunity.education_fee_structure_lines WHERE id=?",id);
+    }
+
+    @Transactional
+    public Map<String,Object> setInstallments(UserPrincipal actor,long institutionId,long structureId,List<Map<String,Object>> items) {
+        Scope s=admin(actor,institutionId); one("SELECT id FROM manacommunity.education_fee_structures WHERE id=? AND institution_id=? AND community_id=? AND status='DRAFT'",structureId,institutionId,s.communityId);
+        if(items==null||items.isEmpty())throw bad("At least one installment is required");
+        BigDecimal total=BigDecimal.ZERO;
+        for(Map<String,Object> i:items){BigDecimal p=money(i,"percentage");if(p.signum()<=0||p.compareTo(new BigDecimal("100"))>0)throw bad("Installment percentage must be between 0 and 100"); total=total.add(p);}
+        if(total.compareTo(new BigDecimal("100.00"))!=0)throw bad("Installment percentages must total 100");
+        jdbc.update("DELETE FROM manacommunity.education_installment_plans WHERE structure_id=? AND community_id=?",structureId,s.communityId);
+        int n=0; for(Map<String,Object> i:items){n++;jdbc.update("INSERT INTO manacommunity.education_installment_plans(structure_id,community_id,sequence_number,name,due_date,percentage) VALUES (?,?,?,?,?,?)",structureId,s.communityId,n,required(i,"name"),date(i,"dueDate"),money(i,"percentage"));}
+        return Map.of("structureId",structureId,"installments",jdbc.queryForList("SELECT * FROM manacommunity.education_installment_plans WHERE structure_id=? AND community_id=? ORDER BY sequence_number",structureId,s.communityId));
+    }
+
+    @Transactional
+    public Map<String,Object> activateStructure(UserPrincipal actor,long institutionId,long structureId) {
+        Scope s=admin(actor,institutionId); Map<String,Object> st=one("SELECT * FROM manacommunity.education_fee_structures WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",structureId,institutionId,s.communityId);
+        int lines=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_fee_structure_lines WHERE structure_id=? AND community_id=?",Integer.class,structureId,s.communityId);
+        int plans=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_installment_plans WHERE structure_id=? AND community_id=?",Integer.class,structureId,s.communityId);
+        if(lines==0||plans==0)throw bad("Add fee lines and an installment plan before activation");
+        jdbc.update("UPDATE manacommunity.education_fee_structures SET status='ARCHIVED',updated_at=NOW() WHERE institution_id=? AND academic_year_id=? AND status='ACTIVE' AND community_id=?",institutionId,st.get("academic_year_id"),s.communityId);
+        jdbc.update("UPDATE manacommunity.education_fee_structures SET status='ACTIVE',updated_at=NOW() WHERE id=? AND community_id=?",structureId,s.communityId);
+        return one("SELECT * FROM manacommunity.education_fee_structures WHERE id=? AND community_id=?",structureId,s.communityId);
+    }
+
+    @Transactional
+    public Map<String,Object> requestAward(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId); long year=number(body,"academicYearId");
+        one("SELECT id FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,s.communityId);
+        BigDecimal amount=optionalMoney(body,"amount"), percentage=optionalMoney(body,"percentage");
+        if(amount==null&&percentage==null)throw bad("Provide an award amount or percentage");
+        if(amount!=null&&percentage!=null)throw bad("Provide either amount or percentage, not both");
+        String kind=value(body,"awardType","").toUpperCase(Locale.ROOT);if(!Set.of("SCHOLARSHIP","CONCESSION").contains(kind))throw bad("awardType must be SCHOLARSHIP or CONCESSION");
+        long id=insert("INSERT INTO manacommunity.education_student_fee_awards(institution_id,community_id,student_id,academic_year_id,award_type,description,amount,percentage,requested_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,studentId,year,kind,required(body,"description"),amount,percentage,s.userId);
+        audit(s,institutionId,s.userId,"REQUEST","FEE_AWARD",id,body);
+        return one("SELECT * FROM manacommunity.education_student_fee_awards WHERE id=?",id);
+    }
+
+    @Transactional
+    public Map<String,Object> reviewAward(UserPrincipal actor,long institutionId,long awardId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);String status=required(body,"status").toUpperCase(Locale.ROOT);if(!Set.of("APPROVED","REJECTED").contains(status))throw bad("status must be APPROVED or REJECTED");
+        Map<String,Object> a=one("SELECT * FROM manacommunity.education_student_fee_awards WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",awardId,institutionId,s.communityId);
+        if(!"PENDING".equals(a.get("status")))throw bad("Only pending awards can be reviewed");
+        jdbc.update("UPDATE manacommunity.education_student_fee_awards SET status=?,reviewed_by=?,reviewed_at=NOW(),review_note=? WHERE id=? AND community_id=?",status,s.userId,body.get("reviewNote"),awardId,s.communityId);
+        audit(s,institutionId,s.userId,"REVIEW_"+status,"FEE_AWARD",awardId,body);
+        return one("SELECT * FROM manacommunity.education_student_fee_awards WHERE id=?",awardId);
+    }
+
+    @Transactional
+    public Map<String,Object> issueInvoice(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);long structureId=number(body,"structureId");
+        Map<String,Object> st=one("SELECT * FROM manacommunity.education_fee_structures WHERE id=? AND institution_id=? AND community_id=? AND status='ACTIVE' FOR UPDATE",structureId,institutionId,s.communityId);
+        Map<String,Object> student=one("SELECT * FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=? AND status IN ('ADMITTED','GRADUATED')",studentId,institutionId,s.communityId);
+        long year=((Number)st.get("academic_year_id")).longValue();
+        List<Map<String,Object>> installments=jdbc.queryForList("SELECT * FROM manacommunity.education_installment_plans WHERE structure_id=? AND community_id=? ORDER BY sequence_number",structureId,s.communityId);
+        Map<String,Object> installment=null; if(body.get("installmentId")!=null){long installmentId=number(body,"installmentId");installment=one("SELECT * FROM manacommunity.education_installment_plans WHERE id=? AND structure_id=? AND community_id=?",installmentId,structureId,s.communityId);}else if(installments.size()==1)installment=installments.get(0);else throw bad("installmentId is required for this plan");
+        BigDecimal ratio=((BigDecimal)installment.get("percentage")).divide(new BigDecimal("100"),8,RoundingMode.HALF_UP);
+        List<Map<String,Object>> feeLines=jdbc.queryForList("SELECT * FROM manacommunity.education_fee_structure_lines WHERE structure_id=? AND community_id=? ORDER BY id",structureId,s.communityId);
+        BigDecimal gross=feeLines.stream().map(l->((BigDecimal)l.get("amount")).multiply(ratio).setScale(2,RoundingMode.HALF_UP)).reduce(BigDecimal.ZERO,BigDecimal::add);
+        BigDecimal award=jdbc.queryForObject("SELECT COALESCE(SUM(LEAST(COALESCE(amount,0),?)+(? * COALESCE(percentage,0)/100)),0) FROM manacommunity.education_student_fee_awards WHERE student_id=? AND academic_year_id=? AND community_id=? AND status='APPROVED'",BigDecimal.class,gross,gross,studentId,year,s.communityId);
+        award=award.min(gross).setScale(2,RoundingMode.HALF_UP); BigDecimal net=gross.subtract(award).max(BigDecimal.ZERO);
+        String studentName=(student.get("given_name").toString()+" "+Objects.toString(student.get("family_name"),"")).trim();
+        long invoiceId=insert("INSERT INTO finance_invoice(community_id,code,status,customer_id,customer_name,doc_date,due_date,notes,terms,tax_inclusive,currency,subtotal,discount,tax,other_charges,grand_total,fund_owner_type,fund_owner_id,related_entity_type,related_entity_id,created_at,updated_at) VALUES (?,NULL,'Unpaid',NULL,?,?,?,?,'School fee invoice',FALSE,?, ?, ?,0,0, ?,?,?, 'EDUCATION_STUDENT',?,NOW(),NOW()) RETURNING id",
+                s.communityId,studentName,LocalDate.now(),installment.get("due_date"),"Fee "+installment.get("name"),st.get("currency"),gross,award,net,OWNER,institutionId,studentId);
+        String invoiceCode="EDU/"+institutionId+"/"+invoiceId;
+        jdbc.update("UPDATE finance_invoice SET code=? WHERE id=?",invoiceCode,invoiceId);
+        long feeInvoiceId=insert("INSERT INTO manacommunity.education_fee_invoices(institution_id,community_id,student_id,academic_year_id,structure_id,installment_id,invoice_id,gross_amount,discount_amount,net_amount,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,studentId,year,structureId,installment.get("id"),invoiceId,gross,award,net,s.userId);
+        jdbc.update("INSERT INTO finance_invoice_line(invoice_id,item,description,qty,cost,disc,tax,line_total) VALUES (?,?,?,?,?,?,?,?)",invoiceId,"TUITION","Education fee "+installment.get("name"),1,net,award,BigDecimal.ZERO,net);
+        if(net.signum()>0) events.publishEvent(new EducationLedgerPostingEvent(s.communityId,institutionId,"1200","4100",net,"Education fee invoice "+invoiceCode,"EDU_INVOICE",String.valueOf(invoiceId),LocalDate.now()));
+        audit(s,institutionId,s.userId,"ISSUE","FEE_INVOICE",feeInvoiceId,Map.of("invoiceId",invoiceId,"netAmount",net));
+        dashboard.notifyParents(institutionId,s.communityId,studentId,"FEE_INVOICE","School fee invoice issued","A fee invoice is due on "+installment.get("due_date"),"FEE_INVOICE",invoiceId);
+        return one("SELECT fi.*,i.code AS invoice_code,i.due_date FROM manacommunity.education_fee_invoices fi JOIN finance_invoice i ON i.id=fi.invoice_id WHERE fi.id=? AND fi.community_id=?",feeInvoiceId,s.communityId);
+    }
+
+    @Transactional
+    public Map<String,Object> recordPayment(UserPrincipal actor,long institutionId,long feeInvoiceId,Map<String,Object> body) {
+        String method=required(body,"method").toUpperCase(Locale.ROOT);
+        Scope s="GATEWAY".equals(method)?guardianPaymentScope(actor,institutionId,feeInvoiceId):admin(actor,institutionId);
+        Map<String,Object> f=one("SELECT * FROM manacommunity.education_fee_invoices WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",feeInvoiceId,institutionId,s.communityId);
+        BigDecimal amount=money(body,"amount");BigDecimal outstanding=((BigDecimal)f.get("net_amount")).subtract((BigDecimal)f.get("paid_amount"));if(amount.signum()<=0||amount.compareTo(outstanding)>0)throw bad("Payment amount must be positive and no greater than the outstanding balance");
+        if(!Set.of("CASH","BANK_TRANSFER","CHEQUE","UPI","GATEWAY").contains(method))throw bad("Unsupported payment method");
+        String status="GATEWAY".equals(method)?"PENDING_VERIFICATION":"RECORDED";
+        String reference;
+        if("GATEWAY".equals(method)){
+            if(!walletService.isGatewayVerificationConfigured()||razorpayClient==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Payment gateway is unavailable");
+            long minor;try{minor=amount.movePointRight(2).longValueExact();}catch(ArithmeticException e){throw bad("Gateway amount must fit in two decimal places");}
+            try{Order order=razorpayClient.orders.create(new JSONObject().put("amount",minor).put("currency",razorpayProperties.getCurrency()).put("receipt","edu_"+institutionId+"_"+UUID.randomUUID().toString().replace("-","")).put("payment_capture",1).put("notes",new JSONObject().put("purpose","EDUCATION_FEE").put("institutionId",institutionId).put("feeInvoiceId",feeInvoiceId).put("communityId",s.communityId)));reference=order.get("id");if(reference==null||reference.isBlank())throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Payment gateway returned an invalid order");}
+            catch(RazorpayException e){throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Payment gateway could not create an order",e);}
+        }else reference=required(body,"reference");
+        long id=insert("INSERT INTO manacommunity.education_fee_payments(institution_id,community_id,fee_invoice_id,amount,method,reference,status,verified,recorded_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,feeInvoiceId,amount,method,reference,status,false,s.userId);
+        audit(s,institutionId,s.userId,"RECORD","FEE_PAYMENT",id,Map.of("amount",amount,"method",method));
+        Map<String,Object> result=one("SELECT * FROM manacommunity.education_fee_payments WHERE id=?",id);if("GATEWAY".equals(method))result.put("gatewayKeyId",razorpayProperties.getKeyId());return result;
+    }
+
+    @Transactional
+    public Map<String,Object> verifyPayment(UserPrincipal actor,long institutionId,long paymentId,Map<String,Object> body) {
+        String decision=required(body,"decision").toUpperCase(Locale.ROOT);if(!Set.of("VERIFY","REJECT").contains(decision))throw bad("decision must be VERIFY or REJECT");
+        Scope s;
+        if(isInstitutionAdmin(actor,institutionId))s=admin(actor,institutionId);
+        else if("VERIFY".equals(decision))s=guardianPaymentScopeForPayment(actor,institutionId,paymentId);
+        else throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Institution administrator role required");
+        Map<String,Object> p=one("SELECT * FROM manacommunity.education_fee_payments WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",paymentId,institutionId,s.communityId);
+        if(!Set.of("RECORDED","PENDING_VERIFICATION").contains(p.get("status")))throw bad("Payment is already reviewed");
+        if("REJECT".equals(decision)){jdbc.update("UPDATE manacommunity.education_fee_payments SET status='REJECTED',verified_by=?,verified_at=NOW() WHERE id=?",s.userId,paymentId);audit(s,institutionId,s.userId,"REJECT","FEE_PAYMENT",paymentId,body);return one("SELECT * FROM manacommunity.education_fee_payments WHERE id=?",paymentId);}
+        String paymentReference=null;
+        if("GATEWAY".equals(p.get("method"))){paymentReference=required(body,"gatewayPaymentId");String signature=required(body,"gatewaySignature");walletService.requireVerifiedGatewaySignature(String.valueOf(p.get("reference")),paymentReference,signature);jdbc.update("UPDATE manacommunity.education_fee_payments SET status='VERIFIED',verified=TRUE,verified_by=?,verified_at=NOW(),gateway_payment_id=? WHERE id=?",s.userId,paymentReference,paymentId);}
+        else jdbc.update("UPDATE manacommunity.education_fee_payments SET status='VERIFIED',verified=TRUE,verified_by=?,verified_at=NOW() WHERE id=?",s.userId,paymentId);
+        long feeInvoiceId=((Number)p.get("fee_invoice_id")).longValue();Map<String,Object> f=one("SELECT * FROM manacommunity.education_fee_invoices WHERE id=? FOR UPDATE",feeInvoiceId);
+        BigDecimal amount=(BigDecimal)p.get("amount");BigDecimal paid=((BigDecimal)f.get("paid_amount")).add(amount);if(paid.compareTo((BigDecimal)f.get("net_amount"))>0)throw bad("Verified payments exceed invoice balance");
+        String invoiceStatus=paid.compareTo((BigDecimal)f.get("net_amount"))==0?"PAID":"PARTIAL";
+        jdbc.update("UPDATE manacommunity.education_fee_invoices SET paid_amount=?,status=? WHERE id=?",paid,invoiceStatus,feeInvoiceId);
+        long invoiceId=((Number)f.get("invoice_id")).longValue();jdbc.update("UPDATE finance_invoice SET status=?,payment_recorded_at=CASE WHEN ?='PAID' THEN COALESCE(payment_recorded_at,NOW()) ELSE payment_recorded_at END,updated_at=NOW() WHERE id=?",invoiceStatus,invoiceStatus,invoiceId);
+        if("PAID".equals(invoiceStatus))jdbc.update("UPDATE manacommunity.education_canteen_orders SET status='ACCEPTED' WHERE fee_invoice_id=? AND status='PLACED'",feeInvoiceId);
+        events.publishEvent(new EducationLedgerPostingEvent(s.communityId,institutionId,"1010","1200",amount,"Education fee payment "+p.get("reference"),"EDU_PAYMENT",String.valueOf(paymentId),LocalDate.now()));
+        audit(s,institutionId,s.userId,"VERIFY","FEE_PAYMENT",paymentId,body);return one("SELECT * FROM manacommunity.education_fee_payments WHERE id=?",paymentId);
+    }
+
+    @Transactional
+    public Map<String,Object> requestRefund(UserPrincipal actor,long institutionId,long feeInvoiceId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);Map<String,Object> f=one("SELECT * FROM manacommunity.education_fee_invoices WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",feeInvoiceId,institutionId,s.communityId);
+        BigDecimal amount=money(body,"amount");BigDecimal already=jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM manacommunity.education_fee_refunds WHERE fee_invoice_id=? AND status IN ('PENDING','APPROVED','PAID')",BigDecimal.class,feeInvoiceId);
+        if(amount.signum()<=0||already.add(amount).compareTo((BigDecimal)f.get("paid_amount"))>0)throw bad("Refund amount exceeds verified payments available");
+        long id=insert("INSERT INTO manacommunity.education_fee_refunds(institution_id,community_id,fee_invoice_id,amount,reason,requested_by) VALUES (?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,feeInvoiceId,amount,required(body,"reason"),s.userId);
+        jdbc.update("UPDATE manacommunity.education_fee_invoices SET status='REFUND_PENDING' WHERE id=?",feeInvoiceId);audit(s,institutionId,s.userId,"REQUEST","FEE_REFUND",id,body);return one("SELECT * FROM manacommunity.education_fee_refunds WHERE id=?",id);
+    }
+
+    @Transactional
+    public Map<String,Object> reviewRefund(UserPrincipal actor,long institutionId,long refundId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);String decision=required(body,"decision").toUpperCase(Locale.ROOT);if(!Set.of("APPROVE","REJECT","PAY").contains(decision))throw bad("decision must be APPROVE, REJECT, or PAY");
+        Map<String,Object> r=one("SELECT * FROM manacommunity.education_fee_refunds WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",refundId,institutionId,s.communityId);String current=String.valueOf(r.get("status"));
+        if("APPROVE".equals(decision)){if(!"PENDING".equals(current))throw bad("Refund is not pending");jdbc.update("UPDATE manacommunity.education_fee_refunds SET status='APPROVED',reviewed_by=?,reviewed_at=NOW() WHERE id=?",s.userId,refundId);}
+        else if("REJECT".equals(decision)){if(!"PENDING".equals(current))throw bad("Only pending refunds can be rejected");jdbc.update("UPDATE manacommunity.education_fee_refunds SET status='REJECTED',reviewed_by=?,reviewed_at=NOW() WHERE id=?",s.userId,refundId);jdbc.update("UPDATE manacommunity.education_fee_invoices SET status=CASE WHEN paid_amount>=net_amount THEN 'PAID' WHEN paid_amount>0 THEN 'PARTIAL' ELSE 'ISSUED' END WHERE id=?",r.get("fee_invoice_id"));}
+        else {
+            if(!"APPROVED".equals(current))throw bad("Only an approved refund can be paid");
+            long feeInvoiceId=((Number)r.get("fee_invoice_id")).longValue();
+            List<Map<String,Object>> sources=jdbc.queryForList("SELECT gateway_payment_id FROM manacommunity.education_fee_payments WHERE fee_invoice_id=? AND community_id=? AND status='VERIFIED' AND method='GATEWAY' AND gateway_payment_id IS NOT NULL AND amount>=? ORDER BY verified_at DESC",feeInvoiceId,s.communityId,r.get("amount"));
+            if(!sources.isEmpty()){
+                if(razorpayClient==null||!walletService.isGatewayVerificationConfigured())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Verified gateway refund is unavailable");
+                long minor;try{minor=((BigDecimal)r.get("amount")).movePointRight(2).longValueExact();}catch(ArithmeticException e){throw bad("Refund amount must fit two decimal places");}
+                try{Refund gatewayRefund=razorpayClient.refunds.create(new JSONObject().put("payment_id",sources.get(0).get("gateway_payment_id")).put("amount",minor).put("notes",new JSONObject().put("institutionId",institutionId).put("educationRefundId",refundId).put("communityId",s.communityId)));String gatewayRefundId=gatewayRefund.get("id");if(gatewayRefundId==null||gatewayRefundId.isBlank())throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Gateway returned no refund reference");jdbc.update("UPDATE manacommunity.education_fee_refunds SET status='PROCESSING',reviewed_by=?,reviewed_at=NOW(),gateway_payment_id=?,gateway_refund_id=? WHERE id=?",s.userId,sources.get(0).get("gateway_payment_id"),gatewayRefundId,refundId);}
+                catch(RazorpayException e){throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Payment gateway could not initiate the refund",e);}
+            }else{
+                String ref=required(body,"paymentReference");jdbc.update("UPDATE manacommunity.education_fee_refunds SET status='PAID',reviewed_by=?,reviewed_at=NOW(),payment_reference=? WHERE id=?",s.userId,ref,refundId);finalizeRefund(s,institutionId,refundId,r,feeInvoiceId,ref);
+            }
+        }
+        audit(s,institutionId,s.userId,decision,"FEE_REFUND",refundId,body);return one("SELECT * FROM manacommunity.education_fee_refunds WHERE id=?",refundId);
+    }
+
+    @Transactional
+    public Map<String,Object> refreshGatewayRefund(UserPrincipal actor,long institutionId,long refundId){Scope s=admin(actor,institutionId);Map<String,Object>r=one("SELECT * FROM manacommunity.education_fee_refunds WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",refundId,institutionId,s.communityId);if(!"PROCESSING".equals(r.get("status")))return r;if(razorpayClient==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Payment gateway is unavailable");try{Refund refund=razorpayClient.refunds.fetch(String.valueOf(r.get("gateway_refund_id")));String gatewayStatus=String.valueOf(refund.get("status"));if("processed".equalsIgnoreCase(gatewayStatus)){int updated=jdbc.update("UPDATE manacommunity.education_fee_refunds SET status='PAID',payment_reference=? WHERE id=? AND status='PROCESSING'",r.get("gateway_refund_id"),refundId);if(updated==1){long feeInvoiceId=((Number)r.get("fee_invoice_id")).longValue();finalizeRefund(s,institutionId,refundId,r,feeInvoiceId,String.valueOf(r.get("gateway_refund_id")));}}else if("failed".equalsIgnoreCase(gatewayStatus)){jdbc.update("UPDATE manacommunity.education_fee_refunds SET status='APPROVED' WHERE id=? AND status='PROCESSING'",refundId);}Map<String,Object>result=one("SELECT * FROM manacommunity.education_fee_refunds WHERE id=?",refundId);result.put("gatewayStatus",gatewayStatus);return result;}catch(RazorpayException e){throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Could not refresh gateway refund status",e);}}
+
+    private void finalizeRefund(Scope s,long institutionId,long refundId,Map<String,Object>refund,long feeInvoiceId,String reference){
+        jdbc.update("UPDATE manacommunity.education_fee_invoices SET net_amount=GREATEST(0,net_amount-?),paid_amount=GREATEST(0,paid_amount-?),status=CASE WHEN net_amount<=? THEN 'REFUNDED' WHEN paid_amount>=net_amount THEN 'PAID' WHEN paid_amount>0 THEN 'PARTIAL' ELSE 'ISSUED' END WHERE id=?",refund.get("amount"),refund.get("amount"),refund.get("amount"),feeInvoiceId);
+        Map<String,Object> updated=one("SELECT invoice_id,net_amount,status FROM manacommunity.education_fee_invoices WHERE id=? AND community_id=?",feeInvoiceId,s.communityId);
+        String invoiceStatus="ISSUED".equals(updated.get("status"))?"Unpaid":String.valueOf(updated.get("status"));
+        jdbc.update("UPDATE finance_invoice SET grand_total=?,status=?,updated_at=NOW() WHERE id=? AND community_id=?",updated.get("net_amount"),invoiceStatus,updated.get("invoice_id"),s.communityId);
+        events.publishEvent(new EducationLedgerPostingEvent(s.communityId,institutionId,"4200","1010",(BigDecimal)refund.get("amount"),"Education fee refund "+reference,"EDU_REFUND",String.valueOf(refundId),LocalDate.now()));
+    }
+
+    @Transactional
+    public Map<String,Object> recordExpense(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);BigDecimal amount=money(body,"amount");if(amount.signum()<=0)throw bad("amount must be positive");String ref=required(body,"reference");LocalDate when=body.get("expenseDate")==null?LocalDate.now():date(body,"expenseDate");
+        long id=insert("INSERT INTO manacommunity.education_expenses(institution_id,community_id,expense_date,category,description,vendor_name,amount,reference,recorded_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,when,required(body,"category"),required(body,"description"),body.get("vendorName"),amount,ref,s.userId);
+        events.publishEvent(new EducationLedgerPostingEvent(s.communityId,institutionId,"5100","1010",amount,"Education expense "+ref,"EDU_EXPENSE",String.valueOf(id),when));audit(s,institutionId,s.userId,"RECORD","EXPENSE",id,body);return one("SELECT * FROM manacommunity.education_expenses WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> dues(UserPrincipal actor,long institutionId) {Scope s=admin(actor,institutionId);return jdbc.queryForList("SELECT fi.*,i.code AS invoice_code,i.due_date,i.customer_name FROM manacommunity.education_fee_invoices fi JOIN finance_invoice i ON i.id=fi.invoice_id WHERE fi.institution_id=? AND fi.community_id=? AND fi.status IN ('ISSUED','PARTIAL') ORDER BY i.due_date NULLS LAST",institutionId,s.communityId);}
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> report(UserPrincipal actor,long institutionId) {Scope s=admin(actor,institutionId);Map<String,Object> totals=one("SELECT COALESCE(SUM(net_amount),0) AS invoiced,COALESCE(SUM(paid_amount),0) AS collected,COALESCE(SUM(net_amount-paid_amount),0) AS outstanding FROM manacommunity.education_fee_invoices WHERE institution_id=? AND community_id=?",institutionId,s.communityId);Map<String,Object> books=one("SELECT COALESCE(SUM(debit),0) AS debits,COALESCE(SUM(credit),0) AS credits FROM general_ledger_entry WHERE community_id=? AND fund_owner_type=? AND fund_owner_id=?",s.communityId,OWNER,institutionId);Map<String,Object> expenses=one("SELECT COALESCE(SUM(amount),0) AS total FROM manacommunity.education_expenses WHERE institution_id=? AND community_id=? AND status='RECORDED'",institutionId,s.communityId);return Map.of("institutionId",institutionId,"fees",totals,"ledger",books,"expenses",expenses);}
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> ledgerEntries(UserPrincipal actor,long institutionId) {Scope s=admin(actor,institutionId);return jdbc.queryForList("SELECT id,entry_date,voucher_number,account_code,account_name,debit,credit,description,reference_type,reference_id FROM general_ledger_entry WHERE community_id=? AND fund_owner_type=? AND fund_owner_id=? ORDER BY entry_date DESC,id DESC",s.communityId,OWNER,institutionId);}
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> expenses(UserPrincipal actor,long institutionId) {Scope s=admin(actor,institutionId);return jdbc.queryForList("SELECT * FROM manacommunity.education_expenses WHERE institution_id=? AND community_id=? ORDER BY expense_date DESC,id DESC",institutionId,s.communityId);}
+
+    private void audit(Scope s,long institutionId,long actor,String action,String type,long id,Object detail){try{jdbc.update("INSERT INTO manacommunity.education_finance_audit(institution_id,community_id,actor_id,action,entity_type,entity_id,details) VALUES (?,?,?,?,?,?,?::jsonb)",institutionId,s.communityId,actor,action,type,id,mapper.writeValueAsString(detail));}catch(JsonProcessingException e){throw new IllegalArgumentException("Could not serialize finance audit detail",e);}}
+    private Scope guardianPaymentScope(UserPrincipal actor,long institutionId,long feeInvoiceId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_invoices fi JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE fi.id=? AND fi.institution_id=? AND fi.community_id=? AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,feeInvoiceId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this student is required");}}
+    private Scope guardianPaymentScopeForPayment(UserPrincipal actor,long institutionId,long paymentId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_payments p JOIN manacommunity.education_fee_invoices fi ON fi.id=p.fee_invoice_id JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE p.id=? AND p.institution_id=? AND p.community_id=? AND p.method='GATEWAY' AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,paymentId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this payment is required");}}
+    private boolean isInstitutionAdmin(UserPrincipal actor,long institutionId){if(actor==null||actor.getCommunityId()==null||actor.getId()==null)return false;if(authorities(actor).contains("ROLE_SUPER_ADMIN")||authorities(actor).contains("SUPER_ADMIN"))return true;Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members m JOIN manacommunity.education_institutions i ON i.id=m.institution_id AND i.community_id=m.community_id WHERE m.institution_id=? AND m.community_id=? AND m.user_id=? AND m.status='ACTIVE' AND m.role IN ('OWNER','ADMIN') AND i.status='VERIFIED'",Integer.class,institutionId,actor.getCommunityId(),actor.getId());return n!=null&&n>0;}
+    private Scope admin(UserPrincipal actor,long institutionId){if(actor==null||actor.getCommunityId()==null||actor.getId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");long cid=actor.getCommunityId();String institutionStatus;try{institutionStatus=jdbc.queryForObject("SELECT status FROM manacommunity.education_institutions WHERE id=? AND community_id=?",String.class,institutionId,cid);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Institution not found");}if(!"VERIFIED".equals(institutionStatus))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Institution verification is required for financial operations");if(!authorities(actor).contains("ROLE_SUPER_ADMIN")&&!authorities(actor).contains("SUPER_ADMIN")){try{String role=jdbc.queryForObject("SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'",String.class,institutionId,cid,actor.getId());if(!Set.of("OWNER","ADMIN").contains(role))throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Institution administrator role required");}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active institution membership required");}}return new Scope(cid,actor.getId());}
+    private Set<String> authorities(UserPrincipal actor){return actor.getAuthorities().stream().map(a->a.getAuthority().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());}
+    private Map<String,Object> one(String q,Object...a){try{return jdbc.queryForMap(q,a);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Education finance record not found");}}
+    private long insert(String q,Object...a){return jdbc.queryForObject(q,Long.class,a);}
+    private String required(Map<String,Object>b,String k){Object v=b.get(k);if(v==null||v.toString().isBlank())throw bad(k+" is required");return v.toString().trim();}
+    private String value(Map<String,Object>b,String k,String d){Object v=b.get(k);return b.get(k)==null?d:v.toString();}
+    private long number(Map<String,Object>b,String k){Object v=b.get(k);if(v instanceof Number n)return n.longValue();throw bad(k+" must be numeric");}
+    private BigDecimal money(Map<String,Object>b,String k){Object v=b.get(k);try{return new BigDecimal(v.toString()).setScale(2,RoundingMode.HALF_UP);}catch(Exception e){throw bad(k+" must be a valid amount");}}
+    private BigDecimal optionalMoney(Map<String,Object>b,String k){return b.get(k)==null?null:money(b,k);}
+    private LocalDate date(Map<String,Object>b,String k){try{return LocalDate.parse(required(b,k));}catch(Exception e){throw bad(k+" must be an ISO date");}}
+    private ResponseStatusException bad(String m){return new ResponseStatusException(HttpStatus.BAD_REQUEST,m);}
+    private record Scope(long communityId,long userId){}
+}

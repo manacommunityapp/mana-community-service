@@ -1,0 +1,266 @@
+package com.manacommunity.api.education;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manacommunity.api.education.service.*;
+import com.manacommunity.api.finance.wallet.service.CommunityWalletService;
+import com.manacommunity.api.media.repository.MediaRepository;
+import com.manacommunity.api.model.Community;
+import com.manacommunity.api.payments.config.RazorpayProperties;
+import com.manacommunity.api.repository.CommunityRepository;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.api.user.security.UserPrincipal;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.sql.Date;
+import java.time.LocalDate;
+import java.util.*;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class EducationModuleFixesTest {
+
+    @Mock private JdbcTemplate jdbc;
+    @Mock private CommunityRepository communities;
+    @Mock private AppUserRepository users;
+    @Mock private MediaRepository media;
+    @Mock private EducationDashboardService dashboard;
+    @Mock private ApplicationEventPublisher events;
+    @Mock private CommunityWalletService walletService;
+    @Mock private RazorpayProperties razorpayProperties;
+
+    private UserPrincipal actor(long userId, long communityId) {
+        return new UserPrincipal(
+                userId,
+                "user@mana.local",
+                "secret",
+                List.of(new SimpleGrantedAuthority("ROLE_USER")),
+                null,
+                communityId
+        );
+    }
+
+    @Test
+    void onboardAcceptsCollegeAndRejectsApartmentCommunity() {
+        EducationAdminService service = new EducationAdminService(jdbc, communities, users, media);
+        UserPrincipal principal = actor(10L, 1L);
+
+        Community apartment = new Community();
+        apartment.setId(1L);
+        apartment.setType("APARTMENT");
+        when(communities.findById(1L)).thenReturn(Optional.of(apartment));
+
+        Map<String, Object> payload = Map.of(
+                "name", "Mana Engineering College",
+                "code", "MEC",
+                "contactName", "Principal",
+                "contactEmail", "principal@mec.edu"
+        );
+
+        assertThatThrownBy(() -> service.onboard(principal, payload))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        Community college = new Community();
+        college.setId(1L);
+        college.setType("COLLEGE");
+        when(communities.findById(1L)).thenReturn(Optional.of(college));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_institutions"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(99L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_institutions WHERE id=?"), eq(99L), eq(1L)))
+                .thenReturn(Map.of("id", 99L, "name", "Mana Engineering College"));
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(99L), eq(1L), eq(10L)))
+                .thenReturn("OWNER");
+
+        Map<String, Object> created = service.onboard(principal, payload);
+        assertThat(created.get("id")).isEqualTo(99L);
+    }
+
+    @Test
+    void recordAttendanceResolvesActiveEnrollmentAndUsesPartialUniqueIndex() {
+        EducationStudentService service = new EducationStudentService(jdbc, users, media, dashboard);
+        UserPrincipal principal = actor(20L, 2L);
+
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(5L), eq(2L), eq(20L)))
+                .thenReturn("ADMIN");
+        when(jdbc.queryForList(contains("FROM manacommunity.education_student_enrollments"), eq(5L), eq(2L), eq(7L)))
+                .thenReturn(List.of(Map.of(
+                        "id", 33L,
+                        "section_id", 11L,
+                        "academic_year_id", 4L,
+                        "enrolled_on", Date.valueOf(LocalDate.now().minusDays(10))
+                )));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_attendance_records"), eq(Long.class),
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(501L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_attendance_records WHERE id=?"), eq(501L), eq(2L)))
+                .thenReturn(Map.of("id", 501L, "status", "PRESENT"));
+
+        Map<String, Object> result = service.recordAttendance(principal, 5L, 7L, Map.of("status", "PRESENT"));
+
+        assertThat(result.get("status")).isEqualTo("PRESENT");
+        ArgumentCaptor<String> sqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForObject(sqlCaptor.capture(), eq(Long.class), any(), any(), any(), eq(33L), any(), any(), any(), eq("PRESENT"), any(), eq(20L));
+        assertThat(sqlCaptor.getValue()).contains("ON CONFLICT (student_id,attendance_date) WHERE timetable_entry_id IS NULL DO UPDATE");
+    }
+
+    @Test
+    void finalizeRefundSyncsSharedFinanceInvoice() {
+        EducationFinanceService service = new EducationFinanceService(
+                jdbc, events, new ObjectMapper(), dashboard, walletService, razorpayProperties);
+        UserPrincipal principal = actor(30L, 3L);
+
+        when(jdbc.queryForObject(contains("SELECT status FROM manacommunity.education_institutions"), eq(String.class), eq(8L), eq(3L)))
+                .thenReturn("VERIFIED");
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(8L), eq(3L), eq(30L)))
+                .thenReturn("ADMIN");
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_fee_refunds WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE"), eq(12L), eq(8L), eq(3L)))
+                .thenReturn(Map.of("id", 12L, "fee_invoice_id", 44L, "amount", new BigDecimal("500.00"), "status", "APPROVED"));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_fee_payments"), eq(44L), eq(3L), eq(new BigDecimal("500.00"))))
+                .thenReturn(List.of());
+        when(jdbc.queryForMap(contains("SELECT invoice_id,net_amount,status FROM manacommunity.education_fee_invoices"), eq(44L), eq(3L)))
+                .thenReturn(Map.of("invoice_id", 88L, "net_amount", new BigDecimal("0.00"), "status", "REFUNDED"));
+        when(jdbc.queryForMap(contains("SELECT * FROM manacommunity.education_fee_refunds WHERE id=?"), eq(12L)))
+                .thenReturn(Map.of("id", 12L, "status", "PAID"));
+
+        Map<String, Object> result = service.reviewRefund(principal, 8L, 12L, Map.of("decision", "PAY", "paymentReference", "REF-1"));
+
+        assertThat(result.get("status")).isEqualTo("PAID");
+        verify(jdbc).update(contains("UPDATE finance_invoice SET grand_total=?,status=?,updated_at=NOW() WHERE id=? AND community_id=?"),
+                eq(new BigDecimal("0.00")), eq("REFUNDED"), eq(88L), eq(3L));
+        verify(events).publishEvent(any(EducationLedgerPostingEvent.class));
+    }
+
+    @Test
+    void ingestDeviceEventRejectsBadSecretAndSetsRlsContextOnValidEvent() throws Exception {
+        EducationCampusService service = new EducationCampusService(jdbc, events);
+        String rawSecret = "device-secret-123";
+        String secretHash = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest(rawSecret.getBytes(StandardCharsets.UTF_8)));
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_campus_devices"), eq(9L), eq("GATE-1")))
+                .thenReturn(Map.of(
+                        "id", 71L,
+                        "institution_id", 9L,
+                        "community_id", 4L,
+                        "integration_type", "RFID",
+                        "secret_hash", secretHash
+                ));
+
+        assertThatThrownBy(() -> service.ingestDeviceEvent(9L, "GATE-1", "wrong-secret", Map.of()))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED));
+
+        String cardHash = HexFormat.of().formatHex(
+                MessageDigest.getInstance("SHA-256").digest("CARD-99".getBytes(StandardCharsets.UTF_8)));
+        when(jdbc.queryForObject(contains("SELECT set_config('app.current_community_id', ?, true)"), eq(String.class), eq("4")))
+                .thenReturn("4");
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institutions"), eq(Integer.class), eq(9L), eq(4L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_student_device_credentials"), eq(9L), eq(4L), eq(cardHash), eq("RFID")))
+                .thenReturn(Map.of("student_id", 15L));
+        when(jdbc.update(contains("INSERT INTO manacommunity.education_device_attendance_events"), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_device_attendance_events WHERE device_id=?"), eq(71L), eq("EVT-1")))
+                .thenReturn(Map.of("id", 300L, "event_type", "IN"));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_student_enrollments"), eq(15L), eq(9L), eq(4L)))
+                .thenReturn(List.of());
+
+        Map<String, Object> saved = service.ingestDeviceEvent(9L, "GATE-1", rawSecret, Map.of(
+                "method", "RFID",
+                "credential", "CARD-99",
+                "eventReference", "EVT-1",
+                "eventType", "IN",
+                "occurredAt", "2026-12-02T09:00:00Z"
+        ));
+
+        assertThat(saved.get("id")).isEqualTo(300L);
+        verify(jdbc).queryForObject(contains("set_config('app.current_community_id'"), eq(String.class), eq("4"));
+    }
+
+    @Test
+    void parentGroupsQueryIncludesInstitutionMembersAndCrossCommunityHelpersUsed() {
+        EducationParentCommunityService groupService = new EducationParentCommunityService(jdbc);
+        EducationCareerService careerService = new EducationCareerService(jdbc, media);
+        EducationEcosystemService ecosystemService = new EducationEcosystemService(jdbc);
+        UserPrincipal principal = actor(40L, 6L);
+
+        when(jdbc.queryForList(anyString(), eq(40L), eq(12L), eq(6L), eq(40L), eq(40L))).thenReturn(List.of());
+        groupService.groups(principal, 12L);
+        ArgumentCaptor<String> groupSql = ArgumentCaptor.forClass(String.class);
+        verify(jdbc).queryForList(groupSql.capture(), eq(40L), eq(12L), eq(6L), eq(40L), eq(40L));
+        assertThat(groupSql.getValue()).contains("education_institution_members");
+
+        when(jdbc.queryForList(contains("education_public_alumni_network"))).thenReturn(List.of());
+        careerService.network(principal);
+        verify(jdbc).queryForList(contains("manacommunity.education_public_alumni_network()"));
+
+        when(jdbc.queryForList(contains("education_verified_institution_name"))).thenReturn(List.of());
+        ecosystemService.listings(principal, null);
+        verify(jdbc).queryForList(contains("manacommunity.education_verified_institution_name(l.institution_id)"));
+    }
+
+    @Test
+    void clientConsumedEducationRoutesExistAndSecurityPermitsDeviceEvents() throws Exception {
+        String securitySource = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/java/com/manacommunity/api/config/SecurityConfig.java"));
+        assertThat(securitySource).contains("/api/education/institutions/*/campus/device-events").contains("permitAll()");
+
+        Set<String> routes = new HashSet<>();
+        for (Class<?> ctrl : List.of(
+                com.manacommunity.api.education.controller.EducationAdminController.class,
+                com.manacommunity.api.education.controller.EducationStudentController.class,
+                com.manacommunity.api.education.controller.EducationAcademicOperationsController.class,
+                com.manacommunity.api.education.controller.EducationFinanceController.class,
+                com.manacommunity.api.education.controller.EducationCampusController.class,
+                com.manacommunity.api.education.controller.EducationDashboardController.class
+        )) {
+            org.springframework.web.bind.annotation.RequestMapping rm = ctrl.getAnnotation(org.springframework.web.bind.annotation.RequestMapping.class);
+            String base = rm != null && rm.value().length > 0 ? rm.value()[0] : "";
+            for (java.lang.reflect.Method m : ctrl.getDeclaredMethods()) {
+                for (String http : List.of("GET", "POST", "PUT", "PATCH", "DELETE")) {
+                    String[] subs = switch (http) {
+                        case "GET" -> m.getAnnotation(org.springframework.web.bind.annotation.GetMapping.class) != null ? m.getAnnotation(org.springframework.web.bind.annotation.GetMapping.class).value() : null;
+                        case "POST" -> m.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class) != null ? m.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class).value() : null;
+                        case "PUT" -> m.getAnnotation(org.springframework.web.bind.annotation.PutMapping.class) != null ? m.getAnnotation(org.springframework.web.bind.annotation.PutMapping.class).value() : null;
+                        case "PATCH" -> m.getAnnotation(org.springframework.web.bind.annotation.PatchMapping.class) != null ? m.getAnnotation(org.springframework.web.bind.annotation.PatchMapping.class).value() : null;
+                        default -> m.getAnnotation(org.springframework.web.bind.annotation.DeleteMapping.class) != null ? m.getAnnotation(org.springframework.web.bind.annotation.DeleteMapping.class).value() : null;
+                    };
+                    if (subs == null) continue;
+                    for (String sub : (subs.length == 0 ? new String[]{""} : subs)) {
+                        routes.add(http + " " + (base + "/" + sub).replaceAll("\\{[^}]+\\}", "{}").replaceAll("/+", "/"));
+                    }
+                }
+            }
+        }
+        assertThat(routes).contains(
+                "GET /api/education/institutions",
+                "POST /api/education/institutions",
+                "POST /api/education/institutions/{}/students/{}/admit",
+                "POST /api/education/institutions/{}/students/{}/attendance",
+                "GET /api/education/institutions/{}/sections/{}/timetable",
+                "GET /api/education/institutions/{}/finance/reports/summary",
+                "GET /api/education/institutions/{}/finance/dues",
+                "GET /api/education/parents/me/dashboard",
+                "GET /api/education/students/me/dashboard",
+                "GET /api/education/notifications/me",
+                "POST /api/education/notifications/{}/read",
+                "POST /api/education/institutions/{}/campus/device-events"
+        );
+    }
+}
