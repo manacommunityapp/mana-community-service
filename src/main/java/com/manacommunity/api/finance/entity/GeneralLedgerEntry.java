@@ -25,6 +25,14 @@ public class GeneralLedgerEntry {
     @Column(name = "community_id", nullable = false)
     private Long communityId;
 
+    /** Fund owner keeps institution books separate inside the shared ledger engine. */
+    @Column(name = "fund_owner_type", nullable = false, length = 30)
+    @Builder.Default
+    private String fundOwnerType = "COMMUNITY";
+
+    @Column(name = "fund_owner_id", nullable = false)
+    private Long fundOwnerId;
+
     @Column(name = "entry_date", nullable = false)
     private LocalDate entryDate;
 
@@ -62,6 +70,8 @@ public class GeneralLedgerEntry {
     @PrePersist
     void onCreate() {
         createdAt = LocalDateTime.now();
+        if (fundOwnerType == null) fundOwnerType = "COMMUNITY";
+        if (fundOwnerId == null) fundOwnerId = communityId;
         if (debit == null) debit = BigDecimal.ZERO;
         if (credit == null) credit = BigDecimal.ZERO;
     }

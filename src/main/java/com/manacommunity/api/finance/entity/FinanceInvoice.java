@@ -36,6 +36,20 @@ public class FinanceInvoice {
     @Column(name = "community_id")
     private Long communityId;
 
+    /** Separates books within a community; the default book is community finance. */
+    @Column(name = "fund_owner_type", nullable = false, length = 30)
+    @Builder.Default
+    private String fundOwnerType = "COMMUNITY";
+
+    @Column(name = "fund_owner_id")
+    private Long fundOwnerId;
+
+    @Column(name = "related_entity_type", length = 40)
+    private String relatedEntityType;
+
+    @Column(name = "related_entity_id")
+    private Long relatedEntityId;
+
     /** Human-readable code, e.g. INV/001. */
     @Column(length = 24)
     private String code;
@@ -96,7 +110,11 @@ public class FinanceInvoice {
     private LocalDateTime updatedAt;
 
     @PrePersist
-    void onCreate() { createdAt = updatedAt = LocalDateTime.now(); }
+    void onCreate() {
+        createdAt = updatedAt = LocalDateTime.now();
+        if (fundOwnerType == null) fundOwnerType = "COMMUNITY";
+        if (fundOwnerId == null) fundOwnerId = communityId;
+    }
 
     @PreUpdate
     void onUpdate() { updatedAt = LocalDateTime.now(); }

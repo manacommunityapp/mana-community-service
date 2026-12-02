@@ -14,18 +14,23 @@ public interface FinanceInvoiceRepository extends JpaRepository<FinanceInvoice, 
 
     // ── Community-scoped queries (use these) ────────────────────────────────────
 
-    List<FinanceInvoice> findByCommunityIdOrderByDocDateDesc(Long communityId);
+    @Query("SELECT i FROM FinanceInvoice i WHERE i.communityId=:communityId AND i.fundOwnerType='COMMUNITY' AND i.fundOwnerId=:communityId ORDER BY i.docDate DESC")
+    List<FinanceInvoice> findByCommunityIdOrderByDocDateDesc(@Param("communityId") Long communityId);
 
-    List<FinanceInvoice> findByCommunityIdAndStatusOrderByDocDateDesc(Long communityId, String status);
+    @Query("SELECT i FROM FinanceInvoice i WHERE i.communityId=:communityId AND i.fundOwnerType='COMMUNITY' AND i.fundOwnerId=:communityId AND i.status=:status ORDER BY i.docDate DESC")
+    List<FinanceInvoice> findByCommunityIdAndStatusOrderByDocDateDesc(@Param("communityId") Long communityId, @Param("status") String status);
 
-    Optional<FinanceInvoice> findByIdAndCommunityId(Long id, Long communityId);
+    @Query("SELECT i FROM FinanceInvoice i WHERE i.id=:id AND i.communityId=:communityId AND i.fundOwnerType='COMMUNITY' AND i.fundOwnerId=:communityId")
+    Optional<FinanceInvoice> findByIdAndCommunityId(@Param("id") Long id, @Param("communityId") Long communityId);
 
-    boolean existsByIdAndCommunityId(Long id, Long communityId);
+    @Query("SELECT CASE WHEN COUNT(i)>0 THEN true ELSE false END FROM FinanceInvoice i WHERE i.id=:id AND i.communityId=:communityId AND i.fundOwnerType='COMMUNITY' AND i.fundOwnerId=:communityId")
+    boolean existsByIdAndCommunityId(@Param("id") Long id, @Param("communityId") Long communityId);
 
-    long countByCommunityId(Long communityId);
+    @Query("SELECT COUNT(i) FROM FinanceInvoice i WHERE i.communityId=:communityId AND i.fundOwnerType='COMMUNITY' AND i.fundOwnerId=:communityId")
+    long countByCommunityId(@Param("communityId") Long communityId);
 
     @Query("SELECT COALESCE(SUM(i.grandTotal), 0) FROM FinanceInvoice i " +
-            "WHERE i.status <> 'Paid' AND i.communityId = :communityId")
+            "WHERE i.status <> 'Paid' AND i.communityId = :communityId AND i.fundOwnerType='COMMUNITY' AND i.fundOwnerId=:communityId")
     BigDecimal sumOutstandingReceivables(@Param("communityId") Long communityId);
 
     // ── Legacy, platform-wide signatures ───────────────────────────────────────
