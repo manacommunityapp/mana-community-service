@@ -192,29 +192,27 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE manacommunity.%I ENABLE ROW LEVEL SECURITY;', t);
         EXECUTE format('ALTER TABLE manacommunity.%I FORCE ROW LEVEL SECURITY;', t);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_community_isolation_policy ON manacommunity.%I;', t);
         EXECUTE format(
             'CREATE POLICY tenant_community_isolation_policy ON manacommunity.%I ' ||
-            'USING (community_id = NULLIF(current_setting(''app.current_community_id'', true), '''')::bigint OR current_setting(''app.bypass_rls'', true) = ''true'') ' ||
-            'WITH CHECK (community_id = NULLIF(current_setting(''app.current_community_id'', true), '''')::bigint OR current_setting(''app.bypass_rls'', true) = ''true'');',
+            'USING (community_id = manacommunity.current_tenant_community_id()) ' ||
+            'WITH CHECK (community_id = manacommunity.current_tenant_community_id());',
             t
         );
     END LOOP;
 END $$;
 
 -- Cross-community read policy for active endowment campaigns of verified institutions + donor pledges
+DROP POLICY IF EXISTS education_public_endowments_read ON manacommunity.education_endowment_campaigns;
 CREATE POLICY education_public_endowments_read ON manacommunity.education_endowment_campaigns
     FOR SELECT
     USING (
         status = 'ACTIVE'
-        AND EXISTS (
-            SELECT 1 FROM manacommunity.education_institutions i
-            WHERE i.id = education_endowment_campaigns.institution_id
-              AND i.community_id = education_endowment_campaigns.community_id
-              AND i.status = 'VERIFIED'
-        )
+        AND manacommunity.education_verified_institution_status(institution_id) = 'VERIFIED'
     );
 
+DROP POLICY IF EXISTS education_pledge_donor_access ON manacommunity.education_endowment_pledges;
 CREATE POLICY education_pledge_donor_access ON manacommunity.education_endowment_pledges
     FOR ALL
-    USING (donor_community_id = NULLIF(current_setting('app.current_community_id', true), '')::bigint)
-    WITH CHECK (donor_community_id = NULLIF(current_setting('app.current_community_id', true), '')::bigint);
+    USING (donor_community_id = manacommunity.current_tenant_community_id())
+    WITH CHECK (donor_community_id = manacommunity.current_tenant_community_id());

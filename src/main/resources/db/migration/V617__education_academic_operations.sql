@@ -285,6 +285,18 @@ CREATE TABLE manacommunity.education_question_bank (
 CREATE INDEX idx_education_question_bank_course ON manacommunity.education_question_bank
     (institution_id,community_id,course_id,active,difficulty);
 
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'uq_education_syllabus_scope'
+          AND conrelid = 'manacommunity.education_syllabus_units'::regclass
+    ) THEN
+        ALTER TABLE manacommunity.education_syllabus_units
+            ADD CONSTRAINT uq_education_syllabus_scope UNIQUE (id,community_id);
+    END IF;
+END $$;
+
 CREATE TABLE manacommunity.education_lesson_plans (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
