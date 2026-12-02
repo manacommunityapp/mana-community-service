@@ -49,4 +49,6 @@ public class EducationCareerController {
     public Map<String,Object> applicationStatus(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long applicationId,@RequestBody Map<String,Object>b){return service.applicationStatus(a,institutionId,applicationId,String.valueOf(b.get("status")),b);}
     @GetMapping("/api/education/institutions/{institutionId}/reports/overview")
     public Map<String,Object> overview(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.overview(a,institutionId);}
+    @GetMapping("/api/education/institutions/{institutionId}/reports/analytics")
+    public Map<String,Object> analytics(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.analytics(a,institutionId);}
 }

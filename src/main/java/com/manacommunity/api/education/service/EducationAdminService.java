@@ -204,6 +204,56 @@ public class EducationAdminService {
     @Transactional(readOnly=true)
     public List<Map<String,Object>> syllabus(UserPrincipal actor,long institutionId,long curriculumId) { long cid=community(actor);requireMember(actor,institutionId,false);one("SELECT id FROM manacommunity.education_curricula WHERE id=? AND institution_id=? AND community_id=?",curriculumId,institutionId,cid);return jdbc.queryForList("SELECT * FROM manacommunity.education_syllabus_units WHERE curriculum_id=? AND community_id=? ORDER BY sequence_number",curriculumId,cid); }
 
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> subscriptionPlans(UserPrincipal actor) {
+        user(actor);
+        return jdbc.queryForList("SELECT code,name,monthly_price,annual_price,max_students,max_branches,modules::text AS modules,active FROM manacommunity.education_subscription_plans WHERE active=TRUE ORDER BY monthly_price");
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> subscription(UserPrincipal actor,long institutionId) {
+        long cid=community(actor);requireMember(actor,institutionId,false);
+        Integer admittedStudents=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_students WHERE institution_id=? AND community_id=? AND status='ADMITTED'",Integer.class,institutionId,cid);
+        Integer branchCount=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_branches WHERE institution_id=? AND community_id=? AND status='ACTIVE'",Integer.class,institutionId,cid);
+        List<Map<String,Object>> existing=jdbc.queryForList("SELECT s.*,p.name AS plan_name,p.modules::text AS modules FROM manacommunity.education_institution_subscriptions s JOIN manacommunity.education_subscription_plans p ON p.code=s.plan_code WHERE s.institution_id=? AND s.community_id=?",institutionId,cid);
+        Map<String,Object> sub=existing.isEmpty()?Map.of("institutionId",institutionId,"planCode","FREE_PILOT","planName","Pilot Starter","billingCycle","MONTHLY","status","ACTIVE","price",0,"maxStudents",150,"maxBranches",1):new LinkedHashMap<>(existing.get(0));
+        Map<String,Object> out=new LinkedHashMap<>(sub);
+        out.put("activeStudents",admittedStudents==null?0:admittedStudents);
+        out.put("activeBranches",branchCount==null?0:branchCount);
+        return out;
+    }
+
+    @Transactional
+    public Map<String,Object> updateSubscription(UserPrincipal actor,long institutionId,Map<String,Object> b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);long uid=user(actor);
+        String planCode=required(b,"planCode").toUpperCase(Locale.ROOT);
+        String cycle=value(b,"billingCycle","MONTHLY").toUpperCase(Locale.ROOT);
+        if(!Set.of("MONTHLY","ANNUAL").contains(cycle))throw bad("billingCycle must be MONTHLY or ANNUAL");
+        Map<String,Object> plan=one("SELECT * FROM manacommunity.education_subscription_plans WHERE code=? AND active=TRUE",planCode);
+        int maxStudents=((Number)plan.get("max_students")).intValue(), maxBranches=((Number)plan.get("max_branches")).intValue();
+        int currentStudents=Optional.ofNullable(jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_students WHERE institution_id=? AND community_id=? AND status='ADMITTED'",Integer.class,institutionId,cid)).orElse(0);
+        int currentBranches=Optional.ofNullable(jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_branches WHERE institution_id=? AND community_id=? AND status='ACTIVE'",Integer.class,institutionId,cid)).orElse(0);
+        if(currentStudents>maxStudents||currentBranches>maxBranches)throw bad("Current students/branches exceed target plan quota");
+        java.math.BigDecimal price=(java.math.BigDecimal)("ANNUAL".equals(cycle)?plan.get("annual_price"):plan.get("monthly_price"));
+        LocalDate starts=LocalDate.now(), renews="ANNUAL".equals(cycle)?starts.plusYears(1):starts.plusMonths(1);
+        Long subId=insertId("""
+                INSERT INTO manacommunity.education_institution_subscriptions(institution_id,community_id,plan_code,billing_cycle,status,price,max_students,max_branches,starts_on,renews_on,created_by)
+                VALUES (?,?,?,?,'ACTIVE',?,?,?,?,?,?)
+                ON CONFLICT (institution_id) DO UPDATE SET plan_code=EXCLUDED.plan_code,billing_cycle=EXCLUDED.billing_cycle,status='ACTIVE',price=EXCLUDED.price,max_students=EXCLUDED.max_students,max_branches=EXCLUDED.max_branches,starts_on=EXCLUDED.starts_on,renews_on=EXCLUDED.renews_on,updated_at=NOW()
+                RETURNING id
+                """,institutionId,cid,planCode,cycle,price,maxStudents,maxBranches,Date.valueOf(starts),Date.valueOf(renews),uid);
+        String invoiceStatus=price.signum()==0?"WAIVED":"ISSUED";
+        jdbc.update("INSERT INTO manacommunity.education_subscription_invoices(subscription_id,institution_id,community_id,amount,billing_period,status,paid_at) VALUES (?,?,?,?,?,?,CASE WHEN ?='WAIVED' THEN NOW() ELSE NULL END)",
+                subId,institutionId,cid,price,starts+" to "+renews,invoiceStatus,invoiceStatus);
+        return subscription(actor,institutionId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> subscriptionInvoices(UserPrincipal actor,long institutionId) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_subscription_invoices WHERE institution_id=? AND community_id=? ORDER BY issued_at DESC",institutionId,cid);
+    }
+
     private void addGuardians(UserPrincipal actor,long institutionId,long studentId,Object raw) {
         if(raw==null)return; long cid=community(actor);
         for(Object value:(List<?>)raw){long guardian=((Number)value).longValue(); if(users.findById(guardian).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty())throw bad("Guardian must belong to this community");jdbc.update("INSERT INTO manacommunity.education_student_guardians(institution_id,community_id,student_id,guardian_user_id,relationship,created_by) VALUES (?,?,?,?,'GUARDIAN',?)",institutionId,cid,studentId,guardian,user(actor));}

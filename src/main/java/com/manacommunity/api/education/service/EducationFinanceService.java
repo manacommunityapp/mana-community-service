@@ -236,6 +236,125 @@ public class EducationFinanceService {
     @Transactional(readOnly=true)
     public List<Map<String,Object>> expenses(UserPrincipal actor,long institutionId) {Scope s=admin(actor,institutionId);return jdbc.queryForList("SELECT * FROM manacommunity.education_expenses WHERE institution_id=? AND community_id=? ORDER BY expense_date DESC,id DESC",institutionId,s.communityId);}
 
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> structures(UserPrincipal actor,long institutionId) {
+        Scope s=admin(actor,institutionId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_fee_structures WHERE institution_id=? AND community_id=? ORDER BY created_at DESC,id DESC",institutionId,s.communityId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> feeLines(UserPrincipal actor,long institutionId,long structureId) {
+        Scope s=admin(actor,institutionId);
+        one("SELECT id FROM manacommunity.education_fee_structures WHERE id=? AND institution_id=? AND community_id=?",structureId,institutionId,s.communityId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_fee_structure_lines WHERE structure_id=? AND community_id=? ORDER BY id",structureId,s.communityId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> installmentsList(UserPrincipal actor,long institutionId,long structureId) {
+        Scope s=admin(actor,institutionId);
+        one("SELECT id FROM manacommunity.education_fee_structures WHERE id=? AND institution_id=? AND community_id=?",structureId,institutionId,s.communityId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_installment_plans WHERE structure_id=? AND community_id=? ORDER BY sequence_number",structureId,s.communityId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> feeAwards(UserPrincipal actor,long institutionId) {
+        Scope s=admin(actor,institutionId);
+        return jdbc.queryForList("SELECT a.*,st.given_name,st.family_name FROM manacommunity.education_student_fee_awards a JOIN manacommunity.education_students st ON st.id=a.student_id AND st.community_id=a.community_id WHERE a.institution_id=? AND a.community_id=? ORDER BY a.created_at DESC",institutionId,s.communityId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> invoicePayments(UserPrincipal actor,long institutionId,long feeInvoiceId) {
+        Scope s;
+        if(isInstitutionAdmin(actor,institutionId)) s=admin(actor,institutionId);
+        else s=guardianPaymentScope(actor,institutionId,feeInvoiceId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_fee_payments WHERE institution_id=? AND community_id=? AND fee_invoice_id=? ORDER BY id DESC",institutionId,s.communityId,feeInvoiceId);
+    }
+
+    @Transactional
+    public Map<String,Object> createScholarshipProgram(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);
+        long year=number(body,"academicYearId");
+        one("SELECT id FROM manacommunity.education_academic_years WHERE id=? AND institution_id=? AND community_id=?",year,institutionId,s.communityId);
+        String scope=value(body,"scope","INSTITUTION").toUpperCase(Locale.ROOT);
+        if(!Set.of("INSTITUTION","NETWORK").contains(scope))throw bad("scope must be INSTITUTION or NETWORK");
+        String awardType=value(body,"awardType","SCHOLARSHIP").toUpperCase(Locale.ROOT);
+        if(!Set.of("SCHOLARSHIP","CONCESSION").contains(awardType))throw bad("awardType must be SCHOLARSHIP or CONCESSION");
+        BigDecimal amount=optionalMoney(body,"amount"), pct=optionalMoney(body,"percentage");
+        if((amount==null&&pct==null)||(amount!=null&&pct!=null))throw bad("Provide either amount or percentage");
+        LocalDate deadline=date(body,"applicationDeadline");
+        String status=value(body,"status","OPEN").toUpperCase(Locale.ROOT);
+        if(!Set.of("DRAFT","OPEN","CLOSED").contains(status))throw bad("Invalid program status");
+        long id=insert("INSERT INTO manacommunity.education_scholarship_programs(institution_id,community_id,academic_year_id,name,provider_name,description,eligibility_criteria,scope,award_type,amount,percentage,application_deadline,status,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                institutionId,s.communityId,year,required(body,"name"),required(body,"providerName"),body.get("description"),body.get("eligibilityCriteria"),scope,awardType,amount,pct,Date.valueOf(deadline),status,s.userId);
+        return one("SELECT * FROM manacommunity.education_scholarship_programs WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> institutionScholarshipPrograms(UserPrincipal actor,long institutionId) {
+        if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");
+        return jdbc.queryForList("SELECT p.*,manacommunity.education_verified_institution_name(p.institution_id) AS institution_name FROM manacommunity.education_scholarship_programs p WHERE p.institution_id=? AND p.community_id=? ORDER BY p.application_deadline,p.id DESC",institutionId,actor.getCommunityId());
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> networkScholarshipPrograms(UserPrincipal actor) {
+        if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");
+        return jdbc.queryForList("SELECT p.*,manacommunity.education_verified_institution_name(p.institution_id) AS institution_name FROM manacommunity.education_scholarship_programs p WHERE (p.community_id=? OR (p.scope='NETWORK' AND p.status='OPEN' AND manacommunity.education_verified_institution_status(p.institution_id)='VERIFIED')) ORDER BY p.application_deadline,p.id DESC",actor.getCommunityId());
+    }
+
+    @Transactional
+    public Map<String,Object> applyScholarship(UserPrincipal actor,long programId,long studentId,Map<String,Object> body) {
+        if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");
+        long callerCid=actor.getCommunityId(), callerUid=actor.getId();
+        Map<String,Object> prog=one("SELECT * FROM manacommunity.education_scholarship_programs WHERE id=? AND status='OPEN'",programId);
+        if(!Objects.equals(((Number)prog.get("community_id")).longValue(),callerCid) && !"NETWORK".equals(prog.get("scope")))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Scholarship program is not open to external communities");
+        Map<String,Object> stu=one("SELECT * FROM manacommunity.education_students WHERE id=? AND community_id=?",studentId,callerCid);
+        long stuInst=((Number)stu.get("institution_id")).longValue();
+        boolean allowed=isInstitutionAdmin(actor,stuInst) || hasStudentOrGuardianAccess(callerUid,callerCid,stuInst,studentId);
+        if(!allowed)throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Student, guardian, or admin access is required");
+        long id=insert("INSERT INTO manacommunity.education_scholarship_applications(program_id,institution_id,community_id,student_id,applicant_community_id,applicant_user_id,statement) VALUES (?,?,?,?,?,?,?) ON CONFLICT(program_id,student_id) DO UPDATE SET statement=EXCLUDED.statement,status='APPLIED',created_at=NOW() RETURNING id",
+                programId,((Number)prog.get("institution_id")).longValue(),((Number)prog.get("community_id")).longValue(),studentId,callerCid,callerUid,body.get("statement"));
+        return one("SELECT * FROM manacommunity.education_scholarship_applications WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> scholarshipProgramApplications(UserPrincipal actor,long institutionId,long programId) {
+        Scope s=admin(actor,institutionId);
+        one("SELECT id FROM manacommunity.education_scholarship_programs WHERE id=? AND institution_id=? AND community_id=?",programId,institutionId,s.communityId);
+        return jdbc.queryForList("SELECT a.*,s.given_name,s.family_name,s.admission_number FROM manacommunity.education_scholarship_applications a JOIN manacommunity.education_students s ON s.id=a.student_id WHERE a.program_id=? AND a.institution_id=? AND a.community_id=? ORDER BY a.created_at DESC",programId,institutionId,s.communityId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> studentScholarshipApplications(UserPrincipal actor,long institutionId,long studentId) {
+        if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");
+        long cid=actor.getCommunityId();
+        if(!isInstitutionAdmin(actor,institutionId)&&!hasStudentOrGuardianAccess(actor.getId(),cid,institutionId,studentId))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Student, guardian, or admin access is required");
+        return jdbc.queryForList("SELECT a.*,p.name AS program_name,p.provider_name,p.amount,p.percentage FROM manacommunity.education_scholarship_applications a JOIN manacommunity.education_scholarship_programs p ON p.id=a.program_id WHERE a.student_id=? AND a.applicant_community_id=? ORDER BY a.created_at DESC",studentId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> reviewScholarshipApplication(UserPrincipal actor,long institutionId,long applicationId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);
+        String status=required(body,"status").toUpperCase(Locale.ROOT);
+        if(!Set.of("SHORTLISTED","AWARDED","REJECTED").contains(status))throw bad("status must be SHORTLISTED, AWARDED, or REJECTED");
+        Map<String,Object> app=one("SELECT a.*,p.academic_year_id,p.award_type,p.name AS program_name,p.amount,p.percentage FROM manacommunity.education_scholarship_applications a JOIN manacommunity.education_scholarship_programs p ON p.id=a.program_id WHERE a.id=? AND a.institution_id=? AND a.community_id=? FOR UPDATE",applicationId,institutionId,s.communityId);
+        jdbc.update("UPDATE manacommunity.education_scholarship_applications SET status=?,reviewed_by=?,reviewed_at=NOW(),review_note=? WHERE id=?",status,s.userId,body.get("reviewNote"),applicationId);
+        if("AWARDED".equals(status) && Objects.equals(((Number)app.get("applicant_community_id")).longValue(),s.communityId)) {
+            Integer sameInst=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=?",Integer.class,app.get("student_id"),institutionId,s.communityId);
+            if(sameInst!=null&&sameInst>0) {
+                jdbc.update("INSERT INTO manacommunity.education_student_fee_awards(institution_id,community_id,student_id,academic_year_id,award_type,description,amount,percentage,requested_by,status,reviewed_by,reviewed_at,review_note) VALUES (?,?,?,?,?,?,?,?,?,'APPROVED',?,NOW(),'Auto-credited from scholarship award')",
+                        institutionId,s.communityId,app.get("student_id"),app.get("academic_year_id"),app.get("award_type"),"Scholarship: "+app.get("program_name"),app.get("amount"),app.get("percentage"),s.userId,s.userId);
+            }
+        }
+        return one("SELECT * FROM manacommunity.education_scholarship_applications WHERE id=?",applicationId);
+    }
+
+    private boolean hasStudentOrGuardianAccess(long userId,long cid,long institutionId,long studentId) {
+        Integer n=jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM manacommunity.education_student_accounts WHERE institution_id=? AND community_id=? AND student_id=? AND user_id=?)+(SELECT COUNT(*) FROM manacommunity.education_student_guardians WHERE institution_id=? AND community_id=? AND student_id=? AND guardian_user_id=? AND status='ACTIVE' AND portal_access=TRUE)",Integer.class,institutionId,cid,studentId,userId,institutionId,cid,studentId,userId);
+        return n!=null&&n>0;
+    }
+
     private void audit(Scope s,long institutionId,long actor,String action,String type,long id,Object detail){try{jdbc.update("INSERT INTO manacommunity.education_finance_audit(institution_id,community_id,actor_id,action,entity_type,entity_id,details) VALUES (?,?,?,?,?,?,?::jsonb)",institutionId,s.communityId,actor,action,type,id,mapper.writeValueAsString(detail));}catch(JsonProcessingException e){throw new IllegalArgumentException("Could not serialize finance audit detail",e);}}
     private Scope guardianPaymentScope(UserPrincipal actor,long institutionId,long feeInvoiceId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_invoices fi JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE fi.id=? AND fi.institution_id=? AND fi.community_id=? AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,feeInvoiceId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this student is required");}}
     private Scope guardianPaymentScopeForPayment(UserPrincipal actor,long institutionId,long paymentId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_payments p JOIN manacommunity.education_fee_invoices fi ON fi.id=p.fee_invoice_id JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE p.id=? AND p.institution_id=? AND p.community_id=? AND p.method='GATEWAY' AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,paymentId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this payment is required");}}

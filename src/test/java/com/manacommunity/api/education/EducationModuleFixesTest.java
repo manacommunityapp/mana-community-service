@@ -260,7 +260,90 @@ class EducationModuleFixesTest {
                 "GET /api/education/students/me/dashboard",
                 "GET /api/education/notifications/me",
                 "POST /api/education/notifications/{}/read",
-                "POST /api/education/institutions/{}/campus/device-events"
+                "POST /api/education/institutions/{}/campus/device-events",
+                "GET /api/education/subscription-plans",
+                "PUT /api/education/institutions/{}/subscription",
+                "POST /api/education/institutions/{}/quizzes",
+                "POST /api/education/institutions/{}/quizzes/{}/students/{}/attempts",
+                "GET /api/education/institutions/{}/finance/fee-structures",
+                "POST /api/education/institutions/{}/finance/scholarships/programs"
         );
+    }
+
+    @Test
+    void quizAutoGradingComputesScoreAndPassingGradeForCorrectAnswers() {
+        EducationAcademicOperationsService service = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
+        UserPrincipal studentGuardian = actor(55L, 7L);
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_quizzes"), eq(10L), eq(3L), eq(7L)))
+                .thenReturn(Map.of("id", 10L, "section_id", 2L, "academic_year_id", 1L, "passing_percent", new BigDecimal("50")));
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_student_guardians"), eq(Integer.class), eq(8L), eq(7L), eq(55L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_student_enrollments"), eq(8L), eq(3L), eq(7L), eq(2L), eq(1L)))
+                .thenReturn(Map.of("id", 101L));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_quiz_questions"), eq(10L), eq(7L)))
+                .thenReturn(List.of(
+                        Map.of("question_id", 1L, "marks", new BigDecimal("2"), "question_type", "MULTIPLE_CHOICE", "answer_key", "B"),
+                        Map.of("question_id", 2L, "marks", new BigDecimal("2"), "question_type", "TRUE_FALSE", "answer_key", "TRUE")
+                ));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_quiz_attempts"), eq(Long.class),
+                eq(10L), eq(3L), eq(7L), eq(8L), eq(55L), anyString(), eq(2.0), eq(4.0), eq(true)))
+                .thenReturn(901L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_quiz_attempts WHERE id=?"), eq(901L), eq(7L)))
+                .thenReturn(Map.of("id", 901L, "score", new BigDecimal("2.00"), "max_score", new BigDecimal("4.00"), "passed", true));
+
+        Map<String, Object> attempt = service.submitQuizAttempt(studentGuardian, 3L, 10L, 8L,
+                Map.of("answers", Map.of("1", "b", "2", "FALSE")));
+        assertThat(attempt.get("passed")).isEqualTo(true);
+    }
+
+    @Test
+    void scholarshipAwardForSameInstitutionCreditsFeeAwardAutomatically() {
+        EducationFinanceService service = new EducationFinanceService(jdbc, events, new ObjectMapper(), dashboard, walletService, razorpayProperties);
+        UserPrincipal admin = actor(12L, 4L);
+
+        when(jdbc.queryForObject(contains("SELECT status FROM manacommunity.education_institutions"), eq(String.class), eq(9L), eq(4L)))
+                .thenReturn("VERIFIED");
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(9L), eq(4L), eq(12L)))
+                .thenReturn("ADMIN");
+        Map<String, Object> appRow = new HashMap<>();
+        appRow.put("id", 77L);
+        appRow.put("student_id", 21L);
+        appRow.put("applicant_community_id", 4L);
+        appRow.put("academic_year_id", 5L);
+        appRow.put("award_type", "SCHOLARSHIP");
+        appRow.put("program_name", "Merit Aid");
+        appRow.put("amount", new BigDecimal("2500.00"));
+        appRow.put("percentage", null);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_scholarship_applications a JOIN"), eq(77L), eq(9L), eq(4L)))
+                .thenReturn(appRow);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_students WHERE id=?"), eq(Integer.class), eq(21L), eq(9L), eq(4L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_scholarship_applications WHERE id=?"), eq(77L)))
+                .thenReturn(Map.of("id", 77L, "status", "AWARDED"));
+
+        Map<String, Object> reviewed = service.reviewScholarshipApplication(admin, 9L, 77L, Map.of("status", "AWARDED"));
+        assertThat(reviewed.get("status")).isEqualTo("AWARDED");
+        verify(jdbc).update(contains("INSERT INTO manacommunity.education_student_fee_awards"),
+                eq(9L), eq(4L), eq(21L), eq(5L), eq("SCHOLARSHIP"), eq("Scholarship: Merit Aid"), eq(new BigDecimal("2500.00")), isNull(), eq(12L), eq(12L));
+    }
+
+    @Test
+    void subscriptionRejectsDowngradeWhenActiveStudentsExceedPlanQuota() {
+        EducationAdminService service = new EducationAdminService(jdbc, communities, users, media);
+        UserPrincipal admin = actor(15L, 8L);
+
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(8L), eq(15L)))
+                .thenReturn("OWNER");
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_subscription_plans WHERE code=?"), eq("FREE_PILOT")))
+                .thenReturn(Map.of("code", "FREE_PILOT", "max_students", 150, "max_branches", 1, "monthly_price", BigDecimal.ZERO, "annual_price", BigDecimal.ZERO));
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_students"), eq(Integer.class), eq(3L), eq(8L)))
+                .thenReturn(220);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_branches"), eq(Integer.class), eq(3L), eq(8L)))
+                .thenReturn(1);
+
+        assertThatThrownBy(() -> service.updateSubscription(admin, 3L, Map.of("planCode", "FREE_PILOT", "billingCycle", "MONTHLY")))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 }

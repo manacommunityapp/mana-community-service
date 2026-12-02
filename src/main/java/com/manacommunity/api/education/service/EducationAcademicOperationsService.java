@@ -223,6 +223,99 @@ public class EducationAcademicOperationsService {
         long cid=community(actor);Map<String,Object>p=one("SELECT * FROM manacommunity.education_lesson_plans WHERE id=? AND institution_id=? AND community_id=?",planId,institutionId,cid);requireManageSection(actor,institutionId,num(p,"section_id"),num(p,"academic_year_id"),num(p,"course_id"));String next=status.toUpperCase(Locale.ROOT);if(!Set.of("DRAFT","PUBLISHED","COMPLETED","CANCELLED").contains(next))throw bad("Invalid lesson plan status");jdbc.update("UPDATE manacommunity.education_lesson_plans SET status=?,updated_at=NOW() WHERE id=? AND community_id=?",next,planId,cid);return one("SELECT * FROM manacommunity.education_lesson_plans WHERE id=? AND community_id=?",planId,cid);
     }
 
+    @Transactional
+    public Map<String,Object> createLearningMaterial(UserPrincipal actor,long institutionId,Map<String,Object>b) {
+        long cid=community(actor),branch=num(b,"branchId"),section=num(b,"sectionId"),year=num(b,"academicYearId"),course=num(b,"courseId");
+        requireManageSection(actor,institutionId,section,year,course);
+        one("SELECT id FROM manacommunity.education_sections WHERE id=? AND institution_id=? AND community_id=? AND branch_id=? AND academic_year_id=?",section,institutionId,cid,branch,year);
+        String type=required(b,"materialType").toUpperCase(Locale.ROOT);
+        if(!Set.of("NOTE","LINK","VIDEO_LINK","SLIDES","DOCUMENT").contains(type))throw bad("Invalid materialType");
+        String url=b.get("resourceUrl")==null?null:b.get("resourceUrl").toString().trim();
+        if(url!=null&&!url.isBlank()){URI uri=URI.create(url);if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null)throw bad("resourceUrl must be a valid HTTPS URL");}
+        UUID mediaId=b.get("mediaId")==null?null:uuid(b.get("mediaId"));
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_learning_materials(institution_id,community_id,branch_id,section_id,academic_year_id,course_id,lesson_plan_id,material_type,title,summary,resource_url,media_id,status,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                Long.class,institutionId,cid,branch,section,year,course,b.get("lessonPlanId")==null?null:num(b,"lessonPlanId"),type,required(b,"title"),b.get("summary"),url,mediaId,value(b,"status","PUBLISHED").toUpperCase(Locale.ROOT),user(actor));
+        return one("SELECT * FROM manacommunity.education_learning_materials WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> learningMaterials(UserPrincipal actor,long institutionId,long sectionId) {
+        long cid=community(actor);requireReadSection(actor,institutionId,sectionId,null);
+        return jdbc.queryForList("SELECT m.*,c.name AS course_name FROM manacommunity.education_learning_materials m JOIN manacommunity.education_courses c ON c.id=m.course_id AND c.community_id=m.community_id WHERE m.institution_id=? AND m.community_id=? AND m.section_id=? AND m.status='PUBLISHED' ORDER BY m.created_at DESC",institutionId,cid,sectionId);
+    }
+
+    @Transactional
+    public Map<String,Object> createQuiz(UserPrincipal actor,long institutionId,Map<String,Object>b) {
+        long cid=community(actor),branch=num(b,"branchId"),section=num(b,"sectionId"),year=num(b,"academicYearId"),course=num(b,"courseId");
+        requireManageSection(actor,institutionId,section,year,course);
+        one("SELECT id FROM manacommunity.education_sections WHERE id=? AND institution_id=? AND community_id=? AND branch_id=? AND academic_year_id=?",section,institutionId,cid,branch,year);
+        double passing=b.get("passingPercent")==null?35.0:decimal(b,"passingPercent");
+        if(passing<0||passing>100)throw bad("passingPercent must be between 0 and 100");
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_quizzes(institution_id,community_id,branch_id,section_id,academic_year_id,course_id,title,instructions,time_limit_minutes,passing_percent,status,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                Long.class,institutionId,cid,branch,section,year,course,required(b,"title"),b.get("instructions"),b.get("timeLimitMinutes")==null?null:integer(b,"timeLimitMinutes"),passing,value(b,"status","PUBLISHED").toUpperCase(Locale.ROOT),user(actor));
+        return one("SELECT * FROM manacommunity.education_quizzes WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> quizzes(UserPrincipal actor,long institutionId,long sectionId) {
+        long cid=community(actor);requireReadSection(actor,institutionId,sectionId,null);
+        return jdbc.queryForList("SELECT q.*,c.name AS course_name,(SELECT COUNT(*) FROM manacommunity.education_quiz_questions qq WHERE qq.quiz_id=q.id) AS question_count FROM manacommunity.education_quizzes q JOIN manacommunity.education_courses c ON c.id=q.course_id AND c.community_id=q.community_id WHERE q.institution_id=? AND q.community_id=? AND q.section_id=? AND q.status='PUBLISHED' ORDER BY q.created_at DESC",institutionId,cid,sectionId);
+    }
+
+    @Transactional
+    public Map<String,Object> addQuizQuestion(UserPrincipal actor,long institutionId,long quizId,Map<String,Object>b) {
+        long cid=community(actor);Map<String,Object>q=one("SELECT * FROM manacommunity.education_quizzes WHERE id=? AND institution_id=? AND community_id=?",quizId,institutionId,cid);
+        requireManageSection(actor,institutionId,num(q,"section_id"),num(q,"academic_year_id"),num(q,"course_id"));
+        long questionId=num(b,"questionId");
+        one("SELECT id FROM manacommunity.education_question_bank WHERE id=? AND institution_id=? AND community_id=? AND active=true",questionId,institutionId,cid);
+        int seq=b.get("sequenceNumber")==null?1:integer(b,"sequenceNumber");
+        double marks=b.get("marks")==null?1.0:decimal(b,"marks");
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_quiz_questions(quiz_id,institution_id,community_id,question_id,sequence_number,marks) VALUES (?,?,?,?,?,?) RETURNING id",Long.class,quizId,institutionId,cid,questionId,seq,marks);
+        return one("SELECT * FROM manacommunity.education_quiz_questions WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> quizQuestions(UserPrincipal actor,long institutionId,long quizId) {
+        long cid=community(actor);Map<String,Object>q=one("SELECT * FROM manacommunity.education_quizzes WHERE id=? AND institution_id=? AND community_id=?",quizId,institutionId,cid);
+        requireReadSection(actor,institutionId,num(q,"section_id"),num(q,"academic_year_id"));
+        boolean staff=isStaff(actor,institutionId);
+        return jdbc.queryForList("SELECT qq.id,qq.quiz_id,qq.question_id,qq.sequence_number,qq.marks,qb.question_type,qb.prompt,qb.choices,qb.difficulty,"+(staff?"qb.answer_key":"NULL AS answer_key")+" FROM manacommunity.education_quiz_questions qq JOIN manacommunity.education_question_bank qb ON qb.id=qq.question_id AND qb.community_id=qq.community_id WHERE qq.quiz_id=? AND qq.community_id=? ORDER BY qq.sequence_number",quizId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> submitQuizAttempt(UserPrincipal actor,long institutionId,long quizId,long studentId,Map<String,Object>b) {
+        long cid=community(actor);Map<String,Object>quiz=one("SELECT * FROM manacommunity.education_quizzes WHERE id=? AND institution_id=? AND community_id=? AND status='PUBLISHED'",quizId,institutionId,cid);
+        if(!isGuardian(actor,studentId,cid)&&!isLinkedStudent(actor,institutionId,studentId,cid)&&!isStaff(actor,institutionId))throw forbidden("Student, guardian, or staff access is required");
+        one("SELECT id FROM manacommunity.education_student_enrollments WHERE student_id=? AND institution_id=? AND community_id=? AND section_id=? AND academic_year_id=? AND status='ACTIVE'",studentId,institutionId,cid,num(quiz,"section_id"),num(quiz,"academic_year_id"));
+        Object rawAnswers=b.get("answers");
+        if(!(rawAnswers instanceof Map<?,?> answerMap))throw bad("answers object mapping questionId -> response is required");
+        List<Map<String,Object>> questions=jdbc.queryForList("SELECT qq.question_id,qq.marks,qb.question_type,qb.answer_key FROM manacommunity.education_quiz_questions qq JOIN manacommunity.education_question_bank qb ON qb.id=qq.question_id AND qb.community_id=qq.community_id WHERE qq.quiz_id=? AND qq.community_id=?",quizId,cid);
+        double score=0, maxScore=0;
+        for(Map<String,Object> item:questions){
+            double marks=item.get("marks")==null?1.0:((Number)item.get("marks")).doubleValue();
+            maxScore+=marks;
+            String qid=String.valueOf(item.get("question_id"));
+            Object given=answerMap.get(qid);
+            String key=Objects.toString(item.get("answer_key"),"").trim();
+            if(given!=null&&!key.isBlank()&&key.equalsIgnoreCase(given.toString().trim()))score+=marks;
+        }
+        double passPct=quiz.get("passing_percent")==null?35.0:((Number)quiz.get("passing_percent")).doubleValue();
+        boolean passed=maxScore>0&&(score*100.0/maxScore)>=passPct;
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_quiz_attempts(quiz_id,institution_id,community_id,student_id,submitted_by,answers,score,max_score,passed,status) VALUES (?,?,?,?,?,?::jsonb,?,?,?,'GRADED') RETURNING id",
+                Long.class,quizId,institutionId,cid,studentId,user(actor),json(answerMap),score,maxScore,passed);
+        return one("SELECT * FROM manacommunity.education_quiz_attempts WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> quizAttempts(UserPrincipal actor,long institutionId,long quizId) {
+        long cid=community(actor);Map<String,Object>quiz=one("SELECT * FROM manacommunity.education_quizzes WHERE id=? AND institution_id=? AND community_id=?",quizId,institutionId,cid);
+        requireReadSection(actor,institutionId,num(quiz,"section_id"),num(quiz,"academic_year_id"));
+        if(isStaff(actor,institutionId))return jdbc.queryForList("SELECT a.*,s.given_name,s.family_name FROM manacommunity.education_quiz_attempts a JOIN manacommunity.education_students s ON s.id=a.student_id AND s.community_id=a.community_id WHERE a.quiz_id=? AND a.community_id=? ORDER BY a.submitted_at DESC",quizId,cid);
+        return jdbc.queryForList("SELECT a.*,s.given_name,s.family_name FROM manacommunity.education_quiz_attempts a JOIN manacommunity.education_students s ON s.id=a.student_id AND s.community_id=a.community_id WHERE a.quiz_id=? AND a.community_id=? AND (EXISTS(SELECT 1 FROM manacommunity.education_student_guardians g WHERE g.student_id=a.student_id AND g.community_id=a.community_id AND g.guardian_user_id=? AND g.status='ACTIVE') OR EXISTS(SELECT 1 FROM manacommunity.education_student_accounts sa WHERE sa.student_id=a.student_id AND sa.community_id=a.community_id AND sa.user_id=?)) ORDER BY a.submitted_at DESC",quizId,cid,user(actor),user(actor));
+    }
+
+    private boolean isLinkedStudent(UserPrincipal p,long institutionId,long student,long cid){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_accounts WHERE institution_id=? AND community_id=? AND student_id=? AND user_id=?",Integer.class,institutionId,cid,student,user(p));return n!=null&&n>0;}
+
     private String gradeFor(long institutionId,long cid,String scaleName,double maximum,double score){if(scaleName==null||scaleName.isBlank())return null;double percent=maximum==0?0:score*100.0/maximum;try{return jdbc.queryForObject("SELECT grade FROM manacommunity.education_grading_scales WHERE institution_id=? AND community_id=? AND name=? AND minimum_percent<=? AND (maximum_percent>? OR (maximum_percent=100 AND ?=100)) ORDER BY minimum_percent DESC LIMIT 1",String.class,institutionId,cid,scaleName,percent,percent,percent);}catch(Exception ignored){return null;}}
     private Map<String,Object> reportCard(long id,long cid){Map<String,Object>m=one("SELECT id,student_id,academic_year_id,term,status,snapshot::text AS snapshot,generated_at,published_at FROM manacommunity.education_report_cards WHERE id=? AND community_id=?",id,cid);return m;}
     private void requireManageSection(UserPrincipal p,long institutionId,long section,long year,long course){if(superAdmin(p))return;String role=memberRole(p,institutionId);if(Set.of("OWNER","ADMIN").contains(role))return;if(!"TEACHER".equals(role))throw forbidden("Institution administrator or assigned teacher role is required");Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_teacher_allocations WHERE institution_id=? AND community_id=? AND section_id=? AND academic_year_id=? AND course_id=? AND teacher_user_id=? AND active=true",Integer.class,institutionId,community(p),section,year,course,user(p));if(n==null||n==0)throw forbidden("Teacher is not assigned to this section and course");}

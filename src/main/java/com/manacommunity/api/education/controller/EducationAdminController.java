@@ -54,4 +54,13 @@ public class EducationAdminController {
     public Map<String,Object> addSyllabusUnit(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long curriculumId,@RequestBody Map<String,Object> body){return service.addSyllabusUnit(actor,institutionId,curriculumId,body);}
     @GetMapping("/institutions/{institutionId}/curricula/{curriculumId}/syllabus-units")
     public List<Map<String,Object>> syllabus(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long curriculumId){return service.syllabus(actor,institutionId,curriculumId);}
+
+    @GetMapping("/subscription-plans")
+    public List<Map<String,Object>> subscriptionPlans(@AuthenticationPrincipal UserPrincipal actor){return service.subscriptionPlans(actor);}
+    @GetMapping("/institutions/{institutionId}/subscription")
+    public Map<String,Object> subscription(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.subscription(actor,institutionId);}
+    @PutMapping("/institutions/{institutionId}/subscription")
+    public Map<String,Object> updateSubscription(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.updateSubscription(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/subscription/invoices")
+    public List<Map<String,Object>> subscriptionInvoices(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.subscriptionInvoices(actor,institutionId);}
 }

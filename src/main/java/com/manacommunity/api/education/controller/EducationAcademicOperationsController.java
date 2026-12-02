@@ -89,4 +89,22 @@ public class EducationAcademicOperationsController {
     public List<Map<String,Object>> lessonPlans(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long sectionId){return service.lessonPlans(actor,institutionId,sectionId);}
     @PatchMapping("/institutions/{institutionId}/lesson-plans/{planId}/status")
     public Map<String,Object> lessonPlanStatus(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long planId,@RequestBody Map<String,Object>body){return service.lessonPlanStatus(actor,institutionId,planId,body.getOrDefault("status","").toString());}
+
+    @PostMapping("/institutions/{institutionId}/learning-materials") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createLearningMaterial(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object>body){return service.createLearningMaterial(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/sections/{sectionId}/learning-materials")
+    public List<Map<String,Object>> learningMaterials(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long sectionId){return service.learningMaterials(actor,institutionId,sectionId);}
+
+    @PostMapping("/institutions/{institutionId}/quizzes") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createQuiz(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object>body){return service.createQuiz(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/sections/{sectionId}/quizzes")
+    public List<Map<String,Object>> quizzes(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long sectionId){return service.quizzes(actor,institutionId,sectionId);}
+    @PostMapping("/institutions/{institutionId}/quizzes/{quizId}/questions") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> addQuizQuestion(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long quizId,@RequestBody Map<String,Object>body){return service.addQuizQuestion(actor,institutionId,quizId,body);}
+    @GetMapping("/institutions/{institutionId}/quizzes/{quizId}/questions")
+    public List<Map<String,Object>> quizQuestions(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long quizId){return service.quizQuestions(actor,institutionId,quizId);}
+    @PostMapping("/institutions/{institutionId}/quizzes/{quizId}/students/{studentId}/attempts") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> submitQuizAttempt(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long quizId,@PathVariable long studentId,@RequestBody Map<String,Object>body){return service.submitQuizAttempt(actor,institutionId,quizId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/quizzes/{quizId}/attempts")
+    public List<Map<String,Object>> quizAttempts(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long quizId){return service.quizAttempts(actor,institutionId,quizId);}
 }

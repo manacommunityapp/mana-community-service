@@ -1,0 +1,122 @@
+package com.manacommunity.api.education;
+
+import com.manacommunity.api.education.controller.*;
+import com.manacommunity.api.education.service.*;
+import com.manacommunity.api.support.BaseWebMvcTest;
+import com.manacommunity.api.support.WithMockUserPrincipal;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@WebMvcTest({
+        EducationAdminController.class,
+        EducationStudentController.class,
+        EducationAcademicOperationsController.class,
+        EducationFinanceController.class,
+        EducationCampusController.class,
+        EducationDashboardController.class,
+        EducationParentCommunityController.class,
+        EducationEcosystemController.class,
+        EducationCareerController.class,
+        EducationBuddyController.class
+})
+class EducationControllersWebMvcTest extends BaseWebMvcTest {
+
+    @MockitoBean private EducationAdminService adminService;
+    @MockitoBean private EducationStudentService studentService;
+    @MockitoBean private EducationAcademicOperationsService opsService;
+    @MockitoBean private EducationFinanceService financeService;
+    @MockitoBean private EducationCampusService campusService;
+    @MockitoBean private EducationDashboardService dashboardService;
+    @MockitoBean private EducationParentCommunityService groupService;
+    @MockitoBean private EducationEcosystemService ecosystemService;
+    @MockitoBean private EducationCareerService careerService;
+    @MockitoBean private EducationBuddyService buddyService;
+
+    @Test
+    @WithMockUserPrincipal(id = 10L, role = "ADMIN")
+    void allTenEducationControllersRouteAndSerializeCleanly() throws Exception {
+        when(adminService.institutions(any())).thenReturn(List.of(Map.of("id", 1, "name", "Mana High")));
+        mockMvc.perform(get("/api/education/institutions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("Mana High"));
+
+        when(adminService.subscriptionPlans(any())).thenReturn(List.of(Map.of("code", "FREE_PILOT")));
+        mockMvc.perform(get("/api/education/subscription-plans"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].code").value("FREE_PILOT"));
+
+        when(studentService.guardians(any(), eq(1L), eq(5L))).thenReturn(List.of(Map.of("id", 9, "relationship", "PARENT")));
+        mockMvc.perform(get("/api/education/institutions/1/students/5/guardians"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].relationship").value("PARENT"));
+
+        when(opsService.submitQuizAttempt(any(), eq(1L), eq(4L), eq(5L), anyMap()))
+                .thenReturn(Map.of("id", 55, "passed", true));
+        mockMvc.perform(post("/api/education/institutions/1/quizzes/4/students/5/attempts")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"answers\":{\"1\":\"A\"}}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.passed").value(true));
+
+        when(financeService.structures(any(), eq(1L))).thenReturn(List.of(Map.of("id", 3, "name", "Annual Tuition")));
+        mockMvc.perform(get("/api/education/institutions/1/finance/fee-structures"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("Annual Tuition"));
+
+        when(campusService.ingestDeviceEvent(eq(1L), eq("GATE-1"), eq("sec-1"), anyMap()))
+                .thenReturn(Map.of("id", 99, "status", "RECORDED"));
+        mockMvc.perform(post("/api/education/institutions/1/campus/device-events")
+                        .with(csrf())
+                        .header("X-Education-Device", "GATE-1")
+                        .header("X-Education-Secret", "sec-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"credential\":\"CARD-1\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("RECORDED"));
+
+        when(dashboardService.parentDashboard(any())).thenReturn(Map.of("unreadCount", 2));
+        mockMvc.perform(get("/api/education/parents/me/dashboard"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unreadCount").value(2));
+
+        when(groupService.groups(any(), eq(1L))).thenReturn(List.of(Map.of("id", 7, "name", "Grade 5 Parents")));
+        mockMvc.perform(get("/api/education/institutions/1/parent-groups"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("Grade 5 Parents"));
+
+        when(ecosystemService.standings(any(), eq(2L))).thenReturn(List.of(Map.of("team_name", "Titans", "points", 6)));
+        mockMvc.perform(get("/api/education/sports/leagues/2/standings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].points").value(6));
+
+        when(ecosystemService.networkPosts(any(), any())).thenReturn(List.of(Map.of("id", 12, "title", "Science Expo")));
+        mockMvc.perform(get("/api/education/network/posts"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Science Expo"));
+
+        when(careerService.analytics(any(), eq(1L))).thenReturn(Map.of("students", Map.of("admitted", 42)));
+        mockMvc.perform(get("/api/education/institutions/1/reports/analytics"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.students.admitted").value(42));
+
+        when(buddyService.ask(any(), eq(1L), eq(5L), anyMap())).thenReturn(Map.of("answer", "Focus on algebra chapter 3."));
+        mockMvc.perform(post("/api/education/institutions/1/students/5/buddy")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"What should I revise?\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("Focus on algebra chapter 3."));
+    }
+}

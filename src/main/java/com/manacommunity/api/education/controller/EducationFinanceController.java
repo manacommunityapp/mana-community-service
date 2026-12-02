@@ -50,4 +50,25 @@ public class EducationFinanceController {
     public List<Map<String,Object>> ledger(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.ledgerEntries(actor,institutionId);}
     @GetMapping("/expenses")
     public List<Map<String,Object>> expenses(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.expenses(actor,institutionId);}
+    @GetMapping("/fee-structures")
+    public List<Map<String,Object>> feeStructures(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.structures(actor,institutionId);}
+    @GetMapping("/fee-structures/{structureId}/lines")
+    public List<Map<String,Object>> feeLines(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long structureId){return service.feeLines(actor,institutionId,structureId);}
+    @GetMapping("/fee-structures/{structureId}/installments")
+    public List<Map<String,Object>> feeInstallments(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long structureId){return service.installmentsList(actor,institutionId,structureId);}
+    @GetMapping("/fee-awards")
+    public List<Map<String,Object>> feeAwards(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.feeAwards(actor,institutionId);}
+    @GetMapping("/invoices/{feeInvoiceId}/payments")
+    public List<Map<String,Object>> invoicePayments(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long feeInvoiceId){return service.invoicePayments(actor,institutionId,feeInvoiceId);}
+
+    @PostMapping("/scholarships/programs") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createScholarshipProgram(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createScholarshipProgram(actor,institutionId,body);}
+    @GetMapping("/scholarships/programs")
+    public List<Map<String,Object>> institutionScholarshipPrograms(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.institutionScholarshipPrograms(actor,institutionId);}
+    @GetMapping("/scholarships/programs/{programId}/applications")
+    public List<Map<String,Object>> scholarshipApplications(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long programId){return service.scholarshipProgramApplications(actor,institutionId,programId);}
+    @PostMapping("/scholarships/applications/{applicationId}/review")
+    public Map<String,Object> reviewScholarshipApplication(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long applicationId,@RequestBody Map<String,Object> body){return service.reviewScholarshipApplication(actor,institutionId,applicationId,body);}
+    @GetMapping("/students/{studentId}/scholarship-applications")
+    public List<Map<String,Object>> studentScholarshipApplications(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.studentScholarshipApplications(actor,institutionId,studentId);}
 }
