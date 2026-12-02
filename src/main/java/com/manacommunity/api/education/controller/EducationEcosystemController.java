@@ -41,4 +41,18 @@ public class EducationEcosystemController {
     @GetMapping("/tutors") public List<Map<String,Object>> tutors(@AuthenticationPrincipal UserPrincipal a,@RequestParam(required=false)String subject){return service.tutors(a,subject);}
     @PostMapping("/marketplace/listings/{listingId}/reviews") @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> reviewListing(@AuthenticationPrincipal UserPrincipal a,@PathVariable long listingId,@RequestBody Map<String,Object>b){return service.reviewListing(a,listingId,b);}
     @GetMapping("/marketplace/listings/{listingId}/reviews") public List<Map<String,Object>> listingReviews(@AuthenticationPrincipal UserPrincipal a,@PathVariable long listingId){return service.listingReviews(a,listingId);}
+
+    @PostMapping("/institutions/{institutionId}/sports/tournaments") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> linkOrCreateSportsTournament(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestBody Map<String,Object>b){return service.linkOrCreateSportsTournament(a,institutionId,b);}
+    @GetMapping("/institutions/{institutionId}/sports/tournaments")
+    public List<Map<String,Object>> bridgedSportsTournaments(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestParam(required=false) String division){return service.bridgedSportsTournaments(a,institutionId,division);}
+    @DeleteMapping("/institutions/{institutionId}/sports/tournaments/{linkId}")
+    public Map<String,Object> unlinkSportsTournament(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long linkId){return service.unlinkSportsTournament(a,institutionId,linkId);}
+
+    @PostMapping("/institutions/{institutionId}/events") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> linkOrCreateCommunityEvent(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestBody Map<String,Object>b){return service.linkOrCreateCommunityEvent(a,institutionId,b);}
+    @GetMapping("/institutions/{institutionId}/events")
+    public List<Map<String,Object>> bridgedCommunityEvents(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestParam(required=false) String category){return service.bridgedCommunityEvents(a,institutionId,category);}
+    @DeleteMapping("/institutions/{institutionId}/events/{linkId}")
+    public Map<String,Object> unlinkCommunityEvent(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long linkId){return service.unlinkCommunityEvent(a,institutionId,linkId);}
 }

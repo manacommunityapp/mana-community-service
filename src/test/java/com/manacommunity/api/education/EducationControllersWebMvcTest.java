@@ -166,5 +166,15 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/endowments"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].title").value("STEM Scholarship Fund"));
+
+        when(ecosystemService.bridgedSportsTournaments(any(), eq(1L), any())).thenReturn(List.of(Map.of("tournament_name", "Inter-School Cricket Cup", "web_path", "/sports")));
+        mockMvc.perform(get("/api/education/institutions/1/sports/tournaments"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].tournament_name").value("Inter-School Cricket Cup"));
+
+        when(ecosystemService.bridgedCommunityEvents(any(), eq(1L), any())).thenReturn(List.of(Map.of("title", "Annual Day 2026", "web_path", "/events")));
+        mockMvc.perform(get("/api/education/institutions/1/events"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Annual Day 2026"));
     }
 }

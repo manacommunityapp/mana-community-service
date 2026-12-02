@@ -445,4 +445,38 @@ class EducationModuleFixesTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
+
+    @Test
+    void bridgeLinksExistingManaSportsTournamentAndCommunityEventCleanly() {
+        EducationEcosystemService service = new EducationEcosystemService(jdbc);
+        UserPrincipal admin = actor(12L, 4L);
+
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institution_members m JOIN manacommunity.education_institutions"), eq(Integer.class), eq(3L), eq(4L), eq(12L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("SELECT role FROM manacommunity.education_institution_members"), eq(3L), eq(4L), eq(12L)))
+                .thenReturn(Map.of("role", "ADMIN"));
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.sports_tournament WHERE id=?"), eq(55L), eq(4L)))
+                .thenReturn(Map.of("id", 55L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_sports_tournament_links"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(201L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_sports_tournament_links WHERE id=?"), eq(201L)))
+                .thenReturn(Map.of("id", 201L, "sports_tournament_id", 55L, "division", "INTER_SCHOOL"));
+
+        Map<String, Object> sportBridge = service.linkOrCreateSportsTournament(admin, 3L, Map.of("sportsTournamentId", 55L, "division", "INTER_SCHOOL"));
+        assertThat(sportBridge.get("webPath")).isEqualTo("/sports");
+        assertThat(sportBridge.get("mobilePath")).isEqualTo("/sports/tournament/55");
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.event_community WHERE id=?"), eq(77L), eq(4L)))
+                .thenReturn(Map.of("id", 77L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_community_event_links"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(301L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_community_event_links WHERE id=?"), eq(301L)))
+                .thenReturn(Map.of("id", 301L, "event_id", 77L, "event_category", "ANNUAL_DAY"));
+
+        Map<String, Object> eventBridge = service.linkOrCreateCommunityEvent(admin, 3L, Map.of("eventId", 77L, "eventCategory", "ANNUAL_DAY"));
+        assertThat(eventBridge.get("webPath")).isEqualTo("/events");
+        assertThat(eventBridge.get("publicRegisterPath")).isEqualTo("/event-register/77");
+        assertThat(eventBridge.get("mobilePath")).isEqualTo("/tabs/events");
+    }
 }

@@ -5,7 +5,7 @@ Updated: 2026-12-02
 ## Git status
 
 All Education ERP & EduSys core parity changes (excluding external provider integrations) are implemented across:
-- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V627`, `EducationPdfRenderer`, 10 REST controllers, 11 services, `EducationModuleFixesTest` (14 tests), `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
+- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V627`, `EducationPdfRenderer`, 10 REST controllers, 11 services (bridged with `SportsTournamentService` and `EventService`), `EducationModuleFixesTest` (15 tests), `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
 - **Web (`mana-community-app`, `main`)**: 10-tab workspace (`EducationHub.tsx` + 7 modular panels including `EducationExtendedPanel.tsx` & `EducationEnhancementsPanel.tsx`), full `educationService.ts`, and `src/services/__tests__/educationService.test.ts` (API parity suite across all controllers).
 - **Mobile (`mana-community-mobile`, `main`)**: 10-tab screen (`app/education/index.tsx` + `services/educationOfflineQueue.ts` + 7 modular panels under `components/education/*`) and full `services/educationService.ts`.
 
@@ -32,6 +32,7 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 - **Alumni Mentorship Scheduling & Endowments (`V626`)**: Mentor slot requests/status updates (`education_alumni_mentorships`) plus cross-community verified endowment fundraising & pledges (`education_endowment_campaigns` / `pledges`).
 - **Granular Minor-Safety & Pickup Delegate Controls (`V626`)**: Per-student privacy/safety toggles (`education_student_safety_controls`) and authorized pickup delegate management (`education_pickup_delegates`).
 - **AI / Syllabus-Assisted MCQ & Lesson-Plan Drafting (`V626`)**: Uses Spring AI `ChatClient` when configured (`AI_GENERATED`) with structured `SYLLABUS_TEMPLATE_DRAFT` fallback and optional auto-save into `education_question_bank` and `education_lesson_plans`.
+- **Direct Mana Sports & Mana Events Bridge (`V627`)**: `education_sports_tournament_links` and `education_community_event_links` bridge schools/colleges directly into existing `sports_tournament` (`SportsTournamentService`) and `event_community` (`EventService`, including ticketing, sponsors, cultural events, budgets, and photo gallery), with direct Web (`/sports`, `/events`, `/event-register/:id`) and Mobile (`/sports/tournament/:id`, `/tabs/events`) navigation.
 - **Web & Mobile UI Parity + `@WebMvcTest` Suite**: Full Web/Mobile UI parity across all 10 tabs plus `EducationControllersWebMvcTest` covering all 10 Education controllers.
 
 ## Startup failure fix
