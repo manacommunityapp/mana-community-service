@@ -35,6 +35,12 @@ public class EducationStudentController {
     public Map<String,Object> issueIdCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.issueIdCard(actor,institutionId,studentId,body);}
     @GetMapping("/institutions/{institutionId}/students/{studentId}/id-cards")
     public Map<String,Object> idCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.idCard(actor,institutionId,studentId);}
+    @GetMapping(value="/institutions/{institutionId}/students/{studentId}/id-cards/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> idCardPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"student-id-card-"+studentId+".pdf\"")
+                .body(service.idCardPdf(actor,institutionId,studentId));
+    }
     @DeleteMapping("/institutions/{institutionId}/students/{studentId}/id-cards")
     public Map<String,Object> revokeIdCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.revokeIdCard(actor,institutionId,studentId);}
     @GetMapping("/id-cards/verify/{token}")

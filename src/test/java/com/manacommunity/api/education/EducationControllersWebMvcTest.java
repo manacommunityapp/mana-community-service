@@ -251,5 +251,25 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/institutions/1/moderation/reports"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].target_type").value("NETWORK_POST"));
+
+        when(opsService.teacherTimetable(any(), eq(1L), eq(10L), any())).thenReturn(Map.of("teacherUserId", 10L, "totalPeriods", 3));
+        mockMvc.perform(get("/api/education/institutions/1/teachers/10/timetable"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalPeriods").value(3));
+
+        when(campusService.hostelLeaves(any(), eq(1L), any(), any())).thenReturn(List.of(Map.of("id", 5, "leave_type", "OUTING")));
+        mockMvc.perform(get("/api/education/institutions/1/campus/hostel/leaves"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].leave_type").value("OUTING"));
+
+        when(studentService.idCardPdf(any(), eq(1L), eq(7L))).thenReturn("%PDF-1.4\n".getBytes());
+        mockMvc.perform(get("/api/education/institutions/1/students/7/id-cards/pdf"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF));
+
+        when(campusService.payslipPdf(any(), eq(1L), eq(12L), eq(81L))).thenReturn("%PDF-1.4\n".getBytes());
+        mockMvc.perform(get("/api/education/institutions/1/campus/payroll-runs/12/lines/81/pdf"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF));
     }
 }

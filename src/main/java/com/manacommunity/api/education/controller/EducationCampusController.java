@@ -26,6 +26,9 @@ public class EducationCampusController {
     @PostMapping("/hostel/allocations/{allocationId}/release") public Map<String,Object> release(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long allocationId){return service.releaseBed(a,institutionId,allocationId);}
     @GetMapping("/hostel/branches/{branchId}/rooms") public List<Map<String,Object>> rooms(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long branchId){return service.hostelRooms(a,institutionId,branchId);}
     @GetMapping("/hostel/allocations") public List<Map<String,Object>> allocations(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.hostelAllocations(a,institutionId);}
+    @PostMapping("/hostel/leaves") @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> createHostelLeave(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestBody Map<String,Object>b){return service.createHostelLeave(a,institutionId,b);}
+    @GetMapping("/hostel/leaves") public List<Map<String,Object>> hostelLeaves(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestParam(required=false) Long studentId,@RequestParam(required=false) String status){return service.hostelLeaves(a,institutionId,studentId,status);}
+    @PostMapping("/hostel/leaves/{leaveId}/{action:review|checkout|checkin}") public Map<String,Object> hostelLeaveAction(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long leaveId,@PathVariable String action,@RequestBody(required=false) Map<String,Object>b){return service.hostelLeaveAction(a,institutionId,leaveId,action,b==null?Map.of():b);}
 
     @PostMapping("/transport/routes") @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> route(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestBody Map<String,Object>b){return service.createRoute(a,institutionId,b);}
     @PostMapping("/transport/routes/{routeId}/vehicles") @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> vehicle(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long routeId,@RequestBody Map<String,Object>b){return service.createVehicle(a,institutionId,routeId,b);}
@@ -64,4 +67,10 @@ public class EducationCampusController {
     @PostMapping("/payroll-runs/{runId}/{action}") public Map<String,Object> payrollAction(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long runId,@PathVariable String action,@RequestBody(required=false) Map<String,Object>b){return service.payrollActionWithReference(a,institutionId,runId,action.toUpperCase(),b==null?Map.of():b);}
     @GetMapping("/payroll-runs") public List<Map<String,Object>> payrollRuns(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.payrollRuns(a,institutionId);}
     @GetMapping("/payroll-runs/{runId}/lines") public List<Map<String,Object>> payrollLines(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long runId){return service.payrollLines(a,institutionId,runId);}
+    @GetMapping(value="/payroll-runs/{runId}/lines/{lineId}/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> payslipPdf(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long runId,@PathVariable long lineId){
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"payslip-"+runId+"-"+lineId+".pdf\"")
+                .body(service.payslipPdf(a,institutionId,runId,lineId));
+    }
 }

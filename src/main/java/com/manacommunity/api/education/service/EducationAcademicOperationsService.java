@@ -66,6 +66,45 @@ public class EducationAcademicOperationsService {
         return jdbc.queryForList(sql+" ORDER BY t.academic_year_id DESC,t.day_of_week,t.starts_at",institutionId,cid,sectionId);
     }
 
+    /** Returns a teacher's cross-section timetable and computed weekly workload minutes. */
+    @Transactional(readOnly=true)
+    public Map<String,Object> teacherTimetable(UserPrincipal actor,long institutionId,long teacherUserId,Long yearId) {
+        long cid=community(actor);
+        if(!superAdmin(actor)) {
+            String role=memberRole(actor,institutionId);
+            if("TEACHER".equals(role)&&teacherUserId!=user(actor)) {
+                throw forbidden("Teachers may view only their own teaching schedule");
+            }
+        }
+        StringBuilder sql=new StringBuilder("""
+                SELECT t.*,s.name AS section_name,c.name AS course_name,c.code AS course_code,u.full_name AS teacher_name
+                FROM manacommunity.education_timetable_entries t
+                JOIN manacommunity.education_sections s ON s.id=t.section_id AND s.community_id=t.community_id
+                JOIN manacommunity.education_courses c ON c.id=t.course_id AND c.community_id=t.community_id
+                JOIN manacommunity.app_user u ON u.id=t.teacher_user_id
+                WHERE t.institution_id=? AND t.community_id=? AND t.teacher_user_id=? AND t.active=true
+                """);
+        List<Object> params=new ArrayList<>(List.of(institutionId,cid,teacherUserId));
+        if(yearId!=null){sql.append(" AND t.academic_year_id=?");params.add(yearId);}
+        sql.append(" ORDER BY t.day_of_week,t.starts_at");
+        List<Map<String,Object>> entries=jdbc.queryForList(sql.toString(),params.toArray());
+        long weeklyMinutes=0;
+        for(Map<String,Object> e:entries) {
+            try {
+                if(e.get("starts_at") instanceof Time st && e.get("ends_at") instanceof Time en) {
+                    weeklyMinutes+=Math.max(0,Duration.between(st.toLocalTime(),en.toLocalTime()).toMinutes());
+                }
+            } catch(Exception ignored) {}
+        }
+        return Map.of(
+                "teacherUserId",teacherUserId,
+                "totalPeriods",entries.size(),
+                "weeklyMinutes",weeklyMinutes,
+                "weeklyHours",Math.round((weeklyMinutes/60.0)*10.0)/10.0,
+                "entries",entries
+        );
+    }
+
     @Transactional
     public Map<String,Object> deactivateTimetable(UserPrincipal actor,long institutionId,long entryId) {
         long cid=community(actor);Map<String,Object>t=one("SELECT * FROM manacommunity.education_timetable_entries WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",entryId,institutionId,cid);requireManageSection(actor,institutionId,num(t,"section_id"),num(t,"academic_year_id"),num(t,"course_id"));

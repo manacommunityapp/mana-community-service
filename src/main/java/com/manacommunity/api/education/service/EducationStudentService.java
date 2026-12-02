@@ -99,8 +99,40 @@ public class EducationStudentService {
 
     @Transactional(readOnly=true)
     public Map<String,Object> idCard(UserPrincipal actor,long institutionId,long studentId) {
-        long cid=community(actor);Map<String,Object>s=student(institutionId,studentId,cid);if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access this student ID card");
+        long cid=community(actor);student(institutionId,studentId,cid);if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access this student ID card");
         return jdbc.queryForMap("SELECT id,student_id,card_number,status,issued_at,expires_at FROM manacommunity.education_student_id_cards WHERE student_id=? AND institution_id=? AND community_id=? AND status='ACTIVE' ORDER BY issued_at DESC LIMIT 1",studentId,institutionId,cid);
+    }
+
+    /** Renders a printable binary PDF student ID card for an active issued card. */
+    @Transactional(readOnly=true)
+    public byte[] idCardPdf(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);
+        Map<String,Object> s=student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access this student ID card");
+        Map<String,Object> card;
+        try {
+            card=jdbc.queryForMap("SELECT id,card_number,status,issued_at,expires_at FROM manacommunity.education_student_id_cards WHERE student_id=? AND institution_id=? AND community_id=? AND status='ACTIVE' ORDER BY issued_at DESC LIMIT 1",studentId,institutionId,cid);
+        } catch(org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw notFound("Active student ID card not found");
+        }
+        Map<String,Object> inst=jdbc.queryForMap("SELECT name,code FROM manacommunity.education_institutions WHERE id=? AND community_id=?",institutionId,cid);
+        List<Map<String,Object>> branchRows=s.get("branch_id")==null?List.of():jdbc.queryForList("SELECT name FROM manacommunity.education_branches WHERE id=? AND institution_id=? AND community_id=?",s.get("branch_id"),institutionId,cid);
+        String branchName=branchRows.isEmpty()?"Main Campus":Objects.toString(branchRows.get(0).get("name"),"Main Campus");
+        String fullName=(Objects.toString(s.get("given_name"),"")+" "+Objects.toString(s.get("family_name"),"")).trim();
+        return EducationPdfRenderer.renderDocument(
+                Objects.toString(inst.get("name"),"Institution")+" - STUDENT ID CARD",
+                "Card #"+Objects.toString(card.get("card_number"),"-")+" | Branch: "+branchName,
+                List.of(
+                        "Student Name: "+fullName,
+                        "Admission No: "+Objects.toString(s.get("admission_number"),Objects.toString(s.get("student_code"),"-")),
+                        "Blood Group: "+Objects.toString(s.get("blood_group"),"N/A"),
+                        "Emergency Contact: "+Objects.toString(s.get("emergency_contact_name"),"-")+" ("+Objects.toString(s.get("emergency_contact_phone"),"-")+")",
+                        "Card Status: "+Objects.toString(card.get("status"),"ACTIVE"),
+                        "Issued At: "+Objects.toString(card.get("issued_at"),"-"),
+                        "Expires On: "+Objects.toString(card.get("expires_at"),"Valid Until End of Term")
+                ),
+                "Official Digital ID Card | Code "+Objects.toString(inst.get("code"),"")
+        );
     }
 
     @Transactional(readOnly=true)

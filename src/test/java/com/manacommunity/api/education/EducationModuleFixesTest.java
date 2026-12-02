@@ -945,4 +945,83 @@ class EducationModuleFixesTest {
         Map<String, Object> linkedBus = campus.linkTransportToSchoolBus(principal, 3L, 12L, Map.of("schoolbusRouteId", 444L));
         assertThat(linkedBus.get("schoolbus_route_id")).isEqualTo(444L);
     }
+
+    @Test
+    void v634TeacherTimetableHostelLeaveAndIdCardPayslipPdfsWorkCleanly() {
+        UserPrincipal principal = actor(20L, 4L);
+
+        // 1. Teacher timetable & weekly workload hours
+        EducationAcademicOperationsService ops = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn("TEACHER");
+        when(jdbc.queryForList(contains("WHERE t.institution_id=? AND t.community_id=? AND t.teacher_user_id=?"), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(List.of(
+                        Map.of("id", 1L, "day_of_week", 1, "starts_at", java.sql.Time.valueOf("09:00:00"), "ends_at", java.sql.Time.valueOf("10:00:00"), "course_name", "Physics"),
+                        Map.of("id", 2L, "day_of_week", 2, "starts_at", java.sql.Time.valueOf("11:00:00"), "ends_at", java.sql.Time.valueOf("11:45:00"), "course_name", "Physics")
+                ));
+        Map<String, Object> tt = ops.teacherTimetable(principal, 3L, 20L, null);
+        assertThat(tt.get("totalPeriods")).isEqualTo(2);
+        assertThat(tt.get("weeklyMinutes")).isEqualTo(105L);
+        assertThat(tt.get("weeklyHours")).isEqualTo(1.8);
+
+        // 2. Hostel leave request + warden approval
+        EducationCampusService campus = new EducationCampusService(jdbc, events);
+        when(jdbc.queryForObject(contains("role IN ('OWNER','ADMIN','PRINCIPAL','TRANSPORT_MANAGER','LIBRARIAN','WARDEN','STAFF')"), eq(Integer.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=? AND status='ADMITTED'"), eq(7L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 7L));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_hostel_allocations WHERE institution_id=?"), eq(3L), eq(4L), eq(7L)))
+                .thenReturn(Map.of("id", 55L, "room_id", 9L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_hostel_leaves"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(301L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_hostel_leaves l JOIN"), eq(301L)))
+                .thenReturn(Map.of("id", 301L, "status", "PENDING", "leave_type", "HOME_VISIT", "building", "Block A", "room_number", "101"));
+        Map<String, Object> createdLeave = campus.createHostelLeave(principal, 3L, Map.of(
+                "studentId", 7L,
+                "leaveType", "HOME_VISIT",
+                "reason", "Family function",
+                "startsAt", "2026-12-10T09:00:00+05:30",
+                "expectedReturnAt", "2026-12-12T18:00:00+05:30"
+        ));
+        assertThat(createdLeave.get("leave_type")).isEqualTo("HOME_VISIT");
+
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institutions WHERE id=? AND community_id=?"), eq(String.class), eq(3L), eq(4L)))
+                .thenReturn("VERIFIED");
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members WHERE institution_id=?"), eq(String.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn("WARDEN");
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_hostel_leaves WHERE id=? AND institution_id=?"), eq(301L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 301L, "status", "PENDING", "student_id", 7L));
+        campus.hostelLeaveAction(principal, 3L, 301L, "review", Map.of("decision", "APPROVED", "note", "Parent confirmed"));
+        verify(jdbc).update(contains("UPDATE manacommunity.education_hostel_leaves SET status=?"), eq("APPROVED"), eq(20L), eq("Parent confirmed"), eq(301L));
+
+        // 3. Staff Payslip PDF & Student ID Card PDF
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_payroll_lines l"), eq(81L), eq(12L), eq(3L), eq(4L)))
+                .thenReturn(Map.ofEntries(
+                        Map.entry("id", 81L),
+                        Map.entry("user_id", 20L),
+                        Map.entry("period_month", "2026-12-01"),
+                        Map.entry("status", "PAID"),
+                        Map.entry("gross_amount", "55000.00"),
+                        Map.entry("deduction_amount", "5000.00"),
+                        Map.entry("net_amount", "50000.00"),
+                        Map.entry("institution_name", "Mana High"),
+                        Map.entry("institution_code", "MHS"),
+                        Map.entry("full_name", "Anita Sharma"),
+                        Map.entry("email", "anita@mana.local")
+                ));
+        byte[] payslip = campus.payslipPdf(principal, 3L, 12L, 81L);
+        assertThat(new String(payslip, 0, 8, StandardCharsets.US_ASCII)).startsWith("%PDF-1.4");
+
+        EducationStudentService studentService = new EducationStudentService(jdbc, users, media, dashboard);
+        when(jdbc.queryForMap(contains("SELECT * FROM manacommunity.education_students WHERE id=?"), eq(7L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 7L, "admission_number", "ADM-7", "given_name", "Aarav", "family_name", "Rao", "blood_group", "O+"));
+        when(jdbc.queryForObject(contains("role IN ('OWNER','ADMIN','PRINCIPAL','TEACHER','FINANCE_OFFICER','TRANSPORT_MANAGER','LIBRARIAN','WARDEN','STAFF')"), eq(Integer.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_student_id_cards"), eq(7L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 1L, "card_number", "ADM-7", "status", "ACTIVE", "issued_at", "2026-12-01"));
+        when(jdbc.queryForMap(contains("SELECT name,code FROM manacommunity.education_institutions"), eq(3L), eq(4L)))
+                .thenReturn(Map.of("name", "Mana High", "code", "MHS"));
+        byte[] idPdf = studentService.idCardPdf(principal, 3L, 7L);
+        assertThat(new String(idPdf, 0, 8, StandardCharsets.US_ASCII)).startsWith("%PDF-1.4");
+    }
 }

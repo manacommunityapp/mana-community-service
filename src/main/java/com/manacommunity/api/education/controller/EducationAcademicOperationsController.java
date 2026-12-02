@@ -22,6 +22,8 @@ public class EducationAcademicOperationsController {
     public Map<String,Object> createTimetable(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object>body){return service.createTimetable(actor,institutionId,body);}
     @GetMapping("/institutions/{institutionId}/sections/{sectionId}/timetable")
     public List<Map<String,Object>> timetable(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long sectionId,@RequestParam(required=false)Long academicYearId){return service.timetable(actor,institutionId,sectionId,academicYearId);}
+    @GetMapping("/institutions/{institutionId}/teachers/{teacherUserId}/timetable")
+    public Map<String,Object> teacherTimetable(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long teacherUserId,@RequestParam(required=false)Long academicYearId){return service.teacherTimetable(actor,institutionId,teacherUserId,academicYearId);}
     @DeleteMapping("/institutions/{institutionId}/timetable-entries/{entryId}")
     public Map<String,Object> deactivateTimetable(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long entryId){return service.deactivateTimetable(actor,institutionId,entryId);}
     @PostMapping("/institutions/{institutionId}/timetable-entries/{entryId}/attendance")

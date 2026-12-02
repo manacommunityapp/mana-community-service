@@ -40,6 +40,67 @@ public class EducationCampusService {
     @Transactional(readOnly=true) public List<Map<String,Object>> hostelRooms(UserPrincipal a,long i,long branch){Scope s=member(a,i);return jdbc.queryForList("SELECT r.*,r.capacity-(SELECT COUNT(*) FROM manacommunity.education_hostel_allocations a WHERE a.room_id=r.id AND a.status='ACTIVE') AS vacant_beds FROM manacommunity.education_hostel_rooms r WHERE r.institution_id=? AND r.community_id=? AND r.branch_id=? ORDER BY r.building,r.room_number",i,s.c,branch);}
     @Transactional(readOnly=true) public List<Map<String,Object>> hostelAllocations(UserPrincipal a,long i){Scope s=roleAdmin(a,i,"WARDEN");return jdbc.queryForList("SELECT a.*,r.building,r.room_number,s.admission_number,s.given_name,s.family_name FROM manacommunity.education_hostel_allocations a JOIN manacommunity.education_hostel_rooms r ON r.id=a.room_id JOIN manacommunity.education_students s ON s.id=a.student_id WHERE a.institution_id=? AND a.community_id=? ORDER BY a.status,a.start_date DESC",i,s.c);}
 
+    @Transactional
+    public Map<String,Object> createHostelLeave(UserPrincipal a,long i,Map<String,Object>b) {
+        long st=num(b,"studentId");
+        Scope s=guardianOrAdmin(a,i,st);
+        student(i,s,st);
+        Map<String,Object> alloc;
+        try {
+            alloc=jdbc.queryForMap("SELECT id,room_id FROM manacommunity.education_hostel_allocations WHERE institution_id=? AND community_id=? AND student_id=? AND status='ACTIVE' ORDER BY id DESC LIMIT 1",i,s.c,st);
+        } catch(org.springframework.dao.EmptyResultDataAccessException ex) {
+            throw bad("Student does not have an active hostel room allocation");
+        }
+        String leaveType=value(b,"leaveType","OUTING").toUpperCase(Locale.ROOT);
+        if(!Set.of("OUTING","HOME_VISIT","MEDICAL","EMERGENCY").contains(leaveType))throw bad("Invalid hostel leaveType");
+        OffsetDateTime starts=timestamp(b,"startsAt"),expected=timestamp(b,"expectedReturnAt");
+        if(!expected.isAfter(starts))throw bad("expectedReturnAt must be after startsAt");
+        long id=insert("INSERT INTO manacommunity.education_hostel_leaves(institution_id,community_id,allocation_id,student_id,leave_type,reason,destination,emergency_contact,starts_at,expected_return_at,requested_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                i,s.c,alloc.get("id"),st,leaveType,req(b,"reason"),b.get("destination"),b.get("emergencyContact"),Timestamp.from(starts.toInstant()),Timestamp.from(expected.toInstant()),s.u);
+        if(dashboard!=null)dashboard.notifyParents(i,s.c,st,"HOSTEL_LEAVE","Hostel out-pass requested","Out-pass ("+leaveType+") requested until "+expected,"HOSTEL_LEAVE",id);
+        return one("SELECT l.*,r.building,r.room_number,s.given_name,s.family_name,s.admission_number FROM manacommunity.education_hostel_leaves l JOIN manacommunity.education_hostel_allocations a ON a.id=l.allocation_id JOIN manacommunity.education_hostel_rooms r ON r.id=a.room_id JOIN manacommunity.education_students s ON s.id=l.student_id WHERE l.id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> hostelLeaves(UserPrincipal a,long i,Long studentId,String status) {
+        Scope s=studentId!=null?guardianOrAdmin(a,i,studentId):roleAdmin(a,i,"WARDEN");
+        StringBuilder sql=new StringBuilder("SELECT l.*,r.building,r.room_number,s.given_name,s.family_name,s.admission_number FROM manacommunity.education_hostel_leaves l JOIN manacommunity.education_hostel_allocations a ON a.id=l.allocation_id JOIN manacommunity.education_hostel_rooms r ON r.id=a.room_id JOIN manacommunity.education_students s ON s.id=l.student_id WHERE l.institution_id=? AND l.community_id=?");
+        List<Object> params=new ArrayList<>(List.of(i,s.c));
+        if(studentId!=null){sql.append(" AND l.student_id=?");params.add(studentId);}
+        if(status!=null&&!status.isBlank()){sql.append(" AND l.status=?");params.add(status.trim().toUpperCase(Locale.ROOT));}
+        sql.append(" ORDER BY l.created_at DESC LIMIT 200");
+        return jdbc.queryForList(sql.toString(),params.toArray());
+    }
+
+    @Transactional
+    public Map<String,Object> hostelLeaveAction(UserPrincipal a,long i,long leaveId,String action,Map<String,Object>b) {
+        Scope s=roleAdmin(a,i,"WARDEN");
+        Map<String,Object> leave=one("SELECT * FROM manacommunity.education_hostel_leaves WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",leaveId,i,s.c);
+        String current=String.valueOf(leave.get("status"));
+        String act=action.toLowerCase(Locale.ROOT);
+        long studentId=((Number)leave.get("student_id")).longValue();
+        String eventMsg;
+        if("review".equals(act)) {
+            if(!"PENDING".equals(current))throw bad("Only pending hostel leave requests can be reviewed");
+            String decision=req(b,"decision").toUpperCase(Locale.ROOT);
+            if(!Set.of("APPROVED","REJECTED").contains(decision))throw bad("decision must be APPROVED or REJECTED");
+            jdbc.update("UPDATE manacommunity.education_hostel_leaves SET status=?,reviewed_by=?,reviewed_at=NOW(),review_note=? WHERE id=?",decision,s.u,b.get("note"),leaveId);
+            eventMsg="Hostel out-pass "+decision.toLowerCase(Locale.ROOT)+(b.get("note")!=null?": "+b.get("note"):"");
+        } else if("checkout".equals(act)) {
+            if(!"APPROVED".equals(current))throw bad("Hostel leave must be APPROVED before gate checkout");
+            jdbc.update("UPDATE manacommunity.education_hostel_leaves SET status='CHECKED_OUT',checked_out_at=NOW() WHERE id=?",leaveId);
+            eventMsg="Hostel resident checked out on approved leave";
+        } else if("checkin".equals(act)) {
+            if(!"CHECKED_OUT".equals(current))throw bad("Hostel leave must be CHECKED_OUT before return check-in");
+            jdbc.update("UPDATE manacommunity.education_hostel_leaves SET status='RETURNED',returned_at=NOW() WHERE id=?",leaveId);
+            eventMsg="Hostel resident returned and checked in";
+        } else {
+            throw bad("Unsupported hostel leave action");
+        }
+        if(dashboard!=null)dashboard.notifyParents(i,s.c,studentId,"HOSTEL_LEAVE","Hostel out-pass update",eventMsg,"HOSTEL_LEAVE",leaveId);
+        return one("SELECT l.*,r.building,r.room_number,s.given_name,s.family_name,s.admission_number FROM manacommunity.education_hostel_leaves l JOIN manacommunity.education_hostel_allocations a ON a.id=l.allocation_id JOIN manacommunity.education_hostel_rooms r ON r.id=a.room_id JOIN manacommunity.education_students s ON s.id=l.student_id WHERE l.id=?",leaveId);
+    }
+
     @Transactional public Map<String,Object> createRoute(UserPrincipal a,long i,Map<String,Object>b){Scope s=roleAdmin(a,i,"TRANSPORT_MANAGER");long id=insert("INSERT INTO manacommunity.education_transport_routes(institution_id,community_id,branch_id,code,name,stops,created_by) VALUES (?,?,?,?,?,?::jsonb,?) RETURNING id",i,s.c,num(b,"branchId"),req(b,"code"),req(b,"name"),json(b.getOrDefault("stops",List.of())),s.u);return one("SELECT * FROM manacommunity.education_transport_routes WHERE id=?",id);}
     @Transactional public Map<String,Object> linkTransportToSchoolBus(UserPrincipal a,long i,long routeId,Map<String,Object>b){Scope s=roleAdmin(a,i,"TRANSPORT_MANAGER");one("SELECT id FROM manacommunity.education_transport_routes WHERE id=? AND institution_id=? AND community_id=?",routeId,i,s.c);long sbId=num(b,"schoolbusRouteId");if(sbId<=0)throw bad("schoolbusRouteId must be positive");jdbc.update("UPDATE manacommunity.education_transport_routes SET schoolbus_route_id=? WHERE id=? AND institution_id=? AND community_id=?",sbId,routeId,i,s.c);return one("SELECT * FROM manacommunity.education_transport_routes WHERE id=?",routeId);}
     @Transactional public Map<String,Object> createVehicle(UserPrincipal a,long i,long route,Map<String,Object>b){Scope s=roleAdmin(a,i,"TRANSPORT_MANAGER");one("SELECT id FROM manacommunity.education_transport_routes WHERE id=? AND institution_id=? AND community_id=? AND active=TRUE",route,i,s.c);long id=insert("INSERT INTO manacommunity.education_transport_vehicles(institution_id,community_id,route_id,registration_number,capacity,driver_name,driver_phone,created_by) VALUES (?,?,?,?,?,?,?,?) RETURNING id",i,s.c,route,req(b,"registrationNumber"),integer(b,"capacity",0),b.get("driverName"),b.get("driverPhone"),s.u);return one("SELECT * FROM manacommunity.education_transport_vehicles WHERE id=?",id);}
@@ -75,7 +136,38 @@ public class EducationCampusService {
     @Transactional public Map<String,Object> createPayroll(UserPrincipal a,long i,Map<String,Object>b){Scope s=roleAdmin(a,i,"FINANCE_OFFICER");LocalDate month=date(b,"periodMonth").withDayOfMonth(1);long id=insert("INSERT INTO manacommunity.education_payroll_runs(institution_id,community_id,period_month,created_by) VALUES (?,?,?,?) RETURNING id",i,s.c,month,s.u);List<Map<String,Object>> salaries=jdbc.queryForList("SELECT c.* FROM manacommunity.education_staff_compensation c JOIN manacommunity.education_institution_members m ON m.user_id=c.user_id AND m.institution_id=c.institution_id AND m.community_id=c.community_id AND m.status='ACTIVE' WHERE c.institution_id=? AND c.community_id=? AND c.active=TRUE AND c.effective_from<=? AND (c.effective_to IS NULL OR c.effective_to>=?)",i,s.c,month.withDayOfMonth(month.lengthOfMonth()),month);BigDecimal sum=BigDecimal.ZERO;for(Map<String,Object>x:salaries){BigDecimal gross=(BigDecimal)x.get("monthly_salary"),deduct=BigDecimal.ZERO;sum=sum.add(gross);jdbc.update("INSERT INTO manacommunity.education_payroll_lines(payroll_run_id,institution_id,community_id,user_id,gross_amount,deduction_amount,net_amount) VALUES (?,?,?,?,?,?,?)",id,i,s.c,x.get("user_id"),gross,deduct,gross);}jdbc.update("UPDATE manacommunity.education_payroll_runs SET total_amount=? WHERE id=?",sum,id);return one("SELECT * FROM manacommunity.education_payroll_runs WHERE id=?",id);}
     @Transactional public Map<String,Object> payrollActionWithReference(UserPrincipal a,long i,long run,String action,Map<String,Object>b){Scope s=roleAdmin(a,i,"FINANCE_OFFICER");Map<String,Object>r=one("SELECT * FROM manacommunity.education_payroll_runs WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",run,i,s.c);if("APPROVE".equals(action)){if(!"DRAFT".equals(r.get("status")))throw bad("Payroll run is not a draft");jdbc.update("UPDATE manacommunity.education_payroll_runs SET status='APPROVED',approved_by=? WHERE id=?",s.u,run);}else if("PAY".equals(action)){if(!"APPROVED".equals(r.get("status")))throw bad("Payroll run must be approved first");String ref=req(b,"paymentReference"),method=req(b,"paymentMethod").toUpperCase(Locale.ROOT);if(!Set.of("BANK_TRANSFER","CHEQUE","CASH").contains(method))throw bad("paymentMethod must be BANK_TRANSFER, CHEQUE, or CASH");jdbc.update("UPDATE manacommunity.education_payroll_runs SET status='PAID',paid_by=?,payout_reference=?,payout_method=? WHERE id=?",s.u,ref,method,run);jdbc.update("UPDATE manacommunity.education_payroll_lines SET status='PAID' WHERE payroll_run_id=?",run);events.publishEvent(new EducationLedgerPostingEvent(s.c,i,"5200","1010",(BigDecimal)r.get("total_amount"),"Education payroll "+r.get("period_month")+" payment "+ref,"EDU_PAYROLL",String.valueOf(run),LocalDate.now()));}else throw bad("action must be APPROVE or PAY");return one("SELECT * FROM manacommunity.education_payroll_runs WHERE id=?",run);}
     @Transactional(readOnly=true) public List<Map<String,Object>> payrollRuns(UserPrincipal a,long i){Scope s=roleAdmin(a,i,"FINANCE_OFFICER");return jdbc.queryForList("SELECT * FROM manacommunity.education_payroll_runs WHERE institution_id=? AND community_id=? ORDER BY period_month DESC",i,s.c);}
-    @Transactional(readOnly=true) public List<Map<String,Object>> payrollLines(UserPrincipal a,long i,long run){Scope s=roleAdmin(a,i,"FINANCE_OFFICER");one("SELECT id FROM manacommunity.education_payroll_runs WHERE id=? AND institution_id=? AND community_id=?",run,i,s.c);return jdbc.queryForList("SELECT l.*,u.email FROM manacommunity.education_payroll_lines l JOIN manacommunity.app_user u ON u.id=l.user_id WHERE l.payroll_run_id=? AND l.institution_id=? AND l.community_id=? ORDER BY u.email",run,i,s.c);}
+    @Transactional(readOnly=true) public List<Map<String,Object>> payrollLines(UserPrincipal a,long i,long run){Scope s=roleAdmin(a,i,"FINANCE_OFFICER");one("SELECT id FROM manacommunity.education_payroll_runs WHERE id=? AND institution_id=? AND community_id=?",run,i,s.c);return jdbc.queryForList("SELECT l.*,u.email,u.full_name FROM manacommunity.education_payroll_lines l JOIN manacommunity.app_user u ON u.id=l.user_id WHERE l.payroll_run_id=? AND l.institution_id=? AND l.community_id=? ORDER BY u.email",run,i,s.c);}
+
+    @Transactional(readOnly=true)
+    public byte[] payslipPdf(UserPrincipal a,long i,long runId,long lineId) {
+        Scope s=identity(a);
+        Map<String,Object> row=one("""
+                SELECT l.*,r.period_month,r.status AS run_status,r.payout_reference,r.payout_method,
+                       inst.name AS institution_name,inst.code AS institution_code,
+                       u.full_name,u.email
+                FROM manacommunity.education_payroll_lines l
+                JOIN manacommunity.education_payroll_runs r ON r.id=l.payroll_run_id AND r.institution_id=l.institution_id AND r.community_id=l.community_id
+                JOIN manacommunity.education_institutions inst ON inst.id=l.institution_id AND inst.community_id=l.community_id
+                JOIN manacommunity.app_user u ON u.id=l.user_id
+                WHERE l.id=? AND l.payroll_run_id=? AND l.institution_id=? AND l.community_id=?
+                """,lineId,runId,i,s.c);
+        long lineUser=((Number)row.get("user_id")).longValue();
+        if(lineUser!=s.u) roleAdmin(a,i,"FINANCE_OFFICER");
+        return EducationPdfRenderer.renderDocument(
+                Objects.toString(row.get("institution_name"),"Institution")+" - STAFF PAYSLIP",
+                "Payroll Period: "+Objects.toString(row.get("period_month"),"-")+" | Status: "+Objects.toString(row.get("status"),"PENDING"),
+                List.of(
+                        "Employee: "+Objects.toString(row.get("full_name"),Objects.toString(row.get("email"),"Staff #"+lineUser)),
+                        "Email: "+Objects.toString(row.get("email"),"-"),
+                        "Gross Salary: INR "+Objects.toString(row.get("gross_amount"),"0.00"),
+                        "Deductions: INR "+Objects.toString(row.get("deduction_amount"),"0.00"),
+                        "Net Payable: INR "+Objects.toString(row.get("net_amount"),"0.00"),
+                        "Payment Method: "+Objects.toString(row.get("payout_method"),"Pending"),
+                        "Payout Reference: "+Objects.toString(row.get("payout_reference"),"N/A")
+                ),
+                "Payroll Run #"+runId+" | Line #"+lineId+" | "+Objects.toString(row.get("institution_code"),"")
+        );
+    }
 
     private void recordDevicePresent(long i,long c,long student,OffsetDateTime time){List<Map<String,Object>> e=jdbc.queryForList("SELECT id,section_id,academic_year_id FROM manacommunity.education_student_enrollments WHERE student_id=? AND institution_id=? AND community_id=? AND status='ACTIVE' ORDER BY id DESC LIMIT 1",student,i,c);if(e.isEmpty())return;Map<String,Object>x=e.get(0);jdbc.update("INSERT INTO manacommunity.education_attendance_records(institution_id,community_id,student_id,enrollment_id,section_id,academic_year_id,attendance_date,status,note,recorded_by,timetable_entry_id) SELECT ?,?,?,?,?,?,?, 'PRESENT','DEVICE_ATTENDANCE',created_by,NULL FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=? ON CONFLICT (student_id,attendance_date) WHERE timetable_entry_id IS NULL DO UPDATE SET status='PRESENT',note='DEVICE_ATTENDANCE',recorded_at=NOW()",i,c,student,x.get("id"),x.get("section_id"),x.get("academic_year_id"),time.toLocalDate(),student,i,c);}
     private long activeEnrollment(long student,long i,long c){return jdbc.queryForObject("SELECT id FROM manacommunity.education_student_enrollments WHERE student_id=? AND institution_id=? AND community_id=? AND status='ACTIVE' ORDER BY id DESC LIMIT 1",Long.class,student,i,c);}
