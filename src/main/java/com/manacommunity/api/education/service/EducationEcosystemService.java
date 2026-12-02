@@ -28,6 +28,7 @@ public class EducationEcosystemService {
     @Autowired(required = false) private SportsTournamentService sportsTournamentService;
     @Autowired(required = false) private EventService eventService;
     @Autowired(required = false) private LoggedInUserService loggedInUserService;
+    @Autowired(required = false) private com.manacommunity.api.media.repository.MediaRepository mediaRepository;
     @Transactional public Map<String,Object> createLeague(UserPrincipal a,Map<String,Object>b){Scope s=adminForAnyInstitution(a);String division=b.get("division")==null?"SCHOOL":b.get("division").toString().toUpperCase(Locale.ROOT);if(!Set.of("SCHOOL","COLLEGE","OPEN").contains(division))throw bad("division must be SCHOOL, COLLEGE, or OPEN");long id=insert("INSERT INTO manacommunity.education_sports_leagues(name,sport,division,description,age_group,season,starts_on,ends_on,venue,status,created_by) VALUES (?,?,?,?,?,?,?,?,?,'OPEN',?) RETURNING id",req(b,"name"),req(b,"sport"),division,b.get("description"),b.get("ageGroup"),b.get("season"),b.get("startsOn"),b.get("endsOn"),b.get("venue"),s.u);return one("SELECT * FROM manacommunity.education_sports_leagues WHERE id=?",id);}
     @Transactional public Map<String,Object> inviteInstitution(UserPrincipal a,long league,long institution,Map<String,Object>b){Scope s=admin(a,institution);one("SELECT id FROM manacommunity.education_sports_leagues WHERE id=? AND status IN ('DRAFT','OPEN')",league);long id=insert("INSERT INTO manacommunity.education_sports_league_institutions(league_id,institution_id,community_id,team_name) VALUES (?,?,?,?) RETURNING id",league,institution,s.c,b.get("teamName"));return one("SELECT * FROM manacommunity.education_sports_league_institutions WHERE id=?",id);}
     @Transactional public Map<String,Object> respondLeague(UserPrincipal a,long participant,String status){Map<String,Object>p=one("SELECT * FROM manacommunity.education_sports_league_institutions WHERE id=?",participant);Scope s=admin(a,((Number)p.get("institution_id")).longValue());if(!Objects.equals(s.c,((Number)p.get("community_id")).longValue()))throw forbidden("Participant belongs to another community");status=status.toUpperCase(Locale.ROOT);if(!Set.of("ACCEPTED","WITHDRAWN").contains(status))throw bad("status must be ACCEPTED or WITHDRAWN");jdbc.update("UPDATE manacommunity.education_sports_league_institutions SET status=? WHERE id=?",status,participant);return one("SELECT * FROM manacommunity.education_sports_league_institutions WHERE id=?",participant);}
@@ -218,6 +219,76 @@ public class EducationEcosystemService {
         int n=jdbc.update("DELETE FROM manacommunity.education_community_event_links WHERE id=? AND institution_id=? AND community_id=?",linkId,institution,s.c);
         if(n==0)throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Community event bridge link not found");
         return Map.of("unlinked",true,"id",linkId);
+    }
+
+    /** Horizontal Mana Ticketing bridge: adds ticket tier directly into manacommunity.event_ticket_categories (no parallel table). */
+    @Transactional
+    public Map<String,Object> addEventTicketCategory(UserPrincipal a,long institution,long eventId,Map<String,Object> b) {
+        Scope s=admin(a,institution);
+        one("SELECT id FROM manacommunity.education_community_event_links WHERE institution_id=? AND community_id=? AND event_id=?",institution,s.c,eventId);
+        String name=req(b,"name");
+        double price=b.get("price")==null?0.0:((Number)b.get("price")).doubleValue();
+        if(price<0)throw bad("price must be non-negative");
+        Integer capacity=b.get("capacity") instanceof Number n?n.intValue():null;
+        Integer seats=b.get("seats") instanceof Number n?n.intValue():1;
+        String code=b.get("ticketCode")==null?"EDU-TKT-"+eventId+"-"+UUID.randomUUID().toString().substring(0,5).toUpperCase(Locale.ROOT):b.get("ticketCode").toString().trim();
+        long id=insert("""
+                INSERT INTO manacommunity.event_ticket_categories
+                    (event_id,community_id,ticket_code,name,price,capacity,seats,description,display_order,is_active,created_at,updated_at,created_by,updated_by)
+                VALUES (?,?,?,?,?,?,?,?,?,TRUE,NOW(),NOW(),?,?) RETURNING id
+                """,eventId,s.c,code,name,price,capacity,seats,b.get("description"),b.get("displayOrder") instanceof Number n?n.intValue():1,s.u,s.u);
+        Map<String,Object> out=new LinkedHashMap<>(one("SELECT * FROM manacommunity.event_ticket_categories WHERE id=?",id));
+        out.put("publicRegisterPath","/event-register/"+eventId);
+        return out;
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> eventTicketCategories(UserPrincipal a,long institution,long eventId) {
+        Scope s=member(a,institution);
+        one("SELECT id FROM manacommunity.education_community_event_links WHERE institution_id=? AND community_id=? AND event_id=?",institution,s.c,eventId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.event_ticket_categories WHERE event_id=? AND is_active=TRUE ORDER BY display_order,id",eventId);
+    }
+
+    /** Horizontal Mana Event Gallery bridge: adds photos directly into manacommunity.event_gallery_item (no parallel table). */
+    @Transactional
+    public Map<String,Object> addEventGalleryItem(UserPrincipal a,long institution,long eventId,Map<String,Object> b) {
+        Scope s=admin(a,institution);
+        one("SELECT id FROM manacommunity.education_community_event_links WHERE institution_id=? AND community_id=? AND event_id=?",institution,s.c,eventId);
+        String url=b.get("url")==null?null:b.get("url").toString().trim();
+        String mediaExtId=b.get("mediaId")==null?null:b.get("mediaId").toString().trim();
+        if((url==null||url.isBlank()) && mediaExtId!=null && !mediaExtId.isBlank()) {
+            if(mediaRepository!=null) {
+                try {
+                    UUID uuid=UUID.fromString(mediaExtId);
+                    url=mediaRepository.findByExternalIdAndCommunityIdAndDeletedFalse(uuid,s.c)
+                            .map(m->"/api/media/"+m.getExternalId())
+                            .orElse("/api/media/"+uuid);
+                } catch(Exception ignored) {
+                    url="/api/media/"+mediaExtId;
+                }
+            } else {
+                url="/api/media/"+mediaExtId;
+            }
+        }
+        if(url==null||url.isBlank())throw bad("Provide an S3 mediaId or image url");
+        long id=insert("""
+                INSERT INTO manacommunity.event_gallery_item
+                    (event_id,url,media_external_id,thumbnail_url,media_type,album_name,category,caption,featured,sort_order,community_id,uploaded_by,created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,NOW()) RETURNING id
+                """,eventId,url,mediaExtId,b.get("thumbnailUrl")==null?url:b.get("thumbnailUrl"),
+                b.get("mediaType")==null?"IMAGE":b.get("mediaType").toString().toUpperCase(Locale.ROOT),
+                b.get("albumName")==null?"Campus Highlights":b.get("albumName"),
+                b.get("category")==null?"EDUCATION":b.get("category"),
+                b.get("caption"),Boolean.TRUE.equals(b.get("featured")),
+                b.get("sortOrder") instanceof Number n?n.intValue():0,s.c,s.u);
+        return one("SELECT * FROM manacommunity.event_gallery_item WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> eventGallery(UserPrincipal a,long institution,long eventId) {
+        Scope s=member(a,institution);
+        one("SELECT id FROM manacommunity.education_community_event_links WHERE institution_id=? AND community_id=? AND event_id=?",institution,s.c,eventId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.event_gallery_item WHERE event_id=? ORDER BY COALESCE(featured,FALSE) DESC,sort_order,created_at DESC",eventId);
     }
 
     private Scope member(UserPrincipal a,long i){Scope s=identity(a);Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members m JOIN manacommunity.education_institutions x ON x.id=m.institution_id AND x.community_id=m.community_id WHERE m.institution_id=? AND m.community_id=? AND m.user_id=? AND m.status='ACTIVE' AND x.status='VERIFIED'",Integer.class,i,s.c,s.u);if(n==null||n==0)throw forbidden("Verified institution membership required");return s;}

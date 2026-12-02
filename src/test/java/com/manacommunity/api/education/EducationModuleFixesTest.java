@@ -764,4 +764,79 @@ class EducationModuleFixesTest {
         verify(finSvc).generateRecurringBillingSystem(eq(3L), eq(4L), eq(12L), anyString(), any(), isNull());
         verify(finSvc).runDunningSystem(3L, 4L);
     }
+
+    @Test
+    void p2DigitalDiaryEventTicketingGalleryPublicMicrositeAndSaasModuleGatingWork() throws Exception {
+        // 1. Digital Diary create + parent notification + guardian acknowledge
+        EducationStudentService stuSvc = new EducationStudentService(jdbc, users, media, dashboard);
+        UserPrincipal staff = actor(20L, 4L);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institution_members"), eq(Integer.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_students WHERE id=?"), eq(7L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 7L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_digital_diary_entries"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(88L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_digital_diary_entries WHERE id=?"), eq(88L), eq(4L)))
+                .thenReturn(Map.of("id", 88L, "title", "Science Lab Notes", "entry_type", "CLASSWORK"));
+        Map<String, Object> diary = stuSvc.createDiaryEntry(staff, 3L, Map.of("branchId", 1L, "sectionId", 2L, "studentId", 7L, "title", "Science Lab Notes", "notes", "Bring lab coat"));
+        assertThat(diary.get("id")).isEqualTo(88L);
+        verify(dashboard).notifyParents(eq(3L), eq(4L), eq(7L), eq("DIGITAL_DIARY"), anyString(), anyString(), eq("DIARY_ENTRY"), eq(88L));
+
+        // 2. Horizontal Mana Ticketing & Event Gallery Bridge (reusing event_ticket_categories & event_gallery_item)
+        EducationEcosystemService ecoSvc = new EducationEcosystemService(jdbc);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institution_members m JOIN manacommunity.education_institutions"), eq(Integer.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("SELECT role FROM manacommunity.education_institution_members"), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(Map.of("role", "PRINCIPAL"));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_community_event_links"), eq(3L), eq(4L), eq(77L)))
+                .thenReturn(Map.of("id", 5L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.event_ticket_categories"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(501L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.event_ticket_categories WHERE id=?"), eq(501L)))
+                .thenReturn(Map.of("id", 501L, "name", "Parent VIP Pass", "price", 250.0));
+        Map<String, Object> ticket = ecoSvc.addEventTicketCategory(staff, 3L, 77L, Map.of("name", "Parent VIP Pass", "price", 250));
+        assertThat(ticket.get("publicRegisterPath")).isEqualTo("/event-register/77");
+
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.event_gallery_item"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(601L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.event_gallery_item WHERE id=?"), eq(601L)))
+                .thenReturn(Map.of("id", 601L, "album_name", "Annual Day 2026"));
+        Map<String, Object> gallery = ecoSvc.addEventGalleryItem(staff, 3L, 77L, Map.of("url", "https://cdn.mana.app/photo1.jpg", "albumName", "Annual Day 2026", "caption", "Stage dance"));
+        assertThat(gallery.get("id")).isEqualTo(601L);
+
+        // 3. Public Institution Microsite + SecurityConfig permitAll
+        EducationAdminService adminSvc = new EducationAdminService(jdbc, communities, users, media);
+        when(jdbc.queryForList(contains("education_public_institution_by_code(?)"), eq("MHS")))
+                .thenReturn(List.of(Map.of("institution_id", 3L, "code", "MHS", "name", "Mana High School")));
+        when(jdbc.queryForList(contains("education_public_institution_branches(?)"), eq("MHS"))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("education_public_microsite_courses(?)"), eq("MHS"))).thenReturn(List.of(Map.of("code", "MATH10", "name", "Mathematics")));
+        when(jdbc.queryForList(contains("education_public_microsite_events(?)"), eq("MHS"))).thenReturn(List.of(Map.of("event_id", 77L, "title", "Annual Day")));
+        when(jdbc.queryForList(contains("education_public_microsite_gallery(?)"), eq("MHS"))).thenReturn(List.of(Map.of("gallery_id", 601L)));
+        when(jdbc.queryForList(contains("education_public_microsite_sports(?)"), eq("MHS"))).thenReturn(List.of());
+        when(jdbc.queryForList(contains("education_public_microsite_stats(?)"), eq("MHS"))).thenReturn(List.of(Map.of("courses_count", 1L)));
+        Map<String, Object> microsite = adminSvc.publicInstitutionMicrosite("MHS");
+        assertThat(microsite.get("applyPath")).isEqualTo("/education/apply/MHS");
+        assertThat((List<?>) microsite.get("events")).hasSize(1);
+        assertThat((List<?>) microsite.get("gallery")).hasSize(1);
+
+        String securitySource = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/java/com/manacommunity/api/config/SecurityConfig.java"));
+        assertThat(securitySource).contains("/api/education/public/institutions/*/microsite");
+
+        // 4. Module-Level SaaS Feature Gating (enforces disabled override & strict gating -> 402 PAYMENT_REQUIRED)
+        EducationModuleGateService gate = new EducationModuleGateService(jdbc, new ObjectMapper());
+        when(jdbc.queryForList(contains("FROM manacommunity.education_institution_subscriptions s"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of(
+                        "plan_code", "FREE_PILOT",
+                        "plan_name", "Pilot Starter",
+                        "status", "ACTIVE",
+                        "modules_json", "[\"ADMIN\",\"STUDENTS\",\"DIARY\"]",
+                        "overrides_json", "{\"HOSTEL\":true,\"DIARY\":false}"
+                )));
+        Map<String, Object> resolved = gate.resolvedModules(3L, 4L);
+        assertThat(resolved.get("enabledModules").toString()).contains("HOSTEL").doesNotContain("DIARY");
+        assertThatThrownBy(() -> gate.requireModule(3L, 4L, "DIARY"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED));
+    }
 }

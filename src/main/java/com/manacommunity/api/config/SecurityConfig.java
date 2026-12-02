@@ -291,8 +291,9 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers(org.springframework.http.HttpMethod.POST, "/api/v1/cpos/crm/leads/inbound").permitAll()
                 // Education campus RFID/biometric device event ingestion: authenticated via X-Education-Device and X-Education-Secret headers.
                 .requestMatchers(HttpMethod.POST, "/api/education/institutions/*/campus/device-events").permitAll()
-                // Education public admission enquiry portal (verified institution lookup & enquiry submission).
+                // Education public admission enquiry & guest micro-site portal (verified institutions only).
                 .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*/microsite").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/education/public/institutions/*/enquiries").permitAll()
                 .requestMatchers("/api/insurance/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 .requestMatchers("/api/payments/cashfree/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)

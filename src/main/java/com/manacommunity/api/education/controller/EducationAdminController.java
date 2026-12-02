@@ -113,10 +113,17 @@ public class EducationAdminController {
 
     @GetMapping("/public/institutions/{code}")
     public Map<String,Object> publicInstitution(@PathVariable String code){return service.publicInstitutionByCode(code);}
+    @GetMapping("/public/institutions/{code}/microsite")
+    public Map<String,Object> publicMicrosite(@PathVariable String code){return service.publicInstitutionMicrosite(code);}
     @PostMapping("/public/institutions/{code}/enquiries") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> submitPublicEnquiry(@PathVariable String code,@RequestBody Map<String,Object> body){return service.submitPublicEnquiry(code,body);}
     @PostMapping("/institutions/{institutionId}/enquiries/{enquiryId}/convert") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> convertEnquiry(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long enquiryId,@RequestBody(required=false) Map<String,Object> body){return service.convertEnquiryToStudent(actor,institutionId,enquiryId,body==null?Map.of():body);}
+
+    @GetMapping("/institutions/{institutionId}/modules")
+    public Map<String,Object> institutionModules(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.institutionModules(actor,institutionId);}
+    @PutMapping("/institutions/{institutionId}/modules/overrides")
+    public Map<String,Object> updateModuleOverrides(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.updateModuleOverrides(actor,institutionId,body);}
 
     @GetMapping("/institutions/{institutionId}/substitutions/candidates")
     public List<Map<String,Object>> substitutionCandidates(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestParam int dayOfWeek,@RequestParam String startsAt,@RequestParam String endsAt,@RequestParam java.time.LocalDate substitutionDate,@RequestParam(required=false) Long excludeTeacherUserId){return service.substitutionCandidates(actor,institutionId,dayOfWeek,startsAt,endsAt,substitutionDate,excludeTeacherUserId);}

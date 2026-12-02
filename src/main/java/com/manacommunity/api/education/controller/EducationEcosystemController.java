@@ -55,4 +55,13 @@ public class EducationEcosystemController {
     public List<Map<String,Object>> bridgedCommunityEvents(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestParam(required=false) String category){return service.bridgedCommunityEvents(a,institutionId,category);}
     @DeleteMapping("/institutions/{institutionId}/events/{linkId}")
     public Map<String,Object> unlinkCommunityEvent(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long linkId){return service.unlinkCommunityEvent(a,institutionId,linkId);}
+
+    @PostMapping("/institutions/{institutionId}/events/{eventId}/ticket-categories") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> addEventTicketCategory(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long eventId,@RequestBody Map<String,Object>b){return service.addEventTicketCategory(a,institutionId,eventId,b);}
+    @GetMapping("/institutions/{institutionId}/events/{eventId}/ticket-categories")
+    public List<Map<String,Object>> eventTicketCategories(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long eventId){return service.eventTicketCategories(a,institutionId,eventId);}
+    @PostMapping("/institutions/{institutionId}/events/{eventId}/gallery") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> addEventGalleryItem(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long eventId,@RequestBody Map<String,Object>b){return service.addEventGalleryItem(a,institutionId,eventId,b);}
+    @GetMapping("/institutions/{institutionId}/events/{eventId}/gallery")
+    public List<Map<String,Object>> eventGallery(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long eventId){return service.eventGallery(a,institutionId,eventId);}
 }

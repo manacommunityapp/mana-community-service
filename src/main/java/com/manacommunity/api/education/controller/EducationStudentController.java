@@ -100,4 +100,11 @@ public class EducationStudentController {
     public List<Map<String,Object>> pickupDelegates(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.pickupDelegates(actor,institutionId,studentId);}
     @DeleteMapping("/institutions/{institutionId}/students/{studentId}/pickup-delegates/{delegateId}")
     public Map<String,Object> revokePickupDelegate(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long delegateId){return service.revokePickupDelegate(actor,institutionId,studentId,delegateId);}
+
+    @PostMapping("/institutions/{institutionId}/diary") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createDiaryEntry(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createDiaryEntry(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/diary")
+    public List<Map<String,Object>> diaryEntries(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestParam(required=false) Long sectionId,@RequestParam(required=false) Long studentId){return service.diaryEntries(actor,institutionId,sectionId,studentId);}
+    @PostMapping("/institutions/{institutionId}/diary/{entryId}/acknowledge") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> acknowledgeDiaryEntry(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long entryId,@RequestBody Map<String,Object> body){return service.acknowledgeDiaryEntry(actor,institutionId,entryId,body);}
 }

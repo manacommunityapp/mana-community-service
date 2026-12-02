@@ -206,5 +206,30 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/institutions/1/finance/checkout-options"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.primaryGateway").value("CASHFREE"));
+
+        when(adminService.publicInstitutionMicrosite("MHS")).thenReturn(Map.of("applyPath", "/education/apply/MHS"));
+        mockMvc.perform(get("/api/education/public/institutions/MHS/microsite"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applyPath").value("/education/apply/MHS"));
+
+        when(adminService.institutionModules(any(), eq(1L))).thenReturn(Map.of("planCode", "CAMPUS_PRO"));
+        mockMvc.perform(get("/api/education/institutions/1/modules"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.planCode").value("CAMPUS_PRO"));
+
+        when(studentService.diaryEntries(any(), eq(1L), any(), any())).thenReturn(List.of(Map.of("title", "Homework Note")));
+        mockMvc.perform(get("/api/education/institutions/1/diary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("Homework Note"));
+
+        when(ecosystemService.eventTicketCategories(any(), eq(1L), eq(77L))).thenReturn(List.of(Map.of("name", "VIP Pass")));
+        mockMvc.perform(get("/api/education/institutions/1/events/77/ticket-categories"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("VIP Pass"));
+
+        when(ecosystemService.eventGallery(any(), eq(1L), eq(77L))).thenReturn(List.of(Map.of("album_name", "Annual Day")));
+        mockMvc.perform(get("/api/education/institutions/1/events/77/gallery"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].album_name").value("Annual Day"));
     }
 }

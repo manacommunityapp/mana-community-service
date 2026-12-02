@@ -31,6 +31,8 @@ public class EducationAdminService {
     private final MediaRepository media;
     @Autowired(required = false)
     private EducationReadCache readCache;
+    @Autowired(required = false)
+    private EducationModuleGateService moduleGate;
 
     @Transactional
     public Map<String, Object> onboard(UserPrincipal actor, Map<String, Object> body) {
@@ -704,6 +706,44 @@ public class EducationAdminService {
         out.put("student",student);
         if(enrollment!=null) out.put("enrollment",enrollment);
         return out;
+    }
+
+    /** Public Institution Micro-site (Guest View) reusing horizontal Mana Events, Ticketing, Gallery & Sports (V631). */
+    @Transactional(readOnly=true)
+    public Map<String,Object> publicInstitutionMicrosite(String code) {
+        Map<String,Object> institution=publicInstitutionByCode(code);
+        String trimmed=code.trim();
+        List<Map<String,Object>> courses=jdbc.queryForList("SELECT * FROM manacommunity.education_public_microsite_courses(?)",trimmed);
+        List<Map<String,Object>> events=jdbc.queryForList("SELECT * FROM manacommunity.education_public_microsite_events(?)",trimmed);
+        List<Map<String,Object>> gallery=jdbc.queryForList("SELECT * FROM manacommunity.education_public_microsite_gallery(?)",trimmed);
+        List<Map<String,Object>> sports=jdbc.queryForList("SELECT * FROM manacommunity.education_public_microsite_sports(?)",trimmed);
+        List<Map<String,Object>> statsRows=jdbc.queryForList("SELECT * FROM manacommunity.education_public_microsite_stats(?)",trimmed);
+        Map<String,Object> stats=statsRows.isEmpty()?Map.of("branches_count",0,"courses_count",0,"events_count",0,"sports_count",0,"alumni_count",0):statsRows.get(0);
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("institution",institution);
+        out.put("stats",stats);
+        out.put("courses",courses);
+        out.put("events",events);
+        out.put("gallery",gallery);
+        out.put("sports",sports);
+        out.put("applyPath","/education/apply/"+trimmed);
+        out.put("micrositePath","/education/school/"+trimmed);
+        return out;
+    }
+
+    /** Module-Level SaaS Feature Gating status & overrides (V631). */
+    @Transactional(readOnly=true)
+    public Map<String,Object> institutionModules(UserPrincipal actor,long institutionId) {
+        long cid=community(actor);requireMember(actor,institutionId,false);
+        if(moduleGate!=null) return moduleGate.resolvedModules(institutionId,cid);
+        return Map.of("institutionId",institutionId,"planCode","FREE_PILOT","enabledModules",EducationModuleGateService.ALL_MODULES,"allModules",EducationModuleGateService.ALL_MODULES,"moduleOverrides",Map.of());
+    }
+
+    @Transactional
+    public Map<String,Object> updateModuleOverrides(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        if(moduleGate==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Module gate service unavailable");
+        return moduleGate.updateOverrides(actor,institutionId,cid,body);
     }
 
     private void addGuardians(UserPrincipal actor,long institutionId,long studentId,Object raw) {

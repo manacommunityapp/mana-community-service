@@ -358,6 +358,68 @@ public class EducationStudentService {
         return Map.of("revoked",true,"id",delegateId);
     }
 
+    /** Digital Diary: daily class/student notes with optional S3 attachment & parent acknowledgment (V631). */
+    @Transactional
+    public Map<String,Object> createDiaryEntry(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        long cid=community(actor);
+        if(!isStaff(actor,institutionId))throw forbidden("Active teaching/staff membership required to post diary entries");
+        long branchId=number(body,"branchId"), sectionId=number(body,"sectionId");
+        Long studentId=body.get("studentId")==null?null:number(body,"studentId");
+        if(studentId!=null) student(institutionId,studentId,cid);
+        String entryType=body.get("entryType")==null?"CLASSWORK":body.get("entryType").toString().trim().toUpperCase(Locale.ROOT);
+        if(!Set.of("CLASSWORK","HOMEWORK_NOTE","BEHAVIOUR","REMARK","CIRCULAR").contains(entryType))throw bad("Invalid diary entryType");
+        Date diaryDate=optionalDate(body,"diaryDate")==null?Date.valueOf(LocalDate.now()):optionalDate(body,"diaryDate");
+        UUID mediaId=body.get("mediaId")==null||body.get("mediaId").toString().isBlank()?null:parseUuid(body.get("mediaId"),"mediaId");
+        String title=required(body,"title"), notes=required(body,"notes");
+        Long id=jdbc.queryForObject("""
+                INSERT INTO manacommunity.education_digital_diary_entries
+                    (institution_id,community_id,branch_id,section_id,student_id,diary_date,entry_type,title,notes,media_id,created_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id
+                """,Long.class,institutionId,cid,branchId,sectionId,studentId,diaryDate,entryType,title,notes,mediaId,user(actor));
+        if(studentId!=null) {
+            dashboard.notifyParents(institutionId,cid,studentId,"DIGITAL_DIARY","Diary note: "+title,notes,"DIARY_ENTRY",id);
+        }
+        return jdbc.queryForMap("SELECT * FROM manacommunity.education_digital_diary_entries WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> diaryEntries(UserPrincipal actor,long institutionId,Long sectionId,Long studentId) {
+        long cid=community(actor);long uid=user(actor);
+        boolean staff=isStaff(actor,institutionId);
+        if(!staff && (studentId==null || !isGuardian(actor,studentId,cid))) {
+            throw forbidden("Staff membership or active guardian access required for digital diary");
+        }
+        StringBuilder sql=new StringBuilder("""
+                SELECT d.*,u.full_name AS author_name,sec.name AS section_name,
+                       (SELECT COUNT(*) FROM manacommunity.education_digital_diary_acks a WHERE a.diary_entry_id=d.id) AS ack_count,
+                       EXISTS(SELECT 1 FROM manacommunity.education_digital_diary_acks a WHERE a.diary_entry_id=d.id AND a.guardian_user_id=?) AS acknowledged_by_me
+                FROM manacommunity.education_digital_diary_entries d
+                LEFT JOIN manacommunity.app_user u ON u.id=d.created_by
+                LEFT JOIN manacommunity.education_sections sec ON sec.id=d.section_id
+                WHERE d.institution_id=? AND d.community_id=?
+                """);
+        List<Object> params=new ArrayList<>(List.of(uid,institutionId,cid));
+        if(sectionId!=null){sql.append(" AND d.section_id=?");params.add(sectionId);}
+        if(studentId!=null){sql.append(" AND (d.student_id IS NULL OR d.student_id=?)");params.add(studentId);}
+        sql.append(" ORDER BY d.diary_date DESC,d.id DESC LIMIT 100");
+        return jdbc.queryForList(sql.toString(),params.toArray());
+    }
+
+    @Transactional
+    public Map<String,Object> acknowledgeDiaryEntry(UserPrincipal actor,long institutionId,long entryId,Map<String,Object> body) {
+        long cid=community(actor);long uid=user(actor);
+        long studentId=number(body,"studentId");
+        student(institutionId,studentId,cid);
+        if(!isGuardian(actor,studentId,cid)&&!isStaff(actor,institutionId))throw forbidden("Active guardian access required to acknowledge diary");
+        Long id=jdbc.queryForObject("""
+                INSERT INTO manacommunity.education_digital_diary_acks(institution_id,community_id,diary_entry_id,student_id,guardian_user_id,note)
+                VALUES (?,?,?,?,?,?)
+                ON CONFLICT (diary_entry_id,student_id,guardian_user_id) DO UPDATE SET note=COALESCE(EXCLUDED.note,manacommunity.education_digital_diary_acks.note),acknowledged_at=NOW()
+                RETURNING id
+                """,Long.class,institutionId,cid,entryId,studentId,uid,body.get("note"));
+        return jdbc.queryForMap("SELECT * FROM manacommunity.education_digital_diary_acks WHERE id=? AND community_id=?",id,cid);
+    }
+
     private Map<String,Object> student(long institutionId,long studentId,long cid){try{return jdbc.queryForMap("SELECT * FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,cid);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw notFound("Student not found");}}
     private boolean isGuardian(UserPrincipal p,long studentId,long cid){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_guardians WHERE student_id=? AND community_id=? AND guardian_user_id=? AND status='ACTIVE' AND portal_access=true",Integer.class,studentId,cid,user(p));return n!=null&&n>0;}
     private boolean isStaff(UserPrincipal p,long institutionId){if(superAdmin(p))return true;Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE' AND role IN ('OWNER','ADMIN','PRINCIPAL','TEACHER','FINANCE_OFFICER','TRANSPORT_MANAGER','LIBRARIAN','WARDEN','STAFF')",Integer.class,institutionId,community(p),user(p));return n!=null&&n>0;}
