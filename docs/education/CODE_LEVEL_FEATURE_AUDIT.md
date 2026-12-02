@@ -5,7 +5,7 @@ Scope: `mana-community-service`, `mana-community-app`, and `mana-community-mobil
 
 ## Source snapshot
 
-- Backend (`mana-community-service`, `main`): `V615`–`V627`, `EducationPdfRenderer`, 10 controllers, 11 services, `EducationModuleFixesTest`, `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
+- Backend (`mana-community-service`, `main`): `V615`–`V629`, `EducationPdfRenderer`, `EducationCacheConfig`, `EducationReadCache`, `EducationNotificationDeliveryListener`, 10 controllers, 11 services, `EducationModuleFixesTest`, `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
 - Web (`mana-community-app`, `main`): `src/services/education/educationService.ts`, `src/services/__tests__/educationService.test.ts`, `src/app/components/education/{EducationHub,EducationStudentPanel,EducationAcademicsPanel,EducationFinancePanel,EducationCampusPanel,EducationCommunityPanel,EducationExtendedPanel,EducationEnhancementsPanel}.tsx`, `src/app/routes.tsx`, `src/app/components/commons/layout/Layout.tsx`.
 - Mobile (`mana-community-mobile`, `main`): `services/{educationService,educationOfflineQueue}.ts`, `app/education/{_layout,index}.tsx`, `components/education/{educationStyles,EducationStudentPanel,EducationAcademicsPanel,EducationFinancePanel,EducationCampusPanel,EducationEcosystemPanel,EducationExtendedPanel,EducationEnhancementsPanel}.tsx`, `app/_layout.tsx`, `app/tabs/profile.tsx`.
 

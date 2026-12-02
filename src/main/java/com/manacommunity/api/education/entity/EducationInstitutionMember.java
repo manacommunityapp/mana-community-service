@@ -20,7 +20,7 @@ public class EducationInstitutionMember {
     private Long communityId;
     @Column(name = "user_id", nullable = false)
     private Long userId;
-    @Enumerated(EnumType.STRING) @Column(nullable = false, length = 20)
+    @Enumerated(EnumType.STRING) @Column(nullable = false, length = 30)
     private MemberRole role;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 20)
     @Builder.Default

@@ -479,4 +479,144 @@ class EducationModuleFixesTest {
         assertThat(eventBridge.get("publicRegisterPath")).isEqualTo("/event-register/77");
         assertThat(eventBridge.get("mobilePath")).isEqualTo("/tabs/events");
     }
+
+    @Test
+    void onboardAcceptsUniversityAndAddMemberSupportsGranularRoles() {
+        EducationAdminService service = new EducationAdminService(jdbc, communities, users, media);
+        UserPrincipal principal = actor(10L, 1L);
+
+        Community university = new Community();
+        university.setId(1L);
+        university.setType("UNIVERSITY");
+        when(communities.findById(1L)).thenReturn(Optional.of(university));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_institutions"), eq(Long.class), any(), any(), any(), eq("UNIVERSITY"), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(150L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_institutions WHERE id=?"), eq(150L), eq(1L)))
+                .thenReturn(Map.of("id", 150L, "name", "Mana Tech University", "institution_type", "UNIVERSITY"));
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(150L), eq(1L), eq(10L)))
+                .thenReturn("PRINCIPAL");
+
+        Map<String, Object> onboarded = service.onboard(principal, Map.of(
+                "name", "Mana Tech University",
+                "code", "MTU",
+                "institutionType", "UNIVERSITY",
+                "contactName", "Vice Chancellor",
+                "contactEmail", "vc@mtu.edu"
+        ));
+        assertThat(onboarded.get("institution_type")).isEqualTo("UNIVERSITY");
+
+        com.manacommunity.api.user.model.AppUser memberUser = new com.manacommunity.api.user.model.AppUser();
+        memberUser.setId(44L);
+        memberUser.setCommunity(university);
+        when(users.findById(44L)).thenReturn(Optional.of(memberUser));
+
+        for (String role : List.of("PRINCIPAL", "FINANCE_OFFICER", "TRANSPORT_MANAGER", "LIBRARIAN", "WARDEN")) {
+            when(jdbc.queryForMap(contains("FROM manacommunity.education_institution_members WHERE institution_id=?"), eq(150L), eq(1L), eq(44L)))
+                    .thenReturn(Map.of("user_id", 44L, "role", role, "status", "ACTIVE"));
+            Map<String, Object> saved = service.addMember(principal, 150L, Map.of("userId", 44L, "role", role));
+            assertThat(saved.get("role")).isEqualTo(role);
+        }
+    }
+
+    @Test
+    void parentDashboardUsesSecurityDefinerHelpersAndNotifyParentsPublishesAfterCommitEvent() {
+        com.manacommunity.api.notification.orchestrator.UnifiedNotificationService unified =
+                mock(com.manacommunity.api.notification.orchestrator.UnifiedNotificationService.class);
+        EducationDashboardService svc = new EducationDashboardService(jdbc, unified);
+        org.springframework.test.util.ReflectionTestUtils.setField(svc, "events", events);
+        UserPrincipal apartmentParent = actor(70L, 999L);
+
+        when(jdbc.queryForList(contains("manacommunity.education_parent_dashboard_children(?)"), eq(70L)))
+                .thenReturn(List.of(Map.of("student_id", 5L, "institution_community_id", 20L)));
+        when(jdbc.queryForList(contains("manacommunity.education_user_notifications(?, TRUE, 20)"), eq(70L)))
+                .thenReturn(List.of(Map.of("id", 801L, "title", "Attendance update")));
+
+        Map<String, Object> dash = svc.parentDashboard(apartmentParent);
+        assertThat((List<?>) dash.get("children")).hasSize(1);
+        assertThat(dash.get("unreadCount")).isEqualTo(1);
+
+        when(jdbc.queryForList(contains("manacommunity.education_mark_notification_read(?, ?)"), eq(70L), eq(801L)))
+                .thenReturn(List.of(Map.of("id", 801L, "read_at", "2026-12-02T10:00:00Z")));
+        assertThat(svc.markRead(apartmentParent, 801L).get("id")).isEqualTo(801L);
+
+        when(jdbc.queryForList(contains("SELECT DISTINCT guardian_user_id"), eq(Long.class), eq(3L), eq(20L), eq(5L)))
+                .thenReturn(List.of(70L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_notifications"), eq(Long.class),
+                eq(3L), eq(20L), eq(70L), eq("ATTENDANCE_ABSENT"), eq("Absent"), eq("Marked absent"), eq("ATTENDANCE"), eq(12L)))
+                .thenReturn(900L);
+
+        int count = svc.notifyParents(3L, 20L, 5L, "ATTENDANCE_ABSENT", "Absent", "Marked absent", "ATTENDANCE", 12L);
+        assertThat(count).isEqualTo(1);
+        verify(events).publishEvent(argThat((Object ev) ->
+                ev instanceof EducationNotificationDeliveryEvent e
+                        && e.notificationId().equals(900L)
+                        && e.recipientUserId() == 70L));
+        verifyNoInteractions(unified);
+    }
+
+    @Test
+    void timetableAndCalendarDelegateToReadCacheAfterAuthAndEvictOnMutations() {
+        EducationReadCache cache = mock(EducationReadCache.class);
+        EducationAdminService adminService = new EducationAdminService(jdbc, communities, users, media);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminService, "readCache", cache);
+        UserPrincipal staff = actor(12L, 4L);
+
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(12L)))
+                .thenReturn("PRINCIPAL");
+        when(cache.loadCalendar(3L, 4L)).thenReturn(List.of(Map.of("id", 1L, "title", "Midterm")));
+        assertThat(adminService.list(staff, 3L, "calendar")).hasSize(1);
+        verify(cache).loadCalendar(3L, 4L);
+
+        EducationAcademicOperationsService academicService = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
+        org.springframework.test.util.ReflectionTestUtils.setField(academicService, "readCache", cache);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_student_guardians g"), eq(Integer.class), eq(12L), eq(4L), eq(9L)))
+                .thenReturn(0);
+        when(cache.loadTimetable(3L, 4L, 9L, null)).thenReturn(List.of(Map.of("id", 2L, "course_name", "Math")));
+        assertThat(academicService.timetable(staff, 3L, 9L, null)).hasSize(1);
+        verify(cache).loadTimetable(3L, 4L, 9L, null);
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_timetable_entries WHERE id=?"), eq(2L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 2L, "section_id", 9L, "academic_year_id", 1L, "course_id", 5L));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_timetable_entries WHERE id=? AND community_id=?"), eq(2L), eq(4L)))
+                .thenReturn(Map.of("id", 2L, "active", false));
+        academicService.deactivateTimetable(staff, 3L, 2L);
+        verify(cache).evictTimetables();
+    }
+
+    @Test
+    void campusGranularRolesAuthorizeLibrarianWardenTransportManagerAndFinanceOfficer() {
+        EducationCampusService campus = new EducationCampusService(jdbc, events);
+        UserPrincipal librarian = actor(21L, 4L);
+        when(jdbc.queryForObject(contains("SELECT status FROM manacommunity.education_institutions"), eq(String.class), eq(3L), eq(4L)))
+                .thenReturn("VERIFIED");
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(21L)))
+                .thenReturn("LIBRARIAN");
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_library_books"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(51L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_library_books"), eq(51L), eq(4L)))
+                .thenReturn(Map.of("id", 51L, "title", "Clean Architecture"));
+        assertThat(campus.createBook(librarian, 3L, Map.of("title", "Clean Architecture")).get("id")).isEqualTo(51L);
+
+        // Librarian cannot create hostel rooms (WARDEN/ADMIN/OWNER/PRINCIPAL only)
+        assertThatThrownBy(() -> campus.createRoom(librarian, 3L, Map.of("branchId", 1L, "building", "A", "roomNumber", "101", "capacity", 2)))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void flywayMigrationsHaveUniqueVersionNumbers() throws Exception {
+        Map<String, List<String>> byVersion = new HashMap<>();
+        try (var stream = java.nio.file.Files.list(java.nio.file.Path.of("src/main/resources/db/migration"))) {
+            stream.filter(p -> p.getFileName().toString().startsWith("V") && p.getFileName().toString().endsWith(".sql"))
+                    .forEach(p -> {
+                        String name = p.getFileName().toString();
+                        String version = name.split("__")[0];
+                        byVersion.computeIfAbsent(version, k -> new ArrayList<>()).add(name);
+                    });
+        }
+        Map<String, List<String>> duplicates = byVersion.entrySet().stream()
+                .filter(e -> e.getValue().size() > 1)
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+        assertThat(duplicates).isEmpty();
+    }
 }

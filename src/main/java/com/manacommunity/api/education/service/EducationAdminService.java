@@ -7,6 +7,7 @@ import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -28,20 +29,22 @@ public class EducationAdminService {
     private final CommunityRepository communities;
     private final AppUserRepository users;
     private final MediaRepository media;
+    @Autowired(required = false)
+    private EducationReadCache readCache;
 
     @Transactional
     public Map<String, Object> onboard(UserPrincipal actor, Map<String, Object> body) {
         long communityId = community(actor);
         Community community = communities.findById(communityId).orElseThrow(() -> notFound("Community not found"));
         String communityType = community.getType() == null ? "" : community.getType().toUpperCase(Locale.ROOT);
-        if (!Set.of("SCHOOL", "COLLEGE").contains(communityType)) {
-            throw bad("Education onboarding requires a SCHOOL or COLLEGE community");
+        if (!Set.of("SCHOOL", "COLLEGE", "UNIVERSITY", "COACHING", "PRESCHOOL").contains(communityType)) {
+            throw bad("Education onboarding requires a SCHOOL, COLLEGE, UNIVERSITY, COACHING, or PRESCHOOL community");
         }
         long userId = user(actor);
         String name = required(body, "name");
         String code = required(body, "code").toUpperCase(Locale.ROOT);
         String institutionType = value(body,"institutionType","SCHOOL").toUpperCase(Locale.ROOT);
-        if(!Set.of("SCHOOL","PRESCHOOL","COACHING","COLLEGE","OTHER").contains(institutionType))throw bad("Unsupported institutionType");
+        if(!Set.of("SCHOOL","PRESCHOOL","COACHING","COLLEGE","UNIVERSITY","OTHER").contains(institutionType))throw bad("Unsupported institutionType");
         String contactName = required(body, "contactName");
         String contactEmail = required(body, "contactEmail");
         Long id = insertId("""
@@ -82,6 +85,7 @@ public class EducationAdminService {
     @Transactional(readOnly = true)
     public List<Map<String,Object>> list(UserPrincipal actor,long institutionId,String kind) {
         long cid=community(actor); if(Set.of("members","students","enrollments","verification").contains(kind))requireAdmin(actor,institutionId);else requireMember(actor,institutionId,false);
+        if("calendar".equals(kind)&&readCache!=null)return readCache.loadCalendar(institutionId,cid);
         String table=switch(kind){case "branches"->"education_branches";case "members"->"education_institution_members";case "academic-years"->"education_academic_years";case "departments"->"education_departments";case "courses"->"education_courses";case "classes"->"education_classes";case "sections"->"education_sections";case "students"->"education_students";case "enrollments"->"education_student_enrollments";case "curricula"->"education_curricula";case "calendar"->"education_calendar_events";case "teacher-allocations"->"education_teacher_allocations";case "verification"->"education_verifications";default->throw notFound("Unknown education resource");};
         return jdbc.queryForList("SELECT * FROM manacommunity."+table+" WHERE institution_id=? AND community_id=? ORDER BY id DESC",institutionId,cid);
     }
@@ -91,7 +95,7 @@ public class EducationAdminService {
         long cid=community(actor); requireAdmin(actor,institutionId); long uid=number(body,"userId");
         if(users.findById(uid).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty()) throw bad("Member must belong to this community");
         String role=value(body,"role","TEACHER").toUpperCase(Locale.ROOT);
-        if(!Set.of("ADMIN","TEACHER","STAFF").contains(role))throw bad("Member role must be ADMIN, TEACHER, or STAFF");
+        if(!Set.of("ADMIN","PRINCIPAL","TEACHER","FINANCE_OFFICER","TRANSPORT_MANAGER","LIBRARIAN","WARDEN","STAFF").contains(role))throw bad("Unsupported institution member role");
         jdbc.update("INSERT INTO manacommunity.education_institution_members(institution_id,community_id,user_id,role,status,created_by) VALUES (?,?,?,?,'ACTIVE',?) ON CONFLICT (institution_id,user_id) DO UPDATE SET role=EXCLUDED.role,status='ACTIVE',updated_at=NOW()",institutionId,cid,uid,role,user(actor));
         return one("SELECT * FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=?",institutionId,cid,uid);
     }
@@ -144,6 +148,7 @@ public class EducationAdminService {
             default -> throw notFound("Unknown education resource");
         }
         String table=switch(kind){case "academic-years"->"education_academic_years";case "departments"->"education_departments";case "courses"->"education_courses";case "classes"->"education_classes";case "sections"->"education_sections";case "students"->"education_students";case "curricula"->"education_curricula";case "calendar"->"education_calendar_events";default->"education_teacher_allocations";};
+        if("calendar".equals(kind)&&readCache!=null)readCache.evictCalendar(institutionId,cid);
         return one("SELECT * FROM manacommunity."+table+" WHERE id=? AND community_id=?",id,cid);
     }
 
@@ -164,6 +169,7 @@ public class EducationAdminService {
         if(!allowed.contains(status))throw bad("Invalid status for "+kind);
         if(kind.equals("students")){Map<String,Object> student=one("SELECT status FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",recordId,institutionId,cid);if(!"APPLIED".equals(String.valueOf(student.get("status"))))throw bad("Only an applied student can be rejected or withdrawn");jdbc.update("UPDATE manacommunity.education_students SET status=?,updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",status,recordId,institutionId,cid);}
         else jdbc.update("UPDATE manacommunity."+table+" SET status=?,updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",status,recordId,institutionId,cid);
+        if("calendar".equals(kind)&&readCache!=null)readCache.evictCalendar(institutionId,cid);
         return one("SELECT * FROM manacommunity."+table+" WHERE id=? AND institution_id=? AND community_id=?",recordId,institutionId,cid);
     }
 
@@ -492,7 +498,7 @@ public class EducationAdminService {
         for(Object value:(List<?>)raw){long guardian=((Number)value).longValue(); if(users.findById(guardian).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty())throw bad("Guardian must belong to this community");jdbc.update("INSERT INTO manacommunity.education_student_guardians(institution_id,community_id,student_id,guardian_user_id,relationship,created_by) VALUES (?,?,?,?,'GUARDIAN',?)",institutionId,cid,studentId,guardian,user(actor));}
     }
     private void requireAdmin(UserPrincipal p,long institutionId){ requireMember(p,institutionId,true); }
-    private void requireMember(UserPrincipal p,long institutionId,boolean admin){long cid=community(p);if(hasAuthority(p,"ROLE_SUPER_ADMIN","SUPER_ADMIN"))return;String sql="SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'";String role;try{role=jdbc.queryForObject(sql,String.class,institutionId,cid,user(p));}catch(Exception e){throw forbidden("Active institution membership is required");}if(admin&&!Set.of("OWNER","ADMIN").contains(role))throw forbidden("Institution administrator role is required");}
+    private void requireMember(UserPrincipal p,long institutionId,boolean admin){long cid=community(p);if(hasAuthority(p,"ROLE_SUPER_ADMIN","SUPER_ADMIN"))return;String sql="SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'";String role;try{role=jdbc.queryForObject(sql,String.class,institutionId,cid,user(p));}catch(Exception e){throw forbidden("Active institution membership is required");}if(admin&&!Set.of("OWNER","ADMIN","PRINCIPAL").contains(role))throw forbidden("Institution administrator role is required");}
     private boolean hasAuthority(UserPrincipal p,String... names){Set<String>a=p.getAuthorities().stream().map(x->x.getAuthority().toUpperCase(Locale.ROOT)).collect(Collectors.toSet());for(String n:names)if(a.contains(n))return true;return false;}
     private long community(UserPrincipal p){if(p==null||p.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"An active community context is required");return p.getCommunityId();}
     private long user(UserPrincipal p){if(p==null||p.getId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");return p.getId();}

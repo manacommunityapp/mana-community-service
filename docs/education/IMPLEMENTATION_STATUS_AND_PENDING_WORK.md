@@ -5,7 +5,7 @@ Updated: 2026-12-02
 ## Git status
 
 All Education ERP & EduSys core parity changes (excluding external provider integrations) are implemented across:
-- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V627`, `EducationPdfRenderer`, 10 REST controllers, 11 services (bridged with `SportsTournamentService` and `EventService`), `EducationModuleFixesTest` (15 tests), `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
+- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V629` (with `V627` reserved for `finance_invoice_aud`, `V628` Sports/Events bridge, `V629` P0 roles & cross-community helpers), `EducationPdfRenderer`, `EducationCacheConfig` + `EducationReadCache`, `EducationNotificationDeliveryListener` (`AFTER_COMMIT` + `@Async`), 10 REST controllers, 11 services (bridged with `SportsTournamentService` and `EventService`), `EducationModuleFixesTest` (20 tests), `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
 - **Web (`mana-community-app`, `main`)**: 10-tab workspace (`EducationHub.tsx` + 7 modular panels including `EducationExtendedPanel.tsx` & `EducationEnhancementsPanel.tsx`), full `educationService.ts`, and `src/services/__tests__/educationService.test.ts` (API parity suite across all controllers).
 - **Mobile (`mana-community-mobile`, `main`)**: 10-tab screen (`app/education/index.tsx` + `services/educationOfflineQueue.ts` + 7 modular panels under `components/education/*`) and full `services/educationService.ts`.
 
@@ -32,7 +32,13 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 - **Alumni Mentorship Scheduling & Endowments (`V626`)**: Mentor slot requests/status updates (`education_alumni_mentorships`) plus cross-community verified endowment fundraising & pledges (`education_endowment_campaigns` / `pledges`).
 - **Granular Minor-Safety & Pickup Delegate Controls (`V626`)**: Per-student privacy/safety toggles (`education_student_safety_controls`) and authorized pickup delegate management (`education_pickup_delegates`).
 - **AI / Syllabus-Assisted MCQ & Lesson-Plan Drafting (`V626`)**: Uses Spring AI `ChatClient` when configured (`AI_GENERATED`) with structured `SYLLABUS_TEMPLATE_DRAFT` fallback and optional auto-save into `education_question_bank` and `education_lesson_plans`.
-- **Direct Mana Sports & Mana Events Bridge (`V627`)**: `education_sports_tournament_links` and `education_community_event_links` bridge schools/colleges directly into existing `sports_tournament` (`SportsTournamentService`) and `event_community` (`EventService`, including ticketing, sponsors, cultural events, budgets, and photo gallery), with direct Web (`/sports`, `/events`, `/event-register/:id`) and Mobile (`/sports/tournament/:id`, `/tabs/events`) navigation.
+- **Direct Mana Sports & Mana Events Bridge (`V628`, renumbered to avoid `V627` `finance_invoice_aud` collision)**: `education_sports_tournament_links` and `education_community_event_links` bridge schools/colleges directly into existing `sports_tournament` (`SportsTournamentService`) and `event_community` (`EventService`, including ticketing, sponsors, cultural events, budgets, and photo gallery), with direct Web (`/sports`, `/events`, `/event-register/:id`) and Mobile (`/sports/tournament/:id`, `/tabs/events`) navigation.
+- **P0 Correctness & Architectural Unblockers (`V629`)**:
+  - `UNIVERSITY` community & institution onboarding enabled in `EducationAdminService.onboard` and Web/Mobile onboarding forms.
+  - Expanded `education_institution_members.role` (`VARCHAR(30)`) with `PRINCIPAL`, `FINANCE_OFFICER`, `TRANSPORT_MANAGER`, `LIBRARIAN`, and `WARDEN` enforced across Admin, Academics, Finance, Campus, Student, Career, and Ecosystem services (plus Web/Mobile role selectors).
+  - Cross-community multi-child parent/student dashboards and notification inbox/read via `SECURITY DEFINER` PostgreSQL helpers (`education_parent_dashboard_children`, `education_student_dashboard_profiles`, `education_user_notifications`, `education_mark_notification_read`) so apartment residents can view linked children across external school tenants without weakening RLS.
+  - Moved `EducationDashboardService.notifyParents` external notification delivery out of the DB transaction via `EducationNotificationDeliveryEvent` + `EducationNotificationDeliveryListener` (`@Async("notificationExecutor")` + `@TransactionalEventListener(phase = AFTER_COMMIT)`).
+  - Added fail-open Redis `@Cacheable` / `@CacheEvict` via `EducationCacheConfig` + `EducationReadCache` on read-heavy section timetables (`education:timetable`) and academic calendars (`education:calendar`), strictly invoked after caller authorization checks.
 - **Web & Mobile UI Parity + `@WebMvcTest` Suite**: Full Web/Mobile UI parity across all 10 tabs plus `EducationControllersWebMvcTest` covering all 10 Education controllers.
 
 ## Startup failure fix
@@ -52,8 +58,10 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 - **SMS / push / email verification**: Test live delivery and retries via `UnifiedNotificationService` providers.
 
 ### 2. Live PostgreSQL & end-to-end integration validation
-- `psql` and Docker are not installed in the current local environment, so `V615`–`V626` have not yet been executed against a live PostgreSQL server.
-- Run Flyway `V615`–`V626` on staging/Testcontainers Postgres and add live-DB integration tests verifying composite FKs, `uq_education_daily_attendance`, fail-closed RLS, `SECURITY DEFINER` cross-community helpers, and Spring Security role boundaries.
+- Local PostgreSQL (`localhost:5432`) is reachable, but requires a SCRAM password (`DB_PASSWORD` env var) not present in this shell session (and Docker is not installed locally). Static composite-FK and duplicate-version checks across `V615`–`V629` passed (and resolved a `V627` version collision by renumbering the Sports/Events bridge to `V628` and P0 helpers to `V629`).
+- Run once with your local DB password to repair any prior failed `617` row and migrate through `V629`:
+  `$env:DB_PASSWORD="<your-pg-password>"; .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local" "-Dspring-boot.run.arguments=--app.flyway.repair-on-startup=true"`
+- Add live-DB integration tests verifying composite FKs, `uq_education_daily_attendance`, fail-closed RLS, `SECURITY DEFINER` cross-community helpers, and Spring Security role boundaries.
 - Run Playwright Web E2E and Mobile integration tests, and push local `main` branches to `origin` after CI sign-off.
 - Optional future upgrades: Excel/CSV client-side `.xlsx` parser into `bulkImportStudents`, direct OMR/barcode sheet scanning, full NBA/NAAC CO-PO attainment analytics charts, and horizontal bridging decisions for Mana Sports / Commerce / SchoolBus.
 
