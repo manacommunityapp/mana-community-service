@@ -43,10 +43,44 @@ public class EducationEduSysController {
         return service.runSync(actor, institutionId, body);
     }
 
+    @GetMapping("/institutions/{institutionId}/edusys/dead-letters")
+    public List<Map<String, Object>> deadLetters(@AuthenticationPrincipal UserPrincipal actor,
+                                                 @PathVariable long institutionId) {
+        return service.deadLetters(actor, institutionId);
+    }
+
+    @PostMapping("/institutions/{institutionId}/edusys/dead-letters/{deadLetterId}/resolve")
+    public Map<String, Object> resolveDeadLetter(@AuthenticationPrincipal UserPrincipal actor,
+                                                 @PathVariable long institutionId,
+                                                 @PathVariable long deadLetterId,
+                                                 @RequestBody(required = false) Map<String, Object> body) {
+        return service.resolveDeadLetter(actor, institutionId, deadLetterId, body);
+    }
+
     @GetMapping("/institutions/{institutionId}/edusys/runs")
     public List<Map<String, Object>> syncRuns(@AuthenticationPrincipal UserPrincipal actor,
                                               @PathVariable long institutionId) {
         return service.syncRuns(actor, institutionId);
+    }
+
+    @PostMapping("/institutions/{institutionId}/edusys/runs/{runId}/retry")
+    public Map<String, Object> retrySyncRun(@AuthenticationPrincipal UserPrincipal actor,
+                                            @PathVariable long institutionId,
+                                            @PathVariable long runId,
+                                            @RequestBody(required = false) Map<String, Object> body) {
+        return service.retrySyncRun(actor, institutionId, runId, body);
+    }
+
+    @PostMapping("/institutions/{institutionId}/edusys/pause")
+    public Map<String, Object> pauseSync(@AuthenticationPrincipal UserPrincipal actor,
+                                         @PathVariable long institutionId) {
+        return service.pauseSync(actor, institutionId);
+    }
+
+    @PostMapping("/institutions/{institutionId}/edusys/resume")
+    public Map<String, Object> resumeSync(@AuthenticationPrincipal UserPrincipal actor,
+                                          @PathVariable long institutionId) {
+        return service.resumeSync(actor, institutionId);
     }
 
     @PostMapping("/institutions/{institutionId}/edusys/webhooks/simulate")
@@ -59,7 +93,9 @@ public class EducationEduSysController {
     @PostMapping("/edusys/webhooks/{institutionId}")
     public Map<String, Object> inboundWebhook(@PathVariable long institutionId,
                                               @RequestHeader(value = "X-EduSys-Signature", required = false) String signature,
+                                              @RequestHeader(value = "X-EduSys-Timestamp", required = false) String timestampHeader,
+                                              @RequestHeader(value = "X-EduSys-Event-Id", required = false) String eventIdHeader,
                                               @RequestBody String rawPayload) {
-        return service.handleInboundWebhook(institutionId, signature, rawPayload);
+        return service.handleInboundWebhook(institutionId, signature, timestampHeader, eventIdHeader, rawPayload);
     }
 }
