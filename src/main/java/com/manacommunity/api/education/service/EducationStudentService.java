@@ -277,6 +277,87 @@ public class EducationStudentService {
         return Map.of("verified",true,"studentId",studentId);
     }
 
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public Map<String,Object> syncAttendanceBatch(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        community(actor);
+        Object raw=body.get("records");
+        if(!(raw instanceof List<?> list)||list.isEmpty())throw bad("records must contain at least one attendance entry");
+        if(list.size()>200)throw bad("At most 200 records can be synced per batch");
+        List<Map<String,Object>> synced=new ArrayList<>(), rejected=new ArrayList<>();
+        for(Object item:list) {
+            if(!(item instanceof Map<?,?> m))continue;
+            Map<String,Object> entry=new LinkedHashMap<>((Map<String,Object>)m);
+            Object queueId=entry.get("clientQueueId");
+            try {
+                long sid=number(entry,"studentId");
+                Map<String,Object> saved=recordAttendance(actor,institutionId,sid,entry);
+                Map<String,Object> ok=new LinkedHashMap<>(saved);
+                if(queueId!=null)ok.put("clientQueueId",queueId);
+                synced.add(ok);
+            } catch(Exception ex) {
+                Map<String,Object> err=new LinkedHashMap<>();
+                err.put("studentId",entry.get("studentId"));
+                if(queueId!=null)err.put("clientQueueId",queueId);
+                err.put("error",ex.getMessage());
+                rejected.add(err);
+            }
+        }
+        return Map.of("syncedCount",synced.size(),"rejectedCount",rejected.size(),"synced",synced,"rejected",rejected);
+    }
+
+    @Transactional
+    public Map<String,Object> upsertSafetyControls(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("Admin or active guardian access required");
+        boolean dir=Boolean.TRUE.equals(body.get("directoryVisible"));
+        boolean photo=Boolean.TRUE.equals(body.get("photoReleaseConsent"));
+        boolean tracking=body.get("liveTransportTrackingShared")==null||Boolean.TRUE.equals(body.get("liveTransportTrackingShared"));
+        boolean pickupOtp=body.get("requirePickupOtp")==null||Boolean.TRUE.equals(body.get("requirePickupOtp"));
+        boolean medicalShare=body.get("emergencyMedicalShare")==null||Boolean.TRUE.equals(body.get("emergencyMedicalShare"));
+        jdbc.update("""
+                INSERT INTO manacommunity.education_student_safety_controls(institution_id,community_id,student_id,directory_visible,photo_release_consent,live_transport_tracking_shared,require_pickup_otp,emergency_medical_share,updated_by)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT (institution_id,student_id) DO UPDATE SET directory_visible=EXCLUDED.directory_visible,photo_release_consent=EXCLUDED.photo_release_consent,
+                  live_transport_tracking_shared=EXCLUDED.live_transport_tracking_shared,require_pickup_otp=EXCLUDED.require_pickup_otp,emergency_medical_share=EXCLUDED.emergency_medical_share,
+                  updated_by=EXCLUDED.updated_by,updated_at=NOW()
+                """,institutionId,cid,studentId,dir,photo,tracking,pickupOtp,medicalShare,user(actor));
+        return safetyControls(actor,institutionId,studentId);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> safetyControls(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("Admin or active guardian access required");
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT * FROM manacommunity.education_student_safety_controls WHERE institution_id=? AND student_id=? AND community_id=?",institutionId,studentId,cid);
+        return rows.isEmpty()?Map.of("studentId",studentId,"directory_visible",false,"photo_release_consent",false,"live_transport_tracking_shared",true,"require_pickup_otp",true,"emergency_medical_share",true):rows.get(0);
+    }
+
+    @Transactional
+    public Map<String,Object> addPickupDelegate(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("Admin or active guardian access required");
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_pickup_delegates(institution_id,community_id,student_id,authorized_by_user_id,delegate_name,phone,relationship,expires_on) VALUES (?,?,?,?,?,?,?,?) RETURNING id",
+                Long.class,institutionId,cid,studentId,user(actor),required(body,"delegateName"),required(body,"phone"),required(body,"relationship"),optionalDate(body,"expiresOn"));
+        return jdbc.queryForMap("SELECT * FROM manacommunity.education_pickup_delegates WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> pickupDelegates(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("Admin or active guardian access required");
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_pickup_delegates WHERE institution_id=? AND student_id=? AND community_id=? AND active=TRUE ORDER BY id DESC",institutionId,studentId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> revokePickupDelegate(UserPrincipal actor,long institutionId,long studentId,long delegateId) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("Admin or active guardian access required");
+        int n=jdbc.update("UPDATE manacommunity.education_pickup_delegates SET active=FALSE WHERE id=? AND institution_id=? AND student_id=? AND community_id=? AND active=TRUE",delegateId,institutionId,studentId,cid);
+        if(n==0)throw notFound("Active pickup delegate not found");
+        return Map.of("revoked",true,"id",delegateId);
+    }
+
     private Map<String,Object> student(long institutionId,long studentId,long cid){try{return jdbc.queryForMap("SELECT * FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,cid);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw notFound("Student not found");}}
     private boolean isGuardian(UserPrincipal p,long studentId,long cid){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_guardians WHERE student_id=? AND community_id=? AND guardian_user_id=? AND status='ACTIVE' AND portal_access=true",Integer.class,studentId,cid,user(p));return n!=null&&n>0;}
     private boolean isStaff(UserPrincipal p,long institutionId){if(superAdmin(p))return true;Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE' AND role IN ('OWNER','ADMIN','TEACHER','STAFF')",Integer.class,institutionId,community(p),user(p));return n!=null&&n>0;}

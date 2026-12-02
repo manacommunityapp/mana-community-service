@@ -397,6 +397,146 @@ public class EducationFinanceService {
         return out;
     }
 
+    @Transactional(readOnly=true)
+    public byte[] invoiceReceiptPdf(UserPrincipal actor,long institutionId,long feeInvoiceId) {
+        Map<String,Object> r=invoiceReceipt(actor,institutionId,feeInvoiceId);
+        List<String> lines=new ArrayList<>();
+        lines.add("Institution: "+Objects.toString(r.get("institution_name"),""));
+        lines.add("Invoice Code: "+Objects.toString(r.get("invoice_code"),"")+"  |  Status: "+Objects.toString(r.get("status"),""));
+        lines.add("Student / Payer: "+Objects.toString(r.get("customer_name"),""));
+        lines.add("Invoice Date: "+Objects.toString(r.get("doc_date"),"")+"  |  Due Date: "+Objects.toString(r.get("due_date"),""));
+        lines.add("Gross: INR "+Objects.toString(r.get("gross_amount"),"0")+"  |  Discount: INR "+Objects.toString(r.get("discount_amount"),"0")+"  |  Net: INR "+Objects.toString(r.get("net_amount"),"0")+"  |  Paid: INR "+Objects.toString(r.get("paid_amount"),"0"));
+        Object paymentsObj=r.get("payments");
+        if(paymentsObj instanceof List<?> plist && !plist.isEmpty()) {
+            lines.add("Recorded Payments:");
+            for(Object item:plist) {
+                if(item instanceof Map<?,?> pm) lines.add("  - #"+pm.get("id")+" | "+pm.get("method")+" | INR "+pm.get("amount")+" | Ref: "+pm.get("reference")+" | "+pm.get("status"));
+            }
+        }
+        return EducationPdfRenderer.renderDocument("OFFICIAL FEE RECEIPT","Fee Invoice #"+feeInvoiceId,lines,"Mana Community Education Finance Receipt");
+    }
+
+    @Transactional
+    public Map<String,Object> createRecurringPlan(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);
+        String type=required(body,"chargeType").toUpperCase(Locale.ROOT);
+        if(!Set.of("HOSTEL","MESS","TRANSPORT").contains(type))throw bad("chargeType must be HOSTEL, MESS, or TRANSPORT");
+        String cycle=value(body,"billingCycle","MONTHLY").toUpperCase(Locale.ROOT);
+        if(!Set.of("MONTHLY","TERM","QUARTERLY").contains(cycle))throw bad("billingCycle must be MONTHLY, TERM, or QUARTERLY");
+        BigDecimal amount=money(body,"amount");if(amount.signum()<=0)throw bad("amount must be positive");
+        Long branchId=body.get("branchId")==null?null:number(body,"branchId");
+        long id=insert("INSERT INTO manacommunity.education_recurring_billing_plans(institution_id,community_id,branch_id,charge_type,name,amount,currency,billing_cycle,created_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",
+                institutionId,s.communityId,branchId,type,required(body,"name"),amount,value(body,"currency","INR"),cycle,s.userId);
+        return one("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE id=? AND community_id=?",id,s.communityId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> recurringPlans(UserPrincipal actor,long institutionId) {
+        Scope s=admin(actor,institutionId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE institution_id=? AND community_id=? ORDER BY id DESC",institutionId,s.communityId);
+    }
+
+    @Transactional
+    public Map<String,Object> generateRecurringBilling(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);
+        String period=required(body,"billingPeriod");
+        LocalDate dueDate=body.get("dueDate")==null?LocalDate.now().plusDays(10):date(body,"dueDate");
+        Long filterPlanId=body.get("planId")==null?null:number(body,"planId");
+        List<Map<String,Object>> plans=filterPlanId==null
+                ? jdbc.queryForList("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE institution_id=? AND community_id=? AND active=TRUE",institutionId,s.communityId)
+                : jdbc.queryForList("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE id=? AND institution_id=? AND community_id=? AND active=TRUE",filterPlanId,institutionId,s.communityId);
+        int generated=0, skipped=0;
+        for(Map<String,Object> plan:plans) {
+            long planId=((Number)plan.get("id")).longValue();
+            String type=String.valueOf(plan.get("charge_type"));
+            BigDecimal amount=(BigDecimal)plan.get("amount");
+            String studentSql="TRANSPORT".equals(type)
+                    ? "SELECT ta.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_transport_assignments ta JOIN manacommunity.education_students st ON st.id=ta.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ta.student_id AND e.institution_id=ta.institution_id AND e.community_id=ta.community_id AND e.status='ACTIVE' WHERE ta.institution_id=? AND ta.community_id=? AND ta.status='ACTIVE'"
+                    : "SELECT ha.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_hostel_allocations ha JOIN manacommunity.education_students st ON st.id=ha.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ha.student_id AND e.institution_id=ha.institution_id AND e.community_id=ha.community_id AND e.status='ACTIVE' WHERE ha.institution_id=? AND ha.community_id=? AND ha.status='ACTIVE'";
+            List<Map<String,Object>> candidates=jdbc.queryForList(studentSql,institutionId,s.communityId);
+            for(Map<String,Object> c:candidates) {
+                long sid=((Number)c.get("student_id")).longValue();
+                Integer already=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_recurring_billing_runs WHERE plan_id=? AND student_id=? AND billing_period=?",Integer.class,planId,sid,period);
+                if(already!=null&&already>0){skipped++;continue;}
+                long yearId=((Number)c.get("academic_year_id")).longValue();
+                String studentName=(c.get("given_name")+" "+Objects.toString(c.get("family_name"),"")).trim();
+                long invId=insert("INSERT INTO finance_invoice(community_id,code,status,customer_name,doc_date,due_date,notes,terms,tax_inclusive,currency,subtotal,discount,tax,other_charges,grand_total,fund_owner_type,fund_owner_id,related_entity_type,related_entity_id,created_at,updated_at) VALUES (?,NULL,'Unpaid',?,CURRENT_DATE,?,?,?,FALSE,?,?,0,0,0,?,?,?,'EDUCATION_RECURRING_FEE',?,NOW(),NOW()) RETURNING id",
+                        s.communityId,studentName,Date.valueOf(dueDate),plan.get("name")+" ("+period+")",type+" recurring billing",plan.get("currency"),amount,amount,OWNER,institutionId,sid);
+                String code="EDU/"+type.substring(0,3)+"/"+invId;
+                jdbc.update("UPDATE finance_invoice SET code=? WHERE id=?",code,invId);
+                long feeInvId=insert("INSERT INTO manacommunity.education_fee_invoices(institution_id,community_id,student_id,academic_year_id,structure_id,installment_id,invoice_id,gross_amount,discount_amount,net_amount,created_by) VALUES (?,?,?,?,NULL,NULL,?,?,0,?,?) RETURNING id",
+                        institutionId,s.communityId,sid,yearId,invId,amount,amount,s.userId);
+                jdbc.update("INSERT INTO manacommunity.education_recurring_billing_runs(institution_id,community_id,plan_id,student_id,billing_period,fee_invoice_id) VALUES (?,?,?,?,?,?)",
+                        institutionId,s.communityId,planId,sid,period,feeInvId);
+                events.publishEvent(new EducationLedgerPostingEvent(s.communityId,institutionId,"1200","4100",amount,plan.get("name")+" "+period,"EDU_RECURRING",String.valueOf(invId),LocalDate.now()));
+                dashboard.notifyParents(institutionId,s.communityId,sid,"RECURRING_FEE","Recurring "+type+" fee issued",plan.get("name")+" for "+period+" due "+dueDate,"FEE_INVOICE",feeInvId);
+                generated++;
+            }
+        }
+        return Map.of("billingPeriod",period,"generatedInvoices",generated,"skippedAlreadyBilled",skipped);
+    }
+
+    @Transactional
+    public Map<String,Object> createDunningRule(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);
+        int grace=body.get("graceDays")==null?7:((Number)body.get("graceDays")).intValue();
+        int freq=body.get("reminderFrequencyDays")==null?7:((Number)body.get("reminderFrequencyDays")).intValue();
+        BigDecimal flat=body.get("lateFeeFlat")==null?BigDecimal.ZERO:money(body,"lateFeeFlat");
+        BigDecimal pct=body.get("lateFeePercent")==null?BigDecimal.ZERO:money(body,"lateFeePercent");
+        if(grace<0||freq<1||flat.signum()<0||pct.signum()<0||pct.compareTo(new BigDecimal("100"))>0)throw bad("Invalid dunning rule thresholds");
+        long id=insert("INSERT INTO manacommunity.education_fee_dunning_rules(institution_id,community_id,name,grace_days,late_fee_flat,late_fee_percent,reminder_frequency_days,created_by) VALUES (?,?,?,?,?,?,?,?) RETURNING id",
+                institutionId,s.communityId,required(body,"name"),grace,flat,pct,freq,s.userId);
+        return one("SELECT * FROM manacommunity.education_fee_dunning_rules WHERE id=? AND community_id=?",id,s.communityId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> dunningRules(UserPrincipal actor,long institutionId) {
+        Scope s=admin(actor,institutionId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_fee_dunning_rules WHERE institution_id=? AND community_id=? ORDER BY id DESC",institutionId,s.communityId);
+    }
+
+    @Transactional
+    public Map<String,Object> runDunning(UserPrincipal actor,long institutionId) {
+        Scope s=admin(actor,institutionId);
+        List<Map<String,Object>> rules=jdbc.queryForList("SELECT * FROM manacommunity.education_fee_dunning_rules WHERE institution_id=? AND community_id=? AND active=TRUE ORDER BY grace_days DESC",institutionId,s.communityId);
+        int reminders=0; BigDecimal totalLateFees=BigDecimal.ZERO;
+        if(rules.isEmpty()) return Map.of("evaluatedRules",0,"remindersQueued",0,"totalLateFeesApplied",totalLateFees);
+        for(Map<String,Object> rule:rules) {
+            long ruleId=((Number)rule.get("id")).longValue();
+            int grace=((Number)rule.get("grace_days")).intValue();
+            int freq=((Number)rule.get("reminder_frequency_days")).intValue();
+            BigDecimal flat=(BigDecimal)rule.get("late_fee_flat");
+            BigDecimal pct=(BigDecimal)rule.get("late_fee_percent");
+            List<Map<String,Object>> overdue=jdbc.queryForList("""
+                    SELECT fi.id,fi.student_id,fi.invoice_id,fi.net_amount,fi.paid_amount,i.due_date,i.code
+                    FROM manacommunity.education_fee_invoices fi
+                    JOIN finance_invoice i ON i.id=fi.invoice_id
+                    WHERE fi.institution_id=? AND fi.community_id=? AND fi.status IN ('ISSUED','PARTIAL')
+                      AND i.due_date + (? * INTERVAL '1 day') <= CURRENT_DATE
+                      AND NOT EXISTS (
+                          SELECT 1 FROM manacommunity.education_fee_dunning_logs dl
+                          WHERE dl.fee_invoice_id=fi.id AND dl.rule_id=? AND dl.sent_at >= NOW() - (? * INTERVAL '1 day')
+                      )
+                    """,institutionId,s.communityId,grace,ruleId,freq);
+            for(Map<String,Object> inv:overdue) {
+                long feeInvId=((Number)inv.get("id")).longValue();
+                long studentId=((Number)inv.get("student_id")).longValue();
+                BigDecimal outstanding=((BigDecimal)inv.get("net_amount")).subtract((BigDecimal)inv.get("paid_amount"));
+                BigDecimal fee=flat.add(outstanding.multiply(pct).divide(new BigDecimal("100"),2,RoundingMode.HALF_UP)).setScale(2,RoundingMode.HALF_UP);
+                if(fee.signum()>0) {
+                    jdbc.update("UPDATE manacommunity.education_fee_invoices SET net_amount=net_amount+?,updated_at=NOW() WHERE id=? AND community_id=?",fee,feeInvId,s.communityId);
+                    jdbc.update("UPDATE finance_invoice SET other_charges=other_charges+?,grand_total=grand_total+?,updated_at=NOW() WHERE id=?",fee,fee,inv.get("invoice_id"));
+                    totalLateFees=totalLateFees.add(fee);
+                }
+                jdbc.update("INSERT INTO manacommunity.education_fee_dunning_logs(institution_id,community_id,rule_id,fee_invoice_id,late_fee_applied) VALUES (?,?,?,?,?)",
+                        institutionId,s.communityId,ruleId,feeInvId,fee);
+                dashboard.notifyParents(institutionId,s.communityId,studentId,"FEE_OVERDUE","Overdue fee notice ("+inv.get("code")+")","Invoice "+inv.get("code")+" is past due"+(fee.signum()>0?". Late fee applied: INR "+fee:"."),"FEE_INVOICE",feeInvId);
+                reminders++;
+            }
+        }
+        return Map.of("evaluatedRules",rules.size(),"remindersQueued",reminders,"totalLateFeesApplied",totalLateFees);
+    }
+
     private void audit(Scope s,long institutionId,long actor,String action,String type,long id,Object detail){try{jdbc.update("INSERT INTO manacommunity.education_finance_audit(institution_id,community_id,actor_id,action,entity_type,entity_id,details) VALUES (?,?,?,?,?,?,?::jsonb)",institutionId,s.communityId,actor,action,type,id,mapper.writeValueAsString(detail));}catch(JsonProcessingException e){throw new IllegalArgumentException("Could not serialize finance audit detail",e);}}
     private Scope guardianPaymentScope(UserPrincipal actor,long institutionId,long feeInvoiceId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_invoices fi JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE fi.id=? AND fi.institution_id=? AND fi.community_id=? AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,feeInvoiceId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this student is required");}}
     private Scope guardianPaymentScopeForPayment(UserPrincipal actor,long institutionId,long paymentId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_payments p JOIN manacommunity.education_fee_invoices fi ON fi.id=p.fee_invoice_id JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE p.id=? AND p.institution_id=? AND p.community_id=? AND p.method='GATEWAY' AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,paymentId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this payment is required");}}

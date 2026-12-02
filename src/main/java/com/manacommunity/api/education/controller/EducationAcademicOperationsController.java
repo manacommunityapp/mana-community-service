@@ -136,4 +136,22 @@ public class EducationAcademicOperationsController {
     public Map<String,Object> exportReportCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long reportId){return service.exportReportCard(actor,institutionId,studentId,reportId);}
     @GetMapping("/institutions/{institutionId}/certificates/{certificateId}/export")
     public Map<String,Object> exportCertificate(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long certificateId){return service.exportCertificate(actor,institutionId,certificateId);}
+
+    @GetMapping(value="/institutions/{institutionId}/students/{studentId}/report-cards/{reportId}/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> reportCardPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long reportId){
+        return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"report-card-"+reportId+".pdf\"").body(service.reportCardPdf(actor,institutionId,studentId,reportId));
+    }
+    @GetMapping(value="/institutions/{institutionId}/students/{studentId}/certificates/{certificateId}/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> certificatePdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long certificateId){
+        return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"certificate-"+certificateId+".pdf\"").body(service.certificatePdf(actor,institutionId,studentId,certificateId));
+    }
+    @GetMapping(value="/institutions/{institutionId}/hall-tickets/{hallTicketId}/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> hallTicketPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long hallTicketId){
+        return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"hall-ticket-"+hallTicketId+".pdf\"").body(service.hallTicketPdf(actor,institutionId,hallTicketId));
+    }
+
+    @PostMapping("/institutions/{institutionId}/courses/{courseId}/draft-mcqs")
+    public Map<String,Object> draftMcqs(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long courseId,@RequestBody Map<String,Object>body){return service.draftMcqs(actor,institutionId,courseId,body);}
+    @PostMapping("/institutions/{institutionId}/courses/{courseId}/draft-lesson-plan")
+    public Map<String,Object> draftLessonPlan(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long courseId,@RequestBody Map<String,Object>body){return service.draftLessonPlan(actor,institutionId,courseId,body);}
 }

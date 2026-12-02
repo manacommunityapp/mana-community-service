@@ -52,6 +52,85 @@ public class EducationCareerService {
         return Map.of("students",students,"attendance",attendance,"academics",academics,"finance",finance,"campus",campus,"career",career);
     }
 
+    @Transactional
+    public Map<String,Object> requestMentorship(UserPrincipal a,long institution,long alumniProfileId,Map<String,Object>b) {
+        Scope s=identity(a);
+        Map<String,Object> prof=one("SELECT * FROM manacommunity.education_alumni_profiles WHERE id=? AND institution_id=? AND community_id=? AND status='ACTIVE'",alumniProfileId,institution,s.c);
+        if(!Boolean.TRUE.equals(prof.get("available_to_mentor")))throw bad("Selected alumnus is not currently available for mentorship");
+        int duration=b.get("durationMinutes")==null?30:integer(b,"durationMinutes");
+        if(duration<10||duration>240)throw bad("durationMinutes must be between 10 and 240");
+        java.sql.Timestamp scheduledAt;
+        try{scheduledAt=java.sql.Timestamp.from(java.time.OffsetDateTime.parse(req(b,"scheduledAt")).toInstant());}
+        catch(Exception e){throw bad("scheduledAt must be an ISO-8601 timestamp with offset");}
+        long id=insert("INSERT INTO manacommunity.education_alumni_mentorships(institution_id,community_id,mentor_alumni_id,mentee_user_id,student_id,topic,scheduled_at,duration_minutes,meeting_link,notes) VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",
+                institution,s.c,alumniProfileId,s.u,optionalLong(b,"studentId"),req(b,"topic"),scheduledAt,duration,b.get("meetingLink"),b.get("notes"));
+        return one("SELECT * FROM manacommunity.education_alumni_mentorships WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> mentorships(UserPrincipal a,long institution) {
+        Scope s=identity(a);
+        try {
+            member(a,institution);
+            return jdbc.queryForList("SELECT m.*,ap.current_organization,ap.current_title,u.full_name AS mentee_name FROM manacommunity.education_alumni_mentorships m JOIN manacommunity.education_alumni_profiles ap ON ap.id=m.mentor_alumni_id LEFT JOIN manacommunity.app_user u ON u.id=m.mentee_user_id WHERE m.institution_id=? AND m.community_id=? ORDER BY m.scheduled_at DESC",institution,s.c);
+        } catch(ResponseStatusException ex) {
+            return jdbc.queryForList("SELECT m.*,ap.current_organization,ap.current_title FROM manacommunity.education_alumni_mentorships m JOIN manacommunity.education_alumni_profiles ap ON ap.id=m.mentor_alumni_id WHERE m.institution_id=? AND m.community_id=? AND (m.mentee_user_id=? OR ap.alumni_user_id=?) ORDER BY m.scheduled_at DESC",institution,s.c,s.u,s.u);
+        }
+    }
+
+    @Transactional
+    public Map<String,Object> updateMentorshipStatus(UserPrincipal a,long institution,long mentorshipId,Map<String,Object>b) {
+        Scope s=identity(a);
+        String status=req(b,"status").toUpperCase(Locale.ROOT);
+        if(!Set.of("CONFIRMED","COMPLETED","CANCELLED").contains(status))throw bad("Invalid mentorship status");
+        Map<String,Object> m=one("SELECT m.*,ap.alumni_user_id FROM manacommunity.education_alumni_mentorships m JOIN manacommunity.education_alumni_profiles ap ON ap.id=m.mentor_alumni_id WHERE m.id=? AND m.institution_id=? AND m.community_id=?",mentorshipId,institution,s.c);
+        boolean participant=Objects.equals(m.get("alumni_user_id"),s.u)||Objects.equals(m.get("mentee_user_id"),s.u);
+        if(!participant) admin(a,institution);
+        jdbc.update("UPDATE manacommunity.education_alumni_mentorships SET status=?,meeting_link=COALESCE(?,meeting_link) WHERE id=?",status,b.get("meetingLink"),mentorshipId);
+        return one("SELECT * FROM manacommunity.education_alumni_mentorships WHERE id=?",mentorshipId);
+    }
+
+    @Transactional
+    public Map<String,Object> createEndowment(UserPrincipal a,long institution,Map<String,Object>b) {
+        Scope s=admin(a,institution);
+        BigDecimal goal=optionalDecimal(b,"goalAmount");
+        if(goal==null||goal.signum()<=0)throw bad("goalAmount must be positive");
+        LocalDate closesOn=b.get("closesOn")==null?null:date(b,"closesOn");
+        long id=insert("INSERT INTO manacommunity.education_endowment_campaigns(institution_id,community_id,title,description,goal_amount,currency,closes_on,created_by) VALUES (?,?,?,?,?,?,?,?) RETURNING id",
+                institution,s.c,req(b,"title"),req(b,"description"),goal,value(b,"currency","INR"),closesOn==null?null:Date.valueOf(closesOn),s.u);
+        return one("SELECT * FROM manacommunity.education_endowment_campaigns WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> endowments(UserPrincipal a,long institution) {
+        Scope s=member(a,institution);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_endowment_campaigns WHERE institution_id=? AND community_id=? ORDER BY id DESC",institution,s.c);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> publicEndowments(UserPrincipal a) {
+        identity(a);
+        return jdbc.queryForList("SELECT c.*,i.name AS institution_name FROM manacommunity.education_endowment_campaigns c JOIN manacommunity.education_institutions i ON i.id=c.institution_id AND i.community_id=c.community_id WHERE c.status='ACTIVE' AND i.status='VERIFIED' ORDER BY c.id DESC");
+    }
+
+    @Transactional
+    public Map<String,Object> pledgeEndowment(UserPrincipal a,long campaignId,Map<String,Object>b) {
+        Scope s=identity(a);
+        Map<String,Object> camp=one("SELECT c.* FROM manacommunity.education_endowment_campaigns c JOIN manacommunity.education_institutions i ON i.id=c.institution_id AND i.community_id=c.community_id WHERE c.id=? AND c.status='ACTIVE' AND i.status='VERIFIED' FOR UPDATE",campaignId);
+        BigDecimal amount=optionalDecimal(b,"amount");
+        if(amount==null||amount.signum()<=0)throw bad("amount must be positive");
+        long id=insert("INSERT INTO manacommunity.education_endowment_pledges(institution_id,community_id,campaign_id,donor_user_id,donor_community_id,donor_name,amount,message) VALUES (?,?,?,?,?,?,?,?) RETURNING id",
+                camp.get("institution_id"),camp.get("community_id"),campaignId,s.u,s.c,value(b,"donorName","Alumni Donor"),amount,b.get("message"));
+        jdbc.update("UPDATE manacommunity.education_endowment_campaigns SET raised_amount=raised_amount+? WHERE id=?",amount,campaignId);
+        return one("SELECT * FROM manacommunity.education_endowment_pledges WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> endowmentPledges(UserPrincipal a,long institution,long campaignId) {
+        Scope s=admin(a,institution);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_endowment_pledges WHERE institution_id=? AND community_id=? AND campaign_id=? ORDER BY created_at DESC",institution,s.c,campaignId);
+    }
+
     private void history(long i,long c,long app,String from,String to,String note,long user){jdbc.update("INSERT INTO manacommunity.education_placement_application_history(institution_id,community_id,application_id,previous_status,new_status,note,changed_by) VALUES (?,?,?,?,?,?,?)",i,c,app,from,to,note,user);}
     private boolean guardianAccess(UserPrincipal a,long i,long student,long c){Integer n=jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM manacommunity.education_student_accounts WHERE institution_id=? AND community_id=? AND student_id=? AND user_id=?)+(SELECT COUNT(*) FROM manacommunity.education_student_guardians WHERE institution_id=? AND community_id=? AND student_id=? AND guardian_user_id=? AND status='ACTIVE' AND portal_access=TRUE)",Integer.class,i,c,student,a.getId(),i,c,student,a.getId());return n!=null&&n>0;}
     private Scope admin(UserPrincipal a,long i){Scope s=member(a,i);String role=one("SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'",i,s.c,s.u).get("role").toString();if(!Set.of("OWNER","ADMIN").contains(role))throw forbidden("Institution administrator role required");return s;}

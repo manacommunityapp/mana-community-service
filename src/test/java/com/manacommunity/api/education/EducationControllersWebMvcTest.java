@@ -138,5 +138,33 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/tutors"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].display_name").value("Dr. Rao"));
+
+        when(opsService.reportCardPdf(any(), eq(1L), eq(5L), eq(11L))).thenReturn("%PDF-1.4\n".getBytes());
+        mockMvc.perform(get("/api/education/institutions/1/students/5/report-cards/11/pdf"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF));
+
+        when(studentService.syncAttendanceBatch(any(), eq(1L), anyMap())).thenReturn(Map.of("syncedCount", 2));
+        mockMvc.perform(post("/api/education/institutions/1/attendance/sync-batch")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"records\":[]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.syncedCount").value(2));
+
+        when(adminService.substitutions(any(), eq(1L))).thenReturn(List.of(Map.of("id", 7)));
+        mockMvc.perform(get("/api/education/institutions/1/substitutions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(7));
+
+        when(financeService.dunningRules(any(), eq(1L))).thenReturn(List.of(Map.of("name", "7-Day Grace")));
+        mockMvc.perform(get("/api/education/institutions/1/finance/dunning-rules"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("7-Day Grace"));
+
+        when(careerService.publicEndowments(any())).thenReturn(List.of(Map.of("title", "STEM Scholarship Fund")));
+        mockMvc.perform(get("/api/education/endowments"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].title").value("STEM Scholarship Fund"));
     }
 }

@@ -395,4 +395,54 @@ class EducationModuleFixesTest {
         verify(jdbc).update(contains("UPDATE manacommunity.education_exam_marks SET score=?"),
                 eq(92.5), eq("REVALUATION"), eq(12L), eq(41L), eq(4L));
     }
+
+    @Test
+    void pdfRendererProducesValidPdfHeaderAndTrailer() {
+        byte[] bytes = EducationPdfRenderer.renderDocument(
+                "OFFICIAL FEE RECEIPT",
+                "Mana High School",
+                List.of("Invoice: EDU/1/99", "Student: Aarav Sharma", "Amount Paid: INR 5000.00"),
+                "Verified Receipt");
+        String pdfText = new String(bytes, StandardCharsets.US_ASCII);
+        assertThat(pdfText).startsWith("%PDF-1.4\n");
+        assertThat(pdfText).contains("/Type /Catalog");
+        assertThat(pdfText).contains("xref");
+        assertThat(pdfText).endsWith("%%EOF\n");
+    }
+
+    @Test
+    void draftMcqsGeneratesSyllabusTemplateWhenAiUnavailableAndAutoSaves() {
+        EducationAcademicOperationsService service = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
+        UserPrincipal admin = actor(12L, 4L);
+
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(12L)))
+                .thenReturn("ADMIN");
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_courses"), eq(8L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 8L, "name", "Physics", "code", "PHY101"));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_question_bank"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(101L, 102L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_question_bank"), anyLong(), eq(4L)))
+                .thenReturn(Map.of("id", 101L), Map.of("id", 102L));
+
+        Map<String, Object> result = service.draftMcqs(admin, 3L, 8L, Map.of(
+                "topic", "Laws of Motion",
+                "difficulty", "MEDIUM",
+                "count", 2,
+                "autoSave", true
+        ));
+        assertThat(result.get("generationMode")).isEqualTo("SYLLABUS_TEMPLATE_DRAFT");
+        assertThat((List<?>) result.get("drafts")).hasSize(2);
+        assertThat((List<?>) result.get("savedQuestionIds")).hasSize(2);
+    }
+
+    @Test
+    void substitutionCandidatesValidateDayOfWeekRange() {
+        EducationAdminService service = new EducationAdminService(jdbc, communities, users, media);
+        UserPrincipal admin = actor(12L, 4L);
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(12L)))
+                .thenReturn("ADMIN");
+        assertThatThrownBy(() -> service.substitutionCandidates(admin, 3L, 9, "09:00:00", "10:00:00", LocalDate.of(2026, 12, 3), null))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
 }

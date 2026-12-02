@@ -28,6 +28,8 @@ public class EducationAcademicOperationsService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
     private final MediaRepository media;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<org.springframework.ai.chat.client.ChatClient> chatClients;
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Transactional
@@ -435,6 +437,168 @@ public class EducationAcademicOperationsService {
         if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid)&&!isLinkedStudent(actor,institutionId,studentId,cid))throw forbidden("You cannot export this certificate");
         Map<String,Object>out=new LinkedHashMap<>(c);
         out.put("printableFormat","CERTIFICATE_V1");
+        return out;
+    }
+
+    @Transactional(readOnly=true)
+    public byte[] reportCardPdf(UserPrincipal actor,long institutionId,long studentId,long reportId) {
+        Map<String,Object> rc=exportReportCard(actor,institutionId,studentId,reportId);
+        List<String> lines=new ArrayList<>();
+        lines.add("Institution: "+Objects.toString(rc.get("institution_name"),"")+" ("+Objects.toString(rc.get("board"),"")+")");
+        lines.add("Student: "+Objects.toString(rc.get("given_name"),"")+" "+Objects.toString(rc.get("family_name"),"")+"  |  Admission #: "+Objects.toString(rc.get("admission_number"),""));
+        lines.add("Term: "+Objects.toString(rc.get("term"),"")+"  |  Status: "+Objects.toString(rc.get("status"),""));
+        lines.add("Snapshot Summary:");
+        lines.add(Objects.toString(rc.get("snapshot_json"),rc.get("snapshot")+""));
+        return EducationPdfRenderer.renderDocument("OFFICIAL REPORT CARD","Report #"+reportId+" | Code: "+Objects.toString(rc.get("student_code"),""),lines,"Verified by Mana Community Education ERP");
+    }
+
+    @Transactional(readOnly=true)
+    public byte[] certificatePdf(UserPrincipal actor,long institutionId,long studentId,long certificateId) {
+        Map<String,Object> c=exportCertificate(actor,institutionId,certificateId);
+        if(!Objects.equals(((Number)c.get("student_id")).longValue(),studentId))throw notFound("Certificate not found for student");
+        List<String> lines=List.of(
+                "Certificate No: "+Objects.toString(c.get("certificate_number"),""),
+                "Type: "+Objects.toString(c.get("certificate_type"),"")+"   |   Status: "+Objects.toString(c.get("status"),""),
+                "Recipient: "+Objects.toString(c.get("given_name"),"")+" "+Objects.toString(c.get("family_name"),""),
+                "Admission Number: "+Objects.toString(c.get("admission_number"),""),
+                "Title: "+Objects.toString(c.get("title"),""),
+                "Issued On: "+Objects.toString(c.get("issued_on"),""),
+                "Institution: "+Objects.toString(c.get("institution_name"),"")+" (Reg: "+Objects.toString(c.get("registration_number"),"")+")"
+        );
+        return EducationPdfRenderer.renderDocument("OFFICIAL ACADEMIC CERTIFICATE","Mana Community Education ERP",lines,"Verify digitally using certificate verification token");
+    }
+
+    @Transactional(readOnly=true)
+    public byte[] hallTicketPdf(UserPrincipal actor,long institutionId,long hallTicketId) {
+        long cid=community(actor);
+        Map<String,Object> ht=one("""
+                SELECT ht.*,e.title AS exam_title,e.exam_date,e.starts_at,e.ends_at,c.name AS course_name,
+                       s.given_name,s.family_name,s.admission_number,i.name AS institution_name
+                FROM manacommunity.education_exam_hall_tickets ht
+                JOIN manacommunity.education_examinations e ON e.id=ht.examination_id
+                JOIN manacommunity.education_courses c ON c.id=e.course_id
+                JOIN manacommunity.education_students s ON s.id=ht.student_id
+                JOIN manacommunity.education_institutions i ON i.id=ht.institution_id
+                WHERE ht.id=? AND ht.institution_id=? AND ht.community_id=?
+                """,hallTicketId,institutionId,cid);
+        long studentId=((Number)ht.get("student_id")).longValue();
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid)&&!isLinkedStudent(actor,institutionId,studentId,cid))throw forbidden("You cannot download this hall ticket");
+        List<String> lines=List.of(
+                "Institution: "+Objects.toString(ht.get("institution_name"),""),
+                "Ticket Code: "+Objects.toString(ht.get("ticket_code"),""),
+                "Candidate: "+Objects.toString(ht.get("given_name"),"")+" "+Objects.toString(ht.get("family_name"),"")+" ("+Objects.toString(ht.get("admission_number"),"")+")",
+                "Examination: "+Objects.toString(ht.get("exam_title"),"")+" - "+Objects.toString(ht.get("course_name"),""),
+                "Date & Time: "+Objects.toString(ht.get("exam_date"),"")+" "+Objects.toString(ht.get("starts_at"),"")+" - "+Objects.toString(ht.get("ends_at"),""),
+                "Exam Hall: "+Objects.toString(ht.get("hall_number"),"")+"   |   Seat No: "+Objects.toString(ht.get("seat_number"),"")
+        );
+        return EducationPdfRenderer.renderDocument("EXAMINATION HALL TICKET","Admit Card | Ticket #"+hallTicketId,lines,"Present student ID card along with this hall ticket");
+    }
+
+    @Transactional
+    public Map<String,Object> draftMcqs(UserPrincipal actor,long institutionId,long courseId,Map<String,Object>b) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        Map<String,Object> course=one("SELECT id,name,code FROM manacommunity.education_courses WHERE id=? AND institution_id=? AND community_id=?",courseId,institutionId,cid);
+        String topic=required(b,"topic");
+        String difficulty=value(b,"difficulty","MEDIUM").toUpperCase(Locale.ROOT);
+        if(!Set.of("EASY","MEDIUM","HARD").contains(difficulty))throw bad("difficulty must be EASY, MEDIUM, or HARD");
+        int count=Math.min(10,Math.max(1,b.get("count")==null?3:integer(b,"count")));
+        boolean autoSave=Boolean.TRUE.equals(b.get("autoSave"));
+
+        String syllabusContext="";
+        if(b.get("syllabusUnitId")!=null) {
+            long unitId=num(b,"syllabusUnitId");
+            List<Map<String,Object>> u=jdbc.queryForList("SELECT title,topics,learning_outcomes FROM manacommunity.education_syllabus_units WHERE id=? AND community_id=?",unitId,cid);
+            if(!u.isEmpty()) syllabusContext=u.get(0).toString();
+        }
+
+        List<Map<String,Object>> drafts=new ArrayList<>();
+        String mode="SYLLABUS_TEMPLATE_DRAFT";
+        org.springframework.ai.chat.client.ChatClient client=chatClients==null?null:chatClients.getIfAvailable();
+        if(client!=null) {
+            try {
+                String prompt="Draft "+count+" "+difficulty+" multiple-choice questions for course "+course.get("name")+" on topic \""+topic+"\". Context: "+syllabusContext+". Reply as JSON array of objects with keys: prompt, choices (array of 4 strings), answerKey, explanation.";
+                String raw=client.prompt().user(prompt).call().content();
+                if(raw!=null && raw.contains("[")) {
+                    String jsonSlice=raw.substring(raw.indexOf('['),raw.lastIndexOf(']')+1);
+                    List<Map<String,Object>> parsed=mapper.readValue(jsonSlice,new com.fasterxml.jackson.core.type.TypeReference<>(){});
+                    if(!parsed.isEmpty()) { drafts.addAll(parsed); mode="AI_GENERATED"; }
+                }
+            } catch(Exception ignored) {}
+        }
+        if(drafts.isEmpty()) {
+            for(int i=1;i<=count;i++) {
+                String qPrompt="["+course.get("name")+" | "+topic+"] Conceptual check #"+i+": Which statement best explains a core principle of "+topic+"?";
+                List<String> choices=List.of(
+                        "Direct application of "+topic+" fundamentals",
+                        "Unrelated empirical assumption",
+                        "Deprecated manual heuristic",
+                        "None of the above"
+                );
+                drafts.add(Map.of(
+                        "prompt",qPrompt,
+                        "choices",choices,
+                        "answerKey","Direct application of "+topic+" fundamentals",
+                        "explanation","Derived from "+topic+(syllabusContext.isBlank()?"":" ("+syllabusContext+")")
+                ));
+            }
+        }
+        List<Long> savedIds=new ArrayList<>();
+        if(autoSave) {
+            for(Map<String,Object> d:drafts) {
+                Map<String,Object> req=new LinkedHashMap<>();
+                req.put("courseId",courseId);
+                req.put("questionType","MULTIPLE_CHOICE");
+                req.put("difficulty",difficulty);
+                req.put("prompt",d.get("prompt"));
+                req.put("choices",d.get("choices"));
+                req.put("answerKey",d.get("answerKey"));
+                req.put("explanation",d.get("explanation"));
+                req.put("marks",b.getOrDefault("marks",1));
+                Map<String,Object> created=createQuestion(actor,institutionId,req);
+                savedIds.add(((Number)created.get("id")).longValue());
+            }
+        }
+        return Map.of("generationMode",mode,"courseId",courseId,"topic",topic,"drafts",drafts,"savedQuestionIds",savedIds);
+    }
+
+    @Transactional
+    public Map<String,Object> draftLessonPlan(UserPrincipal actor,long institutionId,long courseId,Map<String,Object>b) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        Map<String,Object> course=one("SELECT id,name FROM manacommunity.education_courses WHERE id=? AND institution_id=? AND community_id=?",courseId,institutionId,cid);
+        String topic=required(b,"topic");
+        String syllabusContext="";
+        if(b.get("syllabusUnitId")!=null) {
+            long unitId=num(b,"syllabusUnitId");
+            List<Map<String,Object>> u=jdbc.queryForList("SELECT title,topics,learning_outcomes FROM manacommunity.education_syllabus_units WHERE id=? AND community_id=?",unitId,cid);
+            if(!u.isEmpty()) syllabusContext=u.get(0).toString();
+        }
+        String mode="SYLLABUS_TEMPLATE_DRAFT";
+        String objectives="Students will understand core concepts, key terminology, and problem-solving patterns for "+topic+".";
+        String content="1. Warm-up recap (10m)\n2. Guided concept walkthrough on "+topic+" (20m)\n3. Collaborative exercise & formative check (15m)\n4. Exit ticket & homework preview (5m)";
+        org.springframework.ai.chat.client.ChatClient client=chatClients==null?null:chatClients.getIfAvailable();
+        if(client!=null) {
+            try {
+                String generated=client.prompt().user("Create a concise classroom lesson plan outline for course "+course.get("name")+" on topic \""+topic+"\". Context: "+syllabusContext).call().content();
+                if(generated!=null&&!generated.isBlank()) { content=generated; mode="AI_GENERATED"; }
+            } catch(Exception ignored) {}
+        }
+        Map<String,Object> savedPlan=null;
+        if(Boolean.TRUE.equals(b.get("autoSave"))) {
+            Map<String,Object> req=new LinkedHashMap<>(b);
+            req.put("courseId",courseId);
+            req.putIfAbsent("title","Lesson Plan: "+topic);
+            req.putIfAbsent("objectives",objectives);
+            req.putIfAbsent("lessonContent",content);
+            savedPlan=createLessonPlan(actor,institutionId,req);
+        }
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("generationMode",mode);
+        out.put("courseId",courseId);
+        out.put("topic",topic);
+        out.put("title","Lesson Plan: "+topic);
+        out.put("objectives",objectives);
+        out.put("lessonContent",content);
+        if(savedPlan!=null) out.put("savedLessonPlan",savedPlan);
         return out;
     }
 

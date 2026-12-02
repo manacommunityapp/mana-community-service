@@ -103,4 +103,11 @@ public class EducationAdminController {
 
     @PostMapping("/institutions/{institutionId}/students/bulk-import") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> bulkImportStudents(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody List<Map<String,Object>> rows){return service.bulkImportStudents(actor,institutionId,rows);}
+
+    @GetMapping("/institutions/{institutionId}/substitutions/candidates")
+    public List<Map<String,Object>> substitutionCandidates(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestParam int dayOfWeek,@RequestParam String startsAt,@RequestParam String endsAt,@RequestParam java.time.LocalDate substitutionDate,@RequestParam(required=false) Long excludeTeacherUserId){return service.substitutionCandidates(actor,institutionId,dayOfWeek,startsAt,endsAt,substitutionDate,excludeTeacherUserId);}
+    @PostMapping("/institutions/{institutionId}/substitutions") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> assignSubstitution(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.assignSubstitution(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/substitutions")
+    public List<Map<String,Object>> substitutions(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.substitutions(actor,institutionId);}
 }

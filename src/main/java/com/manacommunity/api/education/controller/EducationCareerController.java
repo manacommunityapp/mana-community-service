@@ -51,4 +51,22 @@ public class EducationCareerController {
     public Map<String,Object> overview(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.overview(a,institutionId);}
     @GetMapping("/api/education/institutions/{institutionId}/reports/analytics")
     public Map<String,Object> analytics(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.analytics(a,institutionId);}
+
+    @PostMapping("/api/education/institutions/{institutionId}/alumni/{alumniProfileId}/mentorships") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> requestMentorship(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long alumniProfileId,@RequestBody Map<String,Object>b){return service.requestMentorship(a,institutionId,alumniProfileId,b);}
+    @GetMapping("/api/education/institutions/{institutionId}/mentorships")
+    public List<Map<String,Object>> mentorships(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.mentorships(a,institutionId);}
+    @PatchMapping("/api/education/institutions/{institutionId}/mentorships/{mentorshipId}/status")
+    public Map<String,Object> updateMentorshipStatus(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long mentorshipId,@RequestBody Map<String,Object>b){return service.updateMentorshipStatus(a,institutionId,mentorshipId,b);}
+
+    @PostMapping("/api/education/institutions/{institutionId}/endowments") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createEndowment(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestBody Map<String,Object>b){return service.createEndowment(a,institutionId,b);}
+    @GetMapping("/api/education/institutions/{institutionId}/endowments")
+    public List<Map<String,Object>> endowments(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.endowments(a,institutionId);}
+    @GetMapping("/api/education/endowments")
+    public List<Map<String,Object>> publicEndowments(@AuthenticationPrincipal UserPrincipal a){return service.publicEndowments(a);}
+    @PostMapping("/api/education/endowments/{campaignId}/pledge") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> pledgeEndowment(@AuthenticationPrincipal UserPrincipal a,@PathVariable long campaignId,@RequestBody Map<String,Object>b){return service.pledgeEndowment(a,campaignId,b);}
+    @GetMapping("/api/education/institutions/{institutionId}/endowments/{campaignId}/pledges")
+    public List<Map<String,Object>> endowmentPledges(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long campaignId){return service.endowmentPledges(a,institutionId,campaignId);}
 }

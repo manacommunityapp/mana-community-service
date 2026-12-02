@@ -418,6 +418,75 @@ public class EducationAdminService {
         return Map.of("imported",ids.size(),"studentIds",ids);
     }
 
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> substitutionCandidates(UserPrincipal actor,long institutionId,int dayOfWeek,String startsAt,String endsAt,LocalDate substitutionDate,Long excludeTeacherUserId) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        if(dayOfWeek<1||dayOfWeek>7)throw bad("dayOfWeek must be 1..7");
+        java.sql.Time start=java.sql.Time.valueOf(java.time.LocalTime.parse(startsAt));
+        java.sql.Time end=java.sql.Time.valueOf(java.time.LocalTime.parse(endsAt));
+        Date targetDate=Date.valueOf(substitutionDate);
+        return jdbc.queryForList("""
+                SELECT m.user_id,u.full_name,u.email
+                FROM manacommunity.education_institution_members m
+                JOIN manacommunity.app_user u ON u.id=m.user_id
+                WHERE m.institution_id=? AND m.community_id=? AND m.role='TEACHER' AND m.status='ACTIVE'
+                  AND (?::bigint IS NULL OR m.user_id<>?)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM manacommunity.education_timetable_entries t
+                      WHERE t.institution_id=m.institution_id AND t.community_id=m.community_id
+                        AND t.teacher_user_id=m.user_id AND t.active=TRUE AND t.day_of_week=?
+                        AND t.starts_at<? AND t.ends_at>?
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM manacommunity.education_leave_requests lr
+                      WHERE lr.institution_id=m.institution_id AND lr.community_id=m.community_id
+                        AND lr.user_id=m.user_id AND lr.leave_type='STAFF_LEAVE' AND lr.status='APPROVED'
+                        AND ? BETWEEN lr.starts_on AND lr.ends_on
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM manacommunity.education_teacher_substitutions s
+                      JOIN manacommunity.education_timetable_entries st ON st.id=s.timetable_entry_id
+                      WHERE s.institution_id=m.institution_id AND s.community_id=m.community_id
+                        AND s.substitute_teacher_user_id=m.user_id AND s.substitution_date=? AND s.status IN ('ASSIGNED','ACCEPTED')
+                        AND st.starts_at<? AND st.ends_at>?
+                  )
+                ORDER BY u.full_name,m.user_id
+                """,institutionId,cid,excludeTeacherUserId,excludeTeacherUserId,dayOfWeek,end,start,targetDate,targetDate,end,start);
+    }
+
+    @Transactional
+    public Map<String,Object> assignSubstitution(UserPrincipal actor,long institutionId,Map<String,Object>b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        long entryId=number(b,"timetableEntryId"), subTeacher=number(b,"substituteTeacherUserId");
+        LocalDate subDate=date(b,"substitutionDate");
+        Map<String,Object> entry=one("SELECT * FROM manacommunity.education_timetable_entries WHERE id=? AND institution_id=? AND community_id=? AND active=TRUE",entryId,institutionId,cid);
+        Integer isTeacher=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND role='TEACHER' AND status='ACTIVE'",Integer.class,institutionId,cid,subTeacher);
+        if(isTeacher==null||isTeacher==0)throw bad("substituteTeacherUserId must have active TEACHER membership");
+        long absentTeacher=((Number)entry.get("teacher_user_id")).longValue();
+        if(absentTeacher==subTeacher)throw bad("Substitute teacher cannot be the same as assigned teacher");
+        Long leaveId=nullableNumber(b,"leaveRequestId");
+        Long id=insertId("INSERT INTO manacommunity.education_teacher_substitutions(institution_id,community_id,leave_request_id,timetable_entry_id,substitution_date,absent_teacher_user_id,substitute_teacher_user_id,notes,assigned_by) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (timetable_entry_id,substitution_date) DO UPDATE SET substitute_teacher_user_id=EXCLUDED.substitute_teacher_user_id,notes=EXCLUDED.notes,assigned_by=EXCLUDED.assigned_by,status='ASSIGNED' RETURNING id",
+                institutionId,cid,leaveId,entryId,Date.valueOf(subDate),absentTeacher,subTeacher,b.get("notes"),user(actor));
+        return one("SELECT * FROM manacommunity.education_teacher_substitutions WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> substitutions(UserPrincipal actor,long institutionId) {
+        long cid=community(actor);requireMember(actor,institutionId,false);
+        return jdbc.queryForList("""
+                SELECT s.*,te.day_of_week,te.starts_at,te.ends_at,te.room,c.name AS course_name,sec.name AS section_name,
+                       ua.full_name AS absent_teacher_name,us.full_name AS substitute_teacher_name
+                FROM manacommunity.education_teacher_substitutions s
+                JOIN manacommunity.education_timetable_entries te ON te.id=s.timetable_entry_id
+                JOIN manacommunity.education_courses c ON c.id=te.course_id
+                JOIN manacommunity.education_sections sec ON sec.id=te.section_id
+                LEFT JOIN manacommunity.app_user ua ON ua.id=s.absent_teacher_user_id
+                LEFT JOIN manacommunity.app_user us ON us.id=s.substitute_teacher_user_id
+                WHERE s.institution_id=? AND s.community_id=?
+                ORDER BY s.substitution_date DESC,s.id DESC
+                """,institutionId,cid);
+    }
+
     private void addGuardians(UserPrincipal actor,long institutionId,long studentId,Object raw) {
         if(raw==null)return; long cid=community(actor);
         for(Object value:(List<?>)raw){long guardian=((Number)value).longValue(); if(users.findById(guardian).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty())throw bad("Guardian must belong to this community");jdbc.update("INSERT INTO manacommunity.education_student_guardians(institution_id,community_id,student_id,guardian_user_id,relationship,created_by) VALUES (?,?,?,?,'GUARDIAN',?)",institutionId,cid,studentId,guardian,user(actor));}

@@ -85,4 +85,19 @@ public class EducationStudentController {
     public Map<String,Object> issuePickupOtp(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.issuePickupOtp(actor,institutionId,studentId);}
     @PostMapping("/institutions/{institutionId}/students/{studentId}/pickup-otp/verify")
     public Map<String,Object> verifyPickupOtp(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.verifyPickupOtp(actor,institutionId,studentId,body);}
+
+    @PostMapping("/institutions/{institutionId}/attendance/sync-batch")
+    public Map<String,Object> syncAttendanceBatch(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.syncAttendanceBatch(actor,institutionId,body);}
+
+    @PutMapping("/institutions/{institutionId}/students/{studentId}/safety-controls")
+    public Map<String,Object> upsertSafetyControls(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.upsertSafetyControls(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/safety-controls")
+    public Map<String,Object> safetyControls(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.safetyControls(actor,institutionId,studentId);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/pickup-delegates") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> addPickupDelegate(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.addPickupDelegate(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/pickup-delegates")
+    public List<Map<String,Object>> pickupDelegates(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.pickupDelegates(actor,institutionId,studentId);}
+    @DeleteMapping("/institutions/{institutionId}/students/{studentId}/pickup-delegates/{delegateId}")
+    public Map<String,Object> revokePickupDelegate(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long delegateId){return service.revokePickupDelegate(actor,institutionId,studentId,delegateId);}
 }

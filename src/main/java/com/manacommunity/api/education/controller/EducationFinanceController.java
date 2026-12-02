@@ -76,4 +76,22 @@ public class EducationFinanceController {
     public Map<String,Object> generateCampusDues(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody(required=false) Map<String,Object> body){return service.generateCampusDues(actor,institutionId,body==null?Map.of():body);}
     @GetMapping("/invoices/{feeInvoiceId}/receipt")
     public Map<String,Object> invoiceReceipt(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long feeInvoiceId){return service.invoiceReceipt(actor,institutionId,feeInvoiceId);}
+    @GetMapping(value="/invoices/{feeInvoiceId}/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> invoiceReceiptPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long feeInvoiceId){
+        return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"fee-receipt-"+feeInvoiceId+".pdf\"").body(service.invoiceReceiptPdf(actor,institutionId,feeInvoiceId));
+    }
+
+    @PostMapping("/recurring-plans") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createRecurringPlan(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createRecurringPlan(actor,institutionId,body);}
+    @GetMapping("/recurring-plans")
+    public List<Map<String,Object>> recurringPlans(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.recurringPlans(actor,institutionId);}
+    @PostMapping("/recurring-billing/generate")
+    public Map<String,Object> generateRecurringBilling(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.generateRecurringBilling(actor,institutionId,body);}
+
+    @PostMapping("/dunning-rules") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createDunningRule(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createDunningRule(actor,institutionId,body);}
+    @GetMapping("/dunning-rules")
+    public List<Map<String,Object>> dunningRules(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.dunningRules(actor,institutionId);}
+    @PostMapping("/dunning/run")
+    public Map<String,Object> runDunning(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.runDunning(actor,institutionId);}
 }
