@@ -176,5 +176,35 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/institutions/1/events"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].title").value("Annual Day 2026"));
+
+        when(adminService.publicInstitutionByCode("MHS")).thenReturn(Map.of("code", "MHS", "name", "Mana High School"));
+        mockMvc.perform(get("/api/education/public/institutions/MHS"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Mana High School"));
+
+        when(adminService.promotions(any(), eq(1L))).thenReturn(List.of(Map.of("action", "PROMOTED")));
+        mockMvc.perform(get("/api/education/institutions/1/promotions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("PROMOTED"));
+
+        when(opsService.courseObeAttainment(any(), eq(1L), eq(8L), any(), eq(60.0))).thenReturn(Map.of("directAttainmentLevel", 3));
+        mockMvc.perform(get("/api/education/institutions/1/courses/8/obe-attainment"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.directAttainmentLevel").value(3));
+
+        when(opsService.questionPaperPdf(any(), eq(1L), eq(50L), any(), any())).thenReturn("%PDF-1.4\n".getBytes());
+        mockMvc.perform(get("/api/education/institutions/1/examinations/50/question-paper/pdf"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF));
+
+        when(campusService.boardingLogs(any(), eq(1L), any(), any())).thenReturn(List.of(Map.of("event_type", "BOARDED")));
+        mockMvc.perform(get("/api/education/institutions/1/campus/transport/boarding-logs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].event_type").value("BOARDED"));
+
+        when(financeService.checkoutOptions(any(), eq(1L))).thenReturn(Map.of("primaryGateway", "CASHFREE"));
+        mockMvc.perform(get("/api/education/institutions/1/finance/checkout-options"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.primaryGateway").value("CASHFREE"));
     }
 }

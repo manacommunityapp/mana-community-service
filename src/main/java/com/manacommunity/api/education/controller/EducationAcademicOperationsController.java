@@ -154,4 +154,23 @@ public class EducationAcademicOperationsController {
     public Map<String,Object> draftMcqs(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long courseId,@RequestBody Map<String,Object>body){return service.draftMcqs(actor,institutionId,courseId,body);}
     @PostMapping("/institutions/{institutionId}/courses/{courseId}/draft-lesson-plan")
     public Map<String,Object> draftLessonPlan(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long courseId,@RequestBody Map<String,Object>body){return service.draftLessonPlan(actor,institutionId,courseId,body);}
+
+    @GetMapping("/institutions/{institutionId}/courses/{courseId}/obe-attainment")
+    public Map<String,Object> obeAttainment(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long courseId,@RequestParam(required=false) Long academicYearId,@RequestParam(defaultValue="60") double targetPercent){return service.courseObeAttainment(actor,institutionId,courseId,academicYearId,targetPercent);}
+
+    @PostMapping("/institutions/{institutionId}/examinations/{examId}/invigilators") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> assignInvigilator(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId,@RequestBody Map<String,Object>body){return service.assignInvigilator(actor,institutionId,examId,body);}
+    @GetMapping("/institutions/{institutionId}/examinations/{examId}/invigilators")
+    public List<Map<String,Object>> invigilators(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId){return service.invigilators(actor,institutionId,examId);}
+    @DeleteMapping("/institutions/{institutionId}/examinations/{examId}/invigilators/{invigilatorId}")
+    public Map<String,Object> removeInvigilator(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId,@PathVariable long invigilatorId){return service.removeInvigilator(actor,institutionId,examId,invigilatorId);}
+
+    @GetMapping(value="/institutions/{institutionId}/examinations/{examId}/question-paper/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> questionPaperPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId,@RequestParam(required=false) List<Long> questionIds,@RequestParam(required=false) Integer limit){
+        return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"question-paper-"+examId+".pdf\"").body(service.questionPaperPdf(actor,institutionId,examId,questionIds,limit));
+    }
+    @GetMapping(value="/institutions/{institutionId}/sections/{sectionId}/consolidated-marks/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> consolidatedMarksPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long sectionId,@RequestParam(required=false) Long academicYearId){
+        return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"consolidated-marks-section-"+sectionId+".pdf\"").body(service.consolidatedMarksPdf(actor,institutionId,sectionId,academicYearId));
+    }
 }

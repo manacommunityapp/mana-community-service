@@ -39,6 +39,15 @@ public class EducationFinanceService {
     private final RazorpayProperties razorpayProperties;
     @Autowired(required = false)
     private RazorpayClient razorpayClient;
+    @Autowired(required = false)
+    private EducationPaymentGatewayAdapter paymentAdapter;
+
+    @Transactional(readOnly = true)
+    public Map<String,Object> checkoutOptions(UserPrincipal actor,long institutionId) {
+        if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");
+        if(paymentAdapter!=null) return paymentAdapter.resolveCheckoutOptions(actor.getCommunityId());
+        return Map.of("primaryGateway","CASHFREE","gatewayOptions",List.of("CASHFREE"),"cashfreeConfigured",false,"razorpayConfigured",razorpayClient!=null,"manualPaymentEnabled",true,"manualPaymentModes",List.of("UPI","BANK_TRANSFER","CASH","CHEQUE"));
+    }
 
     @Transactional
     public Map<String,Object> createStructure(UserPrincipal actor,long institutionId,Map<String,Object> body) {
@@ -141,15 +150,41 @@ public class EducationFinanceService {
         if(!Set.of("CASH","BANK_TRANSFER","CHEQUE","UPI","GATEWAY").contains(method))throw bad("Unsupported payment method");
         String status="GATEWAY".equals(method)?"PENDING_VERIFICATION":"RECORDED";
         String reference;
+        String gatewayProvider=null;
+        String paymentSessionId=null;
+        String gatewayKeyId=null;
+        String gatewayEnv=null;
         if("GATEWAY".equals(method)){
-            if(!walletService.isGatewayVerificationConfigured()||razorpayClient==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Payment gateway is unavailable");
-            long minor;try{minor=amount.movePointRight(2).longValueExact();}catch(ArithmeticException e){throw bad("Gateway amount must fit in two decimal places");}
-            try{Order order=razorpayClient.orders.create(new JSONObject().put("amount",minor).put("currency",razorpayProperties.getCurrency()).put("receipt","edu_"+institutionId+"_"+UUID.randomUUID().toString().replace("-","")).put("payment_capture",1).put("notes",new JSONObject().put("purpose","EDUCATION_FEE").put("institutionId",institutionId).put("feeInvoiceId",feeInvoiceId).put("communityId",s.communityId)));reference=order.get("id");if(reference==null||reference.isBlank())throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Payment gateway returned an invalid order");}
-            catch(RazorpayException e){throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Payment gateway could not create an order",e);}
+            String requestedProvider=body.get("gatewayProvider")==null?null:body.get("gatewayProvider").toString();
+            if(paymentAdapter!=null){
+                String payerEmail=actor.getUsername();
+                String payerPhone=body.get("payerPhone")==null?null:body.get("payerPhone").toString();
+                EducationPaymentGatewayAdapter.GatewayOrderResult gw=paymentAdapter.createOrder(
+                        s.communityId,institutionId,feeInvoiceId,s.userId,payerEmail,payerPhone,amount,requestedProvider);
+                gatewayProvider=gw.provider();
+                reference=gw.gatewayOrderId();
+                paymentSessionId=gw.paymentSessionId();
+                gatewayKeyId=gw.gatewayKeyId();
+                gatewayEnv=gw.environment();
+            }else{
+                if(!walletService.isGatewayVerificationConfigured()||razorpayClient==null)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Payment gateway is unavailable");
+                long minor;try{minor=amount.movePointRight(2).longValueExact();}catch(ArithmeticException e){throw bad("Gateway amount must fit in two decimal places");}
+                try{Order order=razorpayClient.orders.create(new JSONObject().put("amount",minor).put("currency",razorpayProperties.getCurrency()).put("receipt","edu_"+institutionId+"_"+UUID.randomUUID().toString().replace("-","")).put("payment_capture",1).put("notes",new JSONObject().put("purpose","EDUCATION_FEE").put("institutionId",institutionId).put("feeInvoiceId",feeInvoiceId).put("communityId",s.communityId)));reference=order.get("id");if(reference==null||reference.isBlank())throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Payment gateway returned an invalid order");}
+                catch(RazorpayException e){throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Payment gateway could not create an order",e);}
+                gatewayProvider=EducationPaymentGatewayAdapter.PROVIDER_RAZORPAY;
+                gatewayKeyId=razorpayProperties.getKeyId();
+            }
         }else reference=required(body,"reference");
-        long id=insert("INSERT INTO manacommunity.education_fee_payments(institution_id,community_id,fee_invoice_id,amount,method,reference,status,verified,recorded_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,feeInvoiceId,amount,method,reference,status,false,s.userId);
-        audit(s,institutionId,s.userId,"RECORD","FEE_PAYMENT",id,Map.of("amount",amount,"method",method));
-        Map<String,Object> result=one("SELECT * FROM manacommunity.education_fee_payments WHERE id=?",id);if("GATEWAY".equals(method))result.put("gatewayKeyId",razorpayProperties.getKeyId());return result;
+        long id=insert("INSERT INTO manacommunity.education_fee_payments(institution_id,community_id,fee_invoice_id,amount,method,reference,status,verified,recorded_by,gateway_provider,payment_session_id) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,feeInvoiceId,amount,method,reference,status,false,s.userId,gatewayProvider,paymentSessionId);
+        audit(s,institutionId,s.userId,"RECORD","FEE_PAYMENT",id,Map.of("amount",amount,"method",method,"gatewayProvider",Objects.toString(gatewayProvider,"MANUAL")));
+        Map<String,Object> result=new LinkedHashMap<>(one("SELECT * FROM manacommunity.education_fee_payments WHERE id=?",id));
+        if("GATEWAY".equals(method)){
+            if(gatewayProvider!=null)result.put("gatewayProvider",gatewayProvider);
+            if(paymentSessionId!=null)result.put("paymentSessionId",paymentSessionId);
+            if(gatewayKeyId!=null)result.put("gatewayKeyId",gatewayKeyId);
+            if(gatewayEnv!=null)result.put("gatewayEnvironment",gatewayEnv);
+        }
+        return result;
     }
 
     @Transactional
@@ -163,7 +198,17 @@ public class EducationFinanceService {
         if(!Set.of("RECORDED","PENDING_VERIFICATION").contains(p.get("status")))throw bad("Payment is already reviewed");
         if("REJECT".equals(decision)){jdbc.update("UPDATE manacommunity.education_fee_payments SET status='REJECTED',verified_by=?,verified_at=NOW() WHERE id=?",s.userId,paymentId);audit(s,institutionId,s.userId,"REJECT","FEE_PAYMENT",paymentId,body);return one("SELECT * FROM manacommunity.education_fee_payments WHERE id=?",paymentId);}
         String paymentReference=null;
-        if("GATEWAY".equals(p.get("method"))){paymentReference=required(body,"gatewayPaymentId");String signature=required(body,"gatewaySignature");walletService.requireVerifiedGatewaySignature(String.valueOf(p.get("reference")),paymentReference,signature);jdbc.update("UPDATE manacommunity.education_fee_payments SET status='VERIFIED',verified=TRUE,verified_by=?,verified_at=NOW(),gateway_payment_id=? WHERE id=?",s.userId,paymentReference,paymentId);}
+        if("GATEWAY".equals(p.get("method"))){
+            String provider=p.get("gateway_provider")==null?EducationPaymentGatewayAdapter.PROVIDER_RAZORPAY:String.valueOf(p.get("gateway_provider"));
+            String gwPayId=body.get("gatewayPaymentId")==null?null:body.get("gatewayPaymentId").toString();
+            String gwSig=body.get("gatewaySignature")==null?null:body.get("gatewaySignature").toString();
+            if(paymentAdapter!=null){
+                paymentReference=paymentAdapter.verifyGatewayPayment(provider,String.valueOf(p.get("reference")),gwPayId,gwSig);
+            }else{
+                paymentReference=required(body,"gatewayPaymentId");String signature=required(body,"gatewaySignature");walletService.requireVerifiedGatewaySignature(String.valueOf(p.get("reference")),paymentReference,signature);
+            }
+            jdbc.update("UPDATE manacommunity.education_fee_payments SET status='VERIFIED',verified=TRUE,verified_by=?,verified_at=NOW(),gateway_payment_id=? WHERE id=?",s.userId,paymentReference,paymentId);
+        }
         else jdbc.update("UPDATE manacommunity.education_fee_payments SET status='VERIFIED',verified=TRUE,verified_by=?,verified_at=NOW() WHERE id=?",s.userId,paymentId);
         long feeInvoiceId=((Number)p.get("fee_invoice_id")).longValue();Map<String,Object> f=one("SELECT * FROM manacommunity.education_fee_invoices WHERE id=? FOR UPDATE",feeInvoiceId);
         BigDecimal amount=(BigDecimal)p.get("amount");BigDecimal paid=((BigDecimal)f.get("paid_amount")).add(amount);if(paid.compareTo((BigDecimal)f.get("net_amount"))>0)throw bad("Verified payments exceed invoice balance");
@@ -442,9 +487,15 @@ public class EducationFinanceService {
         String period=required(body,"billingPeriod");
         LocalDate dueDate=body.get("dueDate")==null?LocalDate.now().plusDays(10):date(body,"dueDate");
         Long filterPlanId=body.get("planId")==null?null:number(body,"planId");
+        return generateRecurringBillingSystem(institutionId,s.communityId,s.userId,period,dueDate,filterPlanId);
+    }
+
+    /** System-callable recurring billing generator shared by API & EducationBillingScheduler. */
+    @Transactional
+    public Map<String,Object> generateRecurringBillingSystem(long institutionId,long communityId,long actorUserId,String period,LocalDate dueDate,Long filterPlanId) {
         List<Map<String,Object>> plans=filterPlanId==null
-                ? jdbc.queryForList("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE institution_id=? AND community_id=? AND active=TRUE",institutionId,s.communityId)
-                : jdbc.queryForList("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE id=? AND institution_id=? AND community_id=? AND active=TRUE",filterPlanId,institutionId,s.communityId);
+                ? jdbc.queryForList("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE institution_id=? AND community_id=? AND active=TRUE",institutionId,communityId)
+                : jdbc.queryForList("SELECT * FROM manacommunity.education_recurring_billing_plans WHERE id=? AND institution_id=? AND community_id=? AND active=TRUE",filterPlanId,institutionId,communityId);
         int generated=0, skipped=0;
         for(Map<String,Object> plan:plans) {
             long planId=((Number)plan.get("id")).longValue();
@@ -453,7 +504,7 @@ public class EducationFinanceService {
             String studentSql="TRANSPORT".equals(type)
                     ? "SELECT ta.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_transport_assignments ta JOIN manacommunity.education_students st ON st.id=ta.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ta.student_id AND e.institution_id=ta.institution_id AND e.community_id=ta.community_id AND e.status='ACTIVE' WHERE ta.institution_id=? AND ta.community_id=? AND ta.status='ACTIVE'"
                     : "SELECT ha.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_hostel_allocations ha JOIN manacommunity.education_students st ON st.id=ha.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ha.student_id AND e.institution_id=ha.institution_id AND e.community_id=ha.community_id AND e.status='ACTIVE' WHERE ha.institution_id=? AND ha.community_id=? AND ha.status='ACTIVE'";
-            List<Map<String,Object>> candidates=jdbc.queryForList(studentSql,institutionId,s.communityId);
+            List<Map<String,Object>> candidates=jdbc.queryForList(studentSql,institutionId,communityId);
             for(Map<String,Object> c:candidates) {
                 long sid=((Number)c.get("student_id")).longValue();
                 Integer already=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_recurring_billing_runs WHERE plan_id=? AND student_id=? AND billing_period=?",Integer.class,planId,sid,period);
@@ -461,15 +512,15 @@ public class EducationFinanceService {
                 long yearId=((Number)c.get("academic_year_id")).longValue();
                 String studentName=(c.get("given_name")+" "+Objects.toString(c.get("family_name"),"")).trim();
                 long invId=insert("INSERT INTO finance_invoice(community_id,code,status,customer_name,doc_date,due_date,notes,terms,tax_inclusive,currency,subtotal,discount,tax,other_charges,grand_total,fund_owner_type,fund_owner_id,related_entity_type,related_entity_id,created_at,updated_at) VALUES (?,NULL,'Unpaid',?,CURRENT_DATE,?,?,?,FALSE,?,?,0,0,0,?,?,?,'EDUCATION_RECURRING_FEE',?,NOW(),NOW()) RETURNING id",
-                        s.communityId,studentName,Date.valueOf(dueDate),plan.get("name")+" ("+period+")",type+" recurring billing",plan.get("currency"),amount,amount,OWNER,institutionId,sid);
+                        communityId,studentName,Date.valueOf(dueDate),plan.get("name")+" ("+period+")",type+" recurring billing",plan.get("currency"),amount,amount,OWNER,institutionId,sid);
                 String code="EDU/"+type.substring(0,3)+"/"+invId;
                 jdbc.update("UPDATE finance_invoice SET code=? WHERE id=?",code,invId);
                 long feeInvId=insert("INSERT INTO manacommunity.education_fee_invoices(institution_id,community_id,student_id,academic_year_id,structure_id,installment_id,invoice_id,gross_amount,discount_amount,net_amount,created_by) VALUES (?,?,?,?,NULL,NULL,?,?,0,?,?) RETURNING id",
-                        institutionId,s.communityId,sid,yearId,invId,amount,amount,s.userId);
+                        institutionId,communityId,sid,yearId,invId,amount,amount,actorUserId);
                 jdbc.update("INSERT INTO manacommunity.education_recurring_billing_runs(institution_id,community_id,plan_id,student_id,billing_period,fee_invoice_id) VALUES (?,?,?,?,?,?)",
-                        institutionId,s.communityId,planId,sid,period,feeInvId);
-                events.publishEvent(new EducationLedgerPostingEvent(s.communityId,institutionId,"1200","4100",amount,plan.get("name")+" "+period,"EDU_RECURRING",String.valueOf(invId),LocalDate.now()));
-                dashboard.notifyParents(institutionId,s.communityId,sid,"RECURRING_FEE","Recurring "+type+" fee issued",plan.get("name")+" for "+period+" due "+dueDate,"FEE_INVOICE",feeInvId);
+                        institutionId,communityId,planId,sid,period,feeInvId);
+                events.publishEvent(new EducationLedgerPostingEvent(communityId,institutionId,"1200","4100",amount,plan.get("name")+" "+period,"EDU_RECURRING",String.valueOf(invId),LocalDate.now()));
+                dashboard.notifyParents(institutionId,communityId,sid,"RECURRING_FEE","Recurring "+type+" fee issued",plan.get("name")+" for "+period+" due "+dueDate,"FEE_INVOICE",feeInvId);
                 generated++;
             }
         }
@@ -498,7 +549,13 @@ public class EducationFinanceService {
     @Transactional
     public Map<String,Object> runDunning(UserPrincipal actor,long institutionId) {
         Scope s=admin(actor,institutionId);
-        List<Map<String,Object>> rules=jdbc.queryForList("SELECT * FROM manacommunity.education_fee_dunning_rules WHERE institution_id=? AND community_id=? AND active=TRUE ORDER BY grace_days DESC",institutionId,s.communityId);
+        return runDunningSystem(institutionId,s.communityId);
+    }
+
+    /** System-callable overdue dunning evaluator shared by API & EducationBillingScheduler. */
+    @Transactional
+    public Map<String,Object> runDunningSystem(long institutionId,long communityId) {
+        List<Map<String,Object>> rules=jdbc.queryForList("SELECT * FROM manacommunity.education_fee_dunning_rules WHERE institution_id=? AND community_id=? AND active=TRUE ORDER BY grace_days DESC",institutionId,communityId);
         int reminders=0; BigDecimal totalLateFees=BigDecimal.ZERO;
         if(rules.isEmpty()) return Map.of("evaluatedRules",0,"remindersQueued",0,"totalLateFeesApplied",totalLateFees);
         for(Map<String,Object> rule:rules) {
@@ -517,20 +574,20 @@ public class EducationFinanceService {
                           SELECT 1 FROM manacommunity.education_fee_dunning_logs dl
                           WHERE dl.fee_invoice_id=fi.id AND dl.rule_id=? AND dl.sent_at >= NOW() - (? * INTERVAL '1 day')
                       )
-                    """,institutionId,s.communityId,grace,ruleId,freq);
+                    """,institutionId,communityId,grace,ruleId,freq);
             for(Map<String,Object> inv:overdue) {
                 long feeInvId=((Number)inv.get("id")).longValue();
                 long studentId=((Number)inv.get("student_id")).longValue();
                 BigDecimal outstanding=((BigDecimal)inv.get("net_amount")).subtract((BigDecimal)inv.get("paid_amount"));
                 BigDecimal fee=flat.add(outstanding.multiply(pct).divide(new BigDecimal("100"),2,RoundingMode.HALF_UP)).setScale(2,RoundingMode.HALF_UP);
                 if(fee.signum()>0) {
-                    jdbc.update("UPDATE manacommunity.education_fee_invoices SET net_amount=net_amount+?,updated_at=NOW() WHERE id=? AND community_id=?",fee,feeInvId,s.communityId);
+                    jdbc.update("UPDATE manacommunity.education_fee_invoices SET net_amount=net_amount+?,updated_at=NOW() WHERE id=? AND community_id=?",fee,feeInvId,communityId);
                     jdbc.update("UPDATE finance_invoice SET other_charges=other_charges+?,grand_total=grand_total+?,updated_at=NOW() WHERE id=?",fee,fee,inv.get("invoice_id"));
                     totalLateFees=totalLateFees.add(fee);
                 }
                 jdbc.update("INSERT INTO manacommunity.education_fee_dunning_logs(institution_id,community_id,rule_id,fee_invoice_id,late_fee_applied) VALUES (?,?,?,?,?)",
-                        institutionId,s.communityId,ruleId,feeInvId,fee);
-                dashboard.notifyParents(institutionId,s.communityId,studentId,"FEE_OVERDUE","Overdue fee notice ("+inv.get("code")+")","Invoice "+inv.get("code")+" is past due"+(fee.signum()>0?". Late fee applied: INR "+fee:"."),"FEE_INVOICE",feeInvId);
+                        institutionId,communityId,ruleId,feeInvId,fee);
+                dashboard.notifyParents(institutionId,communityId,studentId,"FEE_OVERDUE","Overdue fee notice ("+inv.get("code")+")","Invoice "+inv.get("code")+" is past due"+(fee.signum()>0?". Late fee applied: INR "+fee:"."),"FEE_INVOICE",feeInvId);
                 reminders++;
             }
         }

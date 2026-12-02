@@ -103,6 +103,20 @@ public class EducationAdminController {
 
     @PostMapping("/institutions/{institutionId}/students/bulk-import") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> bulkImportStudents(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody List<Map<String,Object>> rows){return service.bulkImportStudents(actor,institutionId,rows);}
+    @PostMapping(value="/institutions/{institutionId}/students/bulk-import-file", consumes=org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE) @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> bulkImportStudentsFile(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestParam long branchId,@RequestPart("file") org.springframework.web.multipart.MultipartFile file){return service.bulkImportStudentsFile(actor,institutionId,branchId,file);}
+
+    @PostMapping("/institutions/{institutionId}/promotions") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> promoteStudents(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.promoteStudents(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/promotions")
+    public List<Map<String,Object>> promotions(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.promotions(actor,institutionId);}
+
+    @GetMapping("/public/institutions/{code}")
+    public Map<String,Object> publicInstitution(@PathVariable String code){return service.publicInstitutionByCode(code);}
+    @PostMapping("/public/institutions/{code}/enquiries") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> submitPublicEnquiry(@PathVariable String code,@RequestBody Map<String,Object> body){return service.submitPublicEnquiry(code,body);}
+    @PostMapping("/institutions/{institutionId}/enquiries/{enquiryId}/convert") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> convertEnquiry(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long enquiryId,@RequestBody(required=false) Map<String,Object> body){return service.convertEnquiryToStudent(actor,institutionId,enquiryId,body==null?Map.of():body);}
 
     @GetMapping("/institutions/{institutionId}/substitutions/candidates")
     public List<Map<String,Object>> substitutionCandidates(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestParam int dayOfWeek,@RequestParam String startsAt,@RequestParam String endsAt,@RequestParam java.time.LocalDate substitutionDate,@RequestParam(required=false) Long excludeTeacherUserId){return service.substitutionCandidates(actor,institutionId,dayOfWeek,startsAt,endsAt,substitutionDate,excludeTeacherUserId);}

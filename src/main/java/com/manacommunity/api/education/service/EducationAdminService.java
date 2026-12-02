@@ -493,6 +493,219 @@ public class EducationAdminService {
                 """,institutionId,cid);
     }
 
+    /** Bulk Academic-Year Student Promotion or Graduation (V630). */
+    @Transactional
+    public Map<String,Object> promoteStudents(UserPrincipal actor,long institutionId,Map<String,Object> b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);long uid=user(actor);
+        long fromYear=number(b,"fromAcademicYearId"), fromSection=number(b,"fromSectionId");
+        String mode=value(b,"mode","PROMOTE").toUpperCase(Locale.ROOT);
+        if(!Set.of("PROMOTE","GRADUATE").contains(mode))throw bad("mode must be PROMOTE or GRADUATE");
+        Long toYear=null, toSection=null, toBranch=null;
+        if("PROMOTE".equals(mode)) {
+            toYear=number(b,"toAcademicYearId");
+            toSection=number(b,"toSectionId");
+            if(fromYear==toYear&&fromSection==toSection)throw bad("Target section/year must differ from source");
+            Map<String,Object> targetSec=one("SELECT id,branch_id FROM manacommunity.education_sections WHERE id=? AND institution_id=? AND community_id=? AND academic_year_id=? AND active=true",toSection,institutionId,cid,toYear);
+            toBranch=nullableNumber(b,"toBranchId")==null?((Number)targetSec.get("branch_id")).longValue():number(b,"toBranchId");
+        }
+        Set<Long> filterIds=new HashSet<>();
+        if(b.get("studentIds") instanceof Collection<?> rawIds) {
+            for(Object o:rawIds) if(o instanceof Number n) filterIds.add(n.longValue());
+        }
+        List<Map<String,Object>> activeEnrollments=jdbc.queryForList(
+                "SELECT id,student_id,branch_id FROM manacommunity.education_student_enrollments WHERE institution_id=? AND community_id=? AND academic_year_id=? AND section_id=? AND status='ACTIVE' ORDER BY student_id FOR UPDATE",
+                institutionId,cid,fromYear,fromSection);
+        String reason=Objects.toString(b.get("reason"),"Academic year transition");
+        int promoted=0, graduated=0, skipped=0;
+        List<Map<String,Object>> records=new ArrayList<>();
+        for(Map<String,Object> enr:activeEnrollments) {
+            long studentId=((Number)enr.get("student_id")).longValue();
+            long fromEnrId=((Number)enr.get("id")).longValue();
+            if(!filterIds.isEmpty()&&!filterIds.contains(studentId)) continue;
+            if("GRADUATE".equals(mode)) {
+                jdbc.update("UPDATE manacommunity.education_student_enrollments SET status='GRADUATED',ended_on=CURRENT_DATE,transfer_reason=? WHERE id=? AND community_id=?",reason,fromEnrId,cid);
+                jdbc.update("UPDATE manacommunity.education_students SET status='GRADUATED',updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,cid);
+                long pid=insertId("INSERT INTO manacommunity.education_student_promotions(institution_id,community_id,student_id,from_enrollment_id,to_enrollment_id,from_academic_year_id,to_academic_year_id,from_section_id,to_section_id,action,reason,promoted_by) VALUES (?,?,?,?,NULL,?,NULL,?,NULL,'GRADUATED',?,?) RETURNING id",
+                        institutionId,cid,studentId,fromEnrId,fromYear,fromSection,reason,uid);
+                graduated++;
+                records.add(Map.of("promotionId",pid,"studentId",studentId,"action","GRADUATED"));
+            } else {
+                Integer already=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_enrollments WHERE student_id=? AND academic_year_id=? AND status='ACTIVE' AND community_id=?",Integer.class,studentId,toYear,cid);
+                if(already!=null&&already>0) { skipped++; continue; }
+                jdbc.update("UPDATE manacommunity.education_student_enrollments SET status='PROMOTED',ended_on=CURRENT_DATE,transfer_reason=? WHERE id=? AND community_id=?",reason,fromEnrId,cid);
+                long newEnrId=insertId("INSERT INTO manacommunity.education_student_enrollments(institution_id,community_id,student_id,branch_id,section_id,academic_year_id,status,enrolled_on,created_by) VALUES (?,?,?,?,?,?,'ACTIVE',CURRENT_DATE,?) RETURNING id",
+                        institutionId,cid,studentId,toBranch,toSection,toYear,uid);
+                jdbc.update("UPDATE manacommunity.education_students SET branch_id=?,updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",toBranch,studentId,institutionId,cid);
+                long pid=insertId("INSERT INTO manacommunity.education_student_promotions(institution_id,community_id,student_id,from_enrollment_id,to_enrollment_id,from_academic_year_id,to_academic_year_id,from_section_id,to_section_id,action,reason,promoted_by) VALUES (?,?,?,?,?,?,?,?,?,'PROMOTED',?,?) RETURNING id",
+                        institutionId,cid,studentId,fromEnrId,newEnrId,fromYear,toYear,fromSection,toSection,reason,uid);
+                promoted++;
+                records.add(Map.of("promotionId",pid,"studentId",studentId,"toEnrollmentId",newEnrId,"action","PROMOTED"));
+            }
+        }
+        return Map.of("mode",mode,"promotedCount",promoted,"graduatedCount",graduated,"skippedCount",skipped,"records",records);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> promotions(UserPrincipal actor,long institutionId) {
+        long cid=community(actor);requireMember(actor,institutionId,false);
+        return jdbc.queryForList("""
+                SELECT p.*,s.admission_number,s.given_name,s.family_name,
+                       fy.name AS from_year_name,ty.name AS to_year_name,
+                       fs.name AS from_section_name,ts.name AS to_section_name
+                FROM manacommunity.education_student_promotions p
+                JOIN manacommunity.education_students s ON s.id=p.student_id
+                LEFT JOIN manacommunity.education_academic_years fy ON fy.id=p.from_academic_year_id
+                LEFT JOIN manacommunity.education_academic_years ty ON ty.id=p.to_academic_year_id
+                LEFT JOIN manacommunity.education_sections fs ON fs.id=p.from_section_id
+                LEFT JOIN manacommunity.education_sections ts ON ts.id=p.to_section_id
+                WHERE p.institution_id=? AND p.community_id=?
+                ORDER BY p.promoted_at DESC,p.id DESC LIMIT 200
+                """,institutionId,cid);
+    }
+
+    /** Parses Excel (.xlsx/.xls via poi-ooxml) or CSV (.csv) student rosters and bulk-imports them. */
+    @Transactional
+    public Map<String,Object> bulkImportStudentsFile(UserPrincipal actor,long institutionId,long branchId,org.springframework.web.multipart.MultipartFile file) {
+        community(actor);requireAdmin(actor,institutionId);
+        if(file==null||file.isEmpty())throw bad("Upload a non-empty .xlsx, .xls, or .csv file");
+        String filename=Objects.toString(file.getOriginalFilename(),"").toLowerCase(Locale.ROOT);
+        List<Map<String,Object>> rows=new ArrayList<>();
+        try(java.io.InputStream in=file.getInputStream()) {
+            if(filename.endsWith(".xlsx")||filename.endsWith(".xls")) {
+                org.apache.poi.ss.usermodel.DataFormatter fmt=new org.apache.poi.ss.usermodel.DataFormatter();
+                try(org.apache.poi.ss.usermodel.Workbook wb=org.apache.poi.ss.usermodel.WorkbookFactory.create(in)) {
+                    org.apache.poi.ss.usermodel.Sheet sheet=wb.getNumberOfSheets()>0?wb.getSheetAt(0):null;
+                    if(sheet==null)throw bad("Workbook has no sheets");
+                    org.apache.poi.ss.usermodel.Row headerRow=sheet.getRow(sheet.getFirstRowNum());
+                    if(headerRow==null)throw bad("Spreadsheet is missing a header row");
+                    List<String> headers=new ArrayList<>();
+                    for(int c=0;c<headerRow.getLastCellNum();c++) headers.add(normalizeHeader(fmt.formatCellValue(headerRow.getCell(c))));
+                    for(int r=sheet.getFirstRowNum()+1;r<=sheet.getLastRowNum();r++) {
+                        org.apache.poi.ss.usermodel.Row row=sheet.getRow(r);
+                        if(row==null)continue;
+                        Map<String,Object> mapped=new LinkedHashMap<>();
+                        mapped.put("branchId",branchId);
+                        for(int c=0;c<headers.size();c++) {
+                            String val=fmt.formatCellValue(row.getCell(c)).trim();
+                            if(!val.isEmpty()) putMappedStudentField(mapped,headers.get(c),val);
+                        }
+                        if(mapped.containsKey("admissionNumber")&&mapped.containsKey("givenName")) rows.add(mapped);
+                    }
+                }
+            } else {
+                String text=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                String[] lines=text.replace("\r\n","\n").replace("\r","\n").split("\n");
+                if(lines.length<2)throw bad("CSV must include header row and at least one student row");
+                List<String> headers=parseCsvLine(lines[0]).stream().map(this::normalizeHeader).toList();
+                for(int i=1;i<lines.length;i++) {
+                    if(lines[i].isBlank())continue;
+                    List<String> cols=parseCsvLine(lines[i]);
+                    Map<String,Object> mapped=new LinkedHashMap<>();
+                    mapped.put("branchId",branchId);
+                    for(int c=0;c<Math.min(headers.size(),cols.size());c++) {
+                        String val=cols.get(c).trim();
+                        if(!val.isEmpty()) putMappedStudentField(mapped,headers.get(c),val);
+                    }
+                    if(mapped.containsKey("admissionNumber")&&mapped.containsKey("givenName")) rows.add(mapped);
+                }
+            }
+        } catch(ResponseStatusException ex) {
+            throw ex;
+        } catch(Exception ex) {
+            throw bad("Failed to parse student import file: "+ex.getMessage());
+        }
+        if(rows.isEmpty())throw bad("No valid rows found (columns admissionNumber and givenName are required)");
+        return bulkImportStudents(actor,institutionId,rows);
+    }
+
+    private String normalizeHeader(String raw){return raw==null?"":raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");}
+    private void putMappedStudentField(Map<String,Object> row,String key,String val) {
+        switch(key) {
+            case "admissionnumber","admissionno","admno","rollno" -> row.put("admissionNumber",val);
+            case "givenname","firstname","studentname","name" -> row.put("givenName",val);
+            case "familyname","lastname","surname" -> row.put("familyName",val);
+            case "email","emailaddress" -> row.put("email",val);
+            case "phone","mobile","phonenumber" -> row.put("phone",val);
+            case "admissiondate","dateofadmission" -> row.put("admissionDate",val);
+            default -> {}
+        }
+    }
+    private List<String> parseCsvLine(String line) {
+        List<String> out=new ArrayList<>();
+        StringBuilder cur=new StringBuilder();
+        boolean inQuotes=false;
+        for(int i=0;i<line.length();i++) {
+            char ch=line.charAt(i);
+            if(ch=='"') {
+                if(inQuotes&&i+1<line.length()&&line.charAt(i+1)=='"') { cur.append('"'); i++; }
+                else inQuotes=!inQuotes;
+            } else if(ch==','&&!inQuotes) {
+                out.add(cur.toString()); cur.setLength(0);
+            } else cur.append(ch);
+        }
+        out.add(cur.toString());
+        return out;
+    }
+
+    /** Public Admission Portal: verified institution lookup by code (no auth required). */
+    @Transactional(readOnly=true)
+    public Map<String,Object> publicInstitutionByCode(String code) {
+        if(code==null||code.isBlank())throw bad("Institution code is required");
+        List<Map<String,Object>> inst=jdbc.queryForList("SELECT * FROM manacommunity.education_public_institution_by_code(?)",code.trim());
+        if(inst.isEmpty())throw notFound("Verified institution not found");
+        List<Map<String,Object>> branches=jdbc.queryForList("SELECT * FROM manacommunity.education_public_institution_branches(?)",code.trim());
+        Map<String,Object> out=new LinkedHashMap<>(inst.get(0));
+        out.put("branches",branches);
+        return out;
+    }
+
+    /** Public Admission Portal: submit anonymous enquiry/application via V630 SECURITY DEFINER helper. */
+    @Transactional
+    public Map<String,Object> submitPublicEnquiry(String code,Map<String,Object> b) {
+        if(code==null||code.isBlank())throw bad("Institution code is required");
+        String applicant=required(b,"applicantName");
+        String enquiryCode="PUB-"+code.trim().toUpperCase(Locale.ROOT)+"-"+UUID.randomUUID().toString().substring(0,6).toUpperCase(Locale.ROOT);
+        Long branchId=nullableNumber(b,"branchId");
+        try {
+            return jdbc.queryForMap(
+                    "SELECT * FROM manacommunity.education_submit_public_enquiry(?,?,?,?,?,?,?,?,?,?)",
+                    code.trim(),branchId,enquiryCode,applicant,b.get("guardianName"),b.get("phone"),b.get("email"),
+                    b.get("targetClassName"),value(b,"source","PUBLIC_PORTAL"),b.get("notes"));
+        } catch(Exception ex) {
+            throw bad("Could not submit admission enquiry: "+ex.getMessage());
+        }
+    }
+
+    /** 1-click Enquiry -> Student conversion (with optional direct admission into section & academic year). */
+    @Transactional
+    public Map<String,Object> convertEnquiryToStudent(UserPrincipal actor,long institutionId,long enquiryId,Map<String,Object> b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);long uid=user(actor);
+        Map<String,Object> enq=one("SELECT * FROM manacommunity.education_admission_enquiries WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",enquiryId,institutionId,cid);
+        if(enq.get("converted_student_id")!=null)throw bad("Enquiry has already been converted to student #"+enq.get("converted_student_id"));
+        long branchId=nullableNumber(b,"branchId")==null?((Number)enq.get("branch_id")).longValue():number(b,"branchId");
+        String fullName=Objects.toString(enq.get("applicant_name"),"").trim();
+        String[] parts=fullName.split("\\s+",2);
+        String given=value(b,"givenName",parts.length>0&&!parts[0].isBlank()?parts[0]:fullName);
+        String family=b.get("familyName")!=null?b.get("familyName").toString():(parts.length>1?parts[1]:null);
+        String admNo=value(b,"admissionNumber","ADM-"+institutionId+"-"+enquiryId);
+        long studentId=insertId("INSERT INTO manacommunity.education_students(institution_id,community_id,branch_id,admission_number,given_name,family_name,email,phone,admission_date,created_by) VALUES (?,?,?,?,?,?,?,?,CURRENT_DATE,?) RETURNING id",
+                institutionId,cid,branchId,admNo,given,family,enq.get("email"),enq.get("phone"),uid);
+        jdbc.update("UPDATE manacommunity.education_students SET student_code=? WHERE id=? AND institution_id=? AND community_id=?","STU-"+institutionId+"-"+studentId,studentId,institutionId,cid);
+        Map<String,Object> enrollment=null;
+        Long sectionId=nullableNumber(b,"sectionId"), yearId=nullableNumber(b,"academicYearId");
+        if(sectionId!=null&&yearId!=null) {
+            enrollment=admit(actor,institutionId,studentId,Map.of("branchId",branchId,"sectionId",sectionId,"academicYearId",yearId));
+        }
+        jdbc.update("UPDATE manacommunity.education_admission_enquiries SET status='ADMITTED',converted_student_id=?,updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",
+                studentId,enquiryId,institutionId,cid);
+        Map<String,Object> student=one("SELECT * FROM manacommunity.education_students WHERE id=? AND community_id=?",studentId,cid);
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("enquiryId",enquiryId);
+        out.put("student",student);
+        if(enrollment!=null) out.put("enrollment",enrollment);
+        return out;
+    }
+
     private void addGuardians(UserPrincipal actor,long institutionId,long studentId,Object raw) {
         if(raw==null)return; long cid=community(actor);
         for(Object value:(List<?>)raw){long guardian=((Number)value).longValue(); if(users.findById(guardian).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty())throw bad("Guardian must belong to this community");jdbc.update("INSERT INTO manacommunity.education_student_guardians(institution_id,community_id,student_id,guardian_user_id,relationship,created_by) VALUES (?,?,?,?,'GUARDIAN',?)",institutionId,cid,studentId,guardian,user(actor));}

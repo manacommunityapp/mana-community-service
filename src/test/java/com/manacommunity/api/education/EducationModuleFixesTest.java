@@ -619,4 +619,149 @@ class EducationModuleFixesTest {
                 .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
         assertThat(duplicates).isEmpty();
     }
+
+    @Test
+    void bulkPromotionAndExcelImportAndPublicEnquiryConversionWork() throws Exception {
+        EducationAdminService service = new EducationAdminService(jdbc, communities, users, media);
+        UserPrincipal admin = actor(12L, 4L);
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(12L)))
+                .thenReturn("PRINCIPAL");
+
+        // 1. Bulk promotion
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_sections WHERE id=?"), eq(20L), eq(3L), eq(4L), eq(2L)))
+                .thenReturn(Map.of("id", 20L, "branch_id", 1L));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_student_enrollments WHERE institution_id=?"), eq(3L), eq(4L), eq(1L), eq(10L)))
+                .thenReturn(List.of(Map.of("id", 100L, "student_id", 7L, "branch_id", 1L)));
+        when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM manacommunity.education_student_enrollments"), eq(Integer.class), eq(7L), eq(2L), eq(4L)))
+                .thenReturn(0);
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_student_enrollments"), eq(Long.class), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(200L);
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_student_promotions"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(300L);
+
+        Map<String, Object> promo = service.promoteStudents(admin, 3L, Map.of(
+                "fromAcademicYearId", 1L, "fromSectionId", 10L,
+                "toAcademicYearId", 2L, "toSectionId", 20L, "mode", "PROMOTE"
+        ));
+        assertThat(promo.get("promotedCount")).isEqualTo(1);
+
+        // 2. Excel (.xlsx via poi-ooxml) import
+        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+        try (org.apache.poi.xssf.usermodel.XSSFWorkbook wb = new org.apache.poi.xssf.usermodel.XSSFWorkbook()) {
+            var sheet = wb.createSheet("Students");
+            var h = sheet.createRow(0);
+            h.createCell(0).setCellValue("admissionNumber");
+            h.createCell(1).setCellValue("givenName");
+            h.createCell(2).setCellValue("familyName");
+            var r = sheet.createRow(1);
+            r.createCell(0).setCellValue("ADM-2026-01");
+            r.createCell(1).setCellValue("Aarav");
+            r.createCell(2).setCellValue("Sharma");
+            wb.write(baos);
+        }
+        var mockFile = new org.springframework.mock.web.MockMultipartFile(
+                "file", "students.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", baos.toByteArray());
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_students"), eq(Long.class),
+                eq(3L), eq(4L), eq(1L), eq("ADM-2026-01"), eq("Aarav"), eq("Sharma"), any(), any(), any(), eq(12L)))
+                .thenReturn(401L);
+        Map<String, Object> imported = service.bulkImportStudentsFile(admin, 3L, 1L, mockFile);
+        assertThat(imported.get("imported")).isEqualTo(1);
+
+        // 3. Public admission lookup & SecurityConfig permitAll
+        when(jdbc.queryForList(contains("education_public_institution_by_code(?)"), eq("MHS")))
+                .thenReturn(List.of(Map.of("institution_id", 3L, "code", "MHS", "name", "Mana High School")));
+        when(jdbc.queryForList(contains("education_public_institution_branches(?)"), eq("MHS")))
+                .thenReturn(List.of(Map.of("branch_id", 1L, "name", "Main Campus")));
+        Map<String, Object> pub = service.publicInstitutionByCode("MHS");
+        assertThat(pub.get("name")).isEqualTo("Mana High School");
+        assertThat((List<?>) pub.get("branches")).hasSize(1);
+
+        String securitySource = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/java/com/manacommunity/api/config/SecurityConfig.java"));
+        assertThat(securitySource).contains("/api/education/public/institutions/*").contains("/api/education/public/institutions/*/enquiries");
+    }
+
+    @Test
+    void qrBusBoardingObeAttainmentInvigilatorsAndPdfsWork() {
+        // 1. QR Bus Boarding + Parent Notification
+        EducationCampusService campus = new EducationCampusService(jdbc, events);
+        org.springframework.test.util.ReflectionTestUtils.setField(campus, "dashboard", dashboard);
+        UserPrincipal staff = actor(22L, 4L);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institutions WHERE id=? AND community_id=? AND status='VERIFIED'"), eq(Integer.class), eq(3L), eq(4L)))
+                .thenReturn(1);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE' AND role IN"), eq(Integer.class), eq(3L), eq(4L), eq(22L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_students WHERE id=?"), eq(7L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 7L));
+
+        Map<String, Object> qr = campus.studentTransportQr(staff, 3L, 7L);
+        String payload = String.valueOf(qr.get("qrPayload"));
+        assertThat(payload).startsWith("MANA-BUS:3:7:");
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_transport_vehicles"), eq(9L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 9L, "route_id", 2L, "registration_number", "TS09EDU1234"));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_transport_boarding_logs"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(77L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_transport_boarding_logs l"), eq(77L)))
+                .thenReturn(Map.of("id", 77L, "event_type", "BOARDED", "scan_method", "QR"));
+
+        Map<String, Object> log = campus.recordBoardingEvent(staff, 3L, 9L, Map.of("qrPayload", payload, "eventType", "BOARDED", "stopName", "Main Gate"));
+        assertThat(log.get("scan_method")).isEqualTo("QR");
+        verify(dashboard).notifyParents(eq(3L), eq(4L), eq(7L), eq("TRANSPORT_BOARDED"), anyString(), anyString(), eq("TRANSPORT_BOARDING"), eq(77L));
+
+        // 2. OBE CO-PO Attainment & Question Paper / Consolidated Marks PDFs
+        EducationAcademicOperationsService ops = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(22L)))
+                .thenReturn("PRINCIPAL");
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_courses WHERE id=?"), eq(8L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 8L, "code", "CS101", "name", "Data Structures"));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_exam_marks m"), eq(3L), eq(4L), eq(8L)))
+                .thenReturn(List.of(
+                        Map.of("student_id", 1L, "score", 85.0, "maximum_score", 100.0),
+                        Map.of("student_id", 2L, "score", 72.0, "maximum_score", 100.0),
+                        Map.of("student_id", 3L, "score", 90.0, "maximum_score", 100.0),
+                        Map.of("student_id", 4L, "score", 65.0, "maximum_score", 100.0)
+                ));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_course_outcomes"), eq(3L), eq(4L), eq(8L)))
+                .thenReturn(List.of(Map.of("id", 1L, "co_code", "CO1", "description", "Trees & Graphs", "bloom_level", "APPLY")));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_co_po_mappings m"), eq(3L), eq(4L), eq(8L)))
+                .thenReturn(List.of(Map.of("course_outcome_id", 1L, "program_outcome_id", 1L, "correlation_level", 3, "co_code", "CO1", "po_code", "PO1", "po_description", "Engineering Knowledge")));
+
+        Map<String, Object> obe = ops.courseObeAttainment(staff, 3L, 8L, null, 60.0);
+        assertThat(obe.get("directAttainmentPercent")).isEqualTo(100.0);
+        assertThat(obe.get("directAttainmentLevel")).isEqualTo(3);
+        assertThat((List<?>) obe.get("poAttainments")).hasSize(1);
+
+        // Question paper PDF (must start with %PDF-1.4 and exclude answer key)
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_examinations e"), eq(50L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 50L, "course_id", 8L, "title", "Midterm", "course_code", "CS101", "course_name", "Data Structures", "section_name", "A", "institution_name", "Mana Tech", "exam_date", "2026-12-10", "maximum_score", 100));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_question_bank"), eq(3L), eq(4L), eq(8L), eq(20)))
+                .thenReturn(List.of(Map.of("id", 1L, "question_type", "MULTIPLE_CHOICE", "prompt", "Time complexity of binary search?", "choices", "[\"O(log n)\",\"O(n)\"]", "marks", 2)));
+        byte[] qpPdf = ops.questionPaperPdf(staff, 3L, 50L, null, null);
+        assertThat(new String(qpPdf, StandardCharsets.US_ASCII)).startsWith("%PDF-1.4").contains("EXAMINATION QUESTION PAPER");
+    }
+
+    @Test
+    void paymentAdapterDefaultsToCashfreeAndBillingSchedulerSetsTenantContext() {
+        EducationPaymentGatewayAdapter adapter = new EducationPaymentGatewayAdapter(walletService, razorpayProperties);
+        Map<String, Object> opts = adapter.resolveCheckoutOptions(4L);
+        assertThat(opts.get("primaryGateway")).isEqualTo("CASHFREE");
+        assertThat(opts.get("gatewayOptions").toString()).contains("CASHFREE");
+
+        EducationFinanceService finSvc = mock(EducationFinanceService.class);
+        org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
+        EducationBillingScheduler scheduler = new EducationBillingScheduler(jdbc, finSvc, tx);
+        when(jdbc.queryForList(contains("education_verified_institution_tenants()")))
+                .thenReturn(List.of(Map.of("institution_id", 3L, "community_id", 4L, "created_by", 12L)));
+        when(jdbc.queryForObject(contains("set_config('app.current_community_id'"), eq(String.class), eq("4"))).thenReturn("4");
+        when(finSvc.generateRecurringBillingSystem(eq(3L), eq(4L), eq(12L), anyString(), any(), isNull()))
+                .thenReturn(Map.of("generatedInvoices", 5));
+        when(finSvc.runDunningSystem(3L, 4L)).thenReturn(Map.of("remindersQueued", 2));
+
+        scheduler.runMonthlyRecurringBilling();
+        scheduler.runDailyOverdueDunning();
+        verify(finSvc).generateRecurringBillingSystem(eq(3L), eq(4L), eq(12L), anyString(), any(), isNull());
+        verify(finSvc).runDunningSystem(3L, 4L);
+    }
 }

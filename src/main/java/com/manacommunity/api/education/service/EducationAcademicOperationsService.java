@@ -608,6 +608,238 @@ public class EducationAcademicOperationsService {
         return out;
     }
 
+    /** OBE CO-PO Attainment Calculation (NBA/NAAC 3-level scale + weighted PO projection). */
+    @Transactional(readOnly=true)
+    public Map<String,Object> courseObeAttainment(UserPrincipal actor,long institutionId,long courseId,Long academicYearId,double targetPercent) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        if(targetPercent<=0||targetPercent>100)throw bad("targetPercent must be between 1 and 100");
+        Map<String,Object> course=one("SELECT id,code,name FROM manacommunity.education_courses WHERE id=? AND institution_id=? AND community_id=?",courseId,institutionId,cid);
+        String marksSql="""
+                SELECT m.student_id,m.score,e.maximum_score,e.id AS exam_id,e.title AS exam_title
+                FROM manacommunity.education_exam_marks m
+                JOIN manacommunity.education_examinations e ON e.id=m.examination_id AND e.community_id=m.community_id
+                WHERE e.institution_id=? AND e.community_id=? AND e.course_id=?
+                """+(academicYearId!=null?" AND e.academic_year_id=?":"");
+        List<Map<String,Object>> marks=academicYearId!=null
+                ? jdbc.queryForList(marksSql,institutionId,cid,courseId,academicYearId)
+                : jdbc.queryForList(marksSql,institutionId,cid,courseId);
+        int evaluated=marks.size();
+        int achieved=0;
+        double sumPct=0.0;
+        for(Map<String,Object> m:marks) {
+            double sc=((Number)m.get("score")).doubleValue();
+            double mx=((Number)m.get("maximum_score")).doubleValue();
+            double pct=mx>0?(sc*100.0/mx):0.0;
+            sumPct+=pct;
+            if(pct>=targetPercent) achieved++;
+        }
+        double attainmentPercent=evaluated==0?0.0:Math.round((achieved*10000.0/evaluated))/100.0;
+        double averageScorePercent=evaluated==0?0.0:Math.round((sumPct*100.0/evaluated))/100.0;
+        int attainmentLevel=attainmentPercent>=80.0?3:attainmentPercent>=70.0?2:attainmentPercent>=60.0?1:0;
+
+        List<Map<String,Object>> cos=jdbc.queryForList("SELECT id,co_code,description,bloom_level FROM manacommunity.education_course_outcomes WHERE institution_id=? AND community_id=? AND course_id=? ORDER BY co_code",institutionId,cid,courseId);
+        List<Map<String,Object>> coAttainments=new ArrayList<>();
+        for(Map<String,Object> co:cos) {
+            Map<String,Object> item=new LinkedHashMap<>(co);
+            item.put("evaluatedCount",evaluated);
+            item.put("achievedCount",achieved);
+            item.put("attainmentPercent",attainmentPercent);
+            item.put("attainmentLevel",attainmentLevel);
+            coAttainments.add(item);
+        }
+
+        List<Map<String,Object>> mappings=jdbc.queryForList("""
+                SELECT m.course_outcome_id,m.program_outcome_id,m.correlation_level,
+                       co.co_code,po.po_code,po.description AS po_description
+                FROM manacommunity.education_co_po_mappings m
+                JOIN manacommunity.education_course_outcomes co ON co.id=m.course_outcome_id
+                JOIN manacommunity.education_program_outcomes po ON po.id=m.program_outcome_id
+                WHERE m.institution_id=? AND m.community_id=? AND co.course_id=?
+                ORDER BY po.po_code,co.co_code
+                """,institutionId,cid,courseId);
+        Map<String,double[]> poAgg=new LinkedHashMap<>();
+        Map<String,String> poDesc=new LinkedHashMap<>();
+        for(Map<String,Object> mp:mappings) {
+            String poCode=String.valueOf(mp.get("po_code"));
+            poDesc.put(poCode,Objects.toString(mp.get("po_description"),""));
+            int weight=((Number)mp.get("correlation_level")).intValue();
+            double[] acc=poAgg.computeIfAbsent(poCode,k->new double[3]);
+            acc[0]+=attainmentLevel*weight;
+            acc[1]+=weight;
+            acc[2]+=1;
+        }
+        List<Map<String,Object>> poAttainments=new ArrayList<>();
+        for(Map.Entry<String,double[]> e:poAgg.entrySet()) {
+            double weightedLevel=e.getValue()[1]==0?0.0:Math.round((e.getValue()[0]/e.getValue()[1])*100.0)/100.0;
+            double avgCorr=e.getValue()[2]==0?0.0:Math.round((e.getValue()[1]/e.getValue()[2])*100.0)/100.0;
+            poAttainments.add(Map.of(
+                    "poCode",e.getKey(),
+                    "description",poDesc.getOrDefault(e.getKey(),""),
+                    "mappedCoCount",(int)e.getValue()[2],
+                    "averageCorrelation",avgCorr,
+                    "attainedLevel",weightedLevel,
+                    "attainedPercent",Math.round((weightedLevel/3.0)*10000.0)/100.0
+            ));
+        }
+
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("course",course);
+        out.put("targetPercent",targetPercent);
+        out.put("evaluatedMarks",evaluated);
+        out.put("studentsAchievingTarget",achieved);
+        out.put("averageScorePercent",averageScorePercent);
+        out.put("directAttainmentPercent",attainmentPercent);
+        out.put("directAttainmentLevel",attainmentLevel);
+        out.put("coAttainments",coAttainments);
+        out.put("poAttainments",poAttainments);
+        return out;
+    }
+
+    /** Exam Invigilator Allocation with clash check on same exam date/time window (V630). */
+    @Transactional
+    public Map<String,Object> assignInvigilator(UserPrincipal actor,long institutionId,long examId,Map<String,Object> b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        Map<String,Object> exam=one("SELECT * FROM manacommunity.education_examinations WHERE id=? AND institution_id=? AND community_id=?",examId,institutionId,cid);
+        long teacherId=num(b,"teacherUserId");
+        String role=value(b,"dutyRole","INVIGILATOR").toUpperCase(Locale.ROOT);
+        if(!Set.of("CHIEF","INVIGILATOR","RELIEVER").contains(role))throw bad("dutyRole must be CHIEF, INVIGILATOR, or RELIEVER");
+        Integer activeStaff=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE' AND role IN ('OWNER','ADMIN','PRINCIPAL','TEACHER','STAFF')",Integer.class,institutionId,cid,teacherId);
+        if(activeStaff==null||activeStaff==0)throw bad("Invigilator must have active institution teaching/staff membership");
+        Integer clash=jdbc.queryForObject("""
+                SELECT COUNT(*) FROM manacommunity.education_exam_invigilators iv
+                JOIN manacommunity.education_examinations e ON e.id=iv.examination_id AND e.community_id=iv.community_id
+                WHERE iv.institution_id=? AND iv.community_id=? AND iv.teacher_user_id=? AND iv.examination_id<>?
+                  AND e.exam_date=? AND e.status<>'CANCELLED'
+                  AND (e.starts_at IS NULL OR ?::time IS NULL OR (e.starts_at < COALESCE(?::time, TIME '23:59:59') AND COALESCE(e.ends_at, TIME '23:59:59') > ?::time))
+                """,Integer.class,institutionId,cid,teacherId,examId,exam.get("exam_date"),exam.get("starts_at"),exam.get("ends_at"),exam.get("starts_at"));
+        if(clash!=null&&clash>0)throw bad("Invigilator is already assigned to an overlapping examination on this date");
+        Long id=jdbc.queryForObject("""
+                INSERT INTO manacommunity.education_exam_invigilators(institution_id,community_id,examination_id,teacher_user_id,room,duty_role,assigned_by)
+                VALUES (?,?,?,?,?,?,?)
+                ON CONFLICT (examination_id,teacher_user_id) DO UPDATE SET room=EXCLUDED.room,duty_role=EXCLUDED.duty_role,assigned_by=EXCLUDED.assigned_by,assigned_at=NOW()
+                RETURNING id
+                """,Long.class,institutionId,cid,examId,teacherId,b.get("room"),role,user(actor));
+        return one("SELECT iv.*,u.full_name AS teacher_name,u.email AS teacher_email FROM manacommunity.education_exam_invigilators iv JOIN manacommunity.app_user u ON u.id=iv.teacher_user_id WHERE iv.id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> invigilators(UserPrincipal actor,long institutionId,long examId) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        return jdbc.queryForList("""
+                SELECT iv.*,u.full_name AS teacher_name,u.email AS teacher_email,e.title AS exam_title,e.exam_date,e.starts_at,e.ends_at
+                FROM manacommunity.education_exam_invigilators iv
+                JOIN manacommunity.app_user u ON u.id=iv.teacher_user_id
+                JOIN manacommunity.education_examinations e ON e.id=iv.examination_id
+                WHERE iv.institution_id=? AND iv.community_id=? AND iv.examination_id=?
+                ORDER BY iv.duty_role,u.full_name
+                """,institutionId,cid,examId);
+    }
+
+    @Transactional
+    public Map<String,Object> removeInvigilator(UserPrincipal actor,long institutionId,long examId,long invigilatorId) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        int n=jdbc.update("DELETE FROM manacommunity.education_exam_invigilators WHERE id=? AND institution_id=? AND community_id=? AND examination_id=?",invigilatorId,institutionId,cid,examId);
+        if(n==0)throw notFound("Invigilator assignment not found");
+        return Map.of("removed",true,"id",invigilatorId);
+    }
+
+    /** Generates printable Examination Question Paper PDF from Question Bank (excluding answer keys). */
+    @Transactional(readOnly=true)
+    public byte[] questionPaperPdf(UserPrincipal actor,long institutionId,long examId,List<Long> questionIds,Integer limit) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        Map<String,Object> exam=one("""
+                SELECT e.*,c.name AS course_name,c.code AS course_code,s.name AS section_name,i.name AS institution_name
+                FROM manacommunity.education_examinations e
+                JOIN manacommunity.education_courses c ON c.id=e.course_id
+                JOIN manacommunity.education_sections s ON s.id=e.section_id
+                JOIN manacommunity.education_institutions i ON i.id=e.institution_id
+                WHERE e.id=? AND e.institution_id=? AND e.community_id=?
+                """,examId,institutionId,cid);
+        long courseId=((Number)exam.get("course_id")).longValue();
+        int maxQ=limit==null?20:Math.max(1,Math.min(100,limit));
+        List<Map<String,Object>> bank=jdbc.queryForList(
+                "SELECT id,question_type,prompt,choices::text AS choices,difficulty,marks FROM manacommunity.education_question_bank WHERE institution_id=? AND community_id=? AND course_id=? AND active=true ORDER BY id LIMIT ?",
+                institutionId,cid,courseId,maxQ);
+        if(questionIds!=null&&!questionIds.isEmpty()) {
+            Set<Long> pick=new HashSet<>(questionIds);
+            bank=bank.stream().filter(q->pick.contains(((Number)q.get("id")).longValue())).toList();
+        }
+        List<String> lines=new ArrayList<>();
+        lines.add("Institution: "+Objects.toString(exam.get("institution_name"),""));
+        lines.add("Course: "+Objects.toString(exam.get("course_code"),"")+" - "+Objects.toString(exam.get("course_name"),"")+"  |  Section: "+Objects.toString(exam.get("section_name"),""));
+        lines.add("Exam Date: "+Objects.toString(exam.get("exam_date"),"")+"  |  Time: "+Objects.toString(exam.get("starts_at"),"TBA")+" - "+Objects.toString(exam.get("ends_at"),"TBA"));
+        lines.add("Max Marks: "+Objects.toString(exam.get("maximum_score"),"")+"  |  Passing Marks: "+Objects.toString(exam.get("passing_score"),"N/A"));
+        if(exam.get("instructions")!=null) lines.add("Instructions: "+exam.get("instructions"));
+        lines.add("----------------------------------------------------------------------");
+        if(bank.isEmpty()) {
+            lines.add("No active questions found in question bank for this course.");
+        } else {
+            int idx=1;
+            for(Map<String,Object> q:bank) {
+                lines.add("Q"+idx+". ["+q.get("marks")+" Marks | "+q.get("question_type")+"] "+Objects.toString(q.get("prompt"),""));
+                if(q.get("choices")!=null&&!q.get("choices").toString().isBlank()) {
+                    lines.add("    Options: "+q.get("choices").toString());
+                }
+                idx++;
+            }
+        }
+        return EducationPdfRenderer.renderDocument(
+                "EXAMINATION QUESTION PAPER",
+                Objects.toString(exam.get("title"),"Exam #"+examId),
+                lines,
+                "Confidential Question Paper — Mana Community Education ERP"
+        );
+    }
+
+    /** Generates Consolidated Section Marks Sheet PDF across all exams for an academic year. */
+    @Transactional(readOnly=true)
+    public byte[] consolidatedMarksPdf(UserPrincipal actor,long institutionId,long sectionId,Long academicYearId) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        Map<String,Object> sec=one("""
+                SELECT s.name AS section_name,c.name AS class_name,i.name AS institution_name,y.name AS year_name,s.academic_year_id
+                FROM manacommunity.education_sections s
+                JOIN manacommunity.education_classes c ON c.id=s.class_id
+                JOIN manacommunity.education_institutions i ON i.id=s.institution_id
+                JOIN manacommunity.education_academic_years y ON y.id=s.academic_year_id
+                WHERE s.id=? AND s.institution_id=? AND s.community_id=?
+                """,sectionId,institutionId,cid);
+        long yearId=academicYearId!=null?academicYearId:((Number)sec.get("academic_year_id")).longValue();
+        List<Map<String,Object>> rows=jdbc.queryForList("""
+                SELECT st.admission_number,st.given_name,st.family_name,
+                       COUNT(m.id) AS exams_taken,
+                       COALESCE(SUM(m.score),0) AS total_score,
+                       COALESCE(SUM(e.maximum_score),0) AS total_max
+                FROM manacommunity.education_student_enrollments enr
+                JOIN manacommunity.education_students st ON st.id=enr.student_id
+                LEFT JOIN manacommunity.education_examinations e ON e.section_id=enr.section_id AND e.academic_year_id=enr.academic_year_id AND e.institution_id=enr.institution_id AND e.community_id=enr.community_id
+                LEFT JOIN manacommunity.education_exam_marks m ON m.examination_id=e.id AND m.student_id=st.id AND m.community_id=enr.community_id
+                WHERE enr.institution_id=? AND enr.community_id=? AND enr.section_id=? AND enr.academic_year_id=? AND enr.status='ACTIVE'
+                GROUP BY st.id,st.admission_number,st.given_name,st.family_name
+                ORDER BY total_score DESC,st.given_name
+                """,institutionId,cid,sectionId,yearId);
+        List<String> lines=new ArrayList<>();
+        lines.add("Institution: "+Objects.toString(sec.get("institution_name"),""));
+        lines.add("Class / Section: "+Objects.toString(sec.get("class_name"),"")+" - "+Objects.toString(sec.get("section_name"),"")+"  |  Academic Year: "+Objects.toString(sec.get("year_name"),""));
+        lines.add("Total Enrolled Students: "+rows.size());
+        lines.add("----------------------------------------------------------------------");
+        lines.add("Rank | Adm No | Student Name | Exams | Score / Max | Percent");
+        int rank=1;
+        for(Map<String,Object> r:rows) {
+            double sc=((Number)r.get("total_score")).doubleValue();
+            double mx=((Number)r.get("total_max")).doubleValue();
+            double pct=mx>0?Math.round((sc*10000.0/mx))/100.0:0.0;
+            String name=(Objects.toString(r.get("given_name"),"")+" "+Objects.toString(r.get("family_name"),"")).trim();
+            lines.add(String.format("#%d | %s | %s | %s | %.1f / %.1f | %.1f%%",
+                    rank++, Objects.toString(r.get("admission_number"),"-"), name, r.get("exams_taken"), sc, mx, pct));
+        }
+        return EducationPdfRenderer.renderDocument(
+                "CONSOLIDATED MARKS SHEET",
+                Objects.toString(sec.get("class_name"),"")+" - "+Objects.toString(sec.get("section_name"),"Section #"+sectionId),
+                lines,
+                "Generated by Mana Community Education ERP"
+        );
+    }
+
     private String gradeFor(long institutionId,long cid,String scaleName,double maximum,double score){if(scaleName==null||scaleName.isBlank())return null;double percent=maximum==0?0:score*100.0/maximum;try{return jdbc.queryForObject("SELECT grade FROM manacommunity.education_grading_scales WHERE institution_id=? AND community_id=? AND name=? AND minimum_percent<=? AND (maximum_percent>? OR (maximum_percent=100 AND ?=100)) ORDER BY minimum_percent DESC LIMIT 1",String.class,institutionId,cid,scaleName,percent,percent,percent);}catch(Exception ignored){return null;}}
     private Map<String,Object> reportCard(long id,long cid){Map<String,Object>m=one("SELECT id,student_id,academic_year_id,term,status,snapshot::text AS snapshot,generated_at,published_at FROM manacommunity.education_report_cards WHERE id=? AND community_id=?",id,cid);return m;}
     private void requireManageSection(UserPrincipal p,long institutionId,long section,long year,long course){if(superAdmin(p))return;String role=memberRole(p,institutionId);if(Set.of("OWNER","ADMIN","PRINCIPAL").contains(role))return;if(!"TEACHER".equals(role))throw forbidden("Institution administrator or assigned teacher role is required");Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_teacher_allocations WHERE institution_id=? AND community_id=? AND section_id=? AND academic_year_id=? AND course_id=? AND teacher_user_id=? AND active=true",Integer.class,institutionId,community(p),section,year,course,user(p));if(n==null||n==0)throw forbidden("Teacher is not assigned to this section and course");}

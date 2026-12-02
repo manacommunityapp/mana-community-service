@@ -94,4 +94,7 @@ public class EducationFinanceController {
     public List<Map<String,Object>> dunningRules(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.dunningRules(actor,institutionId);}
     @PostMapping("/dunning/run")
     public Map<String,Object> runDunning(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.runDunning(actor,institutionId);}
+
+    @GetMapping("/checkout-options")
+    public Map<String,Object> checkoutOptions(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.checkoutOptions(actor,institutionId);}
 }
