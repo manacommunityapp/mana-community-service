@@ -4,10 +4,10 @@ Updated: 2026-12-02
 
 ## Git status
 
-All Education ERP & EduSys core parity changes (excluding external provider integrations) are implemented across:
-- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V632` + `V634`–`V635`, `EducationPdfRenderer`, `EducationCacheConfig` + `EducationReadCache`, `EducationNotificationDeliveryListener` (`AFTER_COMMIT` + `@Async`), `EducationPaymentGatewayAdapter` (`CASHFREE` primary + `RAZORPAY`), `EducationBillingScheduler`, `EducationModuleGateService`, 10 REST controllers, 12 services, `EducationModuleFixesTest`, `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
-- **Web (`mana-community-app`, `main`)**: 10-tab multilingual (`en/te/hi/ta/kn/mr`) workspace (`EducationHub.tsx` + `PublicAdmissionForm.tsx` + `PublicInstitutionMicrosite.tsx` + `EducationS3UploadField.tsx` + 9 modular panels including `EducationP1ParityPanel.tsx` & `EducationP2ConsolidationPanel.tsx`), full `educationService.ts`, and `src/services/__tests__/educationService.test.ts` (API parity suite across all controllers).
-- **Mobile (`mana-community-mobile`, `main`)**: 10-tab multilingual (`en/te/hi/ta/kn/mr`) screen (`app/education/index.tsx` + `services/educationOfflineQueue.ts` + `services/educationI18n.ts` + `EducationS3UploadPicker.tsx` + 9 modular panels including `EducationP1ParityPanel.tsx` & `EducationP2ConsolidationPanel.tsx`) and full `services/educationService.ts`.
+All Education ERP & EduSys core parity changes (excluding external vendor credentials/infra) are implemented across:
+- **Backend (`mana-community-service`)**: Migrations `V615`–`V635` active (`V636`–`V637` deferred `SELECT 1;` placeholders on working tree alongside `@ConditionalOnProperty(name="app.education.edusys.enabled", matchIfMissing=false)`), `EducationPdfRenderer`, `EducationCacheConfig` + `EducationReadCache`, `EducationNotificationDeliveryListener` (`AFTER_COMMIT` + `@Async`), `EducationPaymentGatewayAdapter` (`CASHFREE` primary + `RAZORPAY`), `EducationBillingScheduler`, `EducationModuleGateService`, 10 active REST controllers + gated `EducationEduSysController`, 13 services, `EducationModuleFixesTest`, `EducationControllersWebMvcTest`, `EducationEduSysServiceTest` (including in-process `HttpServer` TCP test), `FrontendBackendContractSyncTest`, and `EducationLivePostgresIntegrationTest`.
+- **Web (`mana-community-app`, `main`)**: 10-tab multilingual (`en/te/hi/ta/kn/mr`) workspace (`EducationHub.tsx` + `PublicAdmissionForm.tsx` + `PublicInstitutionMicrosite.tsx` + `EducationEduSysIntegrationPanel.tsx` + `EducationS3UploadField.tsx` + modular panels), `educationService.ts`, `src/services/__tests__/educationService.test.ts` (API parity suite), and `e2e/education/education-erp.spec.ts` (`[mocked-api]` + `LIVE_API_URL` `[live-backend]` smoke checks).
+- **Mobile (`mana-community-mobile`, `main`)**: 10-tab multilingual (`en/te/hi/ta/kn/mr`) screen (`app/education/index.tsx` + `services/educationOfflineQueue.ts` + `services/educationI18n.ts` + `EducationS3UploadPicker.tsx` + modular panels) and `services/educationService.ts`.
 
 Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-unregister-status` in `mana-community-app` and `mana-community-mobile` were left untouched and excluded from `main`.
 
@@ -74,12 +74,11 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 - **SMS / push / email verification**: Test live delivery and retries via `UnifiedNotificationService` providers.
 
 ### 2. Live PostgreSQL & end-to-end integration validation
-- Local PostgreSQL (`localhost:5432`) is reachable, but requires a SCRAM password (`DB_PASSWORD` env var) not present in this shell session (and Docker is not installed locally). Backend unit/WebMvc/contract suites (`27/27`), Web `educationService.test.ts` (`2/2`), and Mobile `tsc --noEmit` (`0` errors) passed after `V632` changes.
-- Run once with your local DB password to repair any prior failed `617` row and migrate through `V632`:
+- Local PostgreSQL (`localhost:5432`) is reachable, but requires a SCRAM password (`DB_PASSWORD` env var) not present in offline shell sessions (so `EducationLivePostgresIntegrationTest` skips unless `DB_PASSWORD` is exported, or fails closed when `REQUIRE_LIVE_POSTGRES=true`).
+- Run once with your local DB password to repair any prior failed `617` row and migrate through `V639`:
   `$env:DB_PASSWORD="<your-pg-password>"; .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local" "-Dspring-boot.run.arguments=--app.flyway.repair-on-startup=true"`
-- Add live-DB integration tests verifying composite FKs, `uq_education_daily_attendance`, fail-closed RLS, `SECURITY DEFINER` cross-community helpers, and Spring Security role boundaries.
-- Run Playwright Web E2E and Mobile EAS runtime tests.
-- Full consolidated tracker: [07-education-erp-pending-and-rollout.md](file:///D:/Application/applications/mana%20community/documents/pending/07-education-erp-pending-and-rollout.md).
+- Run live Postgres RLS + `V615`–`V639` verification (`REQUIRE_LIVE_POSTGRES=true`), unmocked `LIVE_API_URL` Web Playwright E2E, Mobile EAS runtime smoke tests, and confirm official EduSys vendor API docs before enabling live EduSys connector mode (`endpointsVerified=true`).
+- Full consolidated trackers: [07-education-erp-pending-and-rollout.md](file:///D:/Application/applications/mana%20community/documents/pending/07-education-erp-pending-and-rollout.md) and [08-education-production-cutover-checklist.md](file:///D:/Application/applications/mana%20community/documents/pending/08-education-production-cutover-checklist.md).
 
 ## Suggested next enhancements status (beyond P0–P2 scope, V626–V632)
 

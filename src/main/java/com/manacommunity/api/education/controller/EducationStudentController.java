@@ -50,8 +50,16 @@ public class EducationStudentController {
     public Map<String,Object> attachDocument(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.attachDocument(actor,institutionId,studentId,body);}
     @GetMapping("/institutions/{institutionId}/students/{studentId}/documents")
     public List<Map<String,Object>> documents(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.documents(actor,institutionId,studentId);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/documents/{documentId}/versions")
+    public List<Map<String,Object>> documentVersions(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long documentId){return service.documentVersions(actor,institutionId,studentId,documentId);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/documents/audit")
+    public List<Map<String,Object>> documentAudit(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.documentAudit(actor,institutionId,studentId);}
+    @PostMapping("/institutions/{institutionId}/documents/{documentId}/download")
+    public Map<String,Object> recordDocumentDownload(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long documentId){return service.recordDocumentDownload(actor,institutionId,documentId);}
     @PostMapping("/institutions/{institutionId}/documents/{documentId}/review")
     public Map<String,Object> reviewDocument(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long documentId,@RequestBody Map<String,Object> body){return service.reviewDocument(actor,institutionId,documentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/lifecycle")
+    public Map<String,Object> studentLifecycle(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.studentLifecycle(actor,institutionId,studentId);}
 
     @PostMapping("/institutions/{institutionId}/students/{studentId}/attendance") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> recordAttendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.recordAttendance(actor,institutionId,studentId,body);}

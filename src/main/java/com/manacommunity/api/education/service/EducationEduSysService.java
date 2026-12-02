@@ -6,6 +6,7 @@ import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.*;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,6 +38,7 @@ import java.util.*;
 @Slf4j
 @Service
 @RequiredArgsConstructor
+@ConditionalOnProperty(name = "app.education.edusys.enabled", havingValue = "true", matchIfMissing = false)
 public class EducationEduSysService {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Set<String> VALID_SCOPES = Set.of("STUDENTS", "ATTENDANCE", "FEES", "MARKS");
@@ -273,7 +275,7 @@ public class EducationEduSysService {
             try {
                 RestTemplate rt = createRestTemplate();
                 ResponseEntity<String> resp = rt.exchange(
-                        URI.create(stripTrailingSlash(baseUrl) + healthPath),
+                        resolveLiveCallUri(baseUrl, healthPath),
                         HttpMethod.GET,
                         new HttpEntity<>(headers),
                         String.class);
@@ -1366,7 +1368,7 @@ public class EducationEduSysService {
         applyOutboundAuthHeaders(headers, connector);
 
         String syncPath = resolveEndpointPath(connector.get("sync_path"), DEFAULT_SYNC_PATH);
-        URI targetUri = URI.create(stripTrailingSlash(str(connector.get("base_url"))) + syncPath);
+        URI targetUri = resolveLiveCallUri(str(connector.get("base_url")), syncPath);
         RestTemplate rt = createRestTemplate();
 
         ResponseEntity<String> resp = null;
@@ -1820,6 +1822,10 @@ public class EducationEduSysService {
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    protected URI resolveLiveCallUri(String baseUrl, String path) {
+        return URI.create(stripTrailingSlash(baseUrl) + path);
     }
 
     private static boolean isSandbox(Map<String, Object> connector) {

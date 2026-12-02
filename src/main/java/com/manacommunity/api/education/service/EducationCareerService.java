@@ -52,7 +52,7 @@ public class EducationCareerService {
         return Map.of("students",students,"attendance",attendance,"academics",academics,"finance",finance,"campus",campus,"career",career);
     }
 
-    /** Time-series attendance, monthly fee collection vs invoiced, and section cohort exam trends (V632). */
+    /** Time-series attendance, fee aging, exam performance, workload, retention, branch comparison & course completion trends. */
     @Transactional(readOnly=true)
     public Map<String,Object> analyticsTrends(UserPrincipal a,long institution,int days) {
         Scope s=admin(a,institution);
@@ -70,12 +70,29 @@ public class EducationCareerService {
         List<Map<String,Object>> financeMonthly=jdbc.queryForList("""
                 SELECT TO_CHAR(DATE_TRUNC('month',created_at),'YYYY-MM') AS month,
                        COALESCE(SUM(net_amount),0) AS invoiced,
-                       COALESCE(SUM(paid_amount),0) AS collected
+                       COALESCE(SUM(paid_amount),0) AS collected,
+                       COALESCE(SUM(net_amount-paid_amount),0) AS outstanding
                 FROM manacommunity.education_fee_invoices
                 WHERE institution_id=? AND community_id=?
                 GROUP BY DATE_TRUNC('month',created_at)
                 ORDER BY DATE_TRUNC('month',created_at) DESC
                 LIMIT 6
+                """,institution,s.c);
+        List<Map<String,Object>> overdueAging=jdbc.queryForList("""
+                SELECT CASE
+                           WHEN CURRENT_DATE - i.due_date <= 30 THEN '0_30_DAYS'
+                           WHEN CURRENT_DATE - i.due_date <= 60 THEN '31_60_DAYS'
+                           ELSE 'OVER_60_DAYS'
+                       END AS bucket,
+                       COUNT(*) AS invoice_count,
+                       COALESCE(SUM(fi.net_amount - fi.paid_amount),0) AS overdue_amount
+                FROM manacommunity.education_fee_invoices fi
+                JOIN finance_invoice i ON i.id=fi.invoice_id
+                WHERE fi.institution_id=? AND fi.community_id=?
+                  AND fi.status IN ('ISSUED','PARTIAL')
+                  AND i.due_date < CURRENT_DATE
+                GROUP BY 1
+                ORDER BY 1
                 """,institution,s.c);
         List<Map<String,Object>> cohortExams=jdbc.queryForList("""
                 SELECT sec.id AS section_id,sec.name AS section_name,c.name AS class_name,
@@ -90,7 +107,148 @@ public class EducationCareerService {
                 ORDER BY avg_percent DESC,sec.name
                 LIMIT 12
                 """,institution,s.c);
-        return Map.of("days",window,"attendanceDaily",attendanceDaily,"financeMonthly",financeMonthly,"cohortExams",cohortExams);
+        List<Map<String,Object>> studentPerformanceTrend=jdbc.queryForList("""
+                SELECT TO_CHAR(DATE_TRUNC('month',e.exam_date),'YYYY-MM') AS month,
+                       COUNT(m.id) AS graded_count,
+                       COALESCE(ROUND(AVG(CASE WHEN e.maximum_score>0 THEN m.score*100.0/e.maximum_score END)::numeric,1),0) AS avg_percent
+                FROM manacommunity.education_examinations e
+                LEFT JOIN manacommunity.education_exam_marks m ON m.examination_id=e.id AND m.community_id=e.community_id
+                WHERE e.institution_id=? AND e.community_id=? AND e.exam_date >= CURRENT_DATE - INTERVAL '180 days'
+                GROUP BY DATE_TRUNC('month',e.exam_date)
+                ORDER BY DATE_TRUNC('month',e.exam_date)
+                """,institution,s.c);
+        List<Map<String,Object>> teacherWorkload=jdbc.queryForList("""
+                SELECT ta.teacher_user_id,
+                       COALESCE(u.full_name,'Teacher #'||ta.teacher_user_id) AS teacher_name,
+                       COUNT(DISTINCT ta.section_id) AS sections_count,
+                       COUNT(DISTINCT ta.course_id) AS courses_count,
+                       COUNT(DISTINCT tt.id) AS weekly_periods,
+                       COUNT(DISTINCT lp.id) AS lesson_plans_count
+                FROM manacommunity.education_teacher_allocations ta
+                LEFT JOIN manacommunity.app_user u ON u.id=ta.teacher_user_id
+                LEFT JOIN manacommunity.education_timetable_entries tt
+                  ON tt.institution_id=ta.institution_id AND tt.community_id=ta.community_id
+                 AND tt.teacher_user_id=ta.teacher_user_id AND tt.section_id=ta.section_id
+                 AND tt.course_id=ta.course_id AND tt.active=TRUE
+                LEFT JOIN manacommunity.education_lesson_plans lp
+                  ON lp.institution_id=ta.institution_id AND lp.community_id=ta.community_id
+                 AND lp.section_id=ta.section_id AND lp.course_id=ta.course_id
+                WHERE ta.institution_id=? AND ta.community_id=? AND ta.active=TRUE
+                GROUP BY ta.teacher_user_id,u.full_name
+                ORDER BY weekly_periods DESC,sections_count DESC
+                LIMIT 20
+                """,institution,s.c);
+        Map<String,Object> retentionSummary=new LinkedHashMap<>(one("""
+                SELECT COUNT(*) AS total_students,
+                       COUNT(*) FILTER(WHERE status='ADMITTED') AS admitted_students,
+                       COUNT(*) FILTER(WHERE status='GRADUATED') AS graduated_students,
+                       COUNT(*) FILTER(WHERE status IN ('WITHDRAWN','REJECTED')) AS withdrawn_or_rejected,
+                       (SELECT COUNT(*) FROM manacommunity.education_student_transfers WHERE institution_id=? AND community_id=?) AS internal_transfers
+                FROM manacommunity.education_students
+                WHERE institution_id=? AND community_id=?
+                """,institution,s.c,institution,s.c));
+        long admittedCount=((Number)retentionSummary.getOrDefault("admitted_students",0)).longValue();
+        long graduatedCount=((Number)retentionSummary.getOrDefault("graduated_students",0)).longValue();
+        long withdrawnCount=((Number)retentionSummary.getOrDefault("withdrawn_or_rejected",0)).longValue();
+        long denom=admittedCount+graduatedCount+withdrawnCount;
+        double retentionRate=denom==0?100.0:Math.round(((admittedCount+graduatedCount)*1000.0)/denom)/10.0;
+        retentionSummary.put("retention_rate_percent",retentionRate);
+        List<Map<String,Object>> branchComparison=jdbc.queryForList("""
+                SELECT b.id AS branch_id,b.code AS branch_code,b.name AS branch_name,b.city,
+                       COUNT(DISTINCT st.id) FILTER(WHERE st.status='ADMITTED') AS active_students,
+                       COUNT(DISTINCT ta.teacher_user_id) AS active_teachers,
+                       COALESCE((SELECT SUM(fi.paid_amount) FROM manacommunity.education_fee_invoices fi
+                                 JOIN manacommunity.education_students s2 ON s2.id=fi.student_id AND s2.community_id=fi.community_id
+                                 WHERE s2.branch_id=b.id AND fi.institution_id=b.institution_id AND fi.community_id=b.community_id),0) AS fee_collected
+                FROM manacommunity.education_branches b
+                LEFT JOIN manacommunity.education_students st ON st.branch_id=b.id AND st.institution_id=b.institution_id AND st.community_id=b.community_id
+                LEFT JOIN manacommunity.education_teacher_allocations ta ON ta.branch_id=b.id AND ta.institution_id=b.institution_id AND ta.community_id=b.community_id AND ta.active=TRUE
+                WHERE b.institution_id=? AND b.community_id=? AND b.status='ACTIVE'
+                GROUP BY b.id,b.code,b.name,b.city
+                ORDER BY active_students DESC,b.name
+                """,institution,s.c);
+        List<Map<String,Object>> courseCompletion=jdbc.queryForList("""
+                SELECT c.id AS course_id,c.code AS course_code,c.name AS course_name,
+                       COUNT(DISTINCT su.id) AS syllabus_units_total,
+                       COUNT(DISTINCT lp.id) AS total_lesson_plans,
+                       COUNT(DISTINCT lp.id) FILTER(WHERE lp.status IN ('COMPLETED','DELIVERED','PUBLISHED')) AS completed_lesson_plans
+                FROM manacommunity.education_courses c
+                LEFT JOIN manacommunity.education_curricula cur ON cur.course_id=c.id AND cur.institution_id=c.institution_id AND cur.community_id=c.community_id
+                LEFT JOIN manacommunity.education_syllabus_units su ON su.curriculum_id=cur.id AND su.community_id=cur.community_id
+                LEFT JOIN manacommunity.education_lesson_plans lp ON lp.course_id=c.id AND lp.institution_id=c.institution_id AND lp.community_id=c.community_id
+                WHERE c.institution_id=? AND c.community_id=? AND c.active=TRUE
+                GROUP BY c.id,c.code,c.name
+                ORDER BY completed_lesson_plans DESC,c.name
+                LIMIT 20
+                """,institution,s.c);
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("days",window);
+        out.put("attendanceDaily",attendanceDaily);
+        out.put("financeMonthly",financeMonthly);
+        out.put("overdueAging",overdueAging);
+        out.put("cohortExams",cohortExams);
+        out.put("studentPerformanceTrend",studentPerformanceTrend);
+        out.put("teacherWorkload",teacherWorkload);
+        out.put("retentionSummary",retentionSummary);
+        out.put("branchComparison",branchComparison);
+        out.put("courseCompletion",courseCompletion);
+        return out;
+    }
+
+    /** Full portable JSON data export for an institution to avoid vendor lock-in, with audit logging. */
+    @Transactional
+    public Map<String,Object> exportInstitutionBundle(UserPrincipal a,long institution) {
+        Scope s=admin(a,institution);
+        Map<String,Object> inst=one("SELECT * FROM manacommunity.education_institutions WHERE id=? AND community_id=?",institution,s.c);
+        List<Map<String,Object>> branches=jdbc.queryForList("SELECT * FROM manacommunity.education_branches WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> academicYears=jdbc.queryForList("SELECT * FROM manacommunity.education_academic_years WHERE institution_id=? AND community_id=? ORDER BY starts_on",institution,s.c);
+        List<Map<String,Object>> courses=jdbc.queryForList("SELECT * FROM manacommunity.education_courses WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> classes=jdbc.queryForList("SELECT * FROM manacommunity.education_classes WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> sections=jdbc.queryForList("SELECT * FROM manacommunity.education_sections WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> students=jdbc.queryForList("SELECT * FROM manacommunity.education_students WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> guardians=jdbc.queryForList("SELECT * FROM manacommunity.education_student_guardians WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> enrollments=jdbc.queryForList("SELECT * FROM manacommunity.education_student_enrollments WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> promotions=jdbc.queryForList("SELECT * FROM manacommunity.education_student_promotions WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> transfers=jdbc.queryForList("SELECT * FROM manacommunity.education_student_transfers WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> documents=jdbc.queryForList("SELECT * FROM manacommunity.education_student_documents WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> attendance=jdbc.queryForList("SELECT * FROM manacommunity.education_attendance_records WHERE institution_id=? AND community_id=? ORDER BY attendance_date DESC,id",institution,s.c);
+        List<Map<String,Object>> academicRecords=jdbc.queryForList("SELECT * FROM manacommunity.education_academic_records WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> examMarks=jdbc.queryForList("SELECT * FROM manacommunity.education_exam_marks WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> reportCards=jdbc.queryForList("SELECT * FROM manacommunity.education_report_cards WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> feeInvoices=jdbc.queryForList("SELECT * FROM manacommunity.education_fee_invoices WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> feePayments=jdbc.queryForList("SELECT * FROM manacommunity.education_fee_payments WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        List<Map<String,Object>> alumni=jdbc.queryForList("SELECT * FROM manacommunity.education_alumni_profiles WHERE institution_id=? AND community_id=? ORDER BY id",institution,s.c);
+        int totalRecords=1+branches.size()+academicYears.size()+courses.size()+classes.size()+sections.size()
+                +students.size()+guardians.size()+enrollments.size()+promotions.size()+transfers.size()+documents.size()
+                +attendance.size()+academicRecords.size()+examMarks.size()+reportCards.size()+feeInvoices.size()+feePayments.size()+alumni.size();
+        long exportId=insert("INSERT INTO manacommunity.education_data_export_logs(institution_id,community_id,export_format,included_scopes,record_count,exported_by) VALUES (?,?,'JSON',?,?,?) RETURNING id",
+                institution,s.c,"INSTITUTION,STRUCTURE,STUDENTS,LIFECYCLE,DOCUMENTS,ATTENDANCE,ACADEMICS,FINANCE,ALUMNI",totalRecords,s.u);
+        Map<String,Object> bundle=new LinkedHashMap<>();
+        bundle.put("exportId",exportId);
+        bundle.put("schemaVersion","mana.education.portability.v1");
+        bundle.put("exportedAt",java.time.OffsetDateTime.now().toString());
+        bundle.put("exportedByUserId",s.u);
+        bundle.put("recordCount",totalRecords);
+        bundle.put("institution",inst);
+        bundle.put("branches",branches);
+        bundle.put("academicYears",academicYears);
+        bundle.put("courses",courses);
+        bundle.put("classes",classes);
+        bundle.put("sections",sections);
+        bundle.put("students",students);
+        bundle.put("guardians",guardians);
+        bundle.put("enrollments",enrollments);
+        bundle.put("promotions",promotions);
+        bundle.put("transfers",transfers);
+        bundle.put("documents",documents);
+        bundle.put("attendanceRecords",attendance);
+        bundle.put("academicRecords",academicRecords);
+        bundle.put("examMarks",examMarks);
+        bundle.put("reportCards",reportCards);
+        bundle.put("feeInvoices",feeInvoices);
+        bundle.put("feePayments",feePayments);
+        bundle.put("alumniProfiles",alumni);
+        return bundle;
     }
 
     @Transactional

@@ -80,10 +80,14 @@ public class EducationStudentService {
         return jdbc.queryForMap("SELECT * FROM manacommunity.education_student_guardians WHERE id=? AND community_id=?",link.get("id"),cid);
     }
 
+    private static final Set<String> VAULT_DOCUMENT_TYPES = Set.of(
+            "BIRTH_CERTIFICATE", "TRANSFER_CERTIFICATE", "MEDICAL",
+            "PHOTO", "ACADEMIC_CERTIFICATE", "ADMISSION", "OTHER"
+    );
+
     @Transactional(readOnly=true)
     public List<Map<String,Object>> children(UserPrincipal actor) {
-        long cid=community(actor);long uid=user(actor);
-        return jdbc.queryForList("SELECT s.id,s.institution_id,s.student_code,s.admission_number,s.given_name,s.family_name,s.preferred_name,s.status,g.relationship,g.is_primary_contact,b.name AS branch_name FROM manacommunity.education_student_guardians g JOIN manacommunity.education_students s ON s.id=g.student_id AND s.institution_id=g.institution_id AND s.community_id=g.community_id JOIN manacommunity.education_branches b ON b.id=s.branch_id AND b.institution_id=s.institution_id AND b.community_id=s.community_id WHERE g.guardian_user_id=? AND g.community_id=? AND g.status='ACTIVE' AND g.portal_access=true ORDER BY g.is_primary_contact DESC,s.given_name,s.family_name",uid,cid);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_parent_children_directory(?)", user(actor));
     }
 
     @Transactional
@@ -143,25 +147,84 @@ public class EducationStudentService {
 
     @Transactional
     public Map<String,Object> attachDocument(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
-        long cid=community(actor);student(institutionId,studentId,cid);if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot add documents for this student");
+        long cid=community(actor);long uid=user(actor);student(institutionId,studentId,cid);if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot add documents for this student");
         UUID mediaId=parseUuid(body.get("mediaId"),"mediaId");var file=media.findByExternalIdAndCommunityIdAndDeletedFalse(mediaId,cid).orElseThrow(()->bad("Uploaded document not found"));
-        if(file.getModule()!=MediaModule.EDUCATION||!studentModuleId(studentId).equals(file.getModuleId())||!Objects.equals(file.getUploadedBy(),user(actor)))throw bad("Document must be uploaded by you for this student in the EDUCATION module");
-        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_student_documents(institution_id,community_id,student_id,media_id,document_type,display_name,visibility,uploaded_by) VALUES (?,?,?,?,?,?,?,?) RETURNING id",Long.class,institutionId,cid,studentId,mediaId,required(body,"documentType").toUpperCase(Locale.ROOT),required(body,"displayName"),Boolean.TRUE.equals(body.get("guardianVisible"))?"GUARDIAN":"ADMIN",user(actor));
+        if(file.getModule()!=MediaModule.EDUCATION||!studentModuleId(studentId).equals(file.getModuleId())||!Objects.equals(file.getUploadedBy(),uid))throw bad("Document must be uploaded by you for this student in the EDUCATION module");
+        String docType=normalizeVaultDocType(required(body,"documentType"));
+        Date expiresAt=optionalDate(body,"expiresOn");
+        String issuer=body.get("issuer")==null?null:body.get("issuer").toString().trim();
+
+        List<Map<String,Object>> prevRows=jdbc.queryForList("SELECT id,version_number FROM manacommunity.education_student_documents WHERE institution_id=? AND community_id=? AND student_id=? AND document_type=? AND is_latest=TRUE ORDER BY version_number DESC LIMIT 1",institutionId,cid,studentId,docType);
+        Long prevId=prevRows.isEmpty()?null:((Number)prevRows.get(0).get("id")).longValue();
+        int nextVersion=prevRows.isEmpty()?1:(((Number)prevRows.get(0).get("version_number")).intValue()+1);
+        if(prevId!=null) {
+            jdbc.update("UPDATE manacommunity.education_student_documents SET is_latest=FALSE WHERE institution_id=? AND community_id=? AND student_id=? AND document_type=? AND is_latest=TRUE",institutionId,cid,studentId,docType);
+        }
+
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_student_documents(institution_id,community_id,student_id,media_id,document_type,display_name,visibility,version_number,previous_document_id,is_latest,expires_at,issuer,uploaded_by) VALUES (?,?,?,?,?,?,?,?,?,TRUE,?,?,?) RETURNING id",
+                Long.class,institutionId,cid,studentId,mediaId,docType,required(body,"displayName"),Boolean.TRUE.equals(body.get("guardianVisible"))?"GUARDIAN":"ADMIN",nextVersion,prevId,expiresAt,issuer,uid);
+        logDocumentAudit(institutionId,cid,id,studentId,uid,prevId!=null?"VERSION":"UPLOAD","v"+nextVersion+(issuer!=null?" · "+issuer:""));
         return jdbc.queryForMap("SELECT * FROM manacommunity.education_student_documents WHERE id=? AND community_id=?",id,cid);
     }
 
     @Transactional(readOnly=true)
     public List<Map<String,Object>> documents(UserPrincipal actor,long institutionId,long studentId) {
         long cid=community(actor);student(institutionId,studentId,cid);boolean staff=isStaff(actor,institutionId);if(!staff&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access this student's documents");
-        String sql="SELECT id,student_id,media_id,document_type,display_name,visibility,status,uploaded_at,reviewed_at,review_note FROM manacommunity.education_student_documents WHERE institution_id=? AND community_id=? AND student_id=?"+(staff?"":" AND visibility='GUARDIAN' AND status='APPROVED'")+" ORDER BY uploaded_at DESC";
+        String sql="SELECT id,student_id,media_id,document_type,display_name,visibility,status,version_number,previous_document_id,is_latest,expires_at,issuer,(expires_at IS NOT NULL AND expires_at<CURRENT_DATE) AS expired,(expires_at IS NOT NULL AND expires_at>=CURRENT_DATE AND expires_at<=CURRENT_DATE+30) AS expiring_soon,uploaded_at,reviewed_at,review_note FROM manacommunity.education_student_documents WHERE institution_id=? AND community_id=? AND student_id=?"+(staff?"":" AND visibility='GUARDIAN' AND status='APPROVED'")+" ORDER BY is_latest DESC,uploaded_at DESC";
         return jdbc.queryForList(sql,institutionId,cid,studentId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> documentVersions(UserPrincipal actor,long institutionId,long studentId,long documentId) {
+        long cid=community(actor);student(institutionId,studentId,cid);boolean staff=isStaff(actor,institutionId);if(!staff&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access document version history");
+        Map<String,Object> doc=jdbc.queryForMap("SELECT document_type FROM manacommunity.education_student_documents WHERE id=? AND institution_id=? AND community_id=? AND student_id=?",documentId,institutionId,cid,studentId);
+        return jdbc.queryForList("SELECT id,document_type,display_name,media_id,version_number,previous_document_id,is_latest,status,visibility,expires_at,issuer,uploaded_by,uploaded_at,reviewed_at FROM manacommunity.education_student_documents WHERE institution_id=? AND community_id=? AND student_id=? AND document_type=?"+(staff?"":" AND visibility='GUARDIAN' AND status='APPROVED'")+" ORDER BY version_number DESC,uploaded_at DESC",institutionId,cid,studentId,doc.get("document_type"));
+    }
+
+    @Transactional
+    public Map<String,Object> recordDocumentDownload(UserPrincipal actor,long institutionId,long documentId) {
+        long cid=community(actor);long uid=user(actor);
+        Map<String,Object> doc;
+        try {
+            doc=jdbc.queryForMap("SELECT * FROM manacommunity.education_student_documents WHERE id=? AND institution_id=? AND community_id=?",documentId,institutionId,cid);
+        } catch (org.springframework.dao.EmptyResultDataAccessException e) {
+            throw notFound("Student document not found");
+        }
+        long studentId=((Number)doc.get("student_id")).longValue();
+        boolean staff=isStaff(actor,institutionId);
+        if(!staff && !(isGuardian(actor,studentId,cid) && "GUARDIAN".equals(doc.get("visibility")) && "APPROVED".equals(doc.get("status")))) {
+            throw forbidden("You do not have permission to download this document");
+        }
+        if(doc.get("expires_at") instanceof Date exp && exp.toLocalDate().isBefore(LocalDate.now()) && !staff) {
+            throw bad("Document has expired; contact institution administrator for renewal");
+        }
+        logDocumentAudit(institutionId,cid,documentId,studentId,uid,"DOWNLOAD","Audited vault download");
+        Map<String,Object> out=new LinkedHashMap<>(doc);
+        out.put("downloadAudited",true);
+        return out;
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> documentAudit(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access document audit logs");
+        return jdbc.queryForList("""
+                SELECT a.id,a.document_id,a.action,a.note,a.actor_user_id,u.full_name AS actor_name,d.document_type,d.display_name,d.version_number,a.created_at
+                FROM manacommunity.education_student_document_audit a
+                JOIN manacommunity.education_student_documents d ON d.id=a.document_id
+                LEFT JOIN manacommunity.app_user u ON u.id=a.actor_user_id
+                WHERE a.institution_id=? AND a.community_id=? AND a.student_id=?
+                ORDER BY a.created_at DESC,a.id DESC LIMIT 100
+                """,institutionId,cid,studentId);
     }
 
     @Transactional
     public Map<String,Object> reviewDocument(UserPrincipal actor,long institutionId,long documentId,Map<String,Object> body) {
         long cid=community(actor);requireAdmin(actor,institutionId);String status=required(body,"status").toUpperCase(Locale.ROOT);if(!Set.of("APPROVED","REJECTED").contains(status))throw bad("status must be APPROVED or REJECTED");
         int changed=jdbc.update("UPDATE manacommunity.education_student_documents SET status=?,review_note=?,reviewed_by=?,reviewed_at=NOW() WHERE id=? AND institution_id=? AND community_id=? AND status='PENDING'",status,body.get("reviewNote"),user(actor),documentId,institutionId,cid);if(changed==0)throw notFound("Pending student document not found");
-        return jdbc.queryForMap("SELECT * FROM manacommunity.education_student_documents WHERE id=? AND community_id=?",documentId,cid);
+        Map<String,Object> saved=jdbc.queryForMap("SELECT * FROM manacommunity.education_student_documents WHERE id=? AND community_id=?",documentId,cid);
+        logDocumentAudit(institutionId,cid,documentId,((Number)saved.get("student_id")).longValue(),user(actor),"APPROVED".equals(status)?"APPROVE":"REJECT",Objects.toString(body.get("reviewNote"),null));
+        return saved;
     }
 
     @Transactional
@@ -472,6 +535,61 @@ public class EducationStudentService {
                 RETURNING id
                 """,Long.class,institutionId,cid,entryId,studentId,uid,body.get("note"));
         return jdbc.queryForMap("SELECT * FROM manacommunity.education_digital_diary_acks WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> studentLifecycle(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);
+        Map<String,Object> stu=student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access this student's lifecycle");
+
+        List<Map<String,Object>> enrollments=jdbc.queryForList("""
+                SELECT e.*,b.name AS branch_name,sec.name AS section_name,y.name AS academic_year_name
+                FROM manacommunity.education_student_enrollments e
+                LEFT JOIN manacommunity.education_branches b ON b.id=e.branch_id
+                LEFT JOIN manacommunity.education_sections sec ON sec.id=e.section_id
+                LEFT JOIN manacommunity.education_academic_years y ON y.id=e.academic_year_id
+                WHERE e.institution_id=? AND e.community_id=? AND e.student_id=? ORDER BY e.enrolled_on ASC,e.id ASC
+                """,institutionId,cid,studentId);
+        List<Map<String,Object>> promotions=jdbc.queryForList("""
+                SELECT p.*,fy.name AS from_year_name,ty.name AS to_year_name
+                FROM manacommunity.education_student_promotions p
+                LEFT JOIN manacommunity.education_academic_years fy ON fy.id=p.from_academic_year_id
+                LEFT JOIN manacommunity.education_academic_years ty ON ty.id=p.to_academic_year_id
+                WHERE p.institution_id=? AND p.community_id=? AND p.student_id=? ORDER BY p.promoted_at ASC
+                """,institutionId,cid,studentId);
+        List<Map<String,Object>> transfers=jdbc.queryForList("SELECT * FROM manacommunity.education_student_transfers WHERE institution_id=? AND community_id=? AND student_id=? ORDER BY transferred_on ASC",institutionId,cid,studentId);
+        List<Map<String,Object>> reportCards=jdbc.queryForList("SELECT id,academic_year_id,term_name,overall_grade,percentage,status,published_at,created_at FROM manacommunity.education_report_cards WHERE institution_id=? AND community_id=? AND student_id=? ORDER BY created_at ASC",institutionId,cid,studentId);
+        List<Map<String,Object>> certificates=jdbc.queryForList("SELECT id,certificate_type,certificate_number,title,status,issued_at FROM manacommunity.education_certificates WHERE institution_id=? AND community_id=? AND student_id=? ORDER BY issued_at ASC",institutionId,cid,studentId);
+        List<Map<String,Object>> alumni=jdbc.queryForList("SELECT * FROM manacommunity.education_alumni_profiles WHERE institution_id=? AND community_id=? AND student_id=?",institutionId,cid,studentId);
+
+        List<Map<String,Object>> stages=new ArrayList<>();
+        stages.add(Map.of("stage","ADMISSION","date",String.valueOf(stu.get("admission_date")),"detail","Student "+stu.get("student_code")+" registered ("+stu.get("status")+")"));
+        for(Map<String,Object> e:enrollments) stages.add(Map.of("stage","ENROLLMENT","date",String.valueOf(e.get("enrolled_on")),"detail",e.get("academic_year_name")+" · "+e.get("section_name")+" ("+e.get("status")+")"));
+        for(Map<String,Object> rc:reportCards) stages.add(Map.of("stage","ACADEMIC_PROGRESS","date",String.valueOf(rc.get("created_at")),"detail","Report Card "+rc.get("term_name")+": "+rc.get("percentage")+"% ("+rc.get("overall_grade")+")"));
+        for(Map<String,Object> p:promotions) stages.add(Map.of("stage",String.valueOf(p.get("action")),"date",String.valueOf(p.get("promoted_at")),"detail",Objects.toString(p.get("from_year_name"),"")+" -> "+Objects.toString(p.get("to_year_name"),"Graduated")));
+        for(Map<String,Object> tr:transfers) stages.add(Map.of("stage","TRANSFER","date",String.valueOf(tr.get("transferred_on")),"detail",Objects.toString(tr.get("reason"),"Section/Branch transfer")));
+        for(Map<String,Object> c:certificates) stages.add(Map.of("stage","GRADUATION_CREDENTIAL","date",String.valueOf(c.get("issued_at")),"detail",c.get("certificate_type")+" #"+c.get("certificate_number")));
+        for(Map<String,Object> al:alumni) stages.add(Map.of("stage","ALUMNI","date",String.valueOf(al.get("created_at")),"detail","Alumni Class of "+al.get("graduation_year")+" ("+al.get("status")+")"));
+
+        Map<String,Object> out=new LinkedHashMap<>();
+        out.put("student",stu);
+        out.put("enrollments",enrollments);
+        out.put("promotions",promotions);
+        out.put("transfers",transfers);
+        out.put("reportCards",reportCards);
+        out.put("certificates",certificates);
+        out.put("alumniProfile",alumni.isEmpty()?null:alumni.get(0));
+        out.put("stages",stages);
+        return out;
+    }
+
+    private String normalizeVaultDocType(String raw) {
+        String up=raw.trim().toUpperCase(Locale.ROOT);
+        return VAULT_DOCUMENT_TYPES.contains(up)?up:"OTHER";
+    }
+    private void logDocumentAudit(long inst,long cid,long docId,long stuId,long actorId,String action,String note) {
+        jdbc.update("INSERT INTO manacommunity.education_student_document_audit(institution_id,community_id,document_id,student_id,actor_user_id,action,note) VALUES (?,?,?,?,?,?,?)",inst,cid,docId,stuId,actorId,action,note);
     }
 
     private Map<String,Object> student(long institutionId,long studentId,long cid){try{return jdbc.queryForMap("SELECT * FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,cid);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw notFound("Student not found");}}

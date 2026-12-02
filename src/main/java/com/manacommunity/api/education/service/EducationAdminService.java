@@ -66,7 +66,7 @@ public class EducationAdminService {
     @Transactional(readOnly = true)
     public List<Map<String,Object>> institutions(UserPrincipal actor) {
         long communityId = community(actor);
-        return jdbc.queryForList("SELECT i.* FROM manacommunity.education_institutions i JOIN manacommunity.education_institution_members m ON m.institution_id=i.id AND m.community_id=i.community_id WHERE i.community_id=? AND m.user_id=? AND m.status='ACTIVE' ORDER BY i.created_at DESC", communityId, user(actor));
+        return jdbc.queryForList("SELECT i.*, m.role AS my_role FROM manacommunity.education_institutions i JOIN manacommunity.education_institution_members m ON m.institution_id=i.id AND m.community_id=i.community_id WHERE i.community_id=? AND m.user_id=? AND m.status='ACTIVE' ORDER BY i.created_at DESC", communityId, user(actor));
     }
 
     @Transactional(readOnly = true)
@@ -529,8 +529,26 @@ public class EducationAdminService {
                 jdbc.update("UPDATE manacommunity.education_students SET status='GRADUATED',updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,cid);
                 long pid=insertId("INSERT INTO manacommunity.education_student_promotions(institution_id,community_id,student_id,from_enrollment_id,to_enrollment_id,from_academic_year_id,to_academic_year_id,from_section_id,to_section_id,action,reason,promoted_by) VALUES (?,?,?,?,NULL,?,NULL,?,NULL,'GRADUATED',?,?) RETURNING id",
                         institutionId,cid,studentId,fromEnrId,fromYear,fromSection,reason,uid);
+                Long alumniProfileId=null;
+                if(!Boolean.FALSE.equals(b.get("autoCreateAlumni"))) {
+                    List<Long> existingAlumni=jdbc.queryForList("SELECT id FROM manacommunity.education_alumni_profiles WHERE institution_id=? AND community_id=? AND student_id=?",Long.class,institutionId,cid,studentId);
+                    if(existingAlumni.isEmpty()) {
+                        Long alumniUserId=jdbc.queryForList("SELECT user_id FROM manacommunity.education_student_accounts WHERE institution_id=? AND community_id=? AND student_id=?",Long.class,institutionId,cid,studentId).stream().findFirst().orElse(null);
+                        int gradYear=b.get("graduationYear") instanceof Number gy ? gy.intValue() : jdbc.queryForObject("SELECT COALESCE(EXTRACT(YEAR FROM ends_on)::INT, EXTRACT(YEAR FROM CURRENT_DATE)::INT) FROM manacommunity.education_academic_years WHERE id=? AND institution_id=? AND community_id=?",Integer.class,fromYear,institutionId,cid);
+                        String courseName=b.get("courseName")!=null?b.get("courseName").toString():jdbc.queryForList("SELECT c.name FROM manacommunity.education_sections sec JOIN manacommunity.education_classes c ON c.id=sec.class_id AND c.community_id=sec.community_id WHERE sec.id=? AND sec.community_id=?",String.class,fromSection,cid).stream().findFirst().orElse(null);
+                        alumniProfileId=insertId("INSERT INTO manacommunity.education_alumni_profiles(institution_id,community_id,student_id,alumni_user_id,graduation_year,qualification,course_name,visibility,available_to_mentor,status,created_by) VALUES (?,?,?,?,?,?,?,'INSTITUTION',FALSE,'ACTIVE',?) RETURNING id",
+                                institutionId,cid,studentId,alumniUserId,gradYear,b.get("qualification"),courseName,uid);
+                    } else {
+                        alumniProfileId=existingAlumni.get(0);
+                    }
+                }
                 graduated++;
-                records.add(Map.of("promotionId",pid,"studentId",studentId,"action","GRADUATED"));
+                Map<String,Object> rec=new LinkedHashMap<>();
+                rec.put("promotionId",pid);
+                rec.put("studentId",studentId);
+                rec.put("action","GRADUATED");
+                if(alumniProfileId!=null) rec.put("alumniProfileId",alumniProfileId);
+                records.add(rec);
             } else {
                 Integer already=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_enrollments WHERE student_id=? AND academic_year_id=? AND status='ACTIVE' AND community_id=?",Integer.class,studentId,toYear,cid);
                 if(already!=null&&already>0) { skipped++; continue; }

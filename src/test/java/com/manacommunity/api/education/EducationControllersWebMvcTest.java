@@ -276,5 +276,30 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/institutions/1/students/7/attendance/audit"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].previous_status").value("ABSENT"));
+
+        when(studentService.documentVersions(any(), eq(1L), eq(7L), eq(15L))).thenReturn(List.of(Map.of("id", 15, "version_number", 2, "is_latest", true)));
+        mockMvc.perform(get("/api/education/institutions/1/students/7/documents/15/versions"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].version_number").value(2));
+
+        when(studentService.documentAudit(any(), eq(1L), eq(7L))).thenReturn(List.of(Map.of("id", 1, "action", "DOWNLOAD")));
+        mockMvc.perform(get("/api/education/institutions/1/students/7/documents/audit"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("DOWNLOAD"));
+
+        when(studentService.recordDocumentDownload(any(), eq(1L), eq(15L))).thenReturn(Map.of("documentId", 15, "downloadAudited", true));
+        mockMvc.perform(post("/api/education/institutions/1/documents/15/download").with(csrf()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.downloadAudited").value(true));
+
+        when(studentService.studentLifecycle(any(), eq(1L), eq(7L))).thenReturn(Map.of("student", Map.of("id", 7, "status", "GRADUATED"), "stages", List.of(Map.of("stage", "ADMISSION"))));
+        mockMvc.perform(get("/api/education/institutions/1/students/7/lifecycle"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stages[0].stage").value("ADMISSION"));
+
+        when(careerService.exportInstitutionBundle(any(), eq(1L))).thenReturn(Map.of("exportId", 88, "schemaVersion", "mana.education.portability.v1", "recordCount", 12));
+        mockMvc.perform(get("/api/education/institutions/1/export-bundle"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.schemaVersion").value("mana.education.portability.v1"));
     }
 }

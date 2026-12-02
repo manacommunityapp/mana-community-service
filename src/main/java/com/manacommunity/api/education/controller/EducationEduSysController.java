@@ -3,6 +3,7 @@ package com.manacommunity.api.education.controller;
 import com.manacommunity.api.education.service.EducationEduSysService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -10,11 +11,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * EDU-015: External EduSys Integration Proof of Concept endpoints.
+ * EDU-015: External EduSys Integration endpoints (disabled/hidden until enabled explicitly).
  */
 @RestController
 @RequestMapping("/api/education")
 @RequiredArgsConstructor
+@ConditionalOnProperty(name = "app.education.edusys.enabled", havingValue = "true", matchIfMissing = false)
 public class EducationEduSysController {
     private final EducationEduSysService service;
 
@@ -72,15 +74,15 @@ public class EducationEduSysController {
     }
 
     @PostMapping("/institutions/{institutionId}/edusys/pause")
-    public Map<String, Object> pauseSync(@AuthenticationPrincipal UserPrincipal actor,
-                                         @PathVariable long institutionId) {
-        return service.pauseSync(actor, institutionId);
+    public Map<String, Object> pauseConnector(@AuthenticationPrincipal UserPrincipal actor,
+                                              @PathVariable long institutionId) {
+        return service.pauseConnector(actor, institutionId);
     }
 
     @PostMapping("/institutions/{institutionId}/edusys/resume")
-    public Map<String, Object> resumeSync(@AuthenticationPrincipal UserPrincipal actor,
-                                          @PathVariable long institutionId) {
-        return service.resumeSync(actor, institutionId);
+    public Map<String, Object> resumeConnector(@AuthenticationPrincipal UserPrincipal actor,
+                                               @PathVariable long institutionId) {
+        return service.resumeConnector(actor, institutionId);
     }
 
     @PostMapping("/institutions/{institutionId}/edusys/webhooks/simulate")

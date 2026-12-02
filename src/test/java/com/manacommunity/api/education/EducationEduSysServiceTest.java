@@ -972,4 +972,97 @@ class EducationEduSysServiceTest {
         verify(jdbc).update(contains("INSERT INTO manacommunity.education_edusys_dead_letters"),
                 eq(55L), eq(9L), eq(7L), eq(942L), eq("STUDENT"), eq(101L), anyString(), contains("HTTP 503"), eq(2));
     }
+
+    @Test
+    void liveHttpRoundTripOverTcpSendsRealHeadersRetries503AndReconcilesAcks() throws Exception {
+        java.util.List<String> authHeaders = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> tenantHeaders = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> postedBodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.atomic.AtomicInteger syncAttempts = new java.util.concurrent.atomic.AtomicInteger(0);
+
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        server.createContext("/vendor/health", exchange -> {
+            authHeaders.add(exchange.getRequestHeaders().getFirst("Authorization"));
+            tenantHeaders.add(exchange.getRequestHeaders().getFirst("X-EduSys-Tenant"));
+            byte[] ok = "{\"healthy\":true}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, ok.length);
+            try (var os = exchange.getResponseBody()) { os.write(ok); }
+        });
+        server.createContext("/vendor/sync", exchange -> {
+            authHeaders.add(exchange.getRequestHeaders().getFirst("Authorization"));
+            tenantHeaders.add(exchange.getRequestHeaders().getFirst("X-EduSys-Tenant"));
+            String reqBody = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            postedBodies.add(reqBody);
+            int attempt = syncAttempts.incrementAndGet();
+            if (attempt == 1) {
+                byte[] err = "temporary unavailable".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(503, err.length);
+                try (var os = exchange.getResponseBody()) { os.write(err); }
+                return;
+            }
+            byte[] ack = "{\"acknowledgements\":[{\"localId\":101,\"externalId\":\"LIVE-EXT-101\",\"status\":\"SUCCESS\"}]}"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, ack.length);
+            try (var os = exchange.getResponseBody()) { os.write(ack); }
+        });
+        server.start();
+
+        try {
+            EducationEduSysService tcpService = new EducationEduSysService(jdbc, new ObjectMapper(), fieldEncryption) {
+                @Override
+                protected InetAddress[] resolveHostAddresses(String host) {
+                    return new InetAddress[]{publicExampleIp()};
+                }
+                @Override
+                protected java.net.URI resolveLiveCallUri(String baseUrl, String path) {
+                    return java.net.URI.create("http://127.0.0.1:" + port + path);
+                }
+                @Override
+                protected void sleepRetryBackoff(int attempt) {
+                    // fast unit-test backoff
+                }
+            };
+
+            when(jdbc.queryForObject(contains("education_institution_members"), eq(String.class), eq(9L), eq(7L), eq(1L)))
+                    .thenReturn("ADMIN");
+            when(jdbc.queryForList(contains("FROM manacommunity.education_edusys_connectors"), eq(9L), eq(7L)))
+                    .thenReturn(List.of(Map.ofEntries(
+                            Map.entry("id", 55L),
+                            Map.entry("institution_id", 9L),
+                            Map.entry("community_id", 7L),
+                            Map.entry("tenant_code", "DPS-LIVE"),
+                            Map.entry("base_url", "https://edusys.example.edu"),
+                            Map.entry("sync_mode", "LIVE"),
+                            Map.entry("endpoints_verified", true),
+                            Map.entry("health_path", "/vendor/health"),
+                            Map.entry("sync_path", "/vendor/sync"),
+                            Map.entry("api_key_enc", fieldEncryption.encrypt("real-secret-token")),
+                            Map.entry("enabled_scopes", "STUDENTS")
+                    )));
+
+            Map<String, Object> healthRes = tcpService.testConnection(admin, 9L);
+            assertThat(healthRes.get("connected")).isEqualTo(true);
+
+            when(jdbc.queryForList(contains("FROM manacommunity.education_students"), eq(9L), eq(7L), eq(100), eq(0)))
+                    .thenReturn(List.of(Map.of("id", 101L, "admission_number", "A-101", "given_name", "Riya")));
+            when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_edusys_sync_runs"), eq(Long.class), any(Object[].class)))
+                    .thenReturn(990L);
+            when(jdbc.queryForMap(contains("FROM manacommunity.education_edusys_sync_runs"), eq(990L), eq(9L), eq(7L)))
+                    .thenReturn(Map.of("id", 990L, "status", "SYNCED", "records_succeeded", 1));
+
+            Map<String, Object> syncRes = tcpService.runSync(admin, 9L, Map.of("direction", "EXPORT_TO_EDUSYS", "entityScope", "STUDENTS", "dryRun", false));
+            assertThat(syncRes.get("status")).isEqualTo("SYNCED");
+            assertThat(syncAttempts.get()).isEqualTo(2);
+            assertThat(authHeaders).containsOnly("Bearer real-secret-token");
+            assertThat(tenantHeaders).containsOnly("DPS-LIVE");
+            assertThat(postedBodies).hasSize(2);
+            assertThat(postedBodies.get(1)).contains("\"admission_number\":\"A-101\"").contains("\"entityType\":\"STUDENT\"");
+            verify(jdbc).update(contains("education_edusys_external_mappings"), eq(55L), eq(9L), eq(7L), eq("STUDENT"), eq(101L), eq("LIVE-EXT-101"));
+        } finally {
+            server.stop(0);
+        }
+    }
 }

@@ -914,14 +914,30 @@ class EducationModuleFixesTest {
         assertThat(canteenPlan.get("charge_type")).isEqualTo("CANTEEN");
 
         EducationCareerService career = new EducationCareerService(jdbc, media);
-        when(jdbc.queryForList(contains("GROUP BY attendance_date"), eq(3L), eq(4L), eq(30)))
+        lenient().when(jdbc.queryForList(contains("GROUP BY attendance_date"), eq(3L), eq(4L), eq(30)))
                 .thenReturn(List.of(Map.of("day", "2026-12-01", "total", 30, "present", 28, "absent", 2)));
-        when(jdbc.queryForList(contains("DATE_TRUNC('month',created_at)"), eq(3L), eq(4L)))
+        lenient().when(jdbc.queryForList(contains("DATE_TRUNC('month',created_at)"), eq(3L), eq(4L)))
                 .thenReturn(List.of(Map.of("month", "2026-12", "invoiced", 50000, "collected", 42000)));
-        when(jdbc.queryForList(contains("FROM manacommunity.education_sections sec"), eq(3L), eq(4L)))
+        lenient().when(jdbc.queryForList(contains("WHEN CURRENT_DATE - i.due_date"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("bucket", "0_30_DAYS", "invoice_count", 2, "overdue_amount", 8000)));
+        lenient().when(jdbc.queryForList(contains("FROM manacommunity.education_sections sec"), eq(3L), eq(4L)))
                 .thenReturn(List.of(Map.of("section_id", 2L, "section_name", "Sec A", "avg_percent", 84.5)));
+        lenient().when(jdbc.queryForList(contains("DATE_TRUNC('month',e.exam_date)"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("month", "2026-12", "graded_count", 15, "avg_percent", 82.0)));
+        lenient().when(jdbc.queryForList(contains("FROM manacommunity.education_teacher_allocations ta"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("teacher_user_id", 20L, "teacher_name", "Teacher #20", "weekly_periods", 12)));
+        lenient().when(jdbc.queryForMap(contains("COUNT(*) AS total_students"), eq(3L), eq(4L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("total_students", 20, "admitted_students", 18, "graduated_students", 1, "withdrawn_or_rejected", 1, "internal_transfers", 2));
+        lenient().when(jdbc.queryForList(contains("FROM manacommunity.education_branches b"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("branch_id", 1L, "branch_name", "Main", "active_students", 18, "fee_collected", 42000)));
+        lenient().when(jdbc.queryForList(contains("FROM manacommunity.education_courses c"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("course_id", 5L, "course_name", "Math", "completed_lesson_plans", 4, "total_lesson_plans", 6)));
         Map<String, Object> trends = career.analyticsTrends(principal, 3L, 30);
         assertThat((List<?>) trends.get("attendanceDaily")).hasSize(1);
+        assertThat((List<?>) trends.get("overdueAging")).hasSize(1);
+        assertThat((List<?>) trends.get("teacherWorkload")).hasSize(1);
+        assertThat((List<?>) trends.get("branchComparison")).hasSize(1);
+        assertThat((List<?>) trends.get("courseCompletion")).hasSize(1);
 
         // 3. Cross-community moderation & Commerce/SchoolBus horizontal bridge links
         EducationEcosystemService eco = new EducationEcosystemService(jdbc);
@@ -1076,5 +1092,108 @@ class EducationModuleFixesTest {
         ));
         assertThat(updated.get("status")).isEqualTo("PRESENT");
         verify(jdbc).update(contains("INSERT INTO manacommunity.education_attendance_audit"), eq(5L), eq(2L), eq(501L), eq(7L), any(), eq("ABSENT"), eq("PRESENT"), eq("Medical excuse verified"), eq(22L));
+    }
+
+    @Test
+    void v638ParentIdentityVaultVersioningDownloadAuditAndLifecycleWorkCleanly() {
+        EducationStudentService svc = new EducationStudentService(jdbc, users, media, dashboard);
+        UserPrincipal parent = actor(55L, 9L);
+
+        when(jdbc.queryForList(contains("FROM manacommunity.education_parent_children_directory"), eq(55L)))
+                .thenReturn(List.of(
+                        Map.of("id", 1L, "institution_name", "School A", "institution_community_id", 2L),
+                        Map.of("id", 2L, "institution_name", "School B", "institution_community_id", 3L)
+                ));
+        List<Map<String, Object>> children = svc.children(parent);
+        assertThat(children).hasSize(2);
+
+        UserPrincipal staff = actor(20L, 2L);
+        UUID mediaUuid = UUID.randomUUID();
+        var file = new com.manacommunity.api.media.entity.MediaObject();
+        file.setExternalId(mediaUuid);
+        file.setCommunityId(2L);
+        file.setModule(com.manacommunity.api.media.entity.MediaModule.EDUCATION);
+        file.setModuleId("student-7");
+        file.setUploadedBy(20L);
+        when(media.findByExternalIdAndCommunityIdAndDeletedFalse(mediaUuid, 2L)).thenReturn(Optional.of(file));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_students WHERE id=?"), eq(7L), eq(5L), eq(2L)))
+                .thenReturn(Map.of("id", 7L, "student_code", "STU-7", "status", "GRADUATED", "admission_date", Date.valueOf(LocalDate.of(2024, 6, 1))));
+        when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM manacommunity.education_institution_members"), eq(Integer.class), eq(5L), eq(2L), eq(20L)))
+                .thenReturn(1);
+        when(jdbc.queryForList(contains("WHERE institution_id=? AND community_id=? AND student_id=? AND document_type=? AND is_latest=TRUE"), eq(5L), eq(2L), eq(7L), eq("BIRTH_CERTIFICATE")))
+                .thenReturn(List.of(Map.of("id", 10L, "version_number", 1)));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_student_documents"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), eq(2), eq(10L), any(), any(), any()))
+                .thenReturn(11L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_student_documents WHERE id=?"), eq(11L), eq(2L)))
+                .thenReturn(Map.of("id", 11L, "version_number", 2, "is_latest", true));
+
+        Map<String, Object> versioned = svc.attachDocument(staff, 5L, 7L, Map.of(
+                "mediaId", mediaUuid.toString(),
+                "documentType", "BIRTH_CERTIFICATE",
+                "displayName", "Birth Cert v2",
+                "issuer", "Municipal Corp",
+                "guardianVisible", true
+        ));
+        assertThat(versioned.get("version_number")).isEqualTo(2);
+        verify(jdbc).update(contains("SET is_latest=FALSE"), eq(5L), eq(2L), eq(7L), eq("BIRTH_CERTIFICATE"));
+        verify(jdbc).update(contains("INSERT INTO manacommunity.education_student_document_audit"), eq(5L), eq(2L), eq(11L), eq(7L), eq(20L), eq("VERSION"), any());
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_student_documents WHERE id=? AND institution_id=?"), eq(11L), eq(5L), eq(2L)))
+                .thenReturn(Map.of("id", 11L, "student_id", 7L, "visibility", "GUARDIAN", "status", "APPROVED"));
+        Map<String, Object> dl = svc.recordDocumentDownload(staff, 5L, 11L);
+        assertThat(dl.get("downloadAudited")).isEqualTo(true);
+        verify(jdbc).update(contains("INSERT INTO manacommunity.education_student_document_audit"), eq(5L), eq(2L), eq(11L), eq(7L), eq(20L), eq("DOWNLOAD"), any());
+
+        Map<String, Object> lifecycle = svc.studentLifecycle(staff, 5L, 7L);
+        assertThat(lifecycle).containsKeys("student", "enrollments", "promotions", "transfers", "reportCards", "certificates", "stages");
+        assertThat((List<?>) lifecycle.get("stages")).isNotEmpty();
+    }
+
+    @Test
+    void v638GraduationAutoAlumniExpandedAnalyticsAndPortabilityExportWork() {
+        EducationAdminService adminSvc = new EducationAdminService(jdbc, communities, users, media);
+        UserPrincipal admin = actor(20L, 4L);
+
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn("ADMIN");
+        when(jdbc.queryForList(contains("FROM manacommunity.education_student_enrollments WHERE institution_id=?"), eq(3L), eq(4L), eq(10L), eq(100L)))
+                .thenReturn(List.of(Map.of("id", 50L, "student_id", 7L, "branch_id", 2L)));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_student_promotions"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(701L);
+        when(jdbc.queryForList(contains("FROM manacommunity.education_alumni_profiles WHERE institution_id=?"), eq(Long.class), eq(3L), eq(4L), eq(7L)))
+                .thenReturn(List.of());
+        when(jdbc.queryForList(contains("FROM manacommunity.education_student_accounts WHERE institution_id=?"), eq(Long.class), eq(3L), eq(4L), eq(7L)))
+                .thenReturn(List.of(99L));
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_academic_years WHERE id=?"), eq(Integer.class), eq(10L), eq(3L), eq(4L)))
+                .thenReturn(2026);
+        when(jdbc.queryForList(contains("FROM manacommunity.education_sections sec JOIN manacommunity.education_classes c"), eq(String.class), eq(100L), eq(4L)))
+                .thenReturn(List.of("Grade 12"));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_alumni_profiles"), eq(Long.class), eq(3L), eq(4L), eq(7L), eq(99L), eq(2026), any(), eq("Grade 12"), eq(20L)))
+                .thenReturn(801L);
+
+        Map<String, Object> gradOut = adminSvc.promoteStudents(admin, 3L, Map.of(
+                "mode", "GRADUATE",
+                "fromAcademicYearId", 10L,
+                "fromSectionId", 100L
+        ));
+        assertThat(gradOut.get("graduatedCount")).isEqualTo(1);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> gradRecs = (List<Map<String, Object>>) gradOut.get("records");
+        assertThat(gradRecs.get(0).get("alumniProfileId")).isEqualTo(801L);
+
+        EducationCareerService career = new EducationCareerService(jdbc, media);
+        when(jdbc.queryForObject(contains("SELECT COUNT(*) FROM manacommunity.education_institution_members"), eq(Integer.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(1);
+        when(jdbc.queryForMap(contains("SELECT role FROM manacommunity.education_institution_members"), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(Map.of("role", "ADMIN"));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_institutions WHERE id=? AND community_id=?"), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 3L, "name", "Mana High"));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_data_export_logs"), eq(Long.class), eq(3L), eq(4L), anyString(), anyInt(), eq(20L)))
+                .thenReturn(902L);
+
+        Map<String, Object> bundle = career.exportInstitutionBundle(admin, 3L);
+        assertThat(bundle.get("exportId")).isEqualTo(902L);
+        assertThat(bundle.get("schemaVersion")).isEqualTo("mana.education.portability.v1");
+        assertThat((Integer) bundle.get("recordCount")).isGreaterThanOrEqualTo(1);
     }
 }

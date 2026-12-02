@@ -53,6 +53,8 @@ public class EducationCareerController {
     public Map<String,Object> analytics(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.analytics(a,institutionId);}
     @GetMapping("/api/education/institutions/{institutionId}/reports/trends")
     public Map<String,Object> analyticsTrends(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestParam(defaultValue="30") int days){return service.analyticsTrends(a,institutionId,days);}
+    @GetMapping("/api/education/institutions/{institutionId}/export-bundle")
+    public Map<String,Object> exportInstitutionBundle(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId){return service.exportInstitutionBundle(a,institutionId);}
 
     @PostMapping("/api/education/institutions/{institutionId}/alumni/{alumniProfileId}/mentorships") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> requestMentorship(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long alumniProfileId,@RequestBody Map<String,Object>b){return service.requestMentorship(a,institutionId,alumniProfileId,b);}
