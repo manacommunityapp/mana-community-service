@@ -355,6 +355,48 @@ public class EducationFinanceService {
         return n!=null&&n>0;
     }
 
+    @Transactional
+    public Map<String,Object> generateCampusDues(UserPrincipal actor,long institutionId,Map<String,Object> body) {
+        Scope s=admin(actor,institutionId);
+        BigDecimal dailyFine=body.get("dailyFine")==null?new BigDecimal("10.00"):money(body,"dailyFine");
+        List<Map<String,Object>> overdueLoans=jdbc.queryForList("""
+            SELECT l.id AS loan_id,l.student_id,b.title,GREATEST(1,(CURRENT_DATE-l.due_on)) AS days_overdue,
+                   e.academic_year_id,st.given_name,st.family_name
+            FROM manacommunity.education_library_loans l
+            JOIN manacommunity.education_library_books b ON b.id=l.book_id
+            JOIN manacommunity.education_students st ON st.id=l.student_id
+            JOIN manacommunity.education_student_enrollments e ON e.student_id=l.student_id AND e.institution_id=l.institution_id AND e.community_id=l.community_id AND e.status='ACTIVE'
+            WHERE l.institution_id=? AND l.community_id=? AND l.status='ISSUED' AND l.due_on<CURRENT_DATE
+            """,institutionId,s.communityId);
+        int created=0;
+        for(Map<String,Object> loan:overdueLoans) {
+            int days=((Number)loan.get("days_overdue")).intValue();
+            BigDecimal fine=dailyFine.multiply(BigDecimal.valueOf(days)).setScale(2,RoundingMode.HALF_UP);
+            long studentId=((Number)loan.get("student_id")).longValue();
+            long yearId=((Number)loan.get("academic_year_id")).longValue();
+            String studentName=(loan.get("given_name")+" "+Objects.toString(loan.get("family_name"),"")).trim();
+            long invId=insert("INSERT INTO finance_invoice(community_id,code,status,customer_name,doc_date,due_date,notes,terms,tax_inclusive,currency,subtotal,discount,tax,other_charges,grand_total,fund_owner_type,fund_owner_id,related_entity_type,related_entity_id,created_at,updated_at) VALUES (?,NULL,'Unpaid',?,CURRENT_DATE,CURRENT_DATE+7,?,'Library overdue fine',FALSE,'INR',?,0,0,0,?,?,?,'EDUCATION_LIBRARY_FINE',?,NOW(),NOW()) RETURNING id",
+                    s.communityId,studentName,"Overdue book: "+loan.get("title"),fine,fine,OWNER,institutionId,loan.get("loan_id"));
+            String code="EDU/FINE/"+invId;
+            jdbc.update("UPDATE finance_invoice SET code=? WHERE id=?",code,invId);
+            jdbc.update("INSERT INTO manacommunity.education_fee_invoices(institution_id,community_id,student_id,academic_year_id,structure_id,installment_id,invoice_id,gross_amount,discount_amount,net_amount,created_by) VALUES (?,?,?,?,NULL,NULL,?,?,0,?,?)",
+                    institutionId,s.communityId,studentId,yearId,invId,fine,fine,s.userId);
+            created++;
+        }
+        return Map.of("generatedInvoices",created);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> invoiceReceipt(UserPrincipal actor,long institutionId,long feeInvoiceId) {
+        Scope s=isInstitutionAdmin(actor,institutionId)?admin(actor,institutionId):guardianPaymentScope(actor,institutionId,feeInvoiceId);
+        Map<String,Object> inv=one("SELECT fi.*,i.code AS invoice_code,i.doc_date,i.due_date,i.customer_name,inst.name AS institution_name FROM manacommunity.education_fee_invoices fi JOIN finance_invoice i ON i.id=fi.invoice_id JOIN manacommunity.education_institutions inst ON inst.id=fi.institution_id WHERE fi.id=? AND fi.institution_id=? AND fi.community_id=?",feeInvoiceId,institutionId,s.communityId);
+        List<Map<String,Object>> payments=jdbc.queryForList("SELECT id,amount,method,reference,status,verified_at FROM manacommunity.education_fee_payments WHERE fee_invoice_id=? AND community_id=? ORDER BY id",feeInvoiceId,s.communityId);
+        Map<String,Object> out=new LinkedHashMap<>(inv);
+        out.put("payments",payments);
+        out.put("printableFormat","FEE_RECEIPT_V1");
+        return out;
+    }
+
     private void audit(Scope s,long institutionId,long actor,String action,String type,long id,Object detail){try{jdbc.update("INSERT INTO manacommunity.education_finance_audit(institution_id,community_id,actor_id,action,entity_type,entity_id,details) VALUES (?,?,?,?,?,?,?::jsonb)",institutionId,s.communityId,actor,action,type,id,mapper.writeValueAsString(detail));}catch(JsonProcessingException e){throw new IllegalArgumentException("Could not serialize finance audit detail",e);}}
     private Scope guardianPaymentScope(UserPrincipal actor,long institutionId,long feeInvoiceId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_invoices fi JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE fi.id=? AND fi.institution_id=? AND fi.community_id=? AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,feeInvoiceId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this student is required");}}
     private Scope guardianPaymentScopeForPayment(UserPrincipal actor,long institutionId,long paymentId){if(actor==null||actor.getId()==null||actor.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,"Authentication required");try{Long cid=jdbc.queryForObject("SELECT fi.community_id FROM manacommunity.education_fee_payments p JOIN manacommunity.education_fee_invoices fi ON fi.id=p.fee_invoice_id JOIN manacommunity.education_student_guardians g ON g.student_id=fi.student_id AND g.institution_id=fi.institution_id AND g.community_id=fi.community_id JOIN manacommunity.education_institutions i ON i.id=fi.institution_id AND i.community_id=fi.community_id WHERE p.id=? AND p.institution_id=? AND p.community_id=? AND p.method='GATEWAY' AND g.guardian_user_id=? AND g.status='ACTIVE' AND g.portal_access=TRUE AND i.status='VERIFIED'",Long.class,paymentId,institutionId,actor.getCommunityId(),actor.getId());return new Scope(cid,actor.getId());}catch(org.springframework.dao.EmptyResultDataAccessException e){throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Active guardian access to this payment is required");}}

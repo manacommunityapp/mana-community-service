@@ -71,4 +71,9 @@ public class EducationFinanceController {
     public Map<String,Object> reviewScholarshipApplication(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long applicationId,@RequestBody Map<String,Object> body){return service.reviewScholarshipApplication(actor,institutionId,applicationId,body);}
     @GetMapping("/students/{studentId}/scholarship-applications")
     public List<Map<String,Object>> studentScholarshipApplications(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.studentScholarshipApplications(actor,institutionId,studentId);}
+
+    @PostMapping("/generate-campus-dues")
+    public Map<String,Object> generateCampusDues(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody(required=false) Map<String,Object> body){return service.generateCampusDues(actor,institutionId,body==null?Map.of():body);}
+    @GetMapping("/invoices/{feeInvoiceId}/receipt")
+    public Map<String,Object> invoiceReceipt(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long feeInvoiceId){return service.invoiceReceipt(actor,institutionId,feeInvoiceId);}
 }

@@ -63,4 +63,44 @@ public class EducationAdminController {
     public Map<String,Object> updateSubscription(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.updateSubscription(actor,institutionId,body);}
     @GetMapping("/institutions/{institutionId}/subscription/invoices")
     public List<Map<String,Object>> subscriptionInvoices(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.subscriptionInvoices(actor,institutionId);}
+    @PostMapping("/institutions/{institutionId}/subscription/check-renewals")
+    public Map<String,Object> checkRenewals(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.checkSubscriptionRenewals(actor,institutionId);}
+
+    @PostMapping("/institutions/{institutionId}/enquiries") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createEnquiry(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createEnquiry(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/enquiries")
+    public List<Map<String,Object>> enquiries(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.enquiries(actor,institutionId);}
+    @PatchMapping("/institutions/{institutionId}/enquiries/{enquiryId}/status")
+    public Map<String,Object> updateEnquiryStatus(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long enquiryId,@RequestBody Map<String,Object> body){return service.updateEnquiryStatus(actor,institutionId,enquiryId,body);}
+
+    @PostMapping("/institutions/{institutionId}/merit-lists") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createMeritList(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createMeritList(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/merit-lists")
+    public List<Map<String,Object>> meritLists(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.meritLists(actor,institutionId);}
+    @PostMapping("/institutions/{institutionId}/merit-lists/{listId}/entries") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> addMeritEntry(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long listId,@RequestBody Map<String,Object> body){return service.addMeritEntry(actor,institutionId,listId,body);}
+    @GetMapping("/institutions/{institutionId}/merit-lists/{listId}/entries")
+    public List<Map<String,Object>> meritEntries(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long listId){return service.meritEntries(actor,institutionId,listId);}
+
+    @PostMapping("/institutions/{institutionId}/leaves") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createLeave(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createLeave(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/leaves")
+    public List<Map<String,Object>> leaves(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.leaves(actor,institutionId);}
+    @PostMapping("/institutions/{institutionId}/leaves/{leaveId}/review")
+    public Map<String,Object> reviewLeave(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long leaveId,@RequestBody Map<String,Object> body){return service.reviewLeave(actor,institutionId,leaveId,body);}
+
+    @PostMapping("/institutions/{institutionId}/staff-attendance") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> markStaffAttendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.recordStaffAttendance(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/staff-attendance")
+    public List<Map<String,Object>> staffAttendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.staffAttendance(actor,institutionId);}
+
+    @PostMapping("/institutions/{institutionId}/tickets") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createTicket(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object> body){return service.createTicket(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/tickets")
+    public List<Map<String,Object>> tickets(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.tickets(actor,institutionId);}
+    @PatchMapping("/institutions/{institutionId}/tickets/{ticketId}/status")
+    public Map<String,Object> updateTicketStatus(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long ticketId,@RequestBody Map<String,Object> body){return service.updateTicketStatus(actor,institutionId,ticketId,body);}
+
+    @PostMapping("/institutions/{institutionId}/students/bulk-import") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> bulkImportStudents(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody List<Map<String,Object>> rows){return service.bulkImportStudents(actor,institutionId,rows);}
 }

@@ -346,4 +346,53 @@ class EducationModuleFixesTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
+
+    @Test
+    void pickupOtpVerifiesValidHashAndRejectsExpiredOrMismatchedOtp() {
+        EducationStudentService service = new EducationStudentService(jdbc, users, media, dashboard);
+        UserPrincipal guardian = actor(30L, 4L);
+        UserPrincipal staff = actor(31L, 4L);
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_students"), eq(7L), eq(2L), eq(4L)))
+                .thenReturn(Map.of("id", 7L));
+        when(jdbc.queryForObject(contains("pickup_authorized=true"), eq(Integer.class), eq(2L), eq(4L), eq(7L), eq(30L)))
+                .thenReturn(1);
+        Map<String, Object> issued = service.issuePickupOtp(guardian, 2L, 7L);
+        String otp = String.valueOf(issued.get("otp"));
+        assertThat(otp).hasSize(6);
+
+        when(jdbc.queryForObject(contains("education_institution_members"), eq(Integer.class), eq(2L), eq(4L), eq(31L)))
+                .thenReturn(1);
+        when(jdbc.update(contains("UPDATE manacommunity.education_pickup_verifications SET status='VERIFIED'"),
+                eq(31L), eq(2L), eq(4L), eq(7L), anyString()))
+                .thenReturn(1);
+
+        Map<String, Object> verified = service.verifyPickupOtp(staff, 2L, 7L, Map.of("otp", otp));
+        assertThat(verified.get("verified")).isEqualTo(true);
+
+        when(jdbc.update(contains("UPDATE manacommunity.education_pickup_verifications SET status='VERIFIED'"),
+                eq(31L), eq(2L), eq(4L), eq(7L), anyString()))
+                .thenReturn(0);
+        assertThatThrownBy(() -> service.verifyPickupOtp(staff, 2L, 7L, Map.of("otp", "000000")))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void reevaluationCompletionUpdatesOriginalExamMark() {
+        EducationAcademicOperationsService service = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
+        UserPrincipal admin = actor(12L, 4L);
+
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(12L)))
+                .thenReturn("ADMIN");
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_exam_reevaluations WHERE id=?"), eq(88L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 88L, "mark_id", 41L, "request_type", "REVALUATION"));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_exam_reevaluations WHERE id=? AND community_id=?"), eq(88L), eq(4L)))
+                .thenReturn(Map.of("id", 88L, "status", "COMPLETED", "updated_score", 92.5));
+
+        Map<String, Object> result = service.reviewReevaluation(admin, 3L, 88L, Map.of("status", "COMPLETED", "updatedScore", 92.5));
+        assertThat(result.get("status")).isEqualTo("COMPLETED");
+        verify(jdbc).update(contains("UPDATE manacommunity.education_exam_marks SET score=?"),
+                eq(92.5), eq("REVALUATION"), eq(12L), eq(41L), eq(4L));
+    }
 }

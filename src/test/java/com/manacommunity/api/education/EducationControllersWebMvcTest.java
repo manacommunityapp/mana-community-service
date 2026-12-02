@@ -118,5 +118,25 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
                         .content("{\"question\":\"What should I revise?\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answer").value("Focus on algebra chapter 3."));
+
+        when(adminService.enquiries(any(), eq(1L))).thenReturn(List.of(Map.of("id", 15, "applicant_name", "Aarav")));
+        mockMvc.perform(get("/api/education/institutions/1/enquiries"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].applicant_name").value("Aarav"));
+
+        when(studentService.issuePickupOtp(any(), eq(1L), eq(5L))).thenReturn(Map.of("studentId", 5, "otp", "123456"));
+        mockMvc.perform(post("/api/education/institutions/1/students/5/pickup-otp").with(csrf()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.otp").value("123456"));
+
+        when(opsService.coPoMappings(any(), eq(1L))).thenReturn(List.of(Map.of("co_code", "CO1", "po_code", "PO1")));
+        mockMvc.perform(get("/api/education/institutions/1/co-po-mappings"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].co_code").value("CO1"));
+
+        when(ecosystemService.tutors(any(), any())).thenReturn(List.of(Map.of("display_name", "Dr. Rao")));
+        mockMvc.perform(get("/api/education/tutors"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].display_name").value("Dr. Rao"));
     }
 }

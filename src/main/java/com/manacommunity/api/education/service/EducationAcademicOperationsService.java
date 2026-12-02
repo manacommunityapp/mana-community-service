@@ -316,6 +316,128 @@ public class EducationAcademicOperationsService {
 
     private boolean isLinkedStudent(UserPrincipal p,long institutionId,long student,long cid){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_accounts WHERE institution_id=? AND community_id=? AND student_id=? AND user_id=?",Integer.class,institutionId,cid,student,user(p));return n!=null&&n>0;}
 
+    @Transactional
+    public Map<String,Object> createCourseOutcome(UserPrincipal actor,long institutionId,long courseId,Map<String,Object>b) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        one("SELECT id FROM manacommunity.education_courses WHERE id=? AND institution_id=? AND community_id=?",courseId,institutionId,cid);
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_course_outcomes(institution_id,community_id,course_id,code,description,bloom_level) VALUES (?,?,?,?,?,?) RETURNING id",
+                Long.class,institutionId,cid,courseId,required(b,"code").toUpperCase(Locale.ROOT),required(b,"description"),value(b,"bloomLevel","UNDERSTAND").toUpperCase(Locale.ROOT));
+        return one("SELECT * FROM manacommunity.education_course_outcomes WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> courseOutcomes(UserPrincipal actor,long institutionId,long courseId) {
+        long cid=community(actor);memberRole(actor,institutionId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_course_outcomes WHERE institution_id=? AND community_id=? AND course_id=? ORDER BY code",institutionId,cid,courseId);
+    }
+
+    @Transactional
+    public Map<String,Object> createProgramOutcome(UserPrincipal actor,long institutionId,Map<String,Object>b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        Long deptId=b.get("departmentId")==null?null:num(b,"departmentId");
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_program_outcomes(institution_id,community_id,department_id,code,description) VALUES (?,?,?,?,?) RETURNING id",
+                Long.class,institutionId,cid,deptId,required(b,"code").toUpperCase(Locale.ROOT),required(b,"description"));
+        return one("SELECT * FROM manacommunity.education_program_outcomes WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> programOutcomes(UserPrincipal actor,long institutionId) {
+        long cid=community(actor);memberRole(actor,institutionId);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_program_outcomes WHERE institution_id=? AND community_id=? ORDER BY code",institutionId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> mapCoPo(UserPrincipal actor,long institutionId,Map<String,Object>b) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        long coId=num(b,"courseOutcomeId"),poId=num(b,"programOutcomeId");
+        int level=integer(b,"correlationLevel");
+        if(level<1||level>3)throw bad("correlationLevel must be 1, 2, or 3");
+        one("SELECT id FROM manacommunity.education_course_outcomes WHERE id=? AND institution_id=? AND community_id=?",coId,institutionId,cid);
+        one("SELECT id FROM manacommunity.education_program_outcomes WHERE id=? AND institution_id=? AND community_id=?",poId,institutionId,cid);
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_co_po_mappings(institution_id,community_id,course_outcome_id,program_outcome_id,correlation_level) VALUES (?,?,?,?,?) ON CONFLICT (course_outcome_id,program_outcome_id) DO UPDATE SET correlation_level=EXCLUDED.correlation_level RETURNING id",
+                Long.class,institutionId,cid,coId,poId,level);
+        return one("SELECT * FROM manacommunity.education_co_po_mappings WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> coPoMappings(UserPrincipal actor,long institutionId) {
+        long cid=community(actor);memberRole(actor,institutionId);
+        return jdbc.queryForList("SELECT m.*,co.code AS co_code,po.code AS po_code,c.name AS course_name FROM manacommunity.education_co_po_mappings m JOIN manacommunity.education_course_outcomes co ON co.id=m.course_outcome_id JOIN manacommunity.education_program_outcomes po ON po.id=m.program_outcome_id JOIN manacommunity.education_courses c ON c.id=co.course_id WHERE m.institution_id=? AND m.community_id=? ORDER BY co.code,po.code",institutionId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> issueHallTicket(UserPrincipal actor,long institutionId,long examId,Map<String,Object>b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        one("SELECT id FROM manacommunity.education_examinations WHERE id=? AND institution_id=? AND community_id=?",examId,institutionId,cid);
+        long studentId=num(b,"studentId");
+        one("SELECT id FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,cid);
+        String code="HT-"+examId+"-"+studentId+"-"+UUID.randomUUID().toString().substring(0,6).toUpperCase(Locale.ROOT);
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_exam_hall_tickets(institution_id,community_id,examination_id,student_id,hall_number,seat_number,ticket_code) VALUES (?,?,?,?,?,?,?) ON CONFLICT (examination_id,student_id) DO UPDATE SET hall_number=EXCLUDED.hall_number,seat_number=EXCLUDED.seat_number RETURNING id",
+                Long.class,institutionId,cid,examId,studentId,required(b,"hallNumber"),required(b,"seatNumber"),code);
+        return one("SELECT * FROM manacommunity.education_exam_hall_tickets WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> hallTickets(UserPrincipal actor,long institutionId,long examId) {
+        long cid=community(actor);
+        if(isStaff(actor,institutionId))return jdbc.queryForList("SELECT ht.*,s.given_name,s.family_name,s.admission_number FROM manacommunity.education_exam_hall_tickets ht JOIN manacommunity.education_students s ON s.id=ht.student_id WHERE ht.institution_id=? AND ht.community_id=? AND ht.examination_id=? ORDER BY ht.seat_number",institutionId,cid,examId);
+        return jdbc.queryForList("SELECT ht.*,s.given_name,s.family_name FROM manacommunity.education_exam_hall_tickets ht JOIN manacommunity.education_students s ON s.id=ht.student_id JOIN manacommunity.education_student_guardians g ON g.student_id=ht.student_id AND g.community_id=ht.community_id WHERE ht.institution_id=? AND ht.community_id=? AND ht.examination_id=? AND g.guardian_user_id=? AND g.status='ACTIVE'",institutionId,cid,examId,user(actor));
+    }
+
+    @Transactional
+    public Map<String,Object> requestReevaluation(UserPrincipal actor,long institutionId,long examId,Map<String,Object>b) {
+        long cid=community(actor);long studentId=num(b,"studentId");
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid)&&!isLinkedStudent(actor,institutionId,studentId,cid))throw forbidden("Authorization required");
+        Map<String,Object>mark=one("SELECT * FROM manacommunity.education_exam_marks WHERE examination_id=? AND student_id=? AND institution_id=? AND community_id=?",examId,studentId,institutionId,cid);
+        String type=value(b,"requestType","REVALUATION").toUpperCase(Locale.ROOT);
+        if(!Set.of("REVALUATION","SUPPLEMENTARY","MODERATION").contains(type))throw bad("Invalid requestType");
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_exam_reevaluations(institution_id,community_id,mark_id,examination_id,student_id,request_type,reason,original_score,requested_by) VALUES (?,?,?,?,?,?,?,?,?) RETURNING id",
+                Long.class,institutionId,cid,mark.get("id"),examId,studentId,type,required(b,"reason"),mark.get("score"),user(actor));
+        return one("SELECT * FROM manacommunity.education_exam_reevaluations WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> reevaluations(UserPrincipal actor,long institutionId,long examId) {
+        long cid=community(actor);requireAdminOrTeacher(actor,institutionId);
+        return jdbc.queryForList("SELECT r.*,s.given_name,s.family_name FROM manacommunity.education_exam_reevaluations r JOIN manacommunity.education_students s ON s.id=r.student_id WHERE r.institution_id=? AND r.community_id=? AND r.examination_id=? ORDER BY r.created_at DESC",institutionId,cid,examId);
+    }
+
+    @Transactional
+    public Map<String,Object> reviewReevaluation(UserPrincipal actor,long institutionId,long revId,Map<String,Object>b) {
+        long cid=community(actor);requireAdmin(actor,institutionId);
+        Map<String,Object>rev=one("SELECT * FROM manacommunity.education_exam_reevaluations WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",revId,institutionId,cid);
+        String status=required(b,"status").toUpperCase(Locale.ROOT);
+        if(!Set.of("APPROVED","COMPLETED","REJECTED").contains(status))throw bad("Invalid reevaluation status");
+        Double updatedScore=b.get("updatedScore")==null?null:decimal(b,"updatedScore");
+        if("COMPLETED".equals(status)&&updatedScore!=null) {
+            jdbc.update("UPDATE manacommunity.education_exam_marks SET score=?,remarks='Updated via '||?,graded_by=?,graded_at=NOW() WHERE id=? AND community_id=?",
+                    updatedScore,rev.get("request_type"),user(actor),rev.get("mark_id"),cid);
+        }
+        jdbc.update("UPDATE manacommunity.education_exam_reevaluations SET status=?,updated_score=?,reviewed_by=?,updated_at=NOW() WHERE id=?",status,updatedScore,user(actor),revId);
+        return one("SELECT * FROM manacommunity.education_exam_reevaluations WHERE id=? AND community_id=?",revId,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> exportReportCard(UserPrincipal actor,long institutionId,long studentId,long reportId) {
+        long cid=community(actor);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid)&&!isLinkedStudent(actor,institutionId,studentId,cid))throw forbidden("You cannot export this report card");
+        Map<String,Object>rc=one("SELECT rc.*,i.name AS institution_name,i.board,s.given_name,s.family_name,s.admission_number,s.student_code,rc.snapshot::text AS snapshot_json FROM manacommunity.education_report_cards rc JOIN manacommunity.education_institutions i ON i.id=rc.institution_id JOIN manacommunity.education_students s ON s.id=rc.student_id WHERE rc.id=? AND rc.student_id=? AND rc.institution_id=? AND rc.community_id=?",reportId,studentId,institutionId,cid);
+        Map<String,Object>out=new LinkedHashMap<>(rc);
+        out.put("printableFormat","REPORT_CARD_V1");
+        return out;
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> exportCertificate(UserPrincipal actor,long institutionId,long certificateId) {
+        long cid=community(actor);
+        Map<String,Object>c=one("SELECT c.id,c.student_id,c.certificate_number,c.certificate_type,c.title,c.issued_on,c.status,i.name AS institution_name,i.registration_number,s.given_name,s.family_name,s.admission_number FROM manacommunity.education_certificates c JOIN manacommunity.education_institutions i ON i.id=c.institution_id JOIN manacommunity.education_students s ON s.id=c.student_id WHERE c.id=? AND c.institution_id=? AND c.community_id=?",certificateId,institutionId,cid);
+        long studentId=((Number)c.get("student_id")).longValue();
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid)&&!isLinkedStudent(actor,institutionId,studentId,cid))throw forbidden("You cannot export this certificate");
+        Map<String,Object>out=new LinkedHashMap<>(c);
+        out.put("printableFormat","CERTIFICATE_V1");
+        return out;
+    }
+
     private String gradeFor(long institutionId,long cid,String scaleName,double maximum,double score){if(scaleName==null||scaleName.isBlank())return null;double percent=maximum==0?0:score*100.0/maximum;try{return jdbc.queryForObject("SELECT grade FROM manacommunity.education_grading_scales WHERE institution_id=? AND community_id=? AND name=? AND minimum_percent<=? AND (maximum_percent>? OR (maximum_percent=100 AND ?=100)) ORDER BY minimum_percent DESC LIMIT 1",String.class,institutionId,cid,scaleName,percent,percent,percent);}catch(Exception ignored){return null;}}
     private Map<String,Object> reportCard(long id,long cid){Map<String,Object>m=one("SELECT id,student_id,academic_year_id,term,status,snapshot::text AS snapshot,generated_at,published_at FROM manacommunity.education_report_cards WHERE id=? AND community_id=?",id,cid);return m;}
     private void requireManageSection(UserPrincipal p,long institutionId,long section,long year,long course){if(superAdmin(p))return;String role=memberRole(p,institutionId);if(Set.of("OWNER","ADMIN").contains(role))return;if(!"TEACHER".equals(role))throw forbidden("Institution administrator or assigned teacher role is required");Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_teacher_allocations WHERE institution_id=? AND community_id=? AND section_id=? AND academic_year_id=? AND course_id=? AND teacher_user_id=? AND active=true",Integer.class,institutionId,community(p),section,year,course,user(p));if(n==null||n==0)throw forbidden("Teacher is not assigned to this section and course");}

@@ -107,4 +107,33 @@ public class EducationAcademicOperationsController {
     public Map<String,Object> submitQuizAttempt(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long quizId,@PathVariable long studentId,@RequestBody Map<String,Object>body){return service.submitQuizAttempt(actor,institutionId,quizId,studentId,body);}
     @GetMapping("/institutions/{institutionId}/quizzes/{quizId}/attempts")
     public List<Map<String,Object>> quizAttempts(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long quizId){return service.quizAttempts(actor,institutionId,quizId);}
+
+    @PostMapping("/institutions/{institutionId}/courses/{courseId}/outcomes") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createCourseOutcome(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long courseId,@RequestBody Map<String,Object>body){return service.createCourseOutcome(actor,institutionId,courseId,body);}
+    @GetMapping("/institutions/{institutionId}/courses/{courseId}/outcomes")
+    public List<Map<String,Object>> courseOutcomes(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long courseId){return service.courseOutcomes(actor,institutionId,courseId);}
+    @PostMapping("/institutions/{institutionId}/program-outcomes") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createProgramOutcome(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object>body){return service.createProgramOutcome(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/program-outcomes")
+    public List<Map<String,Object>> programOutcomes(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.programOutcomes(actor,institutionId);}
+    @PostMapping("/institutions/{institutionId}/co-po-mappings") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> mapCoPo(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@RequestBody Map<String,Object>body){return service.mapCoPo(actor,institutionId,body);}
+    @GetMapping("/institutions/{institutionId}/co-po-mappings")
+    public List<Map<String,Object>> coPoMappings(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.coPoMappings(actor,institutionId);}
+
+    @PostMapping("/institutions/{institutionId}/examinations/{examId}/hall-tickets") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> issueHallTicket(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId,@RequestBody Map<String,Object>body){return service.issueHallTicket(actor,institutionId,examId,body);}
+    @GetMapping("/institutions/{institutionId}/examinations/{examId}/hall-tickets")
+    public List<Map<String,Object>> hallTickets(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId){return service.hallTickets(actor,institutionId,examId);}
+    @PostMapping("/institutions/{institutionId}/examinations/{examId}/reevaluations") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> requestReevaluation(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId,@RequestBody Map<String,Object>body){return service.requestReevaluation(actor,institutionId,examId,body);}
+    @GetMapping("/institutions/{institutionId}/examinations/{examId}/reevaluations")
+    public List<Map<String,Object>> reevaluations(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId){return service.reevaluations(actor,institutionId,examId);}
+    @PostMapping("/institutions/{institutionId}/reevaluations/{revId}/review")
+    public Map<String,Object> reviewReevaluation(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long revId,@RequestBody Map<String,Object>body){return service.reviewReevaluation(actor,institutionId,revId,body);}
+
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/report-cards/{reportId}/export")
+    public Map<String,Object> exportReportCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long reportId){return service.exportReportCard(actor,institutionId,studentId,reportId);}
+    @GetMapping("/institutions/{institutionId}/certificates/{certificateId}/export")
+    public Map<String,Object> exportCertificate(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long certificateId){return service.exportCertificate(actor,institutionId,certificateId);}
 }

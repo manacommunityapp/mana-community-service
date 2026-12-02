@@ -222,6 +222,61 @@ public class EducationStudentService {
         long cid=community(actor);requireAdmin(actor,institutionId);student(institutionId,studentId,cid);int changed=jdbc.update("UPDATE manacommunity.education_student_id_cards SET status='REVOKED',revoked_at=NOW() WHERE institution_id=? AND community_id=? AND student_id=? AND status='ACTIVE'",institutionId,cid,studentId);if(changed==0)throw notFound("Active ID card not found");return Map.of("revoked",true);
     }
 
+    @Transactional
+    public Map<String,Object> upsertMedical(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
+        long cid=community(actor);requireAdmin(actor,institutionId);student(institutionId,studentId,cid);
+        jdbc.update("INSERT INTO manacommunity.education_student_medical_records(institution_id,community_id,student_id,blood_group,allergies,conditions,vaccinations,emergency_notes,doctor_name,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (institution_id,student_id) DO UPDATE SET blood_group=EXCLUDED.blood_group,allergies=EXCLUDED.allergies,conditions=EXCLUDED.conditions,vaccinations=EXCLUDED.vaccinations,emergency_notes=EXCLUDED.emergency_notes,doctor_name=EXCLUDED.doctor_name,updated_by=EXCLUDED.updated_by,updated_at=NOW()",
+                institutionId,cid,studentId,body.get("bloodGroup"),body.get("allergies"),body.get("conditions"),body.get("vaccinations"),body.get("emergencyNotes"),body.get("doctorName"),user(actor));
+        return jdbc.queryForMap("SELECT * FROM manacommunity.education_student_medical_records WHERE institution_id=? AND student_id=? AND community_id=?",institutionId,studentId,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> medical(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("Medical record access requires staff or guardian authorization");
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT * FROM manacommunity.education_student_medical_records WHERE institution_id=? AND student_id=? AND community_id=?",institutionId,studentId,cid);
+        return rows.isEmpty()?Map.of("studentId",studentId):rows.get(0);
+    }
+
+    @Transactional
+    public Map<String,Object> recordPreschoolLog(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
+        long cid=community(actor);if(!canManageStudent(actor,institutionId,studentId,cid))throw forbidden("Teacher or admin access required");
+        Map<String,Object> stu=student(institutionId,studentId,cid);
+        Date logDate=optionalDate(body,"logDate")==null?Date.valueOf(LocalDate.now()):optionalDate(body,"logDate");
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_preschool_logs(institution_id,community_id,branch_id,student_id,log_date,meal_status,nap_minutes,mood,activities,notes,recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (student_id,log_date) DO UPDATE SET meal_status=EXCLUDED.meal_status,nap_minutes=EXCLUDED.nap_minutes,mood=EXCLUDED.mood,activities=EXCLUDED.activities,notes=EXCLUDED.notes,recorded_by=EXCLUDED.recorded_by RETURNING id",
+                Long.class,institutionId,cid,stu.get("branch_id"),studentId,logDate,body.get("mealStatus"),body.get("napMinutes")==null?null:((Number)body.get("napMinutes")).intValue(),body.get("mood"),body.get("activities"),body.get("notes"),user(actor));
+        return jdbc.queryForMap("SELECT * FROM manacommunity.education_preschool_logs WHERE id=? AND community_id=?",id,cid);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> preschoolLogs(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);student(institutionId,studentId,cid);
+        if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("Access requires staff or guardian authorization");
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_preschool_logs WHERE institution_id=? AND student_id=? AND community_id=? ORDER BY log_date DESC LIMIT 60",institutionId,studentId,cid);
+    }
+
+    @Transactional
+    public Map<String,Object> issuePickupOtp(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor),uid=user(actor);student(institutionId,studentId,cid);
+        Integer auth=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_guardians WHERE institution_id=? AND community_id=? AND student_id=? AND guardian_user_id=? AND status='ACTIVE' AND pickup_authorized=true",Integer.class,institutionId,cid,studentId,uid);
+        if(auth==null||auth==0)throw forbidden("Pickup-authorized guardian role required");
+        jdbc.update("UPDATE manacommunity.education_pickup_verifications SET status='EXPIRED' WHERE student_id=? AND community_id=? AND status='ACTIVE'",studentId,cid);
+        String otp=String.format("%06d",secureRandom.nextInt(1_000_000));
+        jdbc.update("INSERT INTO manacommunity.education_pickup_verifications(institution_id,community_id,student_id,guardian_user_id,otp_hash,expires_at) VALUES (?,?,?,?,?,NOW()+INTERVAL '30 minutes')",
+                institutionId,cid,studentId,uid,sha256(otp));
+        return Map.of("studentId",studentId,"otp",otp,"expiresInMinutes",30);
+    }
+
+    @Transactional
+    public Map<String,Object> verifyPickupOtp(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
+        long cid=community(actor);if(!isStaff(actor,institutionId))throw forbidden("Staff authorization required to verify pickup");
+        String otp=required(body,"otp");
+        int n=jdbc.update("UPDATE manacommunity.education_pickup_verifications SET status='VERIFIED',verified_at=NOW(),verified_by=? WHERE institution_id=? AND community_id=? AND student_id=? AND otp_hash=? AND status='ACTIVE' AND expires_at>=NOW()",
+                user(actor),institutionId,cid,studentId,sha256(otp));
+        if(n==0)throw bad("Invalid or expired pickup OTP");
+        return Map.of("verified",true,"studentId",studentId);
+    }
+
     private Map<String,Object> student(long institutionId,long studentId,long cid){try{return jdbc.queryForMap("SELECT * FROM manacommunity.education_students WHERE id=? AND institution_id=? AND community_id=?",studentId,institutionId,cid);}catch(org.springframework.dao.EmptyResultDataAccessException e){throw notFound("Student not found");}}
     private boolean isGuardian(UserPrincipal p,long studentId,long cid){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_student_guardians WHERE student_id=? AND community_id=? AND guardian_user_id=? AND status='ACTIVE' AND portal_access=true",Integer.class,studentId,cid,user(p));return n!=null&&n>0;}
     private boolean isStaff(UserPrincipal p,long institutionId){if(superAdmin(p))return true;Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE' AND role IN ('OWNER','ADMIN','TEACHER','STAFF')",Integer.class,institutionId,community(p),user(p));return n!=null&&n>0;}

@@ -70,4 +70,19 @@ public class EducationStudentController {
 
     @GetMapping("/institutions/{institutionId}/students/{studentId}/transfer-history")
     public List<Map<String,Object>> transferHistory(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.transferHistory(actor,institutionId,studentId);}
+
+    @PutMapping("/institutions/{institutionId}/students/{studentId}/medical")
+    public Map<String,Object> upsertMedical(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.upsertMedical(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/medical")
+    public Map<String,Object> medical(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.medical(actor,institutionId,studentId);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/preschool-logs") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> logPreschool(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.recordPreschoolLog(actor,institutionId,studentId,body);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/preschool-logs")
+    public List<Map<String,Object>> preschoolLogs(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.preschoolLogs(actor,institutionId,studentId);}
+
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/pickup-otp") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> issuePickupOtp(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.issuePickupOtp(actor,institutionId,studentId);}
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/pickup-otp/verify")
+    public Map<String,Object> verifyPickupOtp(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.verifyPickupOtp(actor,institutionId,studentId,body);}
 }

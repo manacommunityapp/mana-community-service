@@ -4,10 +4,10 @@ Updated: 2026-12-02
 
 ## Git status
 
-All Education ERP changes (excluding external provider integrations) are implemented and merged into local `main` across:
-- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V624`, 10 REST controllers, 11 services, `EducationModuleFixesTest`, `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
-- **Web (`mana-community-app`, `main`)**: 10-tab workspace (`EducationHub.tsx` + 5 modular panels), full `educationService.ts`, and `src/services/__tests__/educationService.test.ts` (API parity suite).
-- **Mobile (`mana-community-mobile`, `main`)**: 10-tab screen (`app/education/index.tsx` + 5 modular panels under `components/education/*`) and full `services/educationService.ts`.
+All Education ERP & EduSys core parity changes (excluding external provider integrations) are implemented across:
+- **Backend (`mana-community-service`, `main`)**: Migrations `V615`–`V625`, 10 REST controllers, 11 services, `EducationModuleFixesTest`, `EducationControllersWebMvcTest`, and `FrontendBackendContractSyncTest`.
+- **Web (`mana-community-app`, `main`)**: 10-tab workspace (`EducationHub.tsx` + 6 modular panels including `EducationExtendedPanel.tsx`), full `educationService.ts`, and `src/services/__tests__/educationService.test.ts` (API parity suite across all controllers).
+- **Mobile (`mana-community-mobile`, `main`)**: 10-tab screen (`app/education/index.tsx` + 6 modular panels under `components/education/*` including `EducationExtendedPanel.tsx`) and full `services/educationService.ts`.
 
 Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-unregister-status` in `mana-community-app` and `mana-community-mobile` were left untouched and excluded from `main`.
 
@@ -19,7 +19,12 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 - **Inter-School & Inter-College Sports + Standings (`V624`)**: `SCHOOL`, `COLLEGE`, and `OPEN` league divisions, participant listing, join/accept UI, match scoring, and computed standings table.
 - **Placements & Internships**: Full employer -> job/internship (`INTERNSHIP` employment type) -> apply -> applicant review workflow across Web and Mobile.
 - **Inter-Community Education Network Feed (`V624`)**: Cross-community verified institution announcements/events/best-practices/competitions/seminars and comment threads.
-- **Institution SaaS Plans & Billing (`V624`, ChatGPT §17)**: Seeded `FREE_PILOT`, `STANDARD`, and `CAMPUS_PRO` tiers with student/branch quota checks, `MONTHLY`/`ANNUAL` switching, and subscription invoices.
+- **Institution SaaS Plans & Billing (`V624`–`V625`, ChatGPT §17)**: Seeded `FREE_PILOT`, `STANDARD`, and `CAMPUS_PRO` tiers with student/branch quota checks, `MONTHLY`/`ANNUAL` switching, subscription invoices, and SaaS renewal checks.
+- **EduSys Admission CRM, Merit Lists & Bulk Student Import (`V625`)**: Pre-admission enquiry pipeline (`NEW` -> `ENROLLED`), merit list publishing with ranked applicant entries, and JSON batch student import bounded by SaaS quotas.
+- **EduSys Health, Pre-School Activity & Pickup OTP Safety (`V625`)**: Student medical profiles (allergies, blood group, vaccinations, emergency contacts), Pre-School daily meal/nap/mood logs, and SHA-256 OTP issuance & verification for safe guardian gate pickup.
+- **EduSys Leave Approvals, Staff Attendance & Support Helpdesk (`V625`)**: Student/staff leave request approvals, daily staff attendance tracking, and institution helpdesk ticketing.
+- **EduSys OBE (CO/PO), Exam Logistics & Printable Documents (`V625`)**: Course Outcomes (`CO`), Program Outcomes (`PO`), CO-PO correlation matrix mapping, Exam Hall Ticket issuance, Exam Reevaluation requests/review (auto-updating exam marks when approved), and printable `HTML`/structured Report Cards, Certificates, and Fee Receipts.
+- **EduSys Automated Campus Dues, Bus Route Stops & Marketplace Tutors/Reviews (`V625`)**: Auto-generating overdue library fine fee invoices, ordered transport bus stops, private tutor directory (cross-community RLS for verified institutions), and verified marketplace reviews.
 - **Web & Mobile UI Parity + `@WebMvcTest` Suite**: Full Web/Mobile UI parity across all 10 tabs plus `EducationControllersWebMvcTest` covering all 10 Education controllers.
 
 ## Pending work (Intentionally deferred external integrations & live infra)
@@ -34,9 +39,10 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 - **SMS / push / email verification**: Test live delivery and retries via `UnifiedNotificationService` providers.
 
 ### 2. Live PostgreSQL & end-to-end integration validation
-- `psql` and Docker are not installed in the current local environment, so `V615`–`V624` have not yet been executed against a live PostgreSQL server.
-- Run Flyway `V615`–`V624` on staging/Testcontainers Postgres and add live-DB integration tests verifying composite FKs, `uq_education_daily_attendance`, fail-closed RLS, `SECURITY DEFINER` cross-community helpers, and Spring Security role boundaries.
+- `psql` and Docker are not installed in the current local environment, so `V615`–`V625` have not yet been executed against a live PostgreSQL server.
+- Run Flyway `V615`–`V625` on staging/Testcontainers Postgres and add live-DB integration tests verifying composite FKs, `uq_education_daily_attendance`, fail-closed RLS, `SECURITY DEFINER` cross-community helpers, and Spring Security role boundaries.
 - Run Playwright Web E2E and Mobile integration tests, and push local `main` branches to `origin` after CI sign-off.
+- Optional native UX upgrades not yet needed for API completeness: Excel/CSV client-side parser feeding `bulkImportStudents`, direct OMR/barcode sheet scanning, full NBA/NAAC CO-PO attainment percentage rollups, and Puppeteer/PDFBox binary PDF rendering over the new printable HTML receipts/report cards/certificates.
 
 ## Suggested next enhancements (beyond current P0–P2 scope)
 

@@ -36,4 +36,9 @@ public class EducationEcosystemController {
 
     @GetMapping("/scholarships/programs") public List<Map<String,Object>> networkScholarships(@AuthenticationPrincipal UserPrincipal a){return financeService.networkScholarshipPrograms(a);}
     @PostMapping("/scholarships/programs/{programId}/students/{studentId}/apply") @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> applyScholarship(@AuthenticationPrincipal UserPrincipal a,@PathVariable long programId,@PathVariable long studentId,@RequestBody Map<String,Object>b){return financeService.applyScholarship(a,programId,studentId,b);}
+
+    @PostMapping("/institutions/{institutionId}/tutors") @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> createTutor(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestBody Map<String,Object>b){return service.createTutor(a,institutionId,b);}
+    @GetMapping("/tutors") public List<Map<String,Object>> tutors(@AuthenticationPrincipal UserPrincipal a,@RequestParam(required=false)String subject){return service.tutors(a,subject);}
+    @PostMapping("/marketplace/listings/{listingId}/reviews") @ResponseStatus(HttpStatus.CREATED) public Map<String,Object> reviewListing(@AuthenticationPrincipal UserPrincipal a,@PathVariable long listingId,@RequestBody Map<String,Object>b){return service.reviewListing(a,listingId,b);}
+    @GetMapping("/marketplace/listings/{listingId}/reviews") public List<Map<String,Object>> listingReviews(@AuthenticationPrincipal UserPrincipal a,@PathVariable long listingId){return service.listingReviews(a,listingId);}
 }
