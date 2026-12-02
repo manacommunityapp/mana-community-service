@@ -181,10 +181,10 @@ AS $$
     SELECT l.sports_tournament_id,
            l.division,
            t.name AS tournament_name,
-           t.sport_name,
-           t.start_date,
-           t.end_date,
-           t.status
+           NULL::VARCHAR AS sport_name,
+           t.event_date_start,
+           t.event_date_end,
+           t.registration_status
     FROM manacommunity.education_sports_tournament_links l
     JOIN manacommunity.education_institutions i
       ON i.id = l.institution_id AND i.community_id = l.community_id
@@ -213,7 +213,7 @@ AS $$
         (SELECT COUNT(*) FROM manacommunity.education_courses c WHERE c.institution_id = i.id AND c.community_id = i.community_id AND c.active = TRUE),
         (SELECT COUNT(*) FROM manacommunity.education_community_event_links l WHERE l.institution_id = i.id AND l.community_id = i.community_id),
         (SELECT COUNT(*) FROM manacommunity.education_sports_tournament_links s WHERE s.institution_id = i.id AND s.community_id = i.community_id),
-        (SELECT COUNT(*) FROM manacommunity.education_alumni_profiles a WHERE a.institution_id = i.id AND a.community_id = i.community_id AND a.public_profile = TRUE)
+        (SELECT COUNT(*) FROM manacommunity.education_alumni_profiles a WHERE a.institution_id = i.id AND a.community_id = i.community_id AND a.status = 'ACTIVE' AND a.visibility = 'NETWORK')
     FROM manacommunity.education_institutions i
     WHERE UPPER(i.code) = UPPER(p_code)
       AND i.status = 'VERIFIED'

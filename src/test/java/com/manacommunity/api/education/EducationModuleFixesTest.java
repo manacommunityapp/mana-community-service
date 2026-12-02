@@ -839,4 +839,110 @@ class EducationModuleFixesTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> assertThat(((ResponseStatusException) ex).getStatusCode()).isEqualTo(HttpStatus.PAYMENT_REQUIRED));
     }
+
+    @Test
+    void v632SeatingOmrExplainerCanteenTrendsModerationAndBridgesWork() {
+        UserPrincipal principal = actor(20L, 4L);
+        org.mockito.Mockito.lenient().when(jdbc.queryForObject(contains("FROM manacommunity.education_institution_members"), eq(String.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn("PRINCIPAL");
+        org.mockito.Mockito.lenient().when(jdbc.queryForObject(contains("FROM manacommunity.education_institution_members m JOIN manacommunity.education_institutions"), eq(Integer.class), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(1);
+        org.mockito.Mockito.lenient().when(jdbc.queryForMap(contains("SELECT role FROM manacommunity.education_institution_members"), eq(3L), eq(4L), eq(20L)))
+                .thenReturn(Map.of("role", "PRINCIPAL"));
+        org.mockito.Mockito.lenient().when(jdbc.queryForObject(contains("FROM manacommunity.education_student_guardians"), eq(Integer.class), eq(20L), eq(4L), eq(2L), eq(1L)))
+                .thenReturn(0);
+
+        // 1. Exam Seating Auto-Assign + PDF & OMR Batch Evaluation + Report Card Explainer
+        EducationAcademicOperationsService ops = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_examinations WHERE id=? AND institution_id=?"), eq(50L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 50L, "title", "Midterm", "section_id", 2L, "academic_year_id", 1L, "course_id", 8L, "maximum_score", 100.0, "status", "COMPLETED", "exam_date", "2026-10-01"));
+        when(jdbc.queryForMap(contains("SELECT id,section_id,academic_year_id FROM manacommunity.education_examinations"), eq(50L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 50L, "section_id", 2L, "academic_year_id", 1L));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_student_enrollments enr"), eq(3L), eq(4L), any(), any()))
+                .thenReturn(List.of(Map.of("student_id", 7L, "admission_number", "ADM07", "given_name", "Aarav", "family_name", "Rao")));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_exam_seating_allocations"), eq(50L), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("id", 1L, "student_id", 7L, "room_number", "Hall-A", "seat_number", "S01", "roll_label", "ADM07", "given_name", "Aarav", "family_name", "Rao")));
+
+        Map<String, Object> seated = ops.autoAssignSeating(principal, 3L, 50L, Map.of("roomsCsv", "Hall-A,Hall-B", "seatsPerRoom", 20));
+        assertThat(seated.get("assignedCount")).isEqualTo(1);
+
+        when(jdbc.queryForMap(contains("JOIN manacommunity.education_institutions i ON i.id=e.institution_id"), eq(50L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 50L, "title", "Midterm", "course_name", "Math", "section_name", "Sec A", "institution_name", "Mana High", "exam_date", "2026-10-01"));
+        byte[] seatingPdf = ops.seatingChartPdf(principal, 3L, 50L);
+        assertThat(new String(seatingPdf)).startsWith("%PDF-1.4");
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_student_enrollments WHERE student_id=?"), eq(7L), eq(3L), eq(4L), eq(2L), eq(1L)))
+                .thenReturn(Map.of("id", 99L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_exam_marks"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(301L);
+        Map<String, Object> omr = ops.evaluateOmrBatch(principal, 3L, 50L, Map.of(
+                "answerKey", Map.of("1", "A", "2", "C"),
+                "marksPerCorrect", 5,
+                "negativeMarks", 1,
+                "sheets", List.of(Map.of("studentId", 7L, "responses", Map.of("1", "A", "2", "B")))
+        ));
+        assertThat(omr.get("evaluatedCount")).isEqualTo(1);
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_report_cards rc"), eq(11L), eq(7L), eq(3L), eq(4L)))
+                .thenReturn(Map.of(
+                        "id", 11L, "student_id", 7L, "term", "TERM_1", "status", "PUBLISHED",
+                        "given_name", "Aarav", "family_name", "Rao",
+                        "snapshot_json", "{\"attendance\":{\"total\":20,\"present\":19},\"examinations\":[{\"course\":\"Math\",\"score\":92,\"maximum_score\":100}]}"
+                ));
+        Map<String, Object> explained = ops.explainReportCard(principal, 3L, 7L, 11L, Map.of());
+        assertThat(explained.get("generationMode")).isEqualTo("TEMPLATE_SUMMARY");
+        assertThat(explained.get("narrative").toString()).contains("Aarav Rao").contains("95.0%");
+
+        // 2. CANTEEN recurring plan & Trends analytics
+        EducationFinanceService fin = new EducationFinanceService(jdbc, events, new ObjectMapper(), dashboard, walletService, razorpayProperties);
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_institutions WHERE id=? AND community_id=?"), eq(String.class), eq(3L), eq(4L)))
+                .thenReturn("VERIFIED");
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_recurring_billing_plans"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(401L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_recurring_billing_plans WHERE id=?"), eq(401L), eq(4L)))
+                .thenReturn(Map.of("id", 401L, "charge_type", "CANTEEN", "name", "Monthly Tiffin"));
+        Map<String, Object> canteenPlan = fin.createRecurringPlan(principal, 3L, Map.of("chargeType", "CANTEEN", "name", "Monthly Tiffin", "amount", 1200));
+        assertThat(canteenPlan.get("charge_type")).isEqualTo("CANTEEN");
+
+        EducationCareerService career = new EducationCareerService(jdbc, media);
+        when(jdbc.queryForList(contains("GROUP BY attendance_date"), eq(3L), eq(4L), eq(30)))
+                .thenReturn(List.of(Map.of("day", "2026-12-01", "total", 30, "present", 28, "absent", 2)));
+        when(jdbc.queryForList(contains("DATE_TRUNC('month',created_at)"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("month", "2026-12", "invoiced", 50000, "collected", 42000)));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_sections sec"), eq(3L), eq(4L)))
+                .thenReturn(List.of(Map.of("section_id", 2L, "section_name", "Sec A", "avg_percent", 84.5)));
+        Map<String, Object> trends = career.analyticsTrends(principal, 3L, 30);
+        assertThat((List<?>) trends.get("attendanceDaily")).hasSize(1);
+
+        // 3. Cross-community moderation & Commerce/SchoolBus horizontal bridge links
+        EducationEcosystemService eco = new EducationEcosystemService(jdbc);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_network_posts WHERE id=?"), eq(19L)))
+                .thenReturn(Map.of("institution_id", 3L, "community_id", 4L));
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_moderation_reports"), eq(Long.class), eq(3L), eq(4L), eq(20L), eq(4L), eq("NETWORK_POST"), eq(19L), eq("Spam post")))
+                .thenReturn(901L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_moderation_reports WHERE id=?"), eq(901L)))
+                .thenReturn(Map.of("id", 901L, "status", "OPEN", "target_type", "NETWORK_POST", "target_id", 19L));
+        Map<String, Object> modReport = eco.createModerationReport(principal, Map.of("targetType", "NETWORK_POST", "targetId", 19L, "reason", "Spam post"));
+        assertThat(modReport.get("status")).isEqualTo("OPEN");
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_moderation_reports WHERE id=? AND institution_id=?"), eq(901L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 901L, "target_type", "NETWORK_POST", "target_id", 19L));
+        eco.reviewModerationReport(principal, 3L, 901L, Map.of("status", "RESOLVED", "hideTarget", true, "resolutionNote", "Removed from feed"));
+        verify(jdbc).update(contains("UPDATE manacommunity.education_network_posts SET visibility='INSTITUTION'"), eq(19L), eq(3L), eq(4L));
+
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_marketplace_listings WHERE id=? AND institution_id=?"), eq(15L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 15L));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_marketplace_listings WHERE id=?"), eq(15L)))
+                .thenReturn(Map.of("id", 15L, "commerce_product_id", 888L));
+        Map<String, Object> linkedCommerce = eco.linkListingToCommerce(principal, 3L, 15L, Map.of("commerceProductId", 888L));
+        assertThat(linkedCommerce.get("commerce_product_id")).isEqualTo(888L);
+
+        EducationCampusService campus = new EducationCampusService(jdbc, events);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_transport_routes WHERE id=? AND institution_id=?"), eq(12L), eq(3L), eq(4L)))
+                .thenReturn(Map.of("id", 12L));
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_transport_routes WHERE id=?"), eq(12L)))
+                .thenReturn(Map.of("id", 12L, "schoolbus_route_id", 444L));
+        Map<String, Object> linkedBus = campus.linkTransportToSchoolBus(principal, 3L, 12L, Map.of("schoolbusRouteId", 444L));
+        assertThat(linkedBus.get("schoolbus_route_id")).isEqualTo(444L);
+    }
 }

@@ -231,5 +231,25 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/institutions/1/events/77/gallery"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].album_name").value("Annual Day"));
+
+        when(opsService.seatingAllocations(any(), eq(1L), eq(50L))).thenReturn(List.of(Map.of("room_number", "Hall-A", "seat_number", "S01")));
+        mockMvc.perform(get("/api/education/institutions/1/examinations/50/seating"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].room_number").value("Hall-A"));
+
+        when(opsService.seatingChartPdf(any(), eq(1L), eq(50L))).thenReturn("%PDF-1.4\n".getBytes());
+        mockMvc.perform(get("/api/education/institutions/1/examinations/50/seating/pdf"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF));
+
+        when(careerService.analyticsTrends(any(), eq(1L), eq(30))).thenReturn(Map.of("days", 30));
+        mockMvc.perform(get("/api/education/institutions/1/reports/trends"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.days").value(30));
+
+        when(ecosystemService.moderationReports(any(), eq(1L), any())).thenReturn(List.of(Map.of("target_type", "NETWORK_POST", "status", "OPEN")));
+        mockMvc.perform(get("/api/education/institutions/1/moderation/reports"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].target_type").value("NETWORK_POST"));
     }
 }

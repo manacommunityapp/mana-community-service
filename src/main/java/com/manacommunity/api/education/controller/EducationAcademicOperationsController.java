@@ -173,4 +173,18 @@ public class EducationAcademicOperationsController {
     public org.springframework.http.ResponseEntity<byte[]> consolidatedMarksPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long sectionId,@RequestParam(required=false) Long academicYearId){
         return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"consolidated-marks-section-"+sectionId+".pdf\"").body(service.consolidatedMarksPdf(actor,institutionId,sectionId,academicYearId));
     }
+
+    @PostMapping("/institutions/{institutionId}/examinations/{examId}/seating/auto-assign") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> autoAssignSeating(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId,@RequestBody(required=false) Map<String,Object>body){return service.autoAssignSeating(actor,institutionId,examId,body==null?Map.of():body);}
+    @GetMapping("/institutions/{institutionId}/examinations/{examId}/seating")
+    public List<Map<String,Object>> seatingAllocations(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId){return service.seatingAllocations(actor,institutionId,examId);}
+    @GetMapping(value="/institutions/{institutionId}/examinations/{examId}/seating/pdf", produces=org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public org.springframework.http.ResponseEntity<byte[]> seatingChartPdf(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId){
+        return org.springframework.http.ResponseEntity.ok().header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"exam-seating-"+examId+".pdf\"").body(service.seatingChartPdf(actor,institutionId,examId));
+    }
+
+    @PostMapping("/institutions/{institutionId}/examinations/{examId}/omr-evaluate")
+    public Map<String,Object> evaluateOmrBatch(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long examId,@RequestBody Map<String,Object>body){return service.evaluateOmrBatch(actor,institutionId,examId,body);}
+    @PostMapping("/institutions/{institutionId}/students/{studentId}/report-cards/{reportId}/explain")
+    public Map<String,Object> explainReportCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long reportId,@RequestBody(required=false) Map<String,Object>body){return service.explainReportCard(actor,institutionId,studentId,reportId,body);}
 }

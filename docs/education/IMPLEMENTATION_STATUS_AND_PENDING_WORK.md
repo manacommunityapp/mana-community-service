@@ -65,30 +65,31 @@ Note: Pre-existing unrelated uncommitted files on `codex/sports-multiregister-un
 ## Pending work (Intentionally deferred external integrations & live infra)
 
 ### 1. External provider integrations (explicitly excluded from this pass)
-- **Spring AI `ChatClient`**: Configure AI model provider & API keys so Mana Buddy answers live instead of returning `503`.
-- **Razorpay checkout / webhooks / refunds end-to-end**: Wire interactive Razorpay Web/Mobile SDK modal & test webhooks/partial payments/refunds in gateway test mode.
+- **Spring AI `ChatClient`**: Configure AI model provider & API keys so Mana Buddy answers live and `draftMcqs` / `draftLessonPlan` / `explainReportCard` use the live LLM instead of the structured template fallback.
+- **Razorpay / Cashfree checkout / webhooks / refunds end-to-end**: Wire live gateway credentials & webhook secrets for sandbox/production checkout, partial payments, and refund settlement.
 - **Bank payroll payouts**: Connect staff payroll `PAY` execution to an actual bank/payout rail (currently records `paymentReference` and posts ledger entry).
-- **Marketplace payment capture & settlement**: Connect Education Marketplace orders to live gateway payment capture/split settlement.
+- **Marketplace payment capture & settlement**: Connect Education Marketplace orders / Mana Commerce bridged listings to live gateway payment capture/split settlement.
 - **Hardware GPS / RFID / biometric connectors**: Connect physical bus GPS trackers and campus gate RFID/biometric devices to `/campus/device-events` and transport `/locations`.
-- **S3 media upload pickers**: Replace manual `mediaId` UUID text fields in verification, student document, resume, and learning material forms with Web/Mobile S3 upload pickers.
+- **Live S3 CORS & bucket verification**: Web/Mobile S3 upload pickers (`EducationS3UploadField`, `EducationS3UploadPicker`) are now wired across verification, student documents/photos, digital diary, event gallery, LMS learning materials, and placement resumes; verify live S3 presigned uploads against staging/prod buckets.
 - **SMS / push / email verification**: Test live delivery and retries via `UnifiedNotificationService` providers.
 
 ### 2. Live PostgreSQL & end-to-end integration validation
-- Local PostgreSQL (`localhost:5432`) is reachable, but requires a SCRAM password (`DB_PASSWORD` env var) not present in this shell session (and Docker is not installed locally). Static composite-FK and duplicate-version checks across `V615`–`V629` passed (and resolved a `V627` version collision by renumbering the Sports/Events bridge to `V628` and P0 helpers to `V629`).
-- Run once with your local DB password to repair any prior failed `617` row and migrate through `V629`:
+- Local PostgreSQL (`localhost:5432`) is reachable, but requires a SCRAM password (`DB_PASSWORD` env var) not present in this shell session (and Docker is not installed locally). Backend unit/WebMvc/contract suites (`27/27`), Web `educationService.test.ts` (`2/2`), and Mobile `tsc --noEmit` (`0` errors) passed after `V632` changes.
+- Run once with your local DB password to repair any prior failed `617` row and migrate through `V632`:
   `$env:DB_PASSWORD="<your-pg-password>"; .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local" "-Dspring-boot.run.arguments=--app.flyway.repair-on-startup=true"`
 - Add live-DB integration tests verifying composite FKs, `uq_education_daily_attendance`, fail-closed RLS, `SECURITY DEFINER` cross-community helpers, and Spring Security role boundaries.
-- Run Playwright Web E2E and Mobile integration tests, and push local `main` branches to `origin` after CI sign-off.
-- Optional future upgrades: Excel/CSV client-side `.xlsx` parser into `bulkImportStudents`, direct OMR/barcode sheet scanning, full NBA/NAAC CO-PO attainment analytics charts, and horizontal bridging decisions for Mana Sports / Commerce / SchoolBus.
+- Run Playwright Web E2E and Mobile EAS runtime tests.
+- Full consolidated tracker: [07-education-erp-pending-and-rollout.md](file:///D:/Application/applications/mana%20community/documents/pending/07-education-erp-pending-and-rollout.md).
 
-## Suggested next enhancements (beyond current P0–P2 scope)
+## Suggested next enhancements status (beyond P0–P2 scope, V626–V632)
 
-1. **Print-ready PDF exports**: Printable PDF generators for Fee Receipts, Term Report Cards, Bonafide/Transfer Certificates, and Hall Tickets / Exam Seating Charts.
-2. **Offline-first Mobile Attendance Queue**: Local SQLite/AsyncStorage queue with conflict-safe sync when teachers mark attendance in low-connectivity classrooms.
-3. **Hostel Fee & Mess Billing Automation**: Auto-generate monthly hostel/transport/canteen invoices into `education_fee_invoices`.
-4. **Substitute Teacher & Clash Swap Board**: Suggested free-slot finder when a teacher is on leave.
-5. **Alumni Mentorship Booking & Donations**: Slot scheduling with mentors (`available_to_mentor = true`) and verified school endowment campaigns.
-6. **Parent/Student Safety & Consent Center**: Granular toggles for directory visibility, photo release, transport live-tracking sharing, and digital exit/gate-pass OTPs for pickups.
-7. **Automated Overdue Dunning & Late-Fee Rules**: Configurable grace periods, late-fee slabs, and scheduled reminder notifications.
-8. **AI-Assisted Teaching Tools (once `ChatClient` is active)**: Auto-draft lesson plans, generate MCQs from syllabus units into `education_question_bank`, and explain student report-card progress to guardians.
-9. **Modular Ecosystem Bridging**: Decide whether to bridge `education_sports_*`, `education_marketplace_*`, and `education_transport_*` with horizontal Mana Sports, Commerce, and SchoolBus modules or keep them education-native.
+All 9 originally suggested enhancements plus the remaining post-P2 upgrades have core Web, Mobile, Backend, and SQL implementations in `V626`–`V632`:
+1. **Print-ready PDF exports**: Fee Receipts, Term Report Cards, Certificates, Hall Tickets, Question Papers, Consolidated Section Marks, and **Exam Seating Charts** (`V632`).
+2. **Offline-first Mobile Attendance Queue**: AsyncStorage queue (`educationOfflineQueue.ts`) with `/attendance/sync-batch`.
+3. **Hostel / Mess / Transport / Canteen Recurring Billing Automation**: `education_recurring_billing_plans` expanded to support `'CANTEEN'` in `V632` + `EducationBillingScheduler`.
+4. **Substitute Teacher & Clash Swap Board**: Free-slot finder & `/substitutions`.
+5. **Alumni Mentorship Booking & Endowments**: Mentorships + endowment campaigns & public network pledges.
+6. **Parent/Student Safety & Consent Center**: Minor-safety toggles & authorized pickup delegate OTP/contacts.
+7. **Automated Overdue Dunning & Late-Fee Rules**: Configurable grace periods, flat/percent late fees, and daily scheduler.
+8. **AI-Assisted Teaching & Progress Tools (`ChatClient` + fallback)**: MCQ drafting, lesson-plan drafting, **Report Card Progress Explainer** (`/explain`, `V632`), and **OMR Batch Evaluation** (`/omr-evaluate`, `V632`).
+9. **Modular Ecosystem Bridging, Moderation & Analytics**: Mana Sports & Mana Events bridges (`V628`–`V631`), **Mana Commerce (`commerce_product_id`) & Mana SchoolBus (`schoolbus_route_id`) bridges (`V632`)**, **Cross-Community Moderation & Abuse Reporting (`V632`)**, and **30-Day Time-Series & Cohort Analytics charts (`V632`)**.

@@ -64,4 +64,14 @@ public class EducationEcosystemController {
     public Map<String,Object> addEventGalleryItem(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long eventId,@RequestBody Map<String,Object>b){return service.addEventGalleryItem(a,institutionId,eventId,b);}
     @GetMapping("/institutions/{institutionId}/events/{eventId}/gallery")
     public List<Map<String,Object>> eventGallery(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long eventId){return service.eventGallery(a,institutionId,eventId);}
+
+    @PatchMapping("/institutions/{institutionId}/marketplace/listings/{listingId}/commerce-link")
+    public Map<String,Object> linkListingCommerce(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long listingId,@RequestBody Map<String,Object>b){return service.linkListingToCommerce(a,institutionId,listingId,b);}
+
+    @PostMapping("/moderation/reports") @ResponseStatus(HttpStatus.CREATED)
+    public Map<String,Object> createModerationReport(@AuthenticationPrincipal UserPrincipal a,@RequestBody Map<String,Object>b){return service.createModerationReport(a,b);}
+    @GetMapping("/institutions/{institutionId}/moderation/reports")
+    public List<Map<String,Object>> moderationReports(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@RequestParam(required=false) String status){return service.moderationReports(a,institutionId,status);}
+    @PostMapping("/institutions/{institutionId}/moderation/reports/{reportId}/review")
+    public Map<String,Object> reviewModerationReport(@AuthenticationPrincipal UserPrincipal a,@PathVariable long institutionId,@PathVariable long reportId,@RequestBody Map<String,Object>b){return service.reviewModerationReport(a,institutionId,reportId,b);}
 }

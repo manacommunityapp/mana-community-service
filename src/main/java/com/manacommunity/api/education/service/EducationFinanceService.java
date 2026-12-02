@@ -465,7 +465,7 @@ public class EducationFinanceService {
     public Map<String,Object> createRecurringPlan(UserPrincipal actor,long institutionId,Map<String,Object> body) {
         Scope s=admin(actor,institutionId);
         String type=required(body,"chargeType").toUpperCase(Locale.ROOT);
-        if(!Set.of("HOSTEL","MESS","TRANSPORT").contains(type))throw bad("chargeType must be HOSTEL, MESS, or TRANSPORT");
+        if(!Set.of("HOSTEL","MESS","TRANSPORT","CANTEEN").contains(type))throw bad("chargeType must be HOSTEL, MESS, TRANSPORT, or CANTEEN");
         String cycle=value(body,"billingCycle","MONTHLY").toUpperCase(Locale.ROOT);
         if(!Set.of("MONTHLY","TERM","QUARTERLY").contains(cycle))throw bad("billingCycle must be MONTHLY, TERM, or QUARTERLY");
         BigDecimal amount=money(body,"amount");if(amount.signum()<=0)throw bad("amount must be positive");
@@ -501,9 +501,14 @@ public class EducationFinanceService {
             long planId=((Number)plan.get("id")).longValue();
             String type=String.valueOf(plan.get("charge_type"));
             BigDecimal amount=(BigDecimal)plan.get("amount");
-            String studentSql="TRANSPORT".equals(type)
-                    ? "SELECT ta.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_transport_assignments ta JOIN manacommunity.education_students st ON st.id=ta.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ta.student_id AND e.institution_id=ta.institution_id AND e.community_id=ta.community_id AND e.status='ACTIVE' WHERE ta.institution_id=? AND ta.community_id=? AND ta.status='ACTIVE'"
-                    : "SELECT ha.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_hostel_allocations ha JOIN manacommunity.education_students st ON st.id=ha.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ha.student_id AND e.institution_id=ha.institution_id AND e.community_id=ha.community_id AND e.status='ACTIVE' WHERE ha.institution_id=? AND ha.community_id=? AND ha.status='ACTIVE'";
+            String studentSql;
+            if("TRANSPORT".equals(type)) {
+                studentSql="SELECT ta.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_transport_assignments ta JOIN manacommunity.education_students st ON st.id=ta.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ta.student_id AND e.institution_id=ta.institution_id AND e.community_id=ta.community_id AND e.status='ACTIVE' WHERE ta.institution_id=? AND ta.community_id=? AND ta.status='ACTIVE'";
+            } else if("CANTEEN".equals(type)) {
+                studentSql="SELECT DISTINCT co.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_canteen_orders co JOIN manacommunity.education_students st ON st.id=co.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=co.student_id AND e.institution_id=co.institution_id AND e.community_id=co.community_id AND e.status='ACTIVE' WHERE co.institution_id=? AND co.community_id=? AND co.status<>'CANCELLED'";
+            } else {
+                studentSql="SELECT ha.student_id,st.given_name,st.family_name,e.academic_year_id FROM manacommunity.education_hostel_allocations ha JOIN manacommunity.education_students st ON st.id=ha.student_id JOIN manacommunity.education_student_enrollments e ON e.student_id=ha.student_id AND e.institution_id=ha.institution_id AND e.community_id=ha.community_id AND e.status='ACTIVE' WHERE ha.institution_id=? AND ha.community_id=? AND ha.status='ACTIVE'";
+            }
             List<Map<String,Object>> candidates=jdbc.queryForList(studentSql,institutionId,communityId);
             for(Map<String,Object> c:candidates) {
                 long sid=((Number)c.get("student_id")).longValue();

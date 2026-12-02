@@ -52,6 +52,47 @@ public class EducationCareerService {
         return Map.of("students",students,"attendance",attendance,"academics",academics,"finance",finance,"campus",campus,"career",career);
     }
 
+    /** Time-series attendance, monthly fee collection vs invoiced, and section cohort exam trends (V632). */
+    @Transactional(readOnly=true)
+    public Map<String,Object> analyticsTrends(UserPrincipal a,long institution,int days) {
+        Scope s=admin(a,institution);
+        int window=Math.max(7,Math.min(90,days));
+        List<Map<String,Object>> attendanceDaily=jdbc.queryForList("""
+                SELECT TO_CHAR(attendance_date,'YYYY-MM-DD') AS day,
+                       COUNT(*) AS total,
+                       COUNT(*) FILTER(WHERE status='PRESENT') AS present,
+                       COUNT(*) FILTER(WHERE status='ABSENT') AS absent
+                FROM manacommunity.education_attendance_records
+                WHERE institution_id=? AND community_id=? AND attendance_date >= CURRENT_DATE - (? * INTERVAL '1 day')
+                GROUP BY attendance_date
+                ORDER BY attendance_date
+                """,institution,s.c,window);
+        List<Map<String,Object>> financeMonthly=jdbc.queryForList("""
+                SELECT TO_CHAR(DATE_TRUNC('month',created_at),'YYYY-MM') AS month,
+                       COALESCE(SUM(net_amount),0) AS invoiced,
+                       COALESCE(SUM(paid_amount),0) AS collected
+                FROM manacommunity.education_fee_invoices
+                WHERE institution_id=? AND community_id=?
+                GROUP BY DATE_TRUNC('month',created_at)
+                ORDER BY DATE_TRUNC('month',created_at) DESC
+                LIMIT 6
+                """,institution,s.c);
+        List<Map<String,Object>> cohortExams=jdbc.queryForList("""
+                SELECT sec.id AS section_id,sec.name AS section_name,c.name AS class_name,
+                       COUNT(m.id) AS graded_count,
+                       COALESCE(ROUND(AVG(CASE WHEN e.maximum_score>0 THEN m.score*100.0/e.maximum_score END)::numeric,1),0) AS avg_percent
+                FROM manacommunity.education_sections sec
+                JOIN manacommunity.education_classes c ON c.id=sec.class_id
+                LEFT JOIN manacommunity.education_examinations e ON e.section_id=sec.id AND e.institution_id=sec.institution_id AND e.community_id=sec.community_id
+                LEFT JOIN manacommunity.education_exam_marks m ON m.examination_id=e.id AND m.community_id=e.community_id
+                WHERE sec.institution_id=? AND sec.community_id=? AND sec.active=TRUE
+                GROUP BY sec.id,sec.name,c.name
+                ORDER BY avg_percent DESC,sec.name
+                LIMIT 12
+                """,institution,s.c);
+        return Map.of("days",window,"attendanceDaily",attendanceDaily,"financeMonthly",financeMonthly,"cohortExams",cohortExams);
+    }
+
     @Transactional
     public Map<String,Object> requestMentorship(UserPrincipal a,long institution,long alumniProfileId,Map<String,Object>b) {
         Scope s=identity(a);

@@ -291,6 +291,73 @@ public class EducationEcosystemService {
         return jdbc.queryForList("SELECT * FROM manacommunity.event_gallery_item WHERE event_id=? ORDER BY COALESCE(featured,FALSE) DESC,sort_order,created_at DESC",eventId);
     }
 
+    /** Horizontal bridge linking an Education Marketplace listing to Mana Commerce catalog product ID (V632). */
+    @Transactional
+    public Map<String,Object> linkListingToCommerce(UserPrincipal a,long institution,long listingId,Map<String,Object> b) {
+        Scope s=admin(a,institution);
+        one("SELECT id FROM manacommunity.education_marketplace_listings WHERE id=? AND institution_id=? AND community_id=?",listingId,institution,s.c);
+        long productId=num(b,"commerceProductId");
+        if(productId<=0)throw bad("commerceProductId must be positive");
+        jdbc.update("UPDATE manacommunity.education_marketplace_listings SET commerce_product_id=?,updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",productId,listingId,institution,s.c);
+        return one("SELECT * FROM manacommunity.education_marketplace_listings WHERE id=?",listingId);
+    }
+
+    /** Cross-community abuse / moderation report filing (V632). */
+    @Transactional
+    public Map<String,Object> createModerationReport(UserPrincipal a,Map<String,Object> b) {
+        Scope s=identity(a);
+        String type=req(b,"targetType").toUpperCase(Locale.ROOT);
+        if(!Set.of("NETWORK_POST","MARKETPLACE_LISTING","ALUMNI_PROFILE","TUTOR_PROFILE").contains(type)) {
+            throw bad("targetType must be NETWORK_POST, MARKETPLACE_LISTING, ALUMNI_PROFILE, or TUTOR_PROFILE");
+        }
+        long targetId=num(b,"targetId");
+        String reason=req(b,"reason");
+        String targetSql=switch(type) {
+            case "NETWORK_POST" -> "SELECT institution_id,community_id FROM manacommunity.education_network_posts WHERE id=?";
+            case "MARKETPLACE_LISTING" -> "SELECT institution_id,community_id FROM manacommunity.education_marketplace_listings WHERE id=?";
+            case "ALUMNI_PROFILE" -> "SELECT institution_id,community_id FROM manacommunity.education_alumni_profiles WHERE id=?";
+            default -> "SELECT institution_id,community_id FROM manacommunity.education_tutor_profiles WHERE id=?";
+        };
+        Map<String,Object> target=one(targetSql,targetId);
+        long targetInst=((Number)target.get("institution_id")).longValue();
+        long targetCid=((Number)target.get("community_id")).longValue();
+        long id=insert("""
+                INSERT INTO manacommunity.education_moderation_reports
+                    (institution_id,community_id,reporter_user_id,reporter_community_id,target_type,target_id,reason)
+                VALUES (?,?,?,?,?,?,?) RETURNING id
+                """,targetInst,targetCid,s.u,s.c,type,targetId,reason);
+        return one("SELECT * FROM manacommunity.education_moderation_reports WHERE id=?",id);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> moderationReports(UserPrincipal a,long institution,String status) {
+        Scope s=admin(a,institution);
+        if(status!=null&&!status.isBlank()) {
+            return jdbc.queryForList("SELECT * FROM manacommunity.education_moderation_reports WHERE institution_id=? AND community_id=? AND status=? ORDER BY created_at DESC LIMIT 100",institution,s.c,status.toUpperCase(Locale.ROOT));
+        }
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_moderation_reports WHERE institution_id=? AND community_id=? ORDER BY created_at DESC LIMIT 100",institution,s.c);
+    }
+
+    @Transactional
+    public Map<String,Object> reviewModerationReport(UserPrincipal a,long institution,long reportId,Map<String,Object> b) {
+        Scope s=admin(a,institution);
+        Map<String,Object> r=one("SELECT * FROM manacommunity.education_moderation_reports WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",reportId,institution,s.c);
+        String nextStatus=req(b,"status").toUpperCase(Locale.ROOT);
+        if(!Set.of("UNDER_REVIEW","RESOLVED","DISMISSED").contains(nextStatus))throw bad("status must be UNDER_REVIEW, RESOLVED, or DISMISSED");
+        jdbc.update("UPDATE manacommunity.education_moderation_reports SET status=?,resolution_note=?,reviewed_by=?,reviewed_at=NOW() WHERE id=?",
+                nextStatus,b.get("resolutionNote"),s.u,reportId);
+        if("RESOLVED".equals(nextStatus)&&Boolean.TRUE.equals(b.get("hideTarget"))) {
+            long targetId=((Number)r.get("target_id")).longValue();
+            switch(String.valueOf(r.get("target_type"))) {
+                case "NETWORK_POST" -> jdbc.update("UPDATE manacommunity.education_network_posts SET visibility='INSTITUTION' WHERE id=? AND institution_id=? AND community_id=?",targetId,institution,s.c);
+                case "MARKETPLACE_LISTING" -> jdbc.update("UPDATE manacommunity.education_marketplace_listings SET status='CANCELLED',updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",targetId,institution,s.c);
+                case "TUTOR_PROFILE" -> jdbc.update("UPDATE manacommunity.education_tutor_profiles SET active=FALSE WHERE id=? AND institution_id=? AND community_id=?",targetId,institution,s.c);
+                default -> jdbc.update("UPDATE manacommunity.education_alumni_profiles SET visibility='PRIVATE',updated_at=NOW() WHERE id=? AND institution_id=? AND community_id=?",targetId,institution,s.c);
+            }
+        }
+        return one("SELECT * FROM manacommunity.education_moderation_reports WHERE id=?",reportId);
+    }
+
     private Scope member(UserPrincipal a,long i){Scope s=identity(a);Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members m JOIN manacommunity.education_institutions x ON x.id=m.institution_id AND x.community_id=m.community_id WHERE m.institution_id=? AND m.community_id=? AND m.user_id=? AND m.status='ACTIVE' AND x.status='VERIFIED'",Integer.class,i,s.c,s.u);if(n==null||n==0)throw forbidden("Verified institution membership required");return s;}
     private Scope admin(UserPrincipal a,long i){Scope s=member(a,i);String role=one("SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'",i,s.c,s.u).get("role").toString();if(!Set.of("OWNER","ADMIN","PRINCIPAL").contains(role))throw forbidden("Institution administrator required");return s;}
     private Scope adminForAnyInstitution(UserPrincipal a){Scope s=identity(a);Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE community_id=? AND user_id=? AND status='ACTIVE' AND role IN ('OWNER','ADMIN','PRINCIPAL')",Integer.class,s.c,s.u);if(n==null||n==0)throw forbidden("Verified institution administrator required");return s;}
