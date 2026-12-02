@@ -57,6 +57,8 @@ public class EducationStudentController {
     public Map<String,Object> recordAttendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.recordAttendance(actor,institutionId,studentId,body);}
     @GetMapping("/institutions/{institutionId}/students/{studentId}/attendance")
     public List<Map<String,Object>> attendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.attendance(actor,institutionId,studentId);}
+    @GetMapping("/institutions/{institutionId}/students/{studentId}/attendance/audit")
+    public List<Map<String,Object>> attendanceAudit(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId){return service.attendanceAudit(actor,institutionId,studentId);}
 
     @PostMapping("/institutions/{institutionId}/students/{studentId}/academic-records") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> addAcademicRecord(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.addAcademicRecord(actor,institutionId,studentId,body);}

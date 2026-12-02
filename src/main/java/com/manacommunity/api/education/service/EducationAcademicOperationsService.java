@@ -119,7 +119,24 @@ public class EducationAcademicOperationsService {
         Date attendanceDate=date(b,"attendanceDate");LocalDate day=attendanceDate.toLocalDate();if(day.isAfter(LocalDate.now()))throw bad("Attendance cannot be recorded for a future date");if(day.getDayOfWeek().getValue()!=num(t,"day_of_week"))throw bad("Attendance date does not match the timetable day");if(day.isBefore(((Date)t.get("effective_from")).toLocalDate())||(t.get("effective_until")!=null&&day.isAfter(((Date)t.get("effective_until")).toLocalDate())))throw bad("Timetable entry is not effective on this date");
         Object raw=b.get("records");if(!(raw instanceof List<?> records)||records.isEmpty())throw bad("records must contain at least one student attendance entry");List<Map<String,Object>> saved=new ArrayList<>();
         for(Object item:records){if(!(item instanceof Map<?,?> rawMap))throw bad("Each record must be an object");@SuppressWarnings("unchecked") Map<String,Object> rec=(Map<String,Object>)rawMap;long student=num(rec,"studentId");String status=required(rec,"status").toUpperCase(Locale.ROOT);if(!Set.of("PRESENT","ABSENT","LATE","EXCUSED").contains(status))throw bad("Invalid attendance status");Map<String,Object>enrollment=one("SELECT * FROM manacommunity.education_student_enrollments WHERE student_id=? AND institution_id=? AND community_id=? AND section_id=? AND academic_year_id=? AND status='ACTIVE' AND enrolled_on<=?",student,institutionId,cid,section,year,attendanceDate);
-            Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_attendance_records(institution_id,community_id,student_id,enrollment_id,section_id,academic_year_id,timetable_entry_id,attendance_date,status,note,recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (student_id,attendance_date,timetable_entry_id) WHERE timetable_entry_id IS NOT NULL DO UPDATE SET enrollment_id=EXCLUDED.enrollment_id,status=EXCLUDED.status,note=EXCLUDED.note,recorded_by=EXCLUDED.recorded_by,recorded_at=NOW() RETURNING id",Long.class,institutionId,cid,student,enrollment.get("id"),section,year,entryId,attendanceDate,status,rec.get("note"),user(actor));saved.add(one("SELECT * FROM manacommunity.education_attendance_records WHERE id=? AND community_id=?",id,cid));}
+            List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,status FROM manacommunity.education_attendance_records WHERE student_id=? AND institution_id=? AND community_id=? AND attendance_date=? AND timetable_entry_id=? LIMIT 1",student,institutionId,cid,attendanceDate,entryId);
+            String prevStatus=null;
+            String correctionReason=rec.get("correctionReason")!=null?rec.get("correctionReason").toString().trim():(rec.get("reason")!=null?rec.get("reason").toString().trim():"");
+            if(!existing.isEmpty()){
+                prevStatus=String.valueOf(existing.get(0).get("status"));
+                if(day.isBefore(LocalDate.now())&&!isAdmin(actor,institutionId)){
+                    throw forbidden("Past-date attendance corrections require ADMIN or PRINCIPAL role");
+                }
+                if(correctionReason.isBlank()){
+                    throw bad("correctionReason is required to modify an existing class attendance record");
+                }
+            }
+            Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_attendance_records(institution_id,community_id,student_id,enrollment_id,section_id,academic_year_id,timetable_entry_id,attendance_date,status,note,recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (student_id,attendance_date,timetable_entry_id) WHERE timetable_entry_id IS NOT NULL DO UPDATE SET enrollment_id=EXCLUDED.enrollment_id,status=EXCLUDED.status,note=EXCLUDED.note,recorded_by=EXCLUDED.recorded_by,recorded_at=NOW() RETURNING id",Long.class,institutionId,cid,student,enrollment.get("id"),section,year,entryId,attendanceDate,status,rec.get("note"),user(actor));
+            if(prevStatus!=null){
+                jdbc.update("INSERT INTO manacommunity.education_attendance_audit(institution_id,community_id,attendance_record_id,student_id,timetable_entry_id,attendance_date,previous_status,new_status,reason,corrected_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        institutionId,cid,id,student,entryId,attendanceDate,prevStatus,status,correctionReason,user(actor));
+            }
+            saved.add(one("SELECT * FROM manacommunity.education_attendance_records WHERE id=? AND community_id=?",id,cid));}
         return saved;
     }
 

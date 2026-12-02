@@ -696,10 +696,12 @@ class EducationModuleFixesTest {
 
         Map<String, Object> qr = campus.studentTransportQr(staff, 3L, 7L);
         String payload = String.valueOf(qr.get("qrPayload"));
-        assertThat(payload).startsWith("MANA-BUS:3:7:");
+        assertThat(payload).startsWith("MANA-BUS1:3:7:");
 
         when(jdbc.queryForMap(contains("FROM manacommunity.education_transport_vehicles"), eq(9L), eq(3L), eq(4L)))
                 .thenReturn(Map.of("id", 9L, "route_id", 2L, "registration_number", "TS09EDU1234"));
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_transport_boarding_logs WHERE qr_token_hash=?"), eq(Integer.class), any()))
+                .thenReturn(0, 1);
         when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_transport_boarding_logs"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(77L);
         when(jdbc.queryForMap(contains("FROM manacommunity.education_transport_boarding_logs l"), eq(77L)))
@@ -708,6 +710,13 @@ class EducationModuleFixesTest {
         Map<String, Object> log = campus.recordBoardingEvent(staff, 3L, 9L, Map.of("qrPayload", payload, "eventType", "BOARDED", "stopName", "Main Gate"));
         assertThat(log.get("scan_method")).isEqualTo("QR");
         verify(dashboard).notifyParents(eq(3L), eq(4L), eq(7L), eq("TRANSPORT_BOARDED"), anyString(), anyString(), eq("TRANSPORT_BOARDING"), eq(77L));
+
+        assertThatThrownBy(() -> campus.recordBoardingEvent(staff, 3L, 9L, Map.of("qrPayload", payload, "eventType", "BOARDED")))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("already used");
+        assertThatThrownBy(() -> campus.recordBoardingEvent(staff, 3L, 9L, Map.of("qrPayload", "MANA-BUS:3:7:deadbeef", "eventType", "BOARDED")))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Legacy static bus QR is disabled");
 
         // 2. OBE CO-PO Attainment & Question Paper / Consolidated Marks PDFs
         EducationAcademicOperationsService ops = new EducationAcademicOperationsService(jdbc, new ObjectMapper(), media);
@@ -1023,5 +1032,49 @@ class EducationModuleFixesTest {
                 .thenReturn(Map.of("name", "Mana High", "code", "MHS"));
         byte[] idPdf = studentService.idCardPdf(principal, 3L, 7L);
         assertThat(new String(idPdf, 0, 8, StandardCharsets.US_ASCII)).startsWith("%PDF-1.4");
+    }
+
+    @Test
+    void v635AttendanceCorrectionRequiresReasonAdminForPastDateAndRecordsAudit() {
+        EducationStudentService studentService = new EducationStudentService(jdbc, users, media, dashboard);
+        UserPrincipal teacher = actor(21L, 2L);
+        UserPrincipal adminPrincipal = actor(22L, 2L);
+
+        when(jdbc.queryForList(contains("FROM manacommunity.education_student_enrollments"), eq(5L), eq(2L), eq(7L)))
+                .thenReturn(List.of(Map.of("id", 33L, "section_id", 11L, "academic_year_id", 4L, "enrolled_on", Date.valueOf(LocalDate.now().minusDays(30)))));
+        when(jdbc.queryForList(contains("SELECT id,status FROM manacommunity.education_attendance_records"), eq(7L), eq(5L), eq(2L), any()))
+                .thenReturn(List.of(Map.of("id", 501L, "status", "ABSENT")));
+
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(5L), eq(2L), eq(21L)))
+                .thenReturn("TEACHER");
+        when(jdbc.queryForObject(contains("FROM manacommunity.education_teacher_allocations"), eq(Integer.class), eq(7L), eq(2L), eq(21L)))
+                .thenReturn(1);
+
+        // Same-day correction without reason fails
+        assertThatThrownBy(() -> studentService.recordAttendance(teacher, 5L, 7L, Map.of("status", "PRESENT")))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("correctionReason");
+
+        // Past-date correction by teacher (not ADMIN/PRINCIPAL) fails
+        String yesterday = LocalDate.now().minusDays(1).toString();
+        assertThatThrownBy(() -> studentService.recordAttendance(teacher, 5L, 7L, Map.of("attendanceDate", yesterday, "status", "PRESENT", "correctionReason", "Late slip")))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Past-date attendance corrections");
+
+        // Past-date correction by PRINCIPAL with reason succeeds and inserts audit row
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(5L), eq(2L), eq(22L)))
+                .thenReturn("PRINCIPAL");
+        when(jdbc.queryForObject(contains("INSERT INTO manacommunity.education_attendance_records"), eq(Long.class), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(501L);
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_attendance_records WHERE id=?"), eq(501L), eq(2L)))
+                .thenReturn(Map.of("id", 501L, "status", "PRESENT"));
+
+        Map<String, Object> updated = studentService.recordAttendance(adminPrincipal, 5L, 7L, Map.of(
+                "attendanceDate", yesterday,
+                "status", "PRESENT",
+                "correctionReason", "Medical excuse verified"
+        ));
+        assertThat(updated.get("status")).isEqualTo("PRESENT");
+        verify(jdbc).update(contains("INSERT INTO manacommunity.education_attendance_audit"), eq(5L), eq(2L), eq(501L), eq(7L), any(), eq("ABSENT"), eq("PRESENT"), eq("Medical excuse verified"), eq(22L));
     }
 }

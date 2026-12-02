@@ -39,9 +39,9 @@ class EducationLivePostgresIntegrationTest {
              Statement st = conn.createStatement()) {
             try (ResultSet rs = st.executeQuery(
                     "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE success = FALSE) AS failed " +
-                            "FROM manacommunity.flyway_schema_history WHERE version ~ '^6(1[5-9]|2[0-9]|3[0-2])$'")) {
+                            "FROM manacommunity.flyway_schema_history WHERE version ~ '^6(1[5-9]|2[0-9]|3[0-5])$'")) {
                 assertThat(rs.next()).isTrue();
-                assertThat(rs.getInt("total")).isGreaterThanOrEqualTo(17);
+                assertThat(rs.getInt("total")).isGreaterThanOrEqualTo(20);
                 assertThat(rs.getInt("failed")).isZero();
             }
 

@@ -271,5 +271,10 @@ class EducationControllersWebMvcTest extends BaseWebMvcTest {
         mockMvc.perform(get("/api/education/institutions/1/campus/payroll-runs/12/lines/81/pdf"))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF));
+
+        when(studentService.attendanceAudit(any(), eq(1L), eq(7L))).thenReturn(List.of(Map.of("previous_status", "ABSENT", "new_status", "PRESENT", "reason", "Late slip")));
+        mockMvc.perform(get("/api/education/institutions/1/students/7/attendance/audit"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].previous_status").value("ABSENT"));
     }
 }

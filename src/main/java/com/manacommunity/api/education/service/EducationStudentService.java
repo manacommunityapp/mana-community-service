@@ -181,7 +181,23 @@ public class EducationStudentService {
         LocalDate day=optionalDate(body,"attendanceDate")==null?LocalDate.now():optionalDate(body,"attendanceDate").toLocalDate();if(day.isAfter(LocalDate.now()))throw bad("Attendance cannot be recorded for a future date");
         if(((Date)e.get("enrolled_on")).toLocalDate().isAfter(day))throw bad("Attendance date cannot predate this enrollment");
         String status=required(body,"status").toUpperCase(Locale.ROOT);if(!Set.of("PRESENT","ABSENT","LATE","EXCUSED").contains(status))throw bad("Invalid attendance status");
+        List<Map<String,Object>> existing=jdbc.queryForList("SELECT id,status FROM manacommunity.education_attendance_records WHERE student_id=? AND institution_id=? AND community_id=? AND attendance_date=? AND timetable_entry_id IS NULL LIMIT 1",studentId,institutionId,cid,Date.valueOf(day));
+        String prevStatus=null;
+        String correctionReason=body.get("correctionReason")!=null?body.get("correctionReason").toString().trim():(body.get("reason")!=null?body.get("reason").toString().trim():"");
+        if(!existing.isEmpty()){
+            prevStatus=String.valueOf(existing.get(0).get("status"));
+            if(day.isBefore(LocalDate.now())&&!isPrincipalOrAdmin(actor,institutionId,cid)){
+                throw forbidden("Past-date attendance corrections require ADMIN or PRINCIPAL role");
+            }
+            if(correctionReason.isBlank()){
+                throw bad("correctionReason is required to modify an existing attendance record");
+            }
+        }
         Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_attendance_records(institution_id,community_id,student_id,enrollment_id,section_id,academic_year_id,attendance_date,status,note,recorded_by) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (student_id,attendance_date) WHERE timetable_entry_id IS NULL DO UPDATE SET enrollment_id=EXCLUDED.enrollment_id,section_id=EXCLUDED.section_id,academic_year_id=EXCLUDED.academic_year_id,status=EXCLUDED.status,note=EXCLUDED.note,recorded_by=EXCLUDED.recorded_by,recorded_at=NOW() RETURNING id",Long.class,institutionId,cid,studentId,enrollmentId,e.get("section_id"),e.get("academic_year_id"),Date.valueOf(day),status,body.get("note"),user(actor));
+        if(prevStatus!=null){
+            jdbc.update("INSERT INTO manacommunity.education_attendance_audit(institution_id,community_id,attendance_record_id,student_id,timetable_entry_id,attendance_date,previous_status,new_status,reason,corrected_by) VALUES (?,?,?,?,NULL,?,?,?,?,?)",
+                    institutionId,cid,id,studentId,Date.valueOf(day),prevStatus,status,correctionReason,user(actor));
+        }
         Map<String,Object> saved=jdbc.queryForMap("SELECT * FROM manacommunity.education_attendance_records WHERE id=? AND community_id=?",id,cid);
         if(Set.of("ABSENT","LATE").contains(status))dashboard.notifyParents(institutionId,cid,studentId,"ATTENDANCE_"+status,"Attendance update", "Student attendance recorded as "+status+" on "+day,"ATTENDANCE",id);
         return saved;
@@ -191,6 +207,12 @@ public class EducationStudentService {
     public List<Map<String,Object>> attendance(UserPrincipal actor,long institutionId,long studentId) {
         long cid=community(actor);student(institutionId,studentId,cid);if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access this attendance history");
         return jdbc.queryForList("SELECT a.*,s.name AS section_name,y.name AS academic_year FROM manacommunity.education_attendance_records a JOIN manacommunity.education_sections s ON s.id=a.section_id AND s.community_id=a.community_id JOIN manacommunity.education_academic_years y ON y.id=a.academic_year_id AND y.community_id=a.community_id WHERE a.institution_id=? AND a.community_id=? AND a.student_id=? ORDER BY a.attendance_date DESC",institutionId,cid,studentId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> attendanceAudit(UserPrincipal actor,long institutionId,long studentId) {
+        long cid=community(actor);student(institutionId,studentId,cid);if(!isStaff(actor,institutionId)&&!isGuardian(actor,studentId,cid))throw forbidden("You cannot access attendance audit history");
+        return jdbc.queryForList("SELECT a.*,u.full_name AS corrected_by_name FROM manacommunity.education_attendance_audit a LEFT JOIN manacommunity.app_user u ON u.id=a.corrected_by WHERE a.institution_id=? AND a.community_id=? AND a.student_id=? ORDER BY a.corrected_at DESC,a.id DESC",institutionId,cid,studentId);
     }
 
     @Transactional
@@ -457,6 +479,7 @@ public class EducationStudentService {
     private boolean isStaff(UserPrincipal p,long institutionId){if(superAdmin(p))return true;Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE' AND role IN ('OWNER','ADMIN','PRINCIPAL','TEACHER','FINANCE_OFFICER','TRANSPORT_MANAGER','LIBRARIAN','WARDEN','STAFF')",Integer.class,institutionId,community(p),user(p));return n!=null&&n>0;}
     private boolean isAssignedTeacher(UserPrincipal p,long studentId,long cid){Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_teacher_allocations a JOIN manacommunity.education_student_enrollments e ON e.section_id=a.section_id AND e.academic_year_id=a.academic_year_id AND e.community_id=a.community_id WHERE e.student_id=? AND e.community_id=? AND e.status='ACTIVE' AND a.teacher_user_id=? AND a.active=true",Integer.class,studentId,cid,user(p));return n!=null&&n>0;}
     private boolean canManageStudent(UserPrincipal p,long institutionId,long studentId,long cid){if(superAdmin(p))return true;String role;try{role=jdbc.queryForObject("SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'",String.class,institutionId,cid,user(p));}catch(Exception e){return false;}if(Set.of("OWNER","ADMIN","PRINCIPAL").contains(role))return true;return "TEACHER".equals(role)&&isAssignedTeacher(p,studentId,cid);}
+    private boolean isPrincipalOrAdmin(UserPrincipal p,long institutionId,long cid){if(superAdmin(p))return true;try{String role=jdbc.queryForObject("SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'",String.class,institutionId,cid,user(p));return Set.of("OWNER","ADMIN","PRINCIPAL").contains(role);}catch(Exception e){return false;}}
     private void requireAdmin(UserPrincipal p,long institutionId){if(superAdmin(p))return;String role;try{role=jdbc.queryForObject("SELECT role FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE'",String.class,institutionId,community(p),user(p));}catch(Exception e){throw forbidden("Active institution administrator membership is required");}if(!Set.of("OWNER","ADMIN","PRINCIPAL").contains(role))throw forbidden("Institution administrator role is required");}
     private boolean superAdmin(UserPrincipal p){if(p==null||p.getAuthorities()==null)return false;return p.getAuthorities().stream().anyMatch(a->Set.of("ROLE_SUPER_ADMIN","SUPER_ADMIN").contains(a.getAuthority().toUpperCase(Locale.ROOT)));}
     private long community(UserPrincipal p){if(p==null||p.getCommunityId()==null)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"An active community context is required");return p.getCommunityId();}
