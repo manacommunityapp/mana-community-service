@@ -5,6 +5,7 @@ import com.manacommunity.api.finance.dto.FinanceDocumentDto;
 import com.manacommunity.api.finance.entity.FinanceDocument;
 import com.manacommunity.api.finance.entity.FinanceDocumentLine;
 import com.manacommunity.api.finance.repository.FinanceDocumentRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,15 +22,28 @@ public class FinanceDocumentService {
     private final FinanceDocumentRepository repo;
 
     public List<FinanceDocumentDto> getAll(FinanceDocument.Type type) {
+        return getAll(type, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinanceDocumentDto> getAll(FinanceDocument.Type type, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         List<FinanceDocument> docs = (type != null)
-                ? repo.findByTypeOrderByDocDateDesc(type)
-                : repo.findAllByOrderByDocDateDesc();
+                ? repo.findByCommunityIdAndTypeOrderByDocDateDesc(communityId, type)
+                : repo.findByCommunityIdOrderByDocDateDesc(communityId);
         return docs.stream().map(this::toDto).toList();
     }
 
     @Transactional
     public FinanceDocumentDto create(FinanceDocumentDto dto) {
+        return create(dto, null);
+    }
+
+    @Transactional
+    public FinanceDocumentDto create(FinanceDocumentDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         FinanceDocument doc = FinanceDocument.builder()
+                .communityId(communityId)
                 .type(dto.getType())
                 .status(dto.getStatus())
                 .customerId(dto.getCustomerId())
@@ -59,7 +73,13 @@ public class FinanceDocumentService {
 
     @Transactional
     public FinanceDocumentDto update(Long id, FinanceDocumentDto dto) {
-        FinanceDocument doc = repo.findById(id)
+        return update(id, dto, null);
+    }
+
+    @Transactional
+    public FinanceDocumentDto update(Long id, FinanceDocumentDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        FinanceDocument doc = repo.findByIdAndCommunityId(id, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("FinanceDocument", id));
         doc.setType(dto.getType());
         doc.setStatus(dto.getStatus());
@@ -84,7 +104,13 @@ public class FinanceDocumentService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("FinanceDocument", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("FinanceDocument", id);
         repo.deleteById(id);
     }
 

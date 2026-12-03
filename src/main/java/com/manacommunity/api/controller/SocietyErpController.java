@@ -1,6 +1,7 @@
 package com.manacommunity.api.controller;
 
 import com.manacommunity.api.model.*;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.service.*;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -74,13 +75,21 @@ public class SocietyErpController {
 
     @GetMapping("/billing/runs/{runId}")
     @PreAuthorize("hasAuthority('View Admin')")
-    public ResponseEntity<BillingRun> getBillingRunDetail(@PathVariable Long runId) {
-        return ResponseEntity.ok(billingService.getBillingRunDetail(runId));
+    public ResponseEntity<BillingRun> getBillingRunDetail(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long runId) {
+        BillingRun run = billingService.getBillingRunDetail(runId);
+        ErpTenantGuard.requireSameCommunity(principal, run.getCommunity() != null ? run.getCommunity().getId() : null);
+        return ResponseEntity.ok(run);
     }
 
     @GetMapping("/billing/runs/{runId}/items")
     @PreAuthorize("hasAuthority('View Admin')")
-    public ResponseEntity<List<BillingRunLineItem>> getBillingRunLineItems(@PathVariable Long runId) {
+    public ResponseEntity<List<BillingRunLineItem>> getBillingRunLineItems(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long runId) {
+        BillingRun run = billingService.getBillingRunDetail(runId);
+        ErpTenantGuard.requireSameCommunity(principal, run.getCommunity() != null ? run.getCommunity().getId() : null);
         return ResponseEntity.ok(billingService.getLineItems(runId));
     }
 
@@ -156,7 +165,8 @@ public class SocietyErpController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable String journalId) {
         AppUser user = loggedInUserService.resolve(principal);
-        String reversalId = ledgerService.reverseJournalEntry(journalId, user.getId());
+        Long expectedCommunityId = ErpTenantGuard.isSuperAdmin(principal) ? null : user.getCommunity().getId();
+        String reversalId = ledgerService.reverseJournalEntry(journalId, user.getId(), expectedCommunityId);
         return ResponseEntity.ok(Map.of("reversalJournalId", reversalId));
     }
 
@@ -214,19 +224,24 @@ public class SocietyErpController {
 
     @PostMapping("/roles/assign")
     @PreAuthorize("hasAuthority('View Admin')")
-    public ResponseEntity<UserSocietyRole> assignRole(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<UserSocietyRole> assignRole(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
         Long userId = Long.parseLong(body.get("userId").toString());
-        Long communityId = Long.parseLong(body.get("communityId").toString());
+        Long requestedCommunityId = body.get("communityId") != null ? Long.parseLong(body.get("communityId").toString()) : null;
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, requestedCommunityId);
         String roleType = body.get("roleType").toString();
         String flatNo = body.get("flatNo") != null ? body.get("flatNo").toString() : null;
-        return ResponseEntity.ok(roleSwitchService.addSocietyRole(userId, communityId, roleType, flatNo));
+        return ResponseEntity.ok(roleSwitchService.addSocietyRole(userId, scopedCommunityId, roleType, flatNo));
     }
 
     @DeleteMapping("/roles/{userId}/{communityId}/{roleType}")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<Map<String, Object>> removeRole(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long userId, @PathVariable Long communityId, @PathVariable String roleType) {
-        roleSwitchService.removeSocietyRole(userId, communityId, roleType);
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        roleSwitchService.removeSocietyRole(userId, scopedCommunityId, roleType);
         return ResponseEntity.ok(Map.of("removed", true));
     }
 

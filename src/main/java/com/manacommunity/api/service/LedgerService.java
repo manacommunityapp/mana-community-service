@@ -108,6 +108,10 @@ public class LedgerService {
         for (JournalLine line : lines) {
             LedgerAccount account = accountRepo.findById(line.accountId())
                     .orElseThrow(() -> new IllegalArgumentException("Account not found: " + line.accountId()));
+            if (account.getCommunity() == null || !communityId.equals(account.getCommunity().getId())) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "Cross-community ledger account access denied: " + line.accountId());
+            }
 
             LedgerEntry entry = LedgerEntry.builder()
                     .journalId(journalId)
@@ -197,12 +201,21 @@ public class LedgerService {
 
     @Transactional
     public String reverseJournalEntry(String journalId, Long postedBy) {
+        return reverseJournalEntry(journalId, postedBy, null);
+    }
+
+    @Transactional
+    public String reverseJournalEntry(String journalId, Long postedBy, Long expectedCommunityId) {
         List<LedgerEntry> entries = entryRepo.findByJournalId(journalId);
         if (entries.isEmpty()) {
             throw new IllegalArgumentException("Journal not found: " + journalId);
         }
 
         Long communityId = entries.get(0).getCommunity().getId();
+        if (expectedCommunityId != null && !expectedCommunityId.equals(communityId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Cross-community journal reversal denied.");
+        }
         List<JournalLine> reversalLines = entries.stream()
                 .map(e -> new JournalLine(e.getAccount().getId(),
                         "DEBIT".equals(e.getEntryType()) ? "CREDIT" : "DEBIT",

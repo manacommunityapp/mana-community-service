@@ -198,6 +198,22 @@ public class SmartMeterServiceImpl implements SmartMeterService {
         return dtos;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Long resolveMeterCommunityId(Long meterId) {
+        SmartMeter meter = meterRepository.findById(meterId)
+                .orElseThrow(() -> new ResourceNotFoundException("SmartMeter", meterId));
+        return meter.getCommunity() != null ? meter.getCommunity().getId() : null;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Long resolveMeterCommunityIdBySerial(String meterSerialNumber) {
+        SmartMeter meter = meterRepository.findByMeterSerialNumber(meterSerialNumber)
+                .orElseThrow(() -> new ResourceNotFoundException("SmartMeter", meterSerialNumber));
+        return meter.getCommunity() != null ? meter.getCommunity().getId() : null;
+    }
+
     private SmartMeterDto mapToDto(SmartMeter meter) {
         return SmartMeterDto.builder()
                 .id(meter.getId())

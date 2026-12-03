@@ -520,6 +520,7 @@
                         <include>**/security/CookieAuthHelperTest.java</include>
                         <include>**/security/WebCookieAndCsrfSecurityTest.java</include>
                         <include>**/security/UnifiedJwtSecurityTest.java</include>
+                        <include>**/security/ErpP0SecurityLockdownTest.java</include>
                         <include>**/unit/tenant/CrossTenantIdorSecurityTest.java</include>
                         <include>**/unit/tenant/TenantSecurityFilterTest.java</include>
                         <include>**/platform/tenant/DomainModulesCrossCommunityTest.java</include>

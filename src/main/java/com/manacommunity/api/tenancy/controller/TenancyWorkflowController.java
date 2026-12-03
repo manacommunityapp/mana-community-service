@@ -1,12 +1,16 @@
 package com.manacommunity.api.tenancy.controller;
 
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.tenancy.entity.*;
 import com.manacommunity.api.tenancy.entity.TenantDocument.DocumentType;
 import com.manacommunity.api.tenancy.entity.MoveSlot.SlotType;
 import com.manacommunity.api.tenancy.repository.*;
 import com.manacommunity.api.tenancy.service.*;
+import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -15,6 +19,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/tenancy")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','SECRETARY','PRESIDENT','MANAGER')")
 @RequiredArgsConstructor
 public class TenancyWorkflowController {
 
@@ -27,97 +32,149 @@ public class TenancyWorkflowController {
     // === Tenant Records ===
 
     @GetMapping("/tenants")
-    public ResponseEntity<List<TenantRecord>> getAllTenants() {
-        return ResponseEntity.ok(tenantRepository.findAll());
+    public ResponseEntity<List<TenantRecord>> getAllTenants(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (ErpTenantGuard.isSuperAdmin(principal)) {
+            return ResponseEntity.ok(tenantRepository.findAll());
+        }
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.ok(tenantRepository.findAll().stream()
+                .filter(t -> communityId.equals(t.getCommunityId()))
+                .toList());
     }
 
     @GetMapping("/tenants/{id}")
-    public ResponseEntity<TenantRecord> getTenant(@PathVariable Long id) {
-        return ResponseEntity.ok(tenantRepository.findById(id).orElseThrow());
+    public ResponseEntity<TenantRecord> getTenant(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        TenantRecord tenant = tenantRepository.findById(id).orElseThrow();
+        ErpTenantGuard.requireSameCommunity(principal, tenant.getCommunityId());
+        return ResponseEntity.ok(tenant);
     }
 
     // === Move-Out Saga ===
 
     @PostMapping("/move-out/initiate/{tenantId}")
-    public ResponseEntity<MoveOutSaga> initiateMoveOut(@PathVariable Long tenantId) {
+    public ResponseEntity<MoveOutSaga> initiateMoveOut(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long tenantId) {
+        ErpTenantGuard.requireSameCommunity(principal, sagaService.resolveTenantCommunityId(tenantId));
         return ResponseEntity.ok(sagaService.initiateMoveOut(tenantId));
     }
 
     @PostMapping("/move-out/execute/{sagaId}")
-    public ResponseEntity<MoveOutSaga> executeMoveOut(@PathVariable Long sagaId) {
+    public ResponseEntity<MoveOutSaga> executeMoveOut(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long sagaId) {
+        ErpTenantGuard.requireSameCommunity(principal, sagaService.resolveSagaCommunityId(sagaId));
         return ResponseEntity.ok(sagaService.executeSaga(sagaId));
     }
 
     @PostMapping("/move-out/compensate/{sagaId}")
-    public ResponseEntity<MoveOutSaga> compensateMoveOut(@PathVariable Long sagaId) {
+    public ResponseEntity<MoveOutSaga> compensateMoveOut(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long sagaId) {
+        ErpTenantGuard.requireSameCommunity(principal, sagaService.resolveSagaCommunityId(sagaId));
         return ResponseEntity.ok(sagaService.compensate(sagaId));
     }
 
     @GetMapping("/move-out/summary")
     public ResponseEntity<MoveOutSagaService.SagaSummary> getSagaSummary(
-            @RequestParam(defaultValue = "1") Long communityId) {
-        return ResponseEntity.ok(sagaService.getSagaSummary(communityId));
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(sagaService.getSagaSummary(scopedCommunityId));
     }
 
     // === Document Verification ===
 
     @PostMapping("/documents/upload")
-    public ResponseEntity<TenantDocument> uploadDocument(@RequestBody DocumentUploadRequest req) {
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<TenantDocument> uploadDocument(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody DocumentUploadRequest req) {
+        ErpTenantGuard.requireSameCommunity(principal, sagaService.resolveTenantCommunityId(req.tenantRecordId()));
         return ResponseEntity.ok(documentService.uploadDocument(req.tenantRecordId(), req.documentType(), req.fileName()));
     }
 
     @PostMapping("/documents/review/{documentId}")
-    public ResponseEntity<TenantDocument> reviewDocument(@PathVariable Long documentId,
-                                                          @RequestBody DocumentReviewRequest req) {
+    public ResponseEntity<TenantDocument> reviewDocument(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long documentId,
+            @RequestBody DocumentReviewRequest req) {
+        ErpTenantGuard.requireSameCommunity(principal, documentService.resolveDocumentCommunityId(documentId));
         return ResponseEntity.ok(documentService.reviewDocument(documentId, req.approved(), req.remarks(), req.reviewerName()));
     }
 
     @GetMapping("/documents/pipeline")
-    public ResponseEntity<DocumentVerificationService.DocumentPipelineSummary> getDocumentPipeline() {
+    public ResponseEntity<DocumentVerificationService.DocumentPipelineSummary> getDocumentPipeline(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        ErpTenantGuard.requireStaff(principal);
         return ResponseEntity.ok(documentService.getPipelineSummary());
     }
 
     @GetMapping("/documents/expiry-alerts")
-    public ResponseEntity<List<DocumentVerificationService.ExpiryAlert>> getExpiryAlerts() {
+    public ResponseEntity<List<DocumentVerificationService.ExpiryAlert>> getExpiryAlerts(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        ErpTenantGuard.requireStaff(principal);
         return ResponseEntity.ok(documentService.checkExpiryAlerts());
     }
 
     // === Slot Throttling ===
 
     @GetMapping("/slots/availability")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<MoveSlotThrottlingService.SlotAvailability> checkSlotAvailability(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam String tower, @RequestParam String date, @RequestParam SlotType type) {
+        ErpTenantGuard.requirePrincipal(principal);
         return ResponseEntity.ok(slotService.checkAvailability(tower, LocalDate.parse(date), type));
     }
 
     @PostMapping("/slots/book")
-    public ResponseEntity<MoveSlot> bookSlot(@RequestBody SlotBookingRequest req) {
-        return ResponseEntity.ok(slotService.bookSlot(req.communityId(), req.tower(), req.flatNumber(),
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<MoveSlot> bookSlot(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody SlotBookingRequest req) {
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, req.communityId());
+        return ResponseEntity.ok(slotService.bookSlot(scopedCommunityId, req.tower(), req.flatNumber(),
                 req.tenantRecordId(), LocalDate.parse(req.date()), LocalTime.parse(req.startTime()),
                 req.type(), req.vehicleNumber(), req.vehicleType(), req.driverName(), req.driverPhone()));
     }
 
     @PostMapping("/slots/gate-pass/{slotId}")
-    public ResponseEntity<MoveSlot> issueGatePass(@PathVariable Long slotId) {
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    public ResponseEntity<MoveSlot> issueGatePass(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long slotId) {
+        ErpTenantGuard.requireSameCommunity(principal, slotService.resolveSlotCommunityId(slotId));
         return ResponseEntity.ok(slotService.issueGatePass(slotId));
     }
 
     @PostMapping("/slots/validate-pass")
-    public ResponseEntity<MoveSlot> validateGatePass(@RequestParam String gatePass) {
-        return ResponseEntity.ok(slotService.validateGatePass(gatePass));
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    public ResponseEntity<MoveSlot> validateGatePass(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam String gatePass) {
+        MoveSlot slot = slotService.validateGatePass(gatePass);
+        ErpTenantGuard.requireSameCommunity(principal, slot.getCommunityId());
+        return ResponseEntity.ok(slot);
     }
 
     @GetMapping("/slots/schedule")
     public ResponseEntity<MoveSlotThrottlingService.SlotScheduleSummary> getDaySchedule(
-            @RequestParam(defaultValue = "1") Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) String date) {
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
         LocalDate d = date != null ? LocalDate.parse(date) : LocalDate.now();
-        return ResponseEntity.ok(slotService.getDaySchedule(communityId, d));
+        return ResponseEntity.ok(slotService.getDaySchedule(scopedCommunityId, d));
     }
 
     // === Demo Data Seed ===
 
     @PostMapping("/seed")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<String> seedDemoData() {
         // Active tenants
         TenantRecord t1 = tenantRepository.save(TenantRecord.builder()

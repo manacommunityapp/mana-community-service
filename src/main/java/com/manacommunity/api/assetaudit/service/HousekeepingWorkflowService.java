@@ -26,6 +26,11 @@ public class HousekeepingWorkflowService {
 
     @Transactional
     public HousekeepingTask reportDirtyLocation(String qrCode, String residentRemarks) {
+        return reportDirtyLocation(1L, qrCode, residentRemarks);
+    }
+
+    @Transactional
+    public HousekeepingTask reportDirtyLocation(Long communityId, String qrCode, String residentRemarks) {
         HousekeepingTask existing = taskRepo.findByQrCode(qrCode).orElse(null);
 
         if (existing != null && existing.getStatus() != TaskStatus.COMPLETED && existing.getStatus() != TaskStatus.VERIFIED) {
@@ -39,7 +44,7 @@ public class HousekeepingWorkflowService {
         }
 
         HousekeepingTask task = HousekeepingTask.builder()
-                .communityId(1L)
+                .communityId(communityId)
                 .qrCode(qrCode)
                 .locationId("LOC-" + qrCode)
                 .locationName(inferLocationName(qrCode))

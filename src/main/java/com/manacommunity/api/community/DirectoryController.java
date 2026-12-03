@@ -1,11 +1,13 @@
 package com.manacommunity.api.community;
 
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/community/directory")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class DirectoryController {
 
@@ -27,13 +30,14 @@ public class DirectoryController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser me = loggedInUserService.resolve(principal);
         Long communityId = me.getCommunity().getId();
+        boolean revealPhone = ErpTenantGuard.isCommunityStaff(principal);
         List<AppUser> users = appUserRepository.findByCommunityId(communityId);
         return ResponseEntity.ok(users.stream()
                 .filter(u -> block == null || block.equalsIgnoreCase(u.getBlock()))
                 .filter(u -> search == null ||
                         (u.getFullName() != null && u.getFullName().toLowerCase().contains(search.toLowerCase())) ||
                         (u.getFlatNo() != null && u.getFlatNo().toLowerCase().contains(search.toLowerCase())))
-                .map(this::toDirectoryEntry)
+                .map(u -> toDirectoryEntry(u, revealPhone || me.getId().equals(u.getId())))
                 .collect(Collectors.toList()));
     }
 
@@ -42,11 +46,14 @@ public class DirectoryController {
             @PathVariable String flatNumber,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser me = loggedInUserService.resolve(principal);
+        boolean revealPhone = ErpTenantGuard.isCommunityStaff(principal);
         List<AppUser> users = appUserRepository.findByCommunityId(me.getCommunity().getId())
                 .stream()
                 .filter(u -> flatNumber.equalsIgnoreCase(u.getFlatNo()))
                 .collect(Collectors.toList());
-        return ResponseEntity.ok(users.stream().map(this::toDirectoryEntry).collect(Collectors.toList()));
+        return ResponseEntity.ok(users.stream()
+                .map(u -> toDirectoryEntry(u, revealPhone || me.getId().equals(u.getId())))
+                .collect(Collectors.toList()));
     }
 
     @GetMapping("/blocks")
@@ -62,14 +69,20 @@ public class DirectoryController {
         return ResponseEntity.ok(blocks);
     }
 
-    private Map<String, Object> toDirectoryEntry(AppUser u) {
+    private Map<String, Object> toDirectoryEntry(AppUser u, boolean revealPhone) {
         return Map.of(
                 "id", u.getId(),
                 "fullName", u.getFullName() != null ? u.getFullName() : "",
                 "flatNo", u.getFlatNo() != null ? u.getFlatNo() : "",
                 "block", u.getBlock() != null ? u.getBlock() : "",
-                "phone", u.getPhone() != null ? u.getPhone() : "",
+                "phone", revealPhone ? (u.getPhone() != null ? u.getPhone() : "") : maskPhone(u.getPhone()),
                 "profilePicUrl", u.getProfilePicUrl() != null ? u.getProfilePicUrl() : ""
         );
+    }
+
+    private String maskPhone(String phone) {
+        if (phone == null || phone.isBlank()) return "";
+        if (phone.length() <= 4) return "****";
+        return "******" + phone.substring(phone.length() - 4);
     }
 }

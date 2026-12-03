@@ -5,6 +5,7 @@ import com.manacommunity.api.finance.dto.FinanceCreditNoteDto;
 import com.manacommunity.api.finance.entity.FinanceCreditNote;
 import com.manacommunity.api.finance.entity.FinanceLineItem;
 import com.manacommunity.api.finance.repository.FinanceCreditNoteRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,20 +26,39 @@ public class FinanceCreditNoteService {
 
     @Transactional(readOnly = true)
     public List<FinanceCreditNoteDto> getAll(String status) {
+        return getAll(status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinanceCreditNoteDto> getAll(String status, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         List<FinanceCreditNote> docs = (status != null && !status.isBlank())
-                ? repo.findByStatusOrderByDocDateDesc(status)
-                : repo.findAllByOrderByDocDateDesc();
+                ? repo.findByCommunityIdAndStatusOrderByDocDateDesc(communityId, status)
+                : repo.findByCommunityIdOrderByDocDateDesc(communityId);
         return docs.stream().map(this::toDto).toList();
     }
 
     @Transactional(readOnly = true)
     public FinanceCreditNoteDto get(Long id) {
-        return toDto(require(id));
+        return get(id, null);
+    }
+
+    @Transactional(readOnly = true)
+    public FinanceCreditNoteDto get(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        return toDto(require(id, communityId));
     }
 
     @Transactional
     public FinanceCreditNoteDto create(FinanceCreditNoteDto dto) {
+        return create(dto, null);
+    }
+
+    @Transactional
+    public FinanceCreditNoteDto create(FinanceCreditNoteDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         FinanceCreditNote doc = FinanceCreditNote.builder()
+                .communityId(communityId)
                 .code(dto.getCode())
                 .status(dto.getStatus())
                 .customerId(dto.getCustomerId())
@@ -68,7 +88,13 @@ public class FinanceCreditNoteService {
 
     @Transactional
     public FinanceCreditNoteDto update(Long id, FinanceCreditNoteDto dto) {
-        FinanceCreditNote doc = require(id);
+        return update(id, dto, null);
+    }
+
+    @Transactional
+    public FinanceCreditNoteDto update(Long id, FinanceCreditNoteDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        FinanceCreditNote doc = require(id, communityId);
         doc.setStatus(dto.getStatus());
         doc.setCustomerId(dto.getCustomerId());
         doc.setCustomerName(dto.getCustomerName());
@@ -91,14 +117,21 @@ public class FinanceCreditNoteService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("FinanceCreditNote", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("FinanceCreditNote", id);
         repo.deleteById(id);
     }
 
     // ── Mapping ──────────────────────────────────────────────────────────────
 
-    private FinanceCreditNote require(Long id) {
-        return repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("FinanceCreditNote", id));
+    private FinanceCreditNote require(Long id, Long communityId) {
+        return repo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("FinanceCreditNote", id));
     }
 
     private void applyLines(FinanceCreditNote doc, FinanceCreditNoteDto dto) {

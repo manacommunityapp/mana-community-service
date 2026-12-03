@@ -80,7 +80,7 @@ public class HrLeaveController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         LeaveApprovalStatus effectiveStatus = status != null ? status : LeaveApprovalStatus.PENDING;
         return ResponseEntity.ok(leaveService.getOrgLeaveRequests(orgId, effectiveStatus, PageRequest.of(page, size)));
     }
@@ -93,6 +93,7 @@ public class HrLeaveController {
             @RequestBody(required = false) LeaveActionRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         if (request == null) request = new LeaveActionRequest();
         return ResponseEntity.ok(leaveService.approveLeave(id, orgId, user.getId(), request));
     }
@@ -105,6 +106,7 @@ public class HrLeaveController {
             @RequestBody(required = false) LeaveActionRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         if (request == null) request = new LeaveActionRequest();
         return ResponseEntity.ok(leaveService.rejectLeave(id, orgId, user.getId(), request));
     }
@@ -128,7 +130,7 @@ public class HrLeaveController {
             @RequestBody(required = false) LeaveActionRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         if (request == null) request = new LeaveActionRequest();
         return ResponseEntity.ok(leaveService.approveLeave(id, orgId, user.getId(), request));
     }
@@ -142,7 +144,7 @@ public class HrLeaveController {
             @RequestParam(required = false) String reason,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         leaveService.grantCompensatoryOff(orgId, employeeId, workedDate, reason);
         return ResponseEntity.ok(Map.of("message", "Compensatory off granted successfully"));
     }
@@ -154,6 +156,7 @@ public class HrLeaveController {
             @Valid @RequestBody CreateLeaveTypeRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         HrOrganization org = organizationService.findByIdAndCommunityId(orgId, communityId);
         return ResponseEntity.ok(leaveService.createLeaveType(org, request));
@@ -161,7 +164,11 @@ public class HrLeaveController {
 
     @GetMapping("/organizations/{orgId}/leave-types")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<HrLeaveType>> listLeaveTypes(@PathVariable Long orgId) {
+    public ResponseEntity<List<HrLeaveType>> listLeaveTypes(
+            @PathVariable Long orgId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.resolveAndVerifyMembership(orgId, user.getId());
         return ResponseEntity.ok(leaveService.listLeaveTypes(orgId));
     }
 
@@ -173,7 +180,7 @@ public class HrLeaveController {
             @PathVariable Long employeeId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(leaveService.getLeaveRequestsByEmployee(orgId, employeeId));
     }
 
@@ -184,7 +191,7 @@ public class HrLeaveController {
             @PathVariable Long employeeId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(leaveService.getLeaveBalancesByEmployee(orgId, employeeId));
     }
 }

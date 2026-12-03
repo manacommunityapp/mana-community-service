@@ -5,6 +5,7 @@ import com.manacommunity.api.finance.dto.FinanceBusinessExpenseDto;
 import com.manacommunity.api.finance.entity.FinanceBusinessExpense;
 import com.manacommunity.api.finance.entity.FinanceLineItem;
 import com.manacommunity.api.finance.repository.FinanceBusinessExpenseRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,20 +26,39 @@ public class FinanceBusinessExpenseService {
 
     @Transactional(readOnly = true)
     public List<FinanceBusinessExpenseDto> getAll(String status) {
+        return getAll(status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinanceBusinessExpenseDto> getAll(String status, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         List<FinanceBusinessExpense> docs = (status != null && !status.isBlank())
-                ? repo.findByStatusOrderByDocDateDesc(status)
-                : repo.findAllByOrderByDocDateDesc();
+                ? repo.findByCommunityIdAndStatusOrderByDocDateDesc(communityId, status)
+                : repo.findByCommunityIdOrderByDocDateDesc(communityId);
         return docs.stream().map(this::toDto).toList();
     }
 
     @Transactional(readOnly = true)
     public FinanceBusinessExpenseDto get(Long id) {
-        return toDto(require(id));
+        return get(id, null);
+    }
+
+    @Transactional(readOnly = true)
+    public FinanceBusinessExpenseDto get(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        return toDto(require(id, communityId));
     }
 
     @Transactional
     public FinanceBusinessExpenseDto create(FinanceBusinessExpenseDto dto) {
+        return create(dto, null);
+    }
+
+    @Transactional
+    public FinanceBusinessExpenseDto create(FinanceBusinessExpenseDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         FinanceBusinessExpense doc = FinanceBusinessExpense.builder()
+                .communityId(communityId)
                 .code(dto.getCode())
                 .status(dto.getStatus())
                 .vendorId(dto.getVendorId())
@@ -68,7 +88,13 @@ public class FinanceBusinessExpenseService {
 
     @Transactional
     public FinanceBusinessExpenseDto update(Long id, FinanceBusinessExpenseDto dto) {
-        FinanceBusinessExpense doc = require(id);
+        return update(id, dto, null);
+    }
+
+    @Transactional
+    public FinanceBusinessExpenseDto update(Long id, FinanceBusinessExpenseDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        FinanceBusinessExpense doc = require(id, communityId);
         doc.setStatus(dto.getStatus());
         doc.setVendorId(dto.getVendorId());
         doc.setVendorName(dto.getVendorName());
@@ -91,14 +117,21 @@ public class FinanceBusinessExpenseService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("FinanceBusinessExpense", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("FinanceBusinessExpense", id);
         repo.deleteById(id);
     }
 
     // ── Mapping ──────────────────────────────────────────────────────────────
 
-    private FinanceBusinessExpense require(Long id) {
-        return repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("FinanceBusinessExpense", id));
+    private FinanceBusinessExpense require(Long id, Long communityId) {
+        return repo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("FinanceBusinessExpense", id));
     }
 
     private void applyLines(FinanceBusinessExpense doc, FinanceBusinessExpenseDto dto) {

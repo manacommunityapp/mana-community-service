@@ -38,6 +38,10 @@ public class AssetMaintenanceService {
             .build());
     }
 
+    public CommunityAsset getAssetOrThrow(Long id) {
+        return assetRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Asset not found"));
+    }
+
     @Transactional
     public CommunityAsset updateAsset(Long id, AssetDto req) {
         CommunityAsset asset = assetRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Asset not found"));

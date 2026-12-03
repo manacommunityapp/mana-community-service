@@ -14,4 +14,6 @@ public interface SmartMeterService {
     Page<MeterTelemetryReading> getReadingsForMeter(Long meterId, Pageable pageable);
     MeterBillingCycleDto closeMonthlyBillingCycle(Long meterId, String billingMonth);
     List<MeterBillingCycleDto> syncMonthlyBillingToCfbos(Long communityId, String billingMonth);
+    Long resolveMeterCommunityId(Long meterId);
+    Long resolveMeterCommunityIdBySerial(String meterSerialNumber);
 }

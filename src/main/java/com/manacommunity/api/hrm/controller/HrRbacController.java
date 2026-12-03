@@ -42,7 +42,7 @@ public class HrRbacController {
             @RequestBody Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         Long employeeId = Long.valueOf(body.get("employeeId").toString());
         HrmRole role = HrmRole.valueOf(body.get("role").toString());
         var emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
@@ -56,7 +56,7 @@ public class HrRbacController {
             @PathVariable Long roleId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         rbacService.revokeRole(orgId, roleId);
         return ResponseEntity.noContent().build();
     }

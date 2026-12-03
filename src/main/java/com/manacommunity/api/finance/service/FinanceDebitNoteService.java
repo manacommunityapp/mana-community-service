@@ -5,6 +5,7 @@ import com.manacommunity.api.finance.dto.FinanceDebitNoteDto;
 import com.manacommunity.api.finance.entity.FinanceDebitNote;
 import com.manacommunity.api.finance.entity.FinanceLineItem;
 import com.manacommunity.api.finance.repository.FinanceDebitNoteRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,20 +26,39 @@ public class FinanceDebitNoteService {
 
     @Transactional(readOnly = true)
     public List<FinanceDebitNoteDto> getAll(String status) {
+        return getAll(status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinanceDebitNoteDto> getAll(String status, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         List<FinanceDebitNote> docs = (status != null && !status.isBlank())
-                ? repo.findByStatusOrderByDocDateDesc(status)
-                : repo.findAllByOrderByDocDateDesc();
+                ? repo.findByCommunityIdAndStatusOrderByDocDateDesc(communityId, status)
+                : repo.findByCommunityIdOrderByDocDateDesc(communityId);
         return docs.stream().map(this::toDto).toList();
     }
 
     @Transactional(readOnly = true)
     public FinanceDebitNoteDto get(Long id) {
-        return toDto(require(id));
+        return get(id, null);
+    }
+
+    @Transactional(readOnly = true)
+    public FinanceDebitNoteDto get(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        return toDto(require(id, communityId));
     }
 
     @Transactional
     public FinanceDebitNoteDto create(FinanceDebitNoteDto dto) {
+        return create(dto, null);
+    }
+
+    @Transactional
+    public FinanceDebitNoteDto create(FinanceDebitNoteDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         FinanceDebitNote doc = FinanceDebitNote.builder()
+                .communityId(communityId)
                 .code(dto.getCode())
                 .status(dto.getStatus())
                 .vendorId(dto.getVendorId())
@@ -68,7 +88,13 @@ public class FinanceDebitNoteService {
 
     @Transactional
     public FinanceDebitNoteDto update(Long id, FinanceDebitNoteDto dto) {
-        FinanceDebitNote doc = require(id);
+        return update(id, dto, null);
+    }
+
+    @Transactional
+    public FinanceDebitNoteDto update(Long id, FinanceDebitNoteDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        FinanceDebitNote doc = require(id, communityId);
         doc.setStatus(dto.getStatus());
         doc.setVendorId(dto.getVendorId());
         doc.setVendorName(dto.getVendorName());
@@ -91,14 +117,21 @@ public class FinanceDebitNoteService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("FinanceDebitNote", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("FinanceDebitNote", id);
         repo.deleteById(id);
     }
 
     // ── Mapping ──────────────────────────────────────────────────────────────
 
-    private FinanceDebitNote require(Long id) {
-        return repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("FinanceDebitNote", id));
+    private FinanceDebitNote require(Long id, Long communityId) {
+        return repo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("FinanceDebitNote", id));
     }
 
     private void applyLines(FinanceDebitNote doc, FinanceDebitNoteDto dto) {

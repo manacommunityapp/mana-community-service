@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.util.List;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 /**
@@ -29,6 +31,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
  */
 @RestController
 @RequestMapping("/api/inventory")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','FINANCE_MGMT_ADMIN','TREASURER','SECRETARY','PRESIDENT','ACCOUNTANT','VENDOR_MANAGEMENT_ADMIN','STAFF','MANAGER')")
 @RequiredArgsConstructor
 public class InventoryPickingController {
 
@@ -101,7 +104,7 @@ public class InventoryPickingController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long productId
 ) {
-        Long communityId = principal.getCommunityId();
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         return ResponseEntity.ok(pickingService.getStockLedgerReport(productId, communityId));
     }
 

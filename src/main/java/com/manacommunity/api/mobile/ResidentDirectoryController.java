@@ -1,5 +1,6 @@
 package com.manacommunity.api.mobile;
 
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.resident.model.CommunityFlat;
 import com.manacommunity.api.resident.model.FlatMembership;
 import com.manacommunity.api.resident.repository.CommunityFlatRepository;
@@ -49,6 +50,7 @@ public class ResidentDirectoryController {
                     .collect(Collectors.toList());
         }
 
+        boolean revealPhone = ErpTenantGuard.isCommunityStaff(principal);
         List<Map<String, Object>> results = new ArrayList<>();
         for (CommunityFlat flat : flats) {
             List<FlatMembership> memberships = membershipRepo.findByFlatIdWithUser(flat.getId());
@@ -61,7 +63,7 @@ public class ResidentDirectoryController {
                     boolean flatMatch  = flat.getFlatNumber().toLowerCase().contains(q);
                     if (!nameMatch && !flatMatch) continue;
                 }
-                results.add(toEntry(resident, flat, m));
+                results.add(toEntry(resident, flat, m, revealPhone || user.getId().equals(resident.getId())));
             }
         }
 
@@ -76,6 +78,7 @@ public class ResidentDirectoryController {
         if (user.getCommunity() == null) return ResponseEntity.notFound().build();
         Long communityId = user.getCommunity().getId();
 
+        boolean revealPhone = ErpTenantGuard.isCommunityStaff(principal);
         return flatRepo.findByCommunityId(communityId).stream()
                 .filter(f -> flatNumber.equalsIgnoreCase(f.getFlatNumber())
                         || flatNumber.equalsIgnoreCase(f.getTowerBlock() + "-" + f.getFlatNumber()))
@@ -83,7 +86,7 @@ public class ResidentDirectoryController {
                 .flatMap(flat -> membershipRepo.findByFlatIdWithUser(flat.getId()).stream()
                         .filter(m -> Boolean.TRUE.equals(m.getIsPrimaryResident()))
                         .findFirst()
-                        .map(m -> toEntry(m.getUser(), flat, m)))
+                        .map(m -> toEntry(m.getUser(), flat, m, revealPhone || user.getId().equals(m.getUser().getId()))))
                 .map(ResponseEntity::ok)
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -102,7 +105,7 @@ public class ResidentDirectoryController {
         return ResponseEntity.ok(blocks);
     }
 
-    private Map<String, Object> toEntry(AppUser resident, CommunityFlat flat, FlatMembership membership) {
+    private Map<String, Object> toEntry(AppUser resident, CommunityFlat flat, FlatMembership membership, boolean revealPhone) {
         boolean isVerified = "VERIFIED".equals(flat.getVerificationStatus());
         String residentType = membership.getResidentType() != null ? membership.getResidentType() : "OWNER";
         Map<String, Object> m = new LinkedHashMap<>();
@@ -112,7 +115,13 @@ public class ResidentDirectoryController {
         m.put("block",        flat.getTowerBlock());
         m.put("residentType", residentType);
         m.put("isVerified",   isVerified);
-        m.put("phone",        resident.getPhone());
+        m.put("phone",        revealPhone ? resident.getPhone() : maskPhone(resident.getPhone()));
         return m;
+    }
+
+    private String maskPhone(String phone) {
+        if (phone == null || phone.isBlank()) return "";
+        if (phone.length() <= 4) return "****";
+        return "******" + phone.substring(phone.length() - 4);
     }
 }

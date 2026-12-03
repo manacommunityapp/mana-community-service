@@ -27,6 +27,15 @@ public class DocumentVerificationService {
     private final TenantDocumentRepository documentRepository;
     private final TenantRecordRepository tenantRepository;
 
+    @Transactional(readOnly = true)
+    public Long resolveDocumentCommunityId(Long documentId) {
+        TenantDocument doc = documentRepository.findById(documentId)
+                .orElseThrow(() -> new IllegalArgumentException("TenantDocument not found: " + documentId));
+        return tenantRepository.findById(doc.getTenantRecordId())
+                .map(TenantRecord::getCommunityId)
+                .orElse(null);
+    }
+
     @Transactional
     public TenantDocument uploadDocument(Long tenantRecordId, DocumentType type, String fileName) {
         return uploadDocument(tenantRecordId, type, fileName, 256L * 1024);

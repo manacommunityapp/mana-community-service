@@ -12,9 +12,13 @@ import com.manacommunity.api.assetaudit.repository.SocietyAssetRepository;
 import com.manacommunity.api.assetaudit.service.AssetLifecycleService;
 import com.manacommunity.api.assetaudit.service.HousekeepingWorkflowService;
 import com.manacommunity.api.config.DemoEndpointGuard;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
+import com.manacommunity.api.user.security.UserPrincipal;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -24,6 +28,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/asset-audit")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','STAFF','MANAGER')")
 @RequiredArgsConstructor
 public class AssetAuditController {
 
@@ -35,20 +40,32 @@ public class AssetAuditController {
     private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/assets/dashboard")
-    public ResponseEntity<?> getAssetDashboard() {
-        return ResponseEntity.ok(assetService.getDashboardSummary(1L));
+    public ResponseEntity<?> getAssetDashboard(@AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.ok(assetService.getDashboardSummary(communityId));
     }
 
     @GetMapping("/assets/scan/{qrCode}")
-    public ResponseEntity<?> scanAssetQr(@PathVariable String qrCode) {
+    public ResponseEntity<?> scanAssetQr(
+            @PathVariable String qrCode,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SocietyAsset asset = assetRepo.findByQrCode(qrCode)
+                .orElseThrow(() -> new RuntimeException("Asset not found for QR: " + qrCode));
+        ErpTenantGuard.requireSameCommunity(principal, asset.getCommunityId());
         return ResponseEntity.ok(assetService.scanQrAndGetAsset(qrCode));
     }
 
     @PostMapping("/assets/inspect")
-    public ResponseEntity<?> recordInspection(@RequestBody Map<String, Object> req) {
+    public ResponseEntity<?> recordInspection(
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        String qrCode = (String) req.get("qrCode");
+        SocietyAsset asset = assetRepo.findByQrCode(qrCode)
+                .orElseThrow(() -> new RuntimeException("Asset not found for QR: " + qrCode));
+        ErpTenantGuard.requireSameCommunity(principal, asset.getCommunityId());
         AssetInspection inspection = assetService.recordInspection(
-                (String) req.get("qrCode"),
-                (String) req.get("technicianId"),
+                qrCode,
+                String.valueOf(ErpTenantGuard.requireUserId(principal)),
                 (String) req.get("technicianName"),
                 InspectionType.valueOf((String) req.get("inspectionType")),
                 InspectionResult.valueOf((String) req.get("result")),
@@ -64,51 +81,85 @@ public class AssetAuditController {
     }
 
     @GetMapping("/assets/{assetId}/inspections")
-    public ResponseEntity<?> getInspectionHistory(@PathVariable Long assetId) {
+    public ResponseEntity<?> getInspectionHistory(
+            @PathVariable Long assetId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SocietyAsset asset = assetRepo.findById(assetId)
+                .orElseThrow(() -> new RuntimeException("Asset not found"));
+        ErpTenantGuard.requireSameCommunity(principal, asset.getCommunityId());
         return ResponseEntity.ok(assetService.getInspectionHistory(assetId));
     }
 
     @GetMapping("/assets/{assetId}/depreciation")
-    public ResponseEntity<?> getDepreciation(@PathVariable Long assetId) {
+    public ResponseEntity<?> getDepreciation(
+            @PathVariable Long assetId,
+            @AuthenticationPrincipal UserPrincipal principal) {
         SocietyAsset asset = assetRepo.findById(assetId)
                 .orElseThrow(() -> new RuntimeException("Asset not found"));
+        ErpTenantGuard.requireSameCommunity(principal, asset.getCommunityId());
         return ResponseEntity.ok(assetService.calculateDepreciation(asset));
     }
 
     @GetMapping("/housekeeping/dashboard")
-    public ResponseEntity<?> getHousekeepingDashboard() {
-        return ResponseEntity.ok(housekeepingService.getDashboard(1L));
+    public ResponseEntity<?> getHousekeepingDashboard(@AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.ok(housekeepingService.getDashboard(communityId));
     }
 
     @PostMapping("/housekeeping/report-dirty")
-    public ResponseEntity<?> reportDirty(@RequestBody Map<String, String> req) {
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> reportDirty(
+            @RequestBody Map<String, String> req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         return ResponseEntity.ok(housekeepingService.reportDirtyLocation(
-                req.get("qrCode"), req.get("remarks")));
+                communityId, req.get("qrCode"), req.get("remarks")));
     }
 
     @PostMapping("/housekeeping/{taskId}/assign")
-    public ResponseEntity<?> assignTask(@PathVariable Long taskId, @RequestBody Map<String, String> req) {
+    public ResponseEntity<?> assignTask(
+            @PathVariable Long taskId,
+            @RequestBody Map<String, String> req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        HousekeepingTask task = taskRepo.findById(taskId)
+                .orElseThrow(() -> new RuntimeException("Task not found"));
+        ErpTenantGuard.requireSameCommunity(principal, task.getCommunityId());
         return ResponseEntity.ok(housekeepingService.assignTask(taskId, req.get("staffId"), req.get("staffName")));
     }
 
     @PostMapping("/housekeeping/{taskId}/start")
-    public ResponseEntity<?> startTask(@PathVariable Long taskId) {
+    public ResponseEntity<?> startTask(
+            @PathVariable Long taskId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        HousekeepingTask task = taskRepo.findById(taskId)
+                .orElseThrow(() -> new RuntimeException("Task not found"));
+        ErpTenantGuard.requireSameCommunity(principal, task.getCommunityId());
         return ResponseEntity.ok(housekeepingService.startTask(taskId));
     }
 
     @PostMapping("/housekeeping/{taskId}/complete")
-    public ResponseEntity<?> completeTask(@PathVariable Long taskId, @RequestBody Map<String, String> req) {
+    public ResponseEntity<?> completeTask(
+            @PathVariable Long taskId,
+            @RequestBody Map<String, String> req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        HousekeepingTask task = taskRepo.findById(taskId)
+                .orElseThrow(() -> new RuntimeException("Task not found"));
+        ErpTenantGuard.requireSameCommunity(principal, task.getCommunityId());
         return ResponseEntity.ok(housekeepingService.completeTask(taskId,
                 req.getOrDefault("completedItems", "[]"), req.get("photoAfterUrl")));
     }
 
     @PostMapping("/housekeeping/escalate")
-    public ResponseEntity<?> runEscalation() {
+    public ResponseEntity<?> runEscalation(@AuthenticationPrincipal UserPrincipal principal) {
+        ErpTenantGuard.requireCommunityId(principal);
         return ResponseEntity.ok(housekeepingService.checkAndEscalate());
     }
 
     @GetMapping("/housekeeping/checklist/{locationType}")
-    public ResponseEntity<?> getChecklist(@PathVariable String locationType) {
+    public ResponseEntity<?> getChecklist(
+            @PathVariable String locationType,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        ErpTenantGuard.requireCommunityId(principal);
         return ResponseEntity.ok(housekeepingService.generateChecklist(
                 HousekeepingTask.LocationType.valueOf(locationType)));
     }

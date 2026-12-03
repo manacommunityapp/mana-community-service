@@ -26,6 +26,12 @@ public class MoveSlotThrottlingService {
 
     private final MoveSlotRepository slotRepository;
 
+    public Long resolveSlotCommunityId(Long slotId) {
+        return slotRepository.findById(slotId)
+                .map(MoveSlot::getCommunityId)
+                .orElseThrow(() -> new IllegalArgumentException("MoveSlot not found: " + slotId));
+    }
+
     public SlotAvailability checkAvailability(String tower, LocalDate date, SlotType type) {
         List<MoveSlot> existing = slotRepository.findActiveSlotsByTowerAndDate(tower, date, type);
         int slotsUsed = existing.size();

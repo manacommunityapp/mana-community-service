@@ -38,6 +38,13 @@ public class AtomicGateApprovalService {
             String outboxIdempotencyKey
     ) {}
 
+    @Transactional(readOnly = true)
+    public Long resolveApprovalCommunityId(Long approvalId) {
+        return approvalRepo.findById(approvalId)
+                .map(AtomicGateApproval::getCommunityId)
+                .orElseThrow(() -> new IllegalArgumentException("Approval not found: " + approvalId));
+    }
+
     @Transactional
     public ApprovalDecisionResult decideApproval(
             Long approvalId,

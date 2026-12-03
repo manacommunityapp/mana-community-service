@@ -30,8 +30,16 @@ public class AccessCardService {
 
     @Transactional
     public AccessCard updateStatus(Long id, String status, String reason) {
+        return updateStatus(id, status, reason, null);
+    }
+
+    @Transactional
+    public AccessCard updateStatus(Long id, String status, String reason, Long expectedCommunityId) {
         AccessCard card = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("AccessCard", id));
+        if (expectedCommunityId != null && !expectedCommunityId.equals(card.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community access card modification denied.");
+        }
         card.setStatus(status);
         if (reason != null) card.setDeactivatedReason(reason);
         return repo.save(card);
@@ -39,6 +47,11 @@ public class AccessCardService {
 
     @Transactional
     public void deactivateCard(Long id) {
-        updateStatus(id, "INACTIVE", "Manually deactivated");
+        updateStatus(id, "INACTIVE", "Manually deactivated", null);
+    }
+
+    @Transactional
+    public void deactivateCard(Long id, Long expectedCommunityId) {
+        updateStatus(id, "INACTIVE", "Manually deactivated", expectedCommunityId);
     }
 }

@@ -75,6 +75,20 @@ public class MoveOutSagaService {
         this.flatStaffContractRepository = flatStaffContractRepository;
     }
 
+    @Transactional(readOnly = true)
+    public Long resolveTenantCommunityId(Long tenantRecordId) {
+        return tenantRepository.findById(tenantRecordId)
+                .map(TenantRecord::getCommunityId)
+                .orElseThrow(() -> new IllegalArgumentException("TenantRecord not found: " + tenantRecordId));
+    }
+
+    @Transactional(readOnly = true)
+    public Long resolveSagaCommunityId(Long sagaId) {
+        MoveOutSaga saga = sagaRepository.findById(sagaId)
+                .orElseThrow(() -> new IllegalArgumentException("MoveOutSaga not found: " + sagaId));
+        return resolveTenantCommunityId(saga.getTenantRecordId());
+    }
+
     public void setUserRepository(AppUserRepository userRepository) {
         this.userRepository = userRepository;
     }
