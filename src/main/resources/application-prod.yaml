@@ -96,6 +96,9 @@ app:
     mock-auth-enabled: false
     require-distributed-blacklist: true
     require-https: ${APP_REQUIRE_HTTPS:true}      # TLS termination handled by Nginx; set true only if directly exposed
+    cookie:
+      secure: ${APP_COOKIE_SECURE:true}
+      same-site: ${APP_COOKIE_SAME_SITE:Lax}
     jwt:
       secret: ${JWT_SECRET}
       expiration-ms: ${JWT_EXPIRATION_MS:900000}

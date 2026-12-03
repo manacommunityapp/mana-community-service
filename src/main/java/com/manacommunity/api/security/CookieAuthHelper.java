@@ -1,5 +1,6 @@
 package com.manacommunity.api.security;
 
+import com.manacommunity.api.user.dto.AuthResponse;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -7,6 +8,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.UUID;
 
@@ -46,13 +49,21 @@ public class CookieAuthHelper {
     }
 
     public boolean isWebPlatform(HttpServletRequest request) {
-        return PLATFORM_WEB.equalsIgnoreCase(request.getHeader(PLATFORM_HEADER));
+        return request != null && PLATFORM_WEB.equalsIgnoreCase(request.getHeader(PLATFORM_HEADER));
     }
 
     public void setAuthCookies(HttpServletResponse response, String accessToken, String refreshToken) {
-        addCookie(response, ACCESS_COOKIE, accessToken, accessMaxAgeSec, "/");
-        addCookie(response, REFRESH_COOKIE, refreshToken, refreshMaxAgeSec, "/");
-        setCsrfCookie(response);
+        setAuthCookies(currentRequest(), response, accessToken, refreshToken, true);
+    }
+
+    public void setAuthCookies(HttpServletRequest request, HttpServletResponse response,
+                               String accessToken, String refreshToken, boolean rotateCsrf) {
+        boolean secure = resolveSecureFlag(request);
+        addCookie(response, ACCESS_COOKIE, accessToken, accessMaxAgeSec, "/", secure);
+        addCookie(response, REFRESH_COOKIE, refreshToken, refreshMaxAgeSec, "/", secure);
+        if (rotateCsrf || getCsrfCookie(request) == null) {
+            setCsrfCookie(response, secure);
+        }
     }
 
     public void addAuthCookies(HttpServletResponse response, String accessToken, String refreshToken) {
@@ -60,16 +71,36 @@ public class CookieAuthHelper {
     }
 
     public void clearAuthCookies(HttpServletResponse response) {
-        addCookie(response, ACCESS_COOKIE, "", 0, "/");
-        addCookie(response, REFRESH_COOKIE, "", 0, "/");
-        clearCsrfCookie(response);
+        boolean secure = resolveSecureFlag(currentRequest());
+        addCookie(response, ACCESS_COOKIE, "", 0, "/", secure);
+        addCookie(response, REFRESH_COOKIE, "", 0, "/", secure);
+        clearCsrfCookie(response, secure);
+    }
+
+    /** Ensures web clients have a readable XSRF-TOKEN cookie before any mutation. */
+    public void ensureCsrfCookie(HttpServletRequest request, HttpServletResponse response) {
+        if (getCsrfCookie(request) == null) {
+            setCsrfCookie(response, resolveSecureFlag(request));
+        }
+    }
+
+    /** Removes raw tokens from JSON response bodies for cookie-based web clients. */
+    public void redactWebResponseTokens(HttpServletRequest request, AuthResponse authResponse) {
+        if (authResponse != null && isWebPlatform(request)) {
+            authResponse.setToken(null);
+            authResponse.setRefreshToken(null);
+        }
     }
 
     public void setCsrfCookie(HttpServletResponse response) {
+        setCsrfCookie(response, resolveSecureFlag(currentRequest()));
+    }
+
+    private void setCsrfCookie(HttpServletResponse response, boolean secure) {
         String token = UUID.randomUUID().toString();
         ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(CSRF_COOKIE, token)
                 .httpOnly(false)
-                .secure(secureCookies)
+                .secure(secure)
                 .path("/")
                 .maxAge(refreshMaxAgeSec)
                 .sameSite(sameSite);
@@ -82,9 +113,13 @@ public class CookieAuthHelper {
     }
 
     public void clearCsrfCookie(HttpServletResponse response) {
+        clearCsrfCookie(response, resolveSecureFlag(currentRequest()));
+    }
+
+    private void clearCsrfCookie(HttpServletResponse response, boolean secure) {
         ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(CSRF_COOKIE, "")
                 .httpOnly(false)
-                .secure(secureCookies)
+                .secure(secure)
                 .path("/")
                 .maxAge(0)
                 .sameSite(sameSite);
@@ -101,7 +136,7 @@ public class CookieAuthHelper {
     }
 
     public String getCsrfHeader(HttpServletRequest request) {
-        return request.getHeader(CSRF_HEADER);
+        return request != null ? request.getHeader(CSRF_HEADER) : null;
     }
 
     public String extractAccessToken(HttpServletRequest request) {
@@ -113,10 +148,10 @@ public class CookieAuthHelper {
     }
 
     private void addCookie(HttpServletResponse response, String name, String value,
-                           long maxAgeSec, String path) {
-        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(name, value)
+                           long maxAgeSec, String path, boolean secure) {
+        ResponseCookie.ResponseCookieBuilder builder = ResponseCookie.from(name, value != null ? value : "")
                 .httpOnly(true)
-                .secure(secureCookies)
+                .secure(secure)
                 .path(path)
                 .maxAge(maxAgeSec)
                 .sameSite(sameSite);
@@ -126,6 +161,22 @@ public class CookieAuthHelper {
         }
 
         response.addHeader(HttpHeaders.SET_COOKIE, builder.build().toString());
+    }
+
+    private boolean resolveSecureFlag(HttpServletRequest request) {
+        if (secureCookies) return true;
+        HttpServletRequest req = request != null ? request : currentRequest();
+        if (req == null) return false;
+        if (req.isSecure()) return true;
+        String proto = req.getHeader("X-Forwarded-Proto");
+        return proto != null && "https".equalsIgnoreCase(proto.split(",")[0].trim());
+    }
+
+    private HttpServletRequest currentRequest() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            return attrs.getRequest();
+        }
+        return null;
     }
 
     public String getCookieValue(HttpServletRequest request, String name) {

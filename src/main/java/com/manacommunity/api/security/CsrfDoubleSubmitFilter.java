@@ -12,6 +12,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.Set;
 
@@ -65,7 +67,9 @@ public class CsrfDoubleSubmitFilter extends OncePerRequestFilter {
 
         if (cookieToken == null || cookieToken.isBlank()
                 || headerToken == null || headerToken.isBlank()
-                || !cookieToken.equals(headerToken)) {
+                || !MessageDigest.isEqual(
+                        cookieToken.getBytes(StandardCharsets.UTF_8),
+                        headerToken.getBytes(StandardCharsets.UTF_8))) {
             log.warn("CSRF validation failed: uri={} ip={} cookiePresent={} headerPresent={}",
                     uri, request.getRemoteAddr(), cookieToken != null, headerToken != null);
             writeForbidden(request, response);

@@ -3,6 +3,8 @@ package com.manacommunity.api.user.controller;
 import com.manacommunity.api.dto.PagedResponse;
 import com.manacommunity.api.model.AuditLog;
 import com.manacommunity.api.repository.AuditLogRepository;
+import com.manacommunity.api.security.CookieAuthHelper;
+import com.manacommunity.api.security.JwtTokenProvider;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.model.UserSession;
 import com.manacommunity.api.user.repository.UserSessionRepository;
@@ -10,7 +12,9 @@ import com.manacommunity.api.user.security.SessionService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
@@ -36,6 +40,12 @@ public class SessionController {
     private final AuditLogRepository auditLogRepository;
     private final SessionService sessionService;
     private final LoggedInUserService loggedInUserService;
+
+    @Autowired(required = false)
+    private JwtTokenProvider jwtTokenProvider;
+
+    @Autowired(required = false)
+    private CookieAuthHelper cookieAuthHelper;
 
     public record SecurityAuditItemDto(
             Long id,
@@ -107,17 +117,7 @@ public class SessionController {
         String currentBrowser = parseBrowser(currentUa);
         String currentDevice = parseDevice(currentUa);
 
-        Long currentSessionId = null;
-        for (UserSession s : sessions) {
-            if (Objects.equals(s.getIpAddress(), currentIp) &&
-                (Objects.equals(s.getBrowser(), currentBrowser) || Objects.equals(s.getDevice(), currentDevice))) {
-                currentSessionId = s.getId();
-                break;
-            }
-        }
-        if (currentSessionId == null && !sessions.isEmpty()) {
-            currentSessionId = sessions.get(0).getId();
-        }
+        Long currentSessionId = resolveCurrentSessionId(sessions, request);
 
         final Long matchedCurrentId = currentSessionId;
         List<UserSessionDto> dtoList = sessions.stream()
@@ -131,9 +131,19 @@ public class SessionController {
     @DeleteMapping("/user/sessions/{id}")
     public ResponseEntity<Map<String, Object>> revokeSession(
             @PathVariable Long id,
-            @AuthenticationPrincipal UserPrincipal principal) {
+            @AuthenticationPrincipal UserPrincipal principal,
+            HttpServletRequest request,
+            HttpServletResponse response) {
         AppUser user = loggedInUserService.resolve(principal);
+        String currentSid = extractCallerSessionId(request);
+        Optional<UserSession> targetOpt = sessionRepository.findByIdAndUserId(id, user.getId());
+        boolean revokingCurrent = targetOpt.isPresent()
+                && currentSid != null
+                && Objects.equals(currentSid, targetOpt.get().getSessionId());
         boolean revoked = sessionService.revokeSession(user.getId(), id);
+        if (revoked && revokingCurrent && cookieAuthHelper != null) {
+            cookieAuthHelper.clearAuthCookies(response);
+        }
         return ResponseEntity.ok(Map.of(
                 "success", revoked,
                 "message", revoked ? "Session revoked successfully." : "Session not found."
@@ -151,16 +161,7 @@ public class SessionController {
         Long sessionToKeep = keepSessionId;
         if (sessionToKeep == null) {
             List<UserSession> sessions = sessionService.getActiveSessionsForUser(user.getId());
-            String currentIp = clientIp(request);
-            for (UserSession s : sessions) {
-                if (Objects.equals(s.getIpAddress(), currentIp)) {
-                    sessionToKeep = s.getId();
-                    break;
-                }
-            }
-            if (sessionToKeep == null && !sessions.isEmpty()) {
-                sessionToKeep = sessions.get(0).getId();
-            }
+            sessionToKeep = resolveCurrentSessionId(sessions, request);
         }
 
         int count = sessionService.revokeOtherSessions(user.getId(), sessionToKeep);
@@ -169,6 +170,45 @@ public class SessionController {
                 "revokedCount", count,
                 "message", "Signed out from " + count + " other session(s)."
         ));
+    }
+
+    private Long resolveCurrentSessionId(List<UserSession> sessions, HttpServletRequest request) {
+        String currentSid = extractCallerSessionId(request);
+        if (currentSid != null) {
+            for (UserSession s : sessions) {
+                if (Objects.equals(s.getSessionId(), currentSid)) {
+                    return s.getId();
+                }
+            }
+        }
+        String currentIp = clientIp(request);
+        String currentUa = request.getHeader("User-Agent");
+        String currentBrowser = parseBrowser(currentUa);
+        String currentDevice = parseDevice(currentUa);
+        for (UserSession s : sessions) {
+            if (Objects.equals(s.getIpAddress(), currentIp)
+                    && (Objects.equals(s.getBrowser(), currentBrowser) || Objects.equals(s.getDevice(), currentDevice))) {
+                return s.getId();
+            }
+        }
+        return sessions.isEmpty() ? null : sessions.get(0).getId();
+    }
+
+    private String extractCallerSessionId(HttpServletRequest request) {
+        if (request == null || jwtTokenProvider == null) return null;
+        String token = null;
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            token = authHeader.substring(7).trim();
+        } else if (cookieAuthHelper != null) {
+            token = cookieAuthHelper.extractAccessToken(request);
+        }
+        if (token == null || token.isBlank()) return null;
+        try {
+            return jwtTokenProvider.getSessionId(token);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     /** GET /api/user/security-audit — paginated real-time security & authentication audit trail for the authenticated user. */

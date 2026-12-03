@@ -1,5 +1,6 @@
 package com.manacommunity.api.security;
 
+import com.manacommunity.api.user.dto.AuthResponse;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -78,5 +79,56 @@ class CookieAuthHelperTest {
         assertThat(helper.extractRefreshToken(request)).isEqualTo("sample-refresh");
         assertThat(helper.getCsrfCookie(request)).isEqualTo("sample-csrf");
         assertThat(helper.getCsrfHeader(request)).isEqualTo("sample-csrf");
+    }
+
+    @Test
+    @DisplayName("emits Secure flag when secure=true or when X-Forwarded-Proto=https behind TLS proxy")
+    void setAuthCookies_setsSecureFlagOnHttpsOrProxy() {
+        CookieAuthHelper proxyAwareHelper = new CookieAuthHelper(900_000L, 604_800_000L, false, "", "Lax");
+        MockHttpServletRequest httpsReq = new MockHttpServletRequest();
+        httpsReq.addHeader("X-Forwarded-Proto", "https");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        proxyAwareHelper.setAuthCookies(httpsReq, response, "acc", "ref", true);
+
+        List<String> setCookies = response.getHeaders("Set-Cookie");
+        assertThat(setCookies).hasSize(3);
+        assertThat(setCookies).allSatisfy(cookie -> assertThat(cookie).contains("Secure"));
+    }
+
+    @Test
+    @DisplayName("silent refresh preserves existing XSRF-TOKEN when rotateCsrf=false")
+    void silentRefresh_preservesExistingCsrfCookie() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setCookies(new Cookie("XSRF-TOKEN", "existing-csrf-token"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        helper.setAuthCookies(request, response, "new-access", "new-refresh", false);
+
+        List<String> setCookies = response.getHeaders("Set-Cookie");
+        assertThat(setCookies).hasSize(2);
+        assertThat(setCookies).noneMatch(c -> c.startsWith("XSRF-TOKEN="));
+    }
+
+    @Test
+    @DisplayName("redactWebResponseTokens strips raw JWTs for web platform and keeps them for mobile")
+    void redactWebResponseTokens_respectsPlatformHeader() {
+        AuthResponse webPayload = new AuthResponse("1", "OK", "jwt-access");
+        webPayload.setRefreshToken("jwt-refresh");
+        MockHttpServletRequest webReq = new MockHttpServletRequest();
+        webReq.addHeader("X-Platform", "web");
+
+        helper.redactWebResponseTokens(webReq, webPayload);
+        assertThat(webPayload.getToken()).isNull();
+        assertThat(webPayload.getRefreshToken()).isNull();
+
+        AuthResponse mobilePayload = new AuthResponse("1", "OK", "jwt-access");
+        mobilePayload.setRefreshToken("jwt-refresh");
+        MockHttpServletRequest mobileReq = new MockHttpServletRequest();
+        mobileReq.addHeader("X-Platform", "mobile");
+
+        helper.redactWebResponseTokens(mobileReq, mobilePayload);
+        assertThat(mobilePayload.getToken()).isEqualTo("jwt-access");
+        assertThat(mobilePayload.getRefreshToken()).isEqualTo("jwt-refresh");
     }
 }

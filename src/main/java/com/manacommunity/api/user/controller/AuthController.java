@@ -81,13 +81,22 @@ public class AuthController {
         ));
     }
 
+    /** Issues an XSRF-TOKEN cookie if the client does not yet hold one. */
+    @GetMapping("/csrf")
+    public ResponseEntity<Void> ensureCsrfCookie(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        cookieAuthHelper.ensureCsrfCookie(httpRequest, httpResponse);
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(
             @Valid @RequestBody RegisterRequest request,
+            HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) throws Exception {
         AuthResponse response = authService.registerUser(request);
         if (response != null && response.getToken() != null) {
-            cookieAuthHelper.setAuthCookies(httpResponse, response.getToken(), response.getRefreshToken());
+            cookieAuthHelper.setAuthCookies(httpRequest, httpResponse, response.getToken(), response.getRefreshToken(), true);
+            cookieAuthHelper.redactWebResponseTokens(httpRequest, response);
         }
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -100,10 +109,12 @@ public class AuthController {
     @PostMapping("/login")
     public ResponseEntity<AuthResponse> login(
             @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) throws Exception {
         AuthResponse response = authService.loginUser(request);
         if (response != null && response.getToken() != null) {
-            cookieAuthHelper.setAuthCookies(httpResponse, response.getToken(), response.getRefreshToken());
+            cookieAuthHelper.setAuthCookies(httpRequest, httpResponse, response.getToken(), response.getRefreshToken(), true);
+            cookieAuthHelper.redactWebResponseTokens(httpRequest, response);
         }
         return ResponseEntity.ok(response);
     }
@@ -122,12 +133,20 @@ public class AuthController {
                 : cookieAuthHelper.extractRefreshToken(httpRequest);
 
         if (refreshToken == null || refreshToken.isBlank()) {
+            cookieAuthHelper.clearAuthCookies(httpResponse);
             throw new ManaCommunityException("Refresh token is required.", HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN");
         }
 
-        AuthResponse response = authService.refreshToken(refreshToken);
+        final AuthResponse response;
+        try {
+            response = authService.refreshToken(refreshToken);
+        } catch (ManaCommunityException ex) {
+            cookieAuthHelper.clearAuthCookies(httpResponse);
+            throw ex;
+        }
         if (response != null && response.getToken() != null) {
-            cookieAuthHelper.setAuthCookies(httpResponse, response.getToken(), response.getRefreshToken());
+            cookieAuthHelper.setAuthCookies(httpRequest, httpResponse, response.getToken(), response.getRefreshToken(), false);
+            cookieAuthHelper.redactWebResponseTokens(httpRequest, response);
         }
         return ResponseEntity.ok(response);
     }
@@ -149,8 +168,11 @@ public class AuthController {
      * Validates the email OTP and updates the user's password.
      */
     @PostMapping("/reset-password")
-    public ResponseEntity<Map<String, Object>> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
+    public ResponseEntity<Map<String, Object>> resetPassword(
+            @Valid @RequestBody ResetPasswordRequest request,
+            HttpServletResponse httpResponse) {
         authService.resetPassword(request);
+        cookieAuthHelper.clearAuthCookies(httpResponse);
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "message", "Password has been successfully updated. You can now log in with your new password."
@@ -158,16 +180,21 @@ public class AuthController {
     }
 
     /**
-     * Changes the password for the authenticated user.
+     * Changes the password for the authenticated user, blacklists active tokens, and clears web cookies.
      */
     @PostMapping("/change-password")
     public ResponseEntity<Map<String, Object>> changePassword(
             @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody ChangePasswordRequest request) {
+            @Valid @RequestBody ChangePasswordRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         if (principal == null || principal.getId() == null) {
             throw new com.manacommunity.api.exception.UnauthorizedActionException("Authentication is required to change password.");
         }
-        authService.changePassword(principal.getId(), request);
+        String accessToken = extractAccessToken(httpRequest);
+        String refreshToken = cookieAuthHelper.extractRefreshToken(httpRequest);
+        authService.changePassword(principal.getId(), request, accessToken, refreshToken);
+        cookieAuthHelper.clearAuthCookies(httpResponse);
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "message", "Password changed successfully."
@@ -177,8 +204,19 @@ public class AuthController {
     @PutMapping("/change-password")
     public ResponseEntity<Map<String, Object>> changePasswordPut(
             @AuthenticationPrincipal UserPrincipal principal,
-            @Valid @RequestBody ChangePasswordRequest request) {
-        return changePassword(principal, request);
+            @Valid @RequestBody ChangePasswordRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
+        return changePassword(principal, request, httpRequest, httpResponse);
+    }
+
+    private String extractAccessToken(HttpServletRequest httpRequest) {
+        if (httpRequest == null) return null;
+        String authHeader = httpRequest.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            return authHeader.substring(7).trim();
+        }
+        return cookieAuthHelper.getCookieValue(httpRequest, CookieAuthHelper.ACCESS_TOKEN_COOKIE);
     }
 
     /**

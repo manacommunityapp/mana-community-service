@@ -335,7 +335,8 @@ public class AuthServiceImpl implements AuthService {
             log.warn("Welcome email failed for user {} — registration still succeeded: {}", saved.getId(), ex.getMessage());
         }
 
-        return buildAuthResponse(saved, "Registration & KYC successful!");
+        String sid = sessionService.startSessionAndReturnId(saved.getId(), saved.getEmail());
+        return buildAuthResponse(saved, "Registration & KYC successful!", sid);
     }
 
     @Override
@@ -387,8 +388,8 @@ public class AuthServiceImpl implements AuthService {
             userRepository.save(user);
         }
         auditLog.record(AuditLogService.Action.LOGIN_SUCCESS, user.getId(), user.getEmail());
-        sessionService.startSession(user.getId(), user.getEmail());
-        return buildAuthResponse(user, "Login successful!");
+        String sid = sessionService.startSessionAndReturnId(user.getId(), user.getEmail());
+        return buildAuthResponse(user, "Login successful!", sid);
     }
 
     /**
@@ -441,8 +442,17 @@ public class AuthServiceImpl implements AuthService {
         if (refreshJti != null && !refreshJti.isBlank() && tokenBlacklistService.isBlacklisted(refreshJti)) {
             Long attemptedUserId = jwtTokenProvider.getUserId(refreshToken);
             auditLog.record(AuditLogService.Action.TOKEN_REFRESH_FAILED, attemptedUserId, null);
+            revokeUserSessionsOnReplay(attemptedUserId);
             throw new ManaCommunityException("Refresh token has already been used or revoked. Please log in again.",
                     HttpStatus.UNAUTHORIZED, "REFRESH_TOKEN_REUSED");
+        }
+
+        String sid = jwtTokenProvider.getSessionId(refreshToken);
+        if (sid != null && !sid.isBlank() && tokenBlacklistService.isSessionRevoked(sid)) {
+            Long attemptedUserId = jwtTokenProvider.getUserId(refreshToken);
+            auditLog.record(AuditLogService.Action.TOKEN_REFRESH_FAILED, attemptedUserId, null);
+            throw new ManaCommunityException("Session has been revoked. Please log in again.",
+                    HttpStatus.UNAUTHORIZED, "SESSION_REVOKED");
         }
 
         Long userId = jwtTokenProvider.getUserId(refreshToken);
@@ -465,8 +475,24 @@ public class AuthServiceImpl implements AuthService {
         }
 
         auditLog.record(AuditLogService.Action.TOKEN_REFRESH, user.getId(), user.getEmail());
-        // Rotation: issue a brand-new access + refresh pair on every refresh.
-        return buildAuthResponse(user, "Token refreshed.");
+        // Rotation: issue a brand-new access + refresh pair on every refresh, bound to the same session.
+        return buildAuthResponse(user, "Token refreshed.", sid);
+    }
+
+    /** Breach containment: when a previously rotated refresh token is replayed, revoke all active user sessions. */
+    private void revokeUserSessionsOnReplay(Long userId) {
+        if (userId == null) {
+            return;
+        }
+        try {
+            sessionService.endSession(userId);
+            userRepository.findById(userId).ifPresent(user -> {
+                user.setTokenInvalidatedBefore(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
+                userRepository.save(user);
+            });
+        } catch (Exception ex) {
+            log.warn("Failed to revoke sessions on refresh token reuse for userId={}: {}", userId, ex.getMessage());
+        }
     }
 
     @Override
@@ -502,6 +528,10 @@ public class AuthServiceImpl implements AuthService {
 
     /** Builds the standard auth payload with a fresh access + refresh token pair. */
     private AuthResponse buildAuthResponse(AppUser user, String message) {
+        return buildAuthResponse(user, message, null);
+    }
+
+    private AuthResponse buildAuthResponse(AppUser user, String message, String sessionId) {
         java.util.List<String> permissions = (rolePermissionService != null)
                 ? rolePermissionService.getEffectivePermissionsForUser(user)
                 : java.util.Collections.emptyList();
@@ -530,8 +560,12 @@ public class AuthServiceImpl implements AuthService {
         String towerName = unit != null && unit.towerBlock() != null ? unit.towerBlock() : user.getTower();
         String flatNumber = unit != null && unit.flatNumber() != null ? unit.flatNumber() : user.getFlatNo();
 
-        String token = jwtTokenProvider.generateTokenForContext(
-                user, defaultCommunityId, towerId, flatId, rolesList, permissions);
+        boolean hasSid = sessionId != null && !sessionId.isBlank();
+        String token = hasSid
+                ? jwtTokenProvider.generateTokenForContext(
+                        user, defaultCommunityId, towerId, flatId, rolesList, permissions, sessionId)
+                : jwtTokenProvider.generateTokenForContext(
+                        user, defaultCommunityId, towerId, flatId, rolesList, permissions);
 
         AuthResponse response = new AuthResponse(
                 String.valueOf(user.getId()),
@@ -550,8 +584,11 @@ public class AuthServiceImpl implements AuthService {
         response.setFlatNo(flatNumber);
         response.setRoles(rolesList);
         response.setPermissions(permissions);
-        response.setRefreshToken(jwtTokenProvider.generateRefreshTokenForContext(
-                user, defaultCommunityId, towerId, flatId, rolesList));
+        response.setRefreshToken(hasSid
+                ? jwtTokenProvider.generateRefreshTokenForContext(
+                        user, defaultCommunityId, towerId, flatId, rolesList, sessionId)
+                : jwtTokenProvider.generateRefreshTokenForContext(
+                        user, defaultCommunityId, towerId, flatId, rolesList));
         
         java.util.List<String> enabledModules;
         if (user.hasRole(ROLE_SUPER_ADMIN)) {
@@ -711,6 +748,8 @@ public class AuthServiceImpl implements AuthService {
         user.setTokenInvalidatedBefore(LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
         userRepository.save(user);
 
+        sessionService.endSession(user.getId());
+
         auditLog.record(AuditLogService.Action.PASSWORD_CHANGED, user.getId(), user.getEmail());
         auditService.record(
                 com.manacommunity.api.security.AuditAction.USER_UPDATED,
@@ -718,6 +757,15 @@ public class AuthServiceImpl implements AuthService {
                 "AppUser", String.valueOf(user.getId()),
                 null,
                 "Password changed by user");
+    }
+
+    @Override
+    @Transactional
+    public void changePassword(Long userId, com.manacommunity.api.user.dto.ChangePasswordRequest req,
+                               String accessToken, String refreshToken) {
+        changePassword(userId, req);
+        blacklistTokenSilently(userId, accessToken);
+        blacklistTokenSilently(userId, refreshToken);
     }
 
     private String maskAadharNumber(String aadhar) {

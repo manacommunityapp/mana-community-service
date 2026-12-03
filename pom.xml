@@ -517,13 +517,18 @@
 
                         <!-- 4. Security, Privacy & Compliance tests -->
                         <include>**/unit/service/SecurityComplianceHardeningTest.java</include>
+                        <include>**/security/CookieAuthHelperTest.java</include>
+                        <include>**/security/WebCookieAndCsrfSecurityTest.java</include>
                         <include>**/security/UnifiedJwtSecurityTest.java</include>
                         <include>**/unit/tenant/CrossTenantIdorSecurityTest.java</include>
                         <include>**/unit/tenant/TenantSecurityFilterTest.java</include>
+                        <include>**/platform/tenant/DomainModulesCrossCommunityTest.java</include>
                         <include>**/security/dpdp/DpdpSecurityAndComplianceTest.java</include>
                         <include>**/audit/TamperResistantAuditLogTest.java</include>
 
                         <!-- 5. Release Safety, Feature Flags, Chaos & Post-Mortem Resilience -->
+                        <include>**/resilience/HikariPoolExhaustionAndGatewayTimeoutTest.java</include>
+                        <include>**/resilience/RedisFailureRecoveryAndMultiInstanceBroadcastTest.java</include>
                         <include>**/unit/devops/TenantCanaryAndChaosGameDayTest.java</include>
                         <include>**/unit/devops/LatencyBudgetAndSyntheticCanaryTest.java</include>
                         <include>**/unit/service/OpsResilienceServicesTest.java</include>
