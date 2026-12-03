@@ -71,6 +71,7 @@ public class TicketController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAuthority('Create Ticket')")
     @Operation(summary = "Raise a new helpdesk ticket with SLA calculation")
     public ResponseEntity<TicketResponse> create(
             @Valid @RequestBody TicketRequest req,

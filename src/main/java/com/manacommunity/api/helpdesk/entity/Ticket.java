@@ -65,6 +65,21 @@ public class Ticket extends BaseAuditEntity {
     @Column(name = "sla_due_at")
     private LocalDateTime slaDueAt;
 
+    @Column(name = "preferred_time_slot", length = 120)
+    private String preferredTimeSlot;
+
+    @Column(name = "scheduled_at")
+    private LocalDateTime scheduledAt;
+
+    @Column(name = "location_area", length = 120)
+    private String locationArea;
+
+    @Column(name = "sub_category", length = 80)
+    private String subCategory;
+
+    @Column(name = "closure_otp", length = 6)
+    private String closureOtp;
+
     @Column(name = "is_escalated", nullable = false)
     @Builder.Default
     private boolean escalated = false;
@@ -128,7 +143,7 @@ public class Ticket extends BaseAuditEntity {
     @Column(name = "last_escalated_at")
     private LocalDateTime lastEscalatedAt;
 
-    public enum TicketCategory { GENERAL, PLUMBING, ELECTRICAL, SECURITY, PARKING, NOISE, CLEANLINESS, ELEVATOR, OTHER }
+    public enum TicketCategory { GENERAL, PLUMBING, ELECTRICAL, CARPENTRY, SECURITY, PARKING, NOISE, CLEANLINESS, ELEVATOR, OTHER }
     public enum TicketPriority { LOW, MEDIUM, HIGH, CRITICAL }
     public enum TicketStatus { OPEN, IN_PROGRESS, RESOLVED, CLOSED, REJECTED }
     public enum SlaStatus { ON_TRACK, AT_RISK, BREACHED }

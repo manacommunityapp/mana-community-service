@@ -21,8 +21,14 @@ public class TicketResponse {
     private String raisedByName;
     private Long assignedToId;
     private String assignedToName;
+    private String assignedToPhone;
     private Long communityId;
     private String slaDueAt;
+    private String preferredTimeSlot;
+    private String scheduledAt;
+    private String locationArea;
+    private String subCategory;
+    private String closureOtp;
     private boolean isEscalated;
     private String escalatedAt;
     private int escalationLevel;

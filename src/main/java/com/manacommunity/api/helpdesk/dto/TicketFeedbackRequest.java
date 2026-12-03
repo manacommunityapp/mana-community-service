@@ -16,4 +16,5 @@ public class TicketFeedbackRequest {
     private Integer satisfactionRating;
     private String feedbackRemarks;
     private boolean signOffConfirmed;
+    private String closureOtp;
 }

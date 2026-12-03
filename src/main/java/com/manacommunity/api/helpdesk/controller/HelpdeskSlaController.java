@@ -14,6 +14,7 @@ import com.manacommunity.api.helpdesk.service.TechnicianDispatchService;
 import com.manacommunity.api.rbac.service.CrossSocietyTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -64,10 +65,9 @@ public class HelpdeskSlaController {
 
     @PostMapping("/tickets/{id}/resolve")
     @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF')")
-    public ResponseEntity<HelpdeskTicket> resolveTicket(
-            @PathVariable Long id, @RequestBody Map<String, String> body) {
-        ticketRepository.findById(id).ifPresent(t -> tenantGuard.assertMatchesActiveTenant(t.getCommunityId()));
-        return ResponseEntity.ok(slaService.resolveTicket(id, body.getOrDefault("resolutionNotes", "")));
+    public ResponseEntity<Map<String, String>> resolveTicket(@PathVariable Long id) {
+        return ResponseEntity.status(HttpStatus.GONE).body(Map.of(
+                "message", "Legacy SLA tickets cannot be resolved here. Use the Helpdesk queue to submit proof and resident handoff code."));
     }
 
     // === SLA Escalation ===

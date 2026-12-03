@@ -36,6 +36,7 @@ public class HelpdeskController {
     public record StatusUpdateRequest(@NotBlank @Size(max = 30) String status,
                                       @Size(max = 2000) String remarks) {}
     public record AssignmentRequest(@NotNull @Positive Long assigneeId) {}
+    public record ScheduleRequest(@NotBlank String scheduledAt) {}
     public record CommentRequest(@NotBlank @Size(max = 5000) String message) {}
 
     private final TicketService ticketService;
@@ -143,6 +144,16 @@ public class HelpdeskController {
         }
         String resolvedRemarks = remarks != null ? remarks : (body != null ? body.remarks() : null);
         return ResponseEntity.ok(ticketService.updateStatus(id, resolvedStatus, resolvedRemarks, currentUser));
+    }
+
+    @PatchMapping("/{id:[0-9]+}/schedule")
+    @PreAuthorize("hasAuthority('Manage Tickets')")
+    public ResponseEntity<TicketResponse> scheduleTicket(
+            @PathVariable Long id,
+            @Valid @RequestBody ScheduleRequest body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ticketService.scheduleTicket(id, body.scheduledAt(), currentUser));
     }
 
     @RequestMapping(value = {"/{id:[0-9]+}/assign", "/tickets/{id:[0-9]+}/assign"}, method = {RequestMethod.PATCH, RequestMethod.PUT})
