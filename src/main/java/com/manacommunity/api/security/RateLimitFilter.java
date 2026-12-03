@@ -87,8 +87,16 @@ public class RateLimitFilter extends OncePerRequestFilter {
         if (trustForwardedHeader) {
             String forwarded = request.getHeader("X-Forwarded-For");
             if (forwarded != null && !forwarded.isBlank()) {
-                int comma = forwarded.indexOf(',');
-                return (comma > 0 ? forwarded.substring(0, comma) : forwarded).trim();
+                // Use the rightmost entry added by the trusted reverse proxy (Nginx/ALB)
+                // rather than the client-controlled leftmost value.
+                String[] parts = forwarded.split(",");
+                for (int i = parts.length - 1; i >= 0; i--) {
+                    String candidate = parts[i].trim();
+                    if (!candidate.isEmpty() && candidate.length() <= 64
+                            && candidate.chars().allMatch(c -> Character.isLetterOrDigit(c) || c == '.' || c == ':')) {
+                        return candidate;
+                    }
+                }
             }
         }
         return request.getRemoteAddr();

@@ -289,8 +289,19 @@ public class RazorpayPaymentService {
                                        .getJSONObject("entity");
         String razorpayOrderId   = entity.optString("order_id");
         String razorpayPaymentId = entity.optString("id");
+        long capturedPaise       = entity.optLong("amount", -1L);
+        BigDecimal capturedAmount = capturedPaise > 0 ? BigDecimal.valueOf(capturedPaise, 2) : null;
 
         orderRepository.findByRazorpayOrderId(razorpayOrderId).ifPresentOrElse(order -> {
+            if (capturedAmount != null && order.getAmount() != null
+                    && capturedAmount.compareTo(order.getAmount()) != 0) {
+                log.error("Razorpay webhook amount mismatch for {}: expected={}, got={}",
+                        razorpayOrderId, order.getAmount(), capturedAmount);
+                auditService.record(AuditAction.PAYMENT_WEBHOOK_PROCESSED, AuditModule.PAYMENT,
+                        "RazorpayOrder", String.valueOf(order.getId()),
+                        order.getStatus(), "AMOUNT_MISMATCH:" + capturedAmount);
+                return;
+            }
             if (!"PAID".equals(order.getStatus())) {
                 String prev = order.getStatus();
                 order.setRazorpayPaymentId(razorpayPaymentId);

@@ -80,11 +80,23 @@ public class CommunityController {
      */
     @GetMapping
     public ResponseEntity<List<CommunityResponse>> getCommunities(
-            @RequestParam(required = false) String type) {
+            @RequestParam(required = false) String type,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        boolean isSuperAdmin = hasRole(principal, "ROLE_SUPER_ADMIN");
+        boolean isAdmin = isSuperAdmin || hasRole(principal, "ROLE_ADMIN") || hasRole(principal, "ROLE_COMMUNITY_ADMIN");
+        Long callerCommunityId = principal != null ? principal.getCommunityId() : null;
 
         List<CommunityResponse> result = (type != null && !type.isBlank())
-                ? communityService.getCommunitiesByType(type)
-                : communityService.getAllCommunities();
+                ? communityService.getCommunitiesByType(type, isAdmin)
+                : communityService.getAllCommunities(isAdmin);
+
+        if (isAdmin && !isSuperAdmin) {
+            result.forEach(r -> {
+                if (callerCommunityId == null || !callerCommunityId.equals(r.getId())) {
+                    r.setInviteCode(null);
+                }
+            });
+        }
 
         return ResponseEntity.ok(result);
     }
@@ -92,10 +104,20 @@ public class CommunityController {
     /**
      * GET /api/communities/{id}
      * Returns a specific community's details, enabled modules, and block configurations.
+     * Invite code is only returned to authenticated members/admins of that community or SUPER_ADMIN.
      */
     @GetMapping("/{id}")
-    public ResponseEntity<CommunityResponse> getCommunityById(@PathVariable Long id) {
-        return ResponseEntity.ok(communityService.getCommunityById(id));
+    public ResponseEntity<CommunityResponse> getCommunityById(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        boolean canSeeInviteCode = principal != null
+                && (hasRole(principal, "ROLE_SUPER_ADMIN") || id.equals(principal.getCommunityId()));
+        return ResponseEntity.ok(communityService.getCommunityById(id, canSeeInviteCode));
+    }
+
+    private static boolean hasRole(UserPrincipal principal, String roleAuthority) {
+        return principal != null && principal.getAuthorities() != null
+                && principal.getAuthorities().stream().anyMatch(a -> roleAuthority.equals(a.getAuthority()));
     }
 
     /**

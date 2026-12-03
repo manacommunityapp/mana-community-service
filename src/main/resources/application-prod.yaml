@@ -15,6 +15,13 @@ spring:
     username: ${DB_USERNAME:ENC(w7xhx3G74k7XQS/femg1JAqFNPid82G7EDgHPgNKAnXD84eDjo0FuY1ARHxWZmKRxsWKcg==)}
     password: ${DB_PASSWORD:ENC(Tr9sRxR/C/HdqotCyVnS+Mbf/4d5V/gcZacjzmj/CrQGp3sAiazk5ZHqH2FLV4znHRATSWvfqqp4)}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:25}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+      leak-detection-threshold: 30000
 
   jpa:
     hibernate:
@@ -74,6 +81,9 @@ app:
     enabled: ${AI_ENABLED:false}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://dev.manacommunityhub.com,http://localhost:5173,http://localhost:3000}
+  security:
+    rate-limit:
+      trust-forwarded-header: ${RATE_LIMIT_TRUST_XFF:true}
 
   mail:
     enabled: ${APP_MAIL_ENABLED:true}
@@ -97,7 +107,7 @@ app:
     type: ${APP_STORAGE_TYPE:s3}
     s3:
       bucket: ${S3_BUCKET:manacommunityhub}
-      region: ${S3_REGION:eu-north-1}
+      region: ${S3_REGION:ap-south-1}
       access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
       secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
 
@@ -105,7 +115,7 @@ app:
   media:
     s3:
       bucket: ${MEDIA_S3_BUCKET:manacommunityhub}
-      region: ${MEDIA_S3_REGION:eu-north-1}
+      region: ${MEDIA_S3_REGION:ap-south-1}
       access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
       secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
       presigned-put-expiry-minutes: ${MEDIA_PRESIGNED_EXPIRY:15}

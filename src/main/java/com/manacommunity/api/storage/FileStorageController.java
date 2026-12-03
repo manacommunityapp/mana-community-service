@@ -291,11 +291,10 @@ public class FileStorageController {
             return canAccess(stored, principal);
         }
 
-        log.warn("Wildcard file key {} matched no media_objects or stored_file row — serving it to "
-                        + "authenticated userId={} (community {}) with no tenant check. Persist the key "
-                        + "against its owning entity to make it scopable.",
+        log.warn("Wildcard file key {} matched no media_objects or stored_file row — denying access for "
+                        + "userId={} (community {})",
                 key, principal.getId(), callerCommunityId);
-        return true;
+        return false;
     }
 
     /** Communities owning the media object that holds {@code key} as any of its S3 keys. */

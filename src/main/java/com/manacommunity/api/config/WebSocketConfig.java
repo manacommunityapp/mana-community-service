@@ -48,6 +48,12 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private final StompSecurityChannelInterceptor stompSecurityChannelInterceptor;
     private ThreadPoolTaskScheduler heartbeatScheduler;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.security.TokenBlacklistService tokenBlacklistService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.user.repository.AppUserRepository userRepository;
+
     @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000}")
     private List<String> allowedOrigins;
 
@@ -124,8 +130,34 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         }
         String token = authHeader.substring(7).trim();
         Long userId = null;
+        String resolvedRole = "ROLE_USER";
         if (jwtTokenProvider.validateToken(token) && jwtTokenProvider.isAccessToken(token)) {
-            userId = jwtTokenProvider.getUserId(token);
+            if (tokenBlacklistService != null) {
+                String jti = jwtTokenProvider.getJti(token);
+                if (jti != null && tokenBlacklistService.isBlacklisted(jti)) {
+                    return;
+                }
+            }
+            Long candidateUserId = jwtTokenProvider.getUserId(token);
+            if (candidateUserId == null) {
+                return;
+            }
+            if (userRepository != null) {
+                var userOpt = userRepository.findById(candidateUserId);
+                if (userOpt.isEmpty() || Boolean.FALSE.equals(userOpt.get().getIsActive())) {
+                    return;
+                }
+                var user = userOpt.get();
+                if (user.getTokenInvalidatedBefore() != null
+                        && jwtTokenProvider.isIssuedBefore(token, user.getTokenInvalidatedBefore())) {
+                    return;
+                }
+                if (user.getRole() != null && !user.getRole().isBlank()) {
+                    String role = user.getRole().trim().toUpperCase();
+                    resolvedRole = role.startsWith("ROLE_") ? role : "ROLE_" + role;
+                }
+            }
+            userId = candidateUserId;
         } else if (mockAuthEnabled && token.startsWith("mock-token-")) {
             try {
                 userId = Long.parseLong(token.substring("mock-token-".length()));
@@ -136,7 +168,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         if (userId != null) {
             var auth = new UsernamePasswordAuthenticationToken(
                     String.valueOf(userId), null,
-                    List.of(new SimpleGrantedAuthority("ROLE_USER")));
+                    List.of(new SimpleGrantedAuthority(resolvedRole)));
             accessor.setUser(auth);
         }
     }

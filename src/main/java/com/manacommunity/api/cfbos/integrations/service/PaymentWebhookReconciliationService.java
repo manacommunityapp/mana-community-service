@@ -34,29 +34,34 @@ public class PaymentWebhookReconciliationService {
     private final RazorpayOrderRepository razorpayOrderRepository;
     private final TripP2PCollectService tripP2PCollectService;
 
+    private final java.util.Set<String> processedEventIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     public boolean isEventProcessed(String eventId) {
         if (eventId == null || eventId.trim().isEmpty()) {
             return false;
         }
-        return razorpayOrderRepository.existsByWebhookEventId(eventId);
+        return processedEventIds.contains(eventId) || razorpayOrderRepository.existsByWebhookEventId(eventId);
     }
 
     public boolean tryAcquireLock(String eventId) {
         if (eventId == null || eventId.trim().isEmpty()) {
             return true;
         }
-        // Durable check: if the event is already persisted in razorpay_order, it was processed.
-        return !razorpayOrderRepository.existsByWebhookEventId(eventId);
+        // Durable check: if the event is already persisted in razorpay_order or processed in-memory, skip.
+        return !processedEventIds.contains(eventId) && !razorpayOrderRepository.existsByWebhookEventId(eventId);
     }
 
     public void markEventProcessed(String eventId) {
-        // No-op: the razorpay_order row (with webhook_event_id) is the durable record.
-        // The DB unique constraint on webhook_event_id prevents reprocessing.
         if (eventId != null && !eventId.trim().isEmpty()) {
-            log.info("[IDEMPOTENCY] Event {} durable via razorpay_order.webhook_event_id", eventId);
+            if (processedEventIds.size() > 10_000) {
+                processedEventIds.clear();
+            }
+            processedEventIds.add(eventId);
+            log.info("[IDEMPOTENCY] Event {} recorded (durable via razorpay_order.webhook_event_id)", eventId);
         }
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public boolean processRazorpayWebhook(Map<String, Object> payload, String signature) {
         String eventId = payload != null && payload.containsKey("id") ? String.valueOf(payload.get("id")) : null;
         log.info("Processing Razorpay webhook event: {}, eventId={}", payload != null ? payload.get("event") : null, eventId);
@@ -158,6 +163,18 @@ public class PaymentWebhookReconciliationService {
 
         if (intentOpt.isPresent()) {
             TransactionIntent intent = intentOpt.get();
+            if (paymentEntity != null && paymentEntity.get("amount") instanceof Number rawAmount) {
+                java.math.BigDecimal paidAmount = java.math.BigDecimal.valueOf(rawAmount.longValue(), 2);
+                java.math.BigDecimal expectedAmount =
+                        (intent.getGatewayAmount() != null && intent.getGatewayAmount().signum() > 0)
+                                ? intent.getGatewayAmount()
+                                : intent.getAmount();
+                if (expectedAmount != null && paidAmount.compareTo(expectedAmount) != 0) {
+                    log.error("[WebhookAmountMismatch] Intent {} expected={} got={} paymentId={}",
+                            intent.getIntentId(), expectedAmount, paidAmount, paymentId);
+                    return;
+                }
+            }
             log.info("[WebhookMatch] Matched TransactionIntent {} for orderId={}, paymentId={}",
                     intent.getIntentId(), orderId, paymentId);
 

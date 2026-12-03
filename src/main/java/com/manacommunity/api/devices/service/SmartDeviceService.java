@@ -193,6 +193,17 @@ public class SmartDeviceService {
 
     // ── Helpers ───────────────────────────────────────────────────────────
 
+    public void assertCommunityAccess(Long deviceId, Long callerCommunityId, boolean isSuperAdmin) {
+        if (isSuperAdmin) {
+            return;
+        }
+        SmartDevice device = findDevice(deviceId);
+        if (callerCommunityId == null || !callerCommunityId.equals(device.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Access denied: device belongs to another community");
+        }
+    }
+
     private SmartDevice findDevice(Long deviceId) {
         return deviceRepo.findById(deviceId)
                 .orElseThrow(() -> new ResourceNotFoundException("Device not found: " + deviceId));

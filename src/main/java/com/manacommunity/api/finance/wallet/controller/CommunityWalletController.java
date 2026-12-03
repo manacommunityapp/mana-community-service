@@ -43,7 +43,7 @@ public class CommunityWalletController {
         return ResponseEntity.ok(ApiResponse.ok(toWalletResponse(w)));
     }
 
-    @GetMapping("/my/transactions")
+    @GetMapping({"/my/transactions", "/transactions"})
     public ResponseEntity<ApiResponse<Page<CommunityWalletTransaction>>> getMyTransactions(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(defaultValue = "0") int page,
@@ -112,7 +112,7 @@ public class CommunityWalletController {
             @NotBlank @Size(max = 128) String razorpayPaymentId,
             @NotBlank @Size(max = 512) String razorpaySignature) {}
 
-    @PostMapping("/pay/invoice")
+    @PostMapping({"/pay/invoice", "/pay-invoice"})
     public ResponseEntity<ApiResponse<CommunityWalletTransaction>> payInvoice(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody PayInvoiceRequest req) {

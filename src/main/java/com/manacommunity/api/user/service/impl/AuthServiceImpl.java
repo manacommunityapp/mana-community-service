@@ -167,14 +167,19 @@ public class AuthServiceImpl implements AuthService {
         String email = request.getEmail() == null ? "" : request.getEmail().trim().toLowerCase();
         otpService.assertEmailVerified(email);
 
-        // 1. Verify Community Invite Code
-        // The invite code is optional: without one the user registers as an unlinked
+        // 1. Verify Community (via Invite Code or selected Community ID)
+        // Both are optional: without either, the user registers as an unlinked
         // account (community == null) and can join a community later.
         final String inviteCode = request.getInviteCode() == null ? "" : request.getInviteCode().trim();
-        Community community = inviteCode.isEmpty()
-                ? null
-                : communityRepository.findByInviteCode(inviteCode)
-                        .orElseThrow(() -> new InvalidInviteCodeException(inviteCode));
+        Community community = null;
+        if (!inviteCode.isEmpty()) {
+            community = communityRepository.findByInviteCode(inviteCode)
+                    .orElseThrow(() -> new InvalidInviteCodeException(inviteCode));
+        } else if (request.getCommunityId() != null) {
+            community = communityRepository.findById(request.getCommunityId())
+                    .filter(c -> !Boolean.FALSE.equals(c.getActive()))
+                    .orElseThrow(() -> new ResourceNotFoundException("Community", "id", String.valueOf(request.getCommunityId())));
+        }
 
         // 2. Duplicate email / phone check (both are UNIQUE in DB)
         if (userRepository.existsByEmailIgnoreCase(email))
@@ -244,10 +249,11 @@ public class AuthServiceImpl implements AuthService {
         user.setRole(ROLE_USER); // All new self-registrations start as USER
         Role userRole;
         if (community != null) {
-            userRole = roleRepository.findByNameIgnoreCaseAndCommunityId(ROLE_USER, community.getId())
+            final Long resolvedCommunityId = community.getId();
+            userRole = roleRepository.findByNameIgnoreCaseAndCommunityId(ROLE_USER, resolvedCommunityId)
                     .orElseGet(() -> roleRepository.save(Role.builder()
                             .name(ROLE_USER)
-                            .communityId(community.getId())
+                            .communityId(resolvedCommunityId)
                             .build()));
         } else {
             userRole = roleRepository.findByNameIgnoreCaseAndCommunityIdIsNull(ROLE_USER)

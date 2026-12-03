@@ -109,7 +109,14 @@ public class SocietyFinanceService {
 
     @Transactional
     public SocietyExpenseDto verifyExpense(Long id, String notes, AppUser checker) {
+        return verifyExpense(id, notes, checker, null, true);
+    }
+
+    @Transactional
+    public SocietyExpenseDto verifyExpense(Long id, String notes, AppUser checker,
+                                           Long callerCommunityId, boolean isSuperAdmin) {
         SocietyExpense exp = requireExpense(id);
+        assertExpenseCommunityAccess(exp, callerCommunityId, isSuperAdmin);
         exp.setStatus(SocietyExpense.ApprovalStatus.PENDING_APPROVER);
         exp.setCheckerUserId(checker.getId());
         exp.setCheckerName(checker.getFullName());
@@ -120,7 +127,14 @@ public class SocietyFinanceService {
 
     @Transactional
     public SocietyExpenseDto approveExpense(Long id, String notes, AppUser approver) {
+        return approveExpense(id, notes, approver, null, true);
+    }
+
+    @Transactional
+    public SocietyExpenseDto approveExpense(Long id, String notes, AppUser approver,
+                                            Long callerCommunityId, boolean isSuperAdmin) {
         SocietyExpense exp = requireExpense(id);
+        assertExpenseCommunityAccess(exp, callerCommunityId, isSuperAdmin);
         exp.setStatus(SocietyExpense.ApprovalStatus.APPROVED);
         exp.setApproverUserId(approver.getId());
         exp.setApproverName(approver.getFullName());
@@ -131,11 +145,28 @@ public class SocietyFinanceService {
 
     @Transactional
     public SocietyExpenseDto disburseExpense(Long id, String utr, String method) {
+        return disburseExpense(id, utr, method, null, true);
+    }
+
+    @Transactional
+    public SocietyExpenseDto disburseExpense(Long id, String utr, String method,
+                                             Long callerCommunityId, boolean isSuperAdmin) {
         SocietyExpense exp = requireExpense(id);
+        assertExpenseCommunityAccess(exp, callerCommunityId, isSuperAdmin);
         exp.setStatus(SocietyExpense.ApprovalStatus.PAID);
         exp.setUtrReference(utr);
         exp.setPaymentMethod(method);
         return toExpenseDto(expenseRepo.save(exp));
+    }
+
+    private void assertExpenseCommunityAccess(SocietyExpense exp, Long callerCommunityId, boolean isSuperAdmin) {
+        if (isSuperAdmin) {
+            return;
+        }
+        if (callerCommunityId == null || !callerCommunityId.equals(exp.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Access denied: expense belongs to another community");
+        }
     }
 
     // ── Chart of Accounts ──────────────────────────────────────────

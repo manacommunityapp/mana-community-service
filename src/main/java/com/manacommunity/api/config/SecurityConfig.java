@@ -308,9 +308,16 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers("/api/sports/external-forms/public/**", "/api/integrations/google/forms/**").permitAll()
                 // Communities: only the public GET endpoints used by the registration form
                 // (list all communities, filter by type, and per-community public info) are open.
-                // Communities: public GET endpoints for listing, filtering, looking up communities and registration
-                .requestMatchers(HttpMethod.GET, "/api/communities", "/api/communities/**", "/api/v1/communities/**").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/community", "/api/community/**").permitAll()
+                // Communities: explicit public GET endpoints for onboarding/registration lookup ONLY.
+                // Never blanket-permit /api/communities/** or /api/community/** (would expose pins, pilot-config, directory, ops).
+                .requestMatchers(HttpMethod.GET,
+                        "/api/communities",
+                        "/api/communities/public/overview",
+                        "/api/communities/lookup",
+                        "/api/communities/check-unit",
+                        "/api/communities/*",
+                        "/api/communities/*/blocks",
+                        "/api/v1/communities/*/blocks").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/analytics/events", "/api/analytics/events").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/frontend-logs").permitAll()
                 .requestMatchers("/api/admin/email/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_SPORTS_ADMIN)

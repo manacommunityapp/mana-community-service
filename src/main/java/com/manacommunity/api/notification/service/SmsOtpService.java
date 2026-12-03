@@ -85,7 +85,7 @@ public class SmsOtpService {
                 .build();
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = { SmsOtpVerificationException.class, SmsOtpExpiredException.class })
     public SmsOtpResponse verifyOtp(SmsOtpVerifyRequest req) {
         String normalizedPhone = phoneNumberService.normalize(req.getPhoneNumber());
 
