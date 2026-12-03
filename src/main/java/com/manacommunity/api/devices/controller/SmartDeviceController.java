@@ -13,6 +13,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,6 +23,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping({"/api/devices", "/api/smart-devices", "/api/v1/smart-devices"})
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class SmartDeviceController {
 
@@ -47,20 +50,16 @@ public class SmartDeviceController {
     public ResponseEntity<ApiResponse<DeviceResponse>> getDevice(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        assertDeviceCommunityAccess(id, principal);
-        return ResponseEntity.ok(ApiResponse.ok(deviceService.getDevice(id)));
+        DeviceResponse device = assertDeviceInCallerCommunity(id, principal);
+        return ResponseEntity.ok(ApiResponse.ok(device));
     }
 
     @PostMapping
     public ResponseEntity<ApiResponse<DeviceResponse>> registerDevice(
             @Valid @RequestBody RegisterDeviceRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        assertFmOrAdmin(principal);
-        if (!isSuperAdmin(principal) && (principal.getCommunityId() == null
-                || (req.communityId() != null && !req.communityId().equals(principal.getCommunityId())))) {
-            throw new org.springframework.security.access.AccessDeniedException(
-                    "Cannot register device for another community");
-        }
+        AppUser caller = assertFmOrAdmin(principal);
+        assertSameCommunity(caller, req.communityId());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok(deviceService.registerDevice(req)));
     }
@@ -70,8 +69,9 @@ public class SmartDeviceController {
             @PathVariable Long id,
             @Valid @RequestBody RegisterDeviceRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        assertFmOrAdmin(principal);
-        assertDeviceCommunityAccess(id, principal);
+        AppUser caller = assertFmOrAdmin(principal);
+        assertDeviceInCallerCommunity(id, principal);
+        assertSameCommunity(caller, req.communityId());
         return ResponseEntity.ok(ApiResponse.ok(deviceService.updateDevice(id, req)));
     }
 
@@ -82,7 +82,7 @@ public class SmartDeviceController {
             @PathVariable Long id,
             @Valid @RequestBody ControlDeviceRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        assertDeviceCommunityAccess(id, principal);
+        assertDeviceInCallerCommunity(id, principal);
         AppUser user = loggedInUserService.resolve(principal);
         String role = user.getRole() != null ? user.getRole() : "RESIDENT";
         DeviceControlResult result = deviceService.controlDevice(
@@ -99,9 +99,9 @@ public class SmartDeviceController {
     @GetMapping("/{id}/log")
     public ResponseEntity<ApiResponse<Page<DeviceControlLogResponse>>> getLog(
             @PathVariable Long id,
-            @AuthenticationPrincipal UserPrincipal principal,
-            @PageableDefault(size = 20) Pageable pageable) {
-        assertDeviceCommunityAccess(id, principal);
+            @PageableDefault(size = 20) Pageable pageable,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertDeviceInCallerCommunity(id, principal);
         return ResponseEntity.ok(ApiResponse.ok(deviceService.getControlLog(id, pageable)));
     }
 
@@ -128,7 +128,7 @@ public class SmartDeviceController {
             @PathVariable Long id,
             @Valid @RequestBody IssueOtpRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        assertDeviceCommunityAccess(id, principal);
+        assertDeviceInCallerCommunity(id, principal);
         AppUser user = loggedInUserService.resolve(principal);
         int minutes = req.validMinutes() > 0 ? req.validMinutes() : 60;
         OtpResponse otp = deviceService.issueVisitorOtp(id, user.getId(), req.visitorName(), minutes);
@@ -138,7 +138,9 @@ public class SmartDeviceController {
     @PostMapping("/{id}/verify-otp")
     public ResponseEntity<ApiResponse<Map<String, Boolean>>> verifyOtp(
             @PathVariable Long id,
-            @Valid @RequestBody VerifyOtpRequest req) {
+            @Valid @RequestBody VerifyOtpRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertDeviceInCallerCommunity(id, principal);
         boolean valid = deviceService.verifyAndUseOtp(id, req.otp());
         return ResponseEntity.ok(ApiResponse.ok(Map.of("valid", valid)));
     }
@@ -157,10 +159,10 @@ public class SmartDeviceController {
             @PathVariable Long id,
             @RequestBody Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        assertDeviceCommunityAccess(id, principal);
         if (offlineSmartLockPinService == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ApiResponse.error("Offline PIN service unavailable"));
         }
+        assertDeviceInCallerCommunity(id, principal);
         AppUser user = loggedInUserService.resolve(principal);
         String visitorName = body.getOrDefault("visitorName", "Visitor").toString();
         java.time.Instant validFrom = body.containsKey("validFrom")
@@ -178,10 +180,12 @@ public class SmartDeviceController {
     @PostMapping("/{id}/verify-offline-pin")
     public ResponseEntity<ApiResponse<com.manacommunity.api.devices.service.OfflineSmartLockPinService.OfflineVerificationResult>> verifyOfflinePin(
             @PathVariable Long id,
-            @RequestBody Map<String, Object> body) {
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
         if (offlineSmartLockPinService == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(ApiResponse.error("Offline PIN service unavailable"));
         }
+        assertDeviceInCallerCommunity(id, principal);
         String masterSecretHex = body.get("masterSecretHex").toString();
         String pinCode = body.get("pinCode").toString();
         java.time.Instant checkTime = body.containsKey("checkTime")
@@ -195,22 +199,41 @@ public class SmartDeviceController {
     // ── Helper ────────────────────────────────────────────────────────────
 
     private void assertDeviceCommunityAccess(Long deviceId, UserPrincipal principal) {
-        if (principal == null) {
-            throw new org.springframework.security.access.AccessDeniedException("Authentication required");
-        }
-        deviceService.assertCommunityAccess(deviceId, principal.getCommunityId(), isSuperAdmin(principal));
+        assertDeviceInCallerCommunity(deviceId, principal);
     }
 
-    private boolean isSuperAdmin(UserPrincipal principal) {
-        return principal != null && principal.getAuthorities() != null && principal.getAuthorities().stream()
-                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
-    }
-
-    private void assertFmOrAdmin(UserPrincipal principal) {
+    private AppUser assertFmOrAdmin(UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         String role = user.getRole();
         if (!"FM".equals(role) && !"ADMIN".equals(role) && !"SUPER_ADMIN".equals(role)) {
-            throw new SecurityException("Only FM or ADMIN may manage devices");
+            throw new AccessDeniedException("Only FM or ADMIN may manage devices");
+        }
+        return user;
+    }
+
+    private DeviceResponse assertDeviceInCallerCommunity(Long deviceId, UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        DeviceResponse device = deviceService.getDevice(deviceId);
+        Long targetCommunityId = device.communityId();
+        if ("SUPER_ADMIN".equals(caller.getRole()) || targetCommunityId == null) {
+            return device;
+        }
+        Long callerCid = (principal != null && principal.getCommunityId() != null)
+                ? principal.getCommunityId()
+                : (caller.getCommunity() != null ? caller.getCommunity().getId() : null);
+        if (callerCid == null || !callerCid.equals(targetCommunityId)) {
+            throw new AccessDeniedException("Cross-community smart device access denied");
+        }
+        return device;
+    }
+
+    private void assertSameCommunity(AppUser caller, Long targetCommunityId) {
+        if ("SUPER_ADMIN".equals(caller.getRole()) || targetCommunityId == null) {
+            return;
+        }
+        Long callerCid = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
+        if (callerCid == null || !callerCid.equals(targetCommunityId)) {
+            throw new AccessDeniedException("Cross-community smart device access denied");
         }
     }
 }

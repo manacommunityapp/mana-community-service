@@ -16,6 +16,12 @@ public class SponsorService {
         return repo.findByTournamentId(tournamentId);
     }
 
+    public List<TournamentSponsor> getForTournament(Long communityId, Long tournamentId) {
+        return repo.findByTournamentId(tournamentId).stream()
+            .filter(s -> s.getCommunityId() == null || java.util.Objects.equals(s.getCommunityId(), communityId))
+            .toList();
+    }
+
     @Transactional
     public TournamentSponsor add(TournamentSponsor sponsor) {
         return repo.save(sponsor);
@@ -24,6 +30,15 @@ public class SponsorService {
     @Transactional
     public TournamentSponsor updateStatus(Long id, String status) {
         TournamentSponsor s = repo.findById(id).orElseThrow();
+        s.setStatus(status);
+        return repo.save(s);
+    }
+
+    @Transactional
+    public TournamentSponsor updateStatus(Long communityId, Long id, String status) {
+        TournamentSponsor s = repo.findById(id)
+            .filter(sp -> sp.getCommunityId() == null || java.util.Objects.equals(sp.getCommunityId(), communityId))
+            .orElseThrow(() -> new IllegalArgumentException("Sponsor not found"));
         s.setStatus(status);
         return repo.save(s);
     }

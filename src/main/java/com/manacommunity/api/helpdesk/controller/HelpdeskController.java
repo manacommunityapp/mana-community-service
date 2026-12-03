@@ -5,6 +5,8 @@ import com.manacommunity.api.helpdesk.service.TicketService;
 import com.manacommunity.api.serviceplatform.service.WorkOrderService;
 import com.manacommunity.api.serviceplatform.dto.response.WorkOrderResponse;
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -27,6 +29,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/helpdesk")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class HelpdeskController {
 
@@ -37,6 +40,7 @@ public class HelpdeskController {
 
     private final TicketService ticketService;
     private final WorkOrderService workOrderService;
+    private final LoggedInUserService loggedInUserService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('Manage Tickets')")
@@ -45,7 +49,8 @@ public class HelpdeskController {
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         Long cId = communityId(currentUser, communityId);
         return ResponseEntity.ok(ticketService.getCommunityTickets(cId, status, boundedPage(page, size)));
     }
@@ -56,7 +61,8 @@ public class HelpdeskController {
             @RequestParam(required = false) Long communityId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         Long cId = communityId(currentUser, communityId);
         return ResponseEntity.ok(ticketService.getOpenTickets(cId, boundedPage(page, size)));
     }
@@ -65,7 +71,8 @@ public class HelpdeskController {
     public ResponseEntity<Page<TicketResponse>> getMyTickets(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         requireUser(currentUser);
         return ResponseEntity.ok(ticketService.getMyTickets(currentUser.getId(), boundedPage(page, size)));
     }
@@ -73,7 +80,8 @@ public class HelpdeskController {
     @GetMapping("/{id:[0-9]+}")
     public ResponseEntity<TicketResponse> getById(
             @PathVariable Long id,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.getById(id, currentUser));
     }
 
@@ -81,7 +89,8 @@ public class HelpdeskController {
     @PreAuthorize("hasAuthority('Create Ticket')")
     public ResponseEntity<TicketResponse> create(
             @Valid @RequestBody TicketRequest req,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return new ResponseEntity<>(ticketService.create(req, currentUser, currentUser != null ? currentUser.getCommunity() : null), HttpStatus.CREATED);
     }
 
@@ -96,7 +105,8 @@ public class HelpdeskController {
     public ResponseEntity<TicketResponse> resolveTicket(
             @PathVariable Long id,
             @Valid @RequestBody HelpdeskAiDtos.TicketResolutionRequest req,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.resolveTicket(id, req, currentUser));
     }
 
@@ -104,7 +114,8 @@ public class HelpdeskController {
     public ResponseEntity<TicketResponse> reopenTicket(
             @PathVariable Long id,
             @Valid @RequestBody HelpdeskAiDtos.TicketReopenRequest req,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.reopenTicket(id, req, currentUser));
     }
 
@@ -112,7 +123,8 @@ public class HelpdeskController {
     public ResponseEntity<TicketResponse> submitFeedback(
             @PathVariable Long id,
             @Valid @RequestBody TicketFeedbackRequest feedback,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.submitResidentFeedback(id, feedback, currentUser));
     }
 
@@ -123,7 +135,8 @@ public class HelpdeskController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String remarks,
             @Valid @RequestBody(required = false) StatusUpdateRequest body,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         String resolvedStatus = status != null ? status : (body != null ? body.status() : null);
         if (resolvedStatus == null || resolvedStatus.isBlank()) {
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "status is required");
@@ -138,7 +151,8 @@ public class HelpdeskController {
             @PathVariable Long id,
             @RequestParam(required = false) Long assigneeId,
             @Valid @RequestBody(required = false) AssignmentRequest body,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         Long resolvedAssignee = assigneeId != null ? assigneeId : (body != null ? body.assigneeId() : null);
         if (resolvedAssignee == null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "assigneeId is required");
         return ResponseEntity.ok(ticketService.assign(id, resolvedAssignee, currentUser));
@@ -149,7 +163,8 @@ public class HelpdeskController {
             @PathVariable Long id,
             @RequestParam(required = false) String message,
             @Valid @RequestBody(required = false) CommentRequest body,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         String resolvedMsg = message != null ? message : (body != null ? body.message() : null);
         return ResponseEntity.ok(ticketService.addComment(id, resolvedMsg, currentUser));
     }
@@ -158,7 +173,8 @@ public class HelpdeskController {
     @PreAuthorize("hasAuthority('Manage Tickets')")
     public ResponseEntity<List<Map<String, Object>>> getSlaPolicies(
             @RequestParam(required = false) Long communityId,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.getSlaPolicies(communityId(currentUser, communityId)));
     }
 
@@ -169,7 +185,8 @@ public class HelpdeskController {
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         Long ownCommunityId = communityId(currentUser, communityId);
         PageRequest bounded = boundedPage(page, size);
         return ResponseEntity.ok(workOrderService.listAllWorkOrders(ownCommunityId, status,
@@ -181,7 +198,8 @@ public class HelpdeskController {
             @RequestParam(required = false) Long userId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "5") int size,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         requireUser(currentUser);
         if (userId != null && !userId.equals(currentUser.getId())) {
             throw new org.springframework.security.access.AccessDeniedException("Dashboard is limited to the authenticated resident");

@@ -141,15 +141,19 @@ public class SportsVendorServiceImpl implements SportsVendorService {
     @Override
     @Transactional
     public BookingResponse reserveSlot(Long residentId, CreateBookingRequest request) {
+        if (residentId == null) {
+            throw new IllegalArgumentException("Authenticated resident identity is required");
+        }
         SportsCourt court = courtRepository.findById(request.getCourtId())
                 .orElseThrow(() -> new IllegalArgumentException("Court not found"));
 
         SportsCourtSlot slot;
         if (request.getSlotId() != null) {
-            slot = slotRepository.findById(request.getSlotId())
+            slot = slotRepository.findByIdForUpdate(request.getSlotId())
                     .orElseThrow(() -> new IllegalArgumentException("Slot not found"));
         } else {
-            slot = slotRepository.findByCourtIdAndSlotDateAndStartTime(request.getCourtId(), request.getBookingDate(), request.getStartTime())
+            slot = slotRepository.findByCourtIdAndSlotDateAndStartTimeForUpdate(
+                            request.getCourtId(), request.getBookingDate(), request.getStartTime())
                     .orElseGet(() -> {
                         SportsCourtSlot newSlot = SportsCourtSlot.builder()
                                 .court(court)
@@ -164,31 +168,38 @@ public class SportsVendorServiceImpl implements SportsVendorService {
                     });
         }
 
-        // Lock & update slot
+        if (!"AVAILABLE".equalsIgnoreCase(slot.getStatus()) && !slot.isExpiredHold()) {
+            throw new IllegalStateException("Selected court slot is not available: " + slot.getStatus());
+        }
+
+        // Lock & update slot atomically under PESSIMISTIC_WRITE
         slot.setStatus("BOOKED");
         slot.setHeldByUserId(residentId);
+        slot.setHeldUntil(null);
         slot.setUpdatedAt(LocalDateTime.now());
         slotRepository.save(slot);
 
         String bookingNumber = "BK-" + System.currentTimeMillis();
         String qrToken = "QR-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        BigDecimal serverAmount = slot.getResidentPrice() != null ? slot.getResidentPrice()
+                : (slot.getPrice() != null ? slot.getPrice() : BigDecimal.ZERO);
 
         SportsVendorBooking booking = SportsVendorBooking.builder()
                 .bookingNumber(bookingNumber)
                 .venueId(request.getVenueId() != null ? request.getVenueId() : (court.getVenue() != null ? court.getVenue().getId() : 1L))
                 .courtId(court.getId())
                 .slotId(slot.getId())
-                .residentId(residentId != null ? residentId : 1L)
+                .residentId(residentId)
                 .residentName(request.getResidentName() != null ? request.getResidentName() : "Resident Player")
-                .residentPhone(request.getResidentPhone() != null ? request.getResidentPhone() : "+91 98860 11223")
-                .residentFlat(request.getResidentFlat() != null ? request.getResidentFlat() : "101")
-                .communityName(request.getCommunityName() != null ? request.getCommunityName() : "Mana Community")
+                .residentPhone(request.getResidentPhone() != null ? request.getResidentPhone() : "")
+                .residentFlat(request.getResidentFlat() != null ? request.getResidentFlat() : "")
+                .communityName(request.getCommunityName() != null ? request.getCommunityName() : "")
                 .bookingDate(request.getBookingDate())
                 .startTime(request.getStartTime())
                 .endTime(request.getEndTime() != null ? request.getEndTime() : request.getStartTime())
-                .totalAmount(request.getTotalAmount() != null ? request.getTotalAmount() : slot.getResidentPrice())
-                .paymentStatus("PAID")
-                .bookingStatus("CONFIRMED")
+                .totalAmount(serverAmount)
+                .paymentStatus(serverAmount.signum() > 0 ? "PENDING" : "WAIVED")
+                .bookingStatus(serverAmount.signum() > 0 ? "PENDING_PAYMENT" : "CONFIRMED")
                 .qrCodeToken(qrToken)
                 .notes(request.getNotes())
                 .build();
@@ -200,12 +211,21 @@ public class SportsVendorServiceImpl implements SportsVendorService {
     @Override
     @Transactional
     public BookingResponse checkInResident(Long bookingId, String qrToken, Long staffUserId) {
+        if (staffUserId == null) {
+            throw new IllegalArgumentException("Authenticated staff identity is required");
+        }
         SportsVendorBooking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found with ID: " + bookingId));
+        if ("CANCELLED".equalsIgnoreCase(booking.getBookingStatus())) {
+            throw new IllegalStateException("Cannot check in a cancelled booking");
+        }
+        if (qrToken == null || booking.getQrCodeToken() == null || !booking.getQrCodeToken().equals(qrToken.trim())) {
+            throw new IllegalArgumentException("Invalid or missing booking QR token");
+        }
 
         booking.setBookingStatus("CHECKED_IN");
         booking.setCheckedInAt(LocalDateTime.now());
-        booking.setCheckedInByUserId(staffUserId != null ? staffUserId : 1L);
+        booking.setCheckedInByUserId(staffUserId);
         SportsVendorBooking updated = bookingRepository.save(booking);
         return toBookingResponse(updated);
     }

@@ -73,8 +73,14 @@ public class BookingRuleService {
 
     @Transactional
     public BusinessRuleResponse updateRule(Long id, BusinessRuleRequest req) {
+        return updateRule(id, req, null);
+    }
+
+    @Transactional
+    public BusinessRuleResponse updateRule(Long id, BusinessRuleRequest req, Long communityId) {
         BusinessRule rule = ruleRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Rule not found: " + id));
+        assertCommunity(rule.getCommunity(), communityId, "Rule belongs to another community");
 
         rule.setRuleType(RuleType.valueOf(req.getRuleType()));
         rule.setRuleKey(req.getRuleKey());
@@ -91,8 +97,14 @@ public class BookingRuleService {
 
     @Transactional
     public void deleteRule(Long id) {
+        deleteRule(id, null);
+    }
+
+    @Transactional
+    public void deleteRule(Long id, Long communityId) {
         BusinessRule rule = ruleRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Rule not found: " + id));
+        assertCommunity(rule.getCommunity(), communityId, "Rule belongs to another community");
         rule.setActive(false);
         ruleRepo.save(rule);
     }
@@ -137,8 +149,14 @@ public class BookingRuleService {
 
     @Transactional
     public PricingRuleResponse updatePricingRule(Long id, PricingRuleRequest req) {
+        return updatePricingRule(id, req, null);
+    }
+
+    @Transactional
+    public PricingRuleResponse updatePricingRule(Long id, PricingRuleRequest req, Long communityId) {
         PricingRule rule = pricingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Pricing rule not found: " + id));
+        assertCommunity(rule.getCommunity(), communityId, "Pricing rule belongs to another community");
 
         rule.setPricingType(PricingType.valueOf(req.getPricingType()));
         if (req.getAmount() != null) rule.setAmount(BigDecimal.valueOf(req.getAmount()));
@@ -156,10 +174,26 @@ public class BookingRuleService {
 
     @Transactional
     public void deletePricingRule(Long id) {
+        deletePricingRule(id, null);
+    }
+
+    @Transactional
+    public void deletePricingRule(Long id, Long communityId) {
         PricingRule rule = pricingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Pricing rule not found: " + id));
+        assertCommunity(rule.getCommunity(), communityId, "Pricing rule belongs to another community");
         rule.setActive(false);
         pricingRepo.save(rule);
+    }
+
+    private void assertCommunity(Community owner, Long communityId, String message) {
+        if (communityId == null) {
+            return;
+        }
+        Long ownerId = owner != null ? owner.getId() : null;
+        if (!communityId.equals(ownerId)) {
+            throw new org.springframework.security.access.AccessDeniedException(message);
+        }
     }
 
     // ── Approval Workflows ──────────────────────────────────────

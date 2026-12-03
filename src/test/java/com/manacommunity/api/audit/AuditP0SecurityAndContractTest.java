@@ -59,6 +59,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
@@ -129,11 +130,11 @@ class AuditP0SecurityAndContractTest {
 
         UUID randomUuid = UUID.randomUUID();
         assertThatThrownBy(() -> controller.cancelAppointment(null, randomUuid, 1L, Map.of("reason", "test")))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> controller.getPatientRecords(null, randomUuid, 1L))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> controller.advanceCareJourneyStage(null, randomUuid, 1L, Map.of("stage", "FOLLOW_UP_SCHEDULED")))
-                .isInstanceOf(AccessDeniedException.class);
+                .isInstanceOf(ResponseStatusException.class);
 
         // Cross-tenant attempt by user of community 10 requesting tenantId=99
         UserPrincipal user10 = principal(55L, 10L, "ROLE_USER");

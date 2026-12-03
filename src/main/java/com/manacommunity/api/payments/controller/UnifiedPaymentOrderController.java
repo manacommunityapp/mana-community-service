@@ -62,6 +62,7 @@ public class UnifiedPaymentOrderController {
     private final PaymentOrderRepository     orderRepository;
     private final ObjectProvider<CashfreePaymentService> cashfreePaymentService;
     private final ObjectProvider<RazorpayPaymentService> razorpayPaymentService;
+    private final ObjectProvider<com.manacommunity.api.payments.service.PaymentAmountResolver> amountResolverProvider;
 
     // ─── Create ──────────────────────────────────────────────────────────────────
 
@@ -75,6 +76,21 @@ public class UnifiedPaymentOrderController {
         if (!principal.getCommunityId().equals(request.getCommunityId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                 "communityId in request does not match authenticated user's community");
+        }
+
+        // Server-side price authority for supported order reference types
+        var resolver = amountResolverProvider.getIfAvailable();
+        if (resolver != null && request.getReferenceType() != null && request.getReferenceId() != null) {
+            String resolverType = switch (request.getReferenceType()) {
+                case FOOD_ORDER, FOOD_GROCERY_ORDER -> "COMMERCE_ORDER";
+                case TRIP_SETTLEMENT -> "MOBILITY_TRIP";
+                default -> null;
+            };
+            if (resolverType != null) {
+                var resolved = resolver.resolve(resolverType, request.getReferenceId(),
+                        principal.getCommunityId(), principal.getUserId(), request.getAmount());
+                request.setAmount(resolved.amount());
+            }
         }
 
         // Auto-generate idempotency key if caller omitted it

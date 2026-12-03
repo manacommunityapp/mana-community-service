@@ -7,12 +7,15 @@ import com.manacommunity.api.testautomation.entity.HardwareSimulatorTest.*;
 import com.manacommunity.api.testautomation.repository.*;
 import com.manacommunity.api.config.DemoEndpointGuard;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
 
+@Profile("!prod")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RestController
 @RequestMapping("/api/test-automation")
 @RequiredArgsConstructor

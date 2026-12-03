@@ -31,7 +31,7 @@ public class HrPayrollController {
             @RequestBody Map<String, Integer> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(payrollService.createRun(orgId, body.get("month"), body.get("year"), emp.getId()));
     }
@@ -43,7 +43,7 @@ public class HrPayrollController {
             @PathVariable Long runId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(payrollService.processPayroll(orgId, runId));
     }
 
@@ -54,7 +54,7 @@ public class HrPayrollController {
             @PathVariable Long runId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(payrollService.approvePayroll(orgId, runId, emp.getId()));
     }
@@ -66,7 +66,7 @@ public class HrPayrollController {
             @PathVariable Long runId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         payrollService.publishPayslips(orgId, runId);
         return ResponseEntity.ok().build();
     }
@@ -77,7 +77,7 @@ public class HrPayrollController {
             @PathVariable Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(payrollService.getRuns(orgId));
     }
 
@@ -88,7 +88,7 @@ public class HrPayrollController {
             @PathVariable Long runId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(payrollService.getPayslips(runId));
     }
 
@@ -110,7 +110,7 @@ public class HrPayrollController {
             @RequestBody HrSalaryStructure structure,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(payrollService.setSalaryStructure(orgId, employeeId, structure, emp.getId()));
     }
@@ -122,7 +122,7 @@ public class HrPayrollController {
             @RequestParam Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(payrollService.getSalaryHistory(employeeId));
     }
 
@@ -143,7 +143,7 @@ public class HrPayrollController {
             @RequestBody HrSalaryComponent component,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(payrollService.saveComponent(orgId, component));
     }
 }

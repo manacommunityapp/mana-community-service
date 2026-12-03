@@ -413,6 +413,18 @@ public class ClubhousePosService {
         if (qrFlatId != account.getFlatId()) {
             throw new UnauthorizedActionException("Offline QR flat mismatch");
         }
+        long slotVal;
+        try {
+            slotVal = Long.parseLong(parts[2]);
+        } catch (NumberFormatException e) {
+            throw new UnauthorizedActionException("Malformed offline dynamic PIN QR timestamp");
+        }
+        long nowSec = Instant.now().getEpochSecond();
+        long qrEpochSec = (slotVal > 1_000_000_000_000L) ? (slotVal / 1000L)
+                : (slotVal > 1_000_000_000L ? slotVal : slotVal * 30L);
+        if (Math.abs(nowSec - qrEpochSec) > 120L) {
+            throw new UnauthorizedActionException("Offline dynamic PIN QR has expired");
+        }
         String expectedSig = ClubhouseCryptoUtil.hmacSha256Hex(parts[1] + ":" + parts[2]).substring(0, 12);
         if (!ClubhouseCryptoUtil.constantTimeEquals(expectedSig, parts[3])) {
             throw new UnauthorizedActionException("Offline dynamic PIN QR signature check failed");

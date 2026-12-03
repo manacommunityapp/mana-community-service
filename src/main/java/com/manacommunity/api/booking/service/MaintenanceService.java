@@ -131,8 +131,14 @@ public class MaintenanceService {
 
     @Transactional
     public MaintenanceResponse updateMaintenance(Long id, MaintenanceRequest req) {
+        return updateMaintenance(id, req, null);
+    }
+
+    @Transactional
+    public MaintenanceResponse updateMaintenance(Long id, MaintenanceRequest req, Long communityId) {
         ResourceMaintenance maintenance = maintenanceRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Maintenance record not found: " + id));
+        assertMaintenanceCommunity(maintenance, communityId);
 
         if (req.getStartDate() != null) maintenance.setStartDate(LocalDateTime.parse(req.getStartDate()));
         if (req.getEndDate() != null) maintenance.setEndDate(LocalDateTime.parse(req.getEndDate()));
@@ -150,7 +156,25 @@ public class MaintenanceService {
 
     @Transactional
     public void deleteMaintenance(Long id) {
-        maintenanceRepo.deleteById(id);
+        deleteMaintenance(id, null);
+    }
+
+    @Transactional
+    public void deleteMaintenance(Long id, Long communityId) {
+        ResourceMaintenance maintenance = maintenanceRepo.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Maintenance record not found: " + id));
+        assertMaintenanceCommunity(maintenance, communityId);
+        maintenanceRepo.delete(maintenance);
+    }
+
+    private void assertMaintenanceCommunity(ResourceMaintenance maintenance, Long communityId) {
+        if (communityId == null) {
+            return;
+        }
+        Long ownerId = maintenance.getCommunity() != null ? maintenance.getCommunity().getId() : null;
+        if (!communityId.equals(ownerId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Maintenance record belongs to another community");
+        }
     }
 
     private MaintenanceResponse toResponse(ResourceMaintenance m) {

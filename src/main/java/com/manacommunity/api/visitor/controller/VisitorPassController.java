@@ -126,14 +126,22 @@ public class VisitorPassController {
 
     @GetMapping("/code/{passCode}")
     @PreAuthorize("hasAuthority('Manage Gate')")
-    public ResponseEntity<VisitorPassResponse> getByPassCode(@PathVariable String passCode) {
-        return ResponseEntity.ok(visitorPassService.getByPassCode(passCode));
+    public ResponseEntity<VisitorPassResponse> getByPassCode(
+            @PathVariable String passCode,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        VisitorPassResponse pass = visitorPassService.getByPassCode(passCode);
+        assertSameCommunity(principal, pass);
+        return ResponseEntity.ok(pass);
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('View Visitors')")
-    public ResponseEntity<VisitorPassResponse> getById(@PathVariable Long id) {
-        return ResponseEntity.ok(visitorPassService.getById(id));
+    public ResponseEntity<VisitorPassResponse> getById(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        VisitorPassResponse pass = visitorPassService.getById(id);
+        assertSameCommunity(principal, pass);
+        return ResponseEntity.ok(pass);
     }
 
     @PostMapping
@@ -181,14 +189,19 @@ public class VisitorPassController {
             @PathVariable Long id,
             @RequestParam(value = "gate", required = false) String gate,
             @RequestParam(value = "guard", required = false) String guard,
-            @RequestBody(required = false) Map<String, String> body) {
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSameCommunity(principal, visitorPassService.getById(id));
         String photo = body != null ? body.get("visitorPhoto") : null;
         return ResponseEntity.ok(visitorPassService.checkIn(id, gate, guard, photo));
     }
 
     @PutMapping("/code/{passCode}/check-in")
     @PreAuthorize("hasAuthority('Manage Gate')")
-    public ResponseEntity<VisitorPassResponse> checkInByCode(@PathVariable String passCode) {
+    public ResponseEntity<VisitorPassResponse> checkInByCode(
+            @PathVariable String passCode,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSameCommunity(principal, visitorPassService.getByPassCode(passCode));
         return ResponseEntity.ok(visitorPassService.checkInByCode(passCode));
     }
 
@@ -197,7 +210,9 @@ public class VisitorPassController {
     public ResponseEntity<VisitorPassResponse> checkOut(
             @PathVariable Long id,
             @RequestParam(value = "gate", required = false) String gate,
-            @RequestParam(value = "guard", required = false) String guard) {
+            @RequestParam(value = "guard", required = false) String guard,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSameCommunity(principal, visitorPassService.getById(id));
         return ResponseEntity.ok(visitorPassService.checkOut(id, gate, guard));
     }
 
@@ -283,15 +298,20 @@ public class VisitorPassController {
 
     @GetMapping("/audit-logs")
     @PreAuthorize("hasAnyAuthority('View Visitors', 'Manage Gate')")
-    public ResponseEntity<List<VisitorAuditLog>> getAuditLogs() {
-        return ResponseEntity.ok(visitorPassService.getRecentAuditLogs());
+    public ResponseEntity<List<VisitorAuditLog>> getAuditLogs(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(visitorPassService.getRecentAuditLogs(communityId));
     }
 
     @PutMapping("/{id}/photo")
     @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<VisitorPassResponse> capturePhoto(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSameCommunity(principal, visitorPassService.getById(id));
         return ResponseEntity.ok(visitorPassService.capturePhoto(id, body.get("photoUrl")));
     }
 
@@ -299,7 +319,9 @@ public class VisitorPassController {
     @PreAuthorize("hasAnyAuthority('Manage Gate', 'View Visitors')")
     public ResponseEntity<Map<String, Object>> sendOverstayAlert(
             @PathVariable Long id,
-            @RequestBody(required = false) Map<String, String> body) {
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSameCommunity(principal, visitorPassService.getById(id));
         String reason = body != null ? body.get("reason") : null;
         visitorPassService.sendOverstayAlert(id, reason);
         return ResponseEntity.ok(Map.of("success", true, "message", "Overstay alert dispatched."));
@@ -307,8 +329,27 @@ public class VisitorPassController {
 
     @GetMapping("/{id}/approval-status")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Map<String, Object>> getApprovalStatus(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> getApprovalStatus(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSameCommunity(principal, visitorPassService.getById(id));
         return ResponseEntity.ok(visitorPassService.getApprovalStatus(id));
+    }
+
+    private void assertSameCommunity(UserPrincipal principal, VisitorPassResponse pass) {
+        if (principal == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Authentication required");
+        }
+        boolean isSuperAdmin = principal.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
+        if (isSuperAdmin) {
+            return;
+        }
+        AppUser caller = loggedInUserService.resolve(principal);
+        Long callerCommunityId = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
+        if (callerCommunityId == null || !java.util.Objects.equals(callerCommunityId, pass.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community visitor pass access denied");
+        }
     }
 
     /**

@@ -46,6 +46,7 @@ public class HrEmployeeController {
             @Valid @RequestBody CreateEmployeeRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         return ResponseEntity.ok(employeeService.createEmployee(orgId, communityId, request, user.getId()));
     }
@@ -57,21 +58,28 @@ public class HrEmployeeController {
             @RequestParam(required = false) EmploymentStatus status,
             @RequestParam(required = false) String search,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        int safeSize = Math.min(Math.max(size, 1), 100);
         // P0: if search param provided, use search query
         if (search != null && !search.isBlank()) {
             return ResponseEntity.ok(employeeService.searchEmployees(orgId, search,
-                    PageRequest.of(page, size, Sort.by("firstName").ascending())));
+                    PageRequest.of(page, safeSize, Sort.by("firstName").ascending())));
         }
         return ResponseEntity.ok(employeeService.listEmployees(orgId, status,
-                PageRequest.of(page, size, Sort.by("firstName").ascending())));
+                PageRequest.of(page, safeSize, Sort.by("firstName").ascending())));
     }
 
     @GetMapping("/{employeeId}")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<EmployeeResponse> getEmployee(
             @PathVariable Long orgId,
-            @PathVariable Long employeeId) {
+            @PathVariable Long employeeId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.resolveAndVerifyMembership(orgId, user.getId());
         return ResponseEntity.ok(employeeService.getEmployee(orgId, employeeId));
     }
 
@@ -83,6 +91,7 @@ public class HrEmployeeController {
             @Valid @RequestBody UpdateEmployeeRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(employeeService.updateEmployee(orgId, employeeId, request, user.getId()));
     }
 
@@ -94,6 +103,7 @@ public class HrEmployeeController {
             @Valid @RequestBody UploadDocumentRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         employeeService.uploadDocument(orgId, employeeId, request, user.getId());
         return ResponseEntity.ok().build();
     }
@@ -102,7 +112,10 @@ public class HrEmployeeController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<HrEmployeeDocument>> listDocuments(
             @PathVariable Long orgId,
-            @PathVariable Long employeeId) {
+            @PathVariable Long employeeId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.resolveAndVerifyMembership(orgId, user.getId());
         return ResponseEntity.ok(employeeService.listDocuments(employeeId));
     }
 
@@ -123,7 +136,8 @@ public class HrEmployeeController {
             @PathVariable Long orgId,
             @PathVariable Long employeeId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.resolveAndVerifyMembership(orgId, user.getId());
         return ResponseEntity.ok(employeeService.getEmploymentHistory(orgId, employeeId));
     }
 
@@ -132,7 +146,8 @@ public class HrEmployeeController {
     public ResponseEntity<List<OrgHierarchyNode>> getOrgHierarchy(
             @PathVariable Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.resolveAndVerifyMembership(orgId, user.getId());
         return ResponseEntity.ok(employeeService.getOrgHierarchy(orgId));
     }
 

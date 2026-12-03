@@ -30,7 +30,7 @@ public class OpenPlayService {
 
     @Transactional
     public OpenPlayParticipant join(Long communityId, Long sessionId, Long userId) {
-        OpenPlaySession session = sessionRepo.findById(sessionId)
+        OpenPlaySession session = sessionRepo.findByIdForUpdate(sessionId)
             .filter(s -> s.getCommunityId().equals(communityId) && "OPEN".equals(s.getStatus()))
             .orElseThrow(() -> new IllegalArgumentException("Session not available"));
         int count = participantRepo.countBySessionId(sessionId);
@@ -53,6 +53,14 @@ public class OpenPlayService {
             .orElseThrow(() -> new IllegalArgumentException("Session not found"));
         session.setStatus("CLOSED");
         return sessionRepo.save(session);
+    }
+
+    @Transactional(readOnly = true)
+    public List<OpenPlayParticipant> participants(Long communityId, Long sessionId) {
+        sessionRepo.findById(sessionId)
+            .filter(s -> communityId != null && communityId.equals(s.getCommunityId()))
+            .orElseThrow(() -> new IllegalArgumentException("Session not found in community"));
+        return participantRepo.findBySessionId(sessionId);
     }
 
     public List<OpenPlayParticipant> participants(Long sessionId) {
