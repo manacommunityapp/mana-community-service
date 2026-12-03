@@ -84,15 +84,6 @@ app:
   security:
     rate-limit:
       trust-forwarded-header: ${RATE_LIMIT_TRUST_XFF:true}
-
-  mail:
-    enabled: ${APP_MAIL_ENABLED:true}
-    from: ${APP_MAIL_FROM:b5c45c001@smtp-brevo.com}
-    from-name: Mana Community
-    base-url: ${APP_MAIL_BASE_URL:https://manacommunityhub.com}
-    recipient-mode: NONE
-
-  security:
     mock-auth-enabled: false
     require-distributed-blacklist: true
     require-https: ${APP_REQUIRE_HTTPS:true}      # TLS termination handled by Nginx; set true only if directly exposed
@@ -104,6 +95,13 @@ app:
       expiration-ms: ${JWT_EXPIRATION_MS:900000}
       refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
       issuer: ${JWT_ISSUER:mana-community}
+
+  mail:
+    enabled: ${APP_MAIL_ENABLED:true}
+    from: ${APP_MAIL_FROM:b5c45c001@smtp-brevo.com}
+    from-name: Mana Community
+    base-url: ${APP_MAIL_BASE_URL:https://manacommunityhub.com}
+    recipient-mode: NONE
 
   # ── File / Invoice Storage (AWS S3 for Lightsail Prod) ──────────────────
   storage:
