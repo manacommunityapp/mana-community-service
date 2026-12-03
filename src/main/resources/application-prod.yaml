@@ -62,7 +62,7 @@ spring:
   flyway:
     enabled: true
     clean-disabled: true
-    out-of-order: false
+    out-of-order: true
     validate-on-migrate: true
 
 server:
@@ -74,7 +74,7 @@ app:
     hmac-secret: ${APP_AUDIT_HMAC_SECRET}
   flyway:
     repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:false}
-    out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:false}
+    out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:true}
   # AI/Ollama integration — temporarily OFF (no Ollama server on the EC2 host).
   # Set AI_ENABLED=true only once a reachable Ollama endpoint is configured.
   ai:
