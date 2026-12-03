@@ -370,19 +370,19 @@ public class MaintenanceDuesController {
     // ── Additional endpoints for maintenance dues & billing API ───────────────
 
     @GetMapping("/summary")
+    @Transactional(readOnly = true)
     public ResponseEntity<Map<String, Object>> getSummary(
             @RequestParam(required = false) Long societyId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long commId = societyId != null ? societyId : (principal != null ? principal.getCommunityId() : null);
-        if (commId == null) {
-            return ResponseEntity.ok(Map.of(
-                    "totalDue", 0.0,
-                    "totalPaid", 0.0,
-                    "pendingCount", 0,
-                    "overdueCount", 0
-            ));
+        if (principal == null) {
+            throw new AccessDeniedException("Authentication required.");
         }
-        List<Invoice> list = invoiceRepository.findByCommunityId(commId);
+        Long commId = resolveScopedCommunityId(principal, societyId);
+        List<Invoice> list = isCommunityStaff(principal)
+                ? invoiceRepository.findByCommunityId(commId)
+                : invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(principal.getId()).stream()
+                        .filter(i -> i.getCommunity() != null && commId.equals(i.getCommunity().getId()))
+                        .toList();
         double totalDue = 0.0;
         double totalPaid = 0.0;
         int pendingCount = 0;
@@ -409,14 +409,22 @@ public class MaintenanceDuesController {
     }
 
     @GetMapping("/dues")
+    @Transactional(readOnly = true)
     public ResponseEntity<Map<String, Object>> getDues(
             @RequestParam(required = false) Long societyId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String status,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long commId = societyId != null ? societyId : (principal != null ? principal.getCommunityId() : null);
-        List<Invoice> list = commId != null ? invoiceRepository.findByCommunityId(commId) : List.of();
+        if (principal == null) {
+            throw new AccessDeniedException("Authentication required.");
+        }
+        Long commId = resolveScopedCommunityId(principal, societyId);
+        List<Invoice> list = isCommunityStaff(principal)
+                ? invoiceRepository.findByCommunityId(commId)
+                : invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(principal.getId()).stream()
+                        .filter(i -> i.getCommunity() != null && commId.equals(i.getCommunity().getId()))
+                        .toList();
         if (status != null && !status.isBlank()) {
             list = list.stream().filter(i -> status.equalsIgnoreCase(i.getStatus())).toList();
         }
@@ -431,12 +439,12 @@ public class MaintenanceDuesController {
     }
 
     @GetMapping("/dues/mine")
+    @Transactional(readOnly = true)
     public ResponseEntity<Map<String, Object>> getMyDues(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         if (principal == null) throw new AccessDeniedException("Authentication required.");
-        ensureActiveBillExists(principal.getId());
         List<Invoice> invoices = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(principal.getId());
         List<Map<String, Object>> content = invoices.stream().map(this::toDueMap).toList();
         return ResponseEntity.ok(Map.of(
@@ -449,9 +457,11 @@ public class MaintenanceDuesController {
     }
 
     @GetMapping("/dues/{id}")
-    public ResponseEntity<Map<String, Object>> getDueById(@PathVariable Long id) {
-        Invoice invoice = invoiceRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice not found: " + id));
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Object>> getDueById(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Invoice invoice = getAuthorizedInvoice(String.valueOf(id), principal);
         return ResponseEntity.ok(toDueMap(invoice));
     }
 
@@ -461,19 +471,59 @@ public class MaintenanceDuesController {
             @PathVariable Long dueId,
             @RequestBody(required = false) Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Invoice invoice = invoiceRepository.findById(dueId)
-                .orElseThrow(() -> new ResourceNotFoundException("Invoice not found: " + dueId));
+        Invoice invoice = getAuthorizedInvoice(String.valueOf(dueId), principal);
+        if ("PAID".equalsIgnoreCase(invoice.getStatus())) {
+            throw new IllegalStateException("This invoice has already been settled.");
+        }
+
+        String mode = body != null && body.get("paymentMode") != null
+                ? body.get("paymentMode").toString().trim()
+                : "UPI";
+        String orderId = body != null && body.get("orderId") != null ? body.get("orderId").toString() : null;
+        String paymentId = body != null && body.get("paymentId") != null ? body.get("paymentId").toString() : null;
+        String signature = body != null && body.get("signature") != null ? body.get("signature").toString() : null;
+
+        if (orderId != null || paymentId != null || signature != null) {
+            if (orderId != null && orderId.startsWith(LOCAL_ORDER_PREFIX)
+                    && !orderId.startsWith(LOCAL_ORDER_PREFIX + dueId + "_")) {
+                throw new com.manacommunity.api.payments.exception.PaymentVerificationException(
+                        "This payment order does not belong to the selected invoice.");
+            }
+            walletService.requireVerifiedGatewaySignature(orderId, paymentId, signature);
+        } else if ("WALLET".equalsIgnoreCase(mode)) {
+            BigDecimal due = invoice.getTotalAmount();
+            if (due == null || due.signum() <= 0) {
+                throw new IllegalStateException("This invoice has no payable amount.");
+            }
+            Long residentId = invoice.getResident() != null ? invoice.getResident().getId() : null;
+            Long communityId = invoice.getCommunity() != null ? invoice.getCommunity().getId() : null;
+            if (residentId == null || communityId == null) {
+                throw new IllegalStateException("This invoice is not linked to a resident wallet.");
+            }
+            try {
+                walletService.payInvoice(residentId, communityId, invoice.getId(), due);
+            } catch (IllegalStateException e) {
+                throw new ManaCommunityException(
+                        "Insufficient wallet balance for this invoice.",
+                        HttpStatus.PAYMENT_REQUIRED,
+                        "WALLET_INSUFFICIENT_FUNDS");
+            }
+        } else if (!isCommunityStaff(principal)) {
+            throw new AccessDeniedException(
+                    "Resident invoice settlement requires verified gateway signature or wallet debit.");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
         invoice.setStatus("PAID");
-        invoice.setPaidAt(LocalDateTime.now());
+        invoice.setPaidAt(now);
         invoiceRepository.save(invoice);
-        String mode = body != null && body.get("paymentMode") != null ? body.get("paymentMode").toString() : "UPI";
         postGlEntryForInvoice(invoice, mode);
 
         Map<String, Object> resp = new HashMap<>();
         resp.put("id", invoice.getId());
         resp.put("unitNumber", invoice.getResident() != null ? invoice.getResident().getFlatNo() : "");
         resp.put("amount", invoice.getTotalAmount() != null ? invoice.getTotalAmount().doubleValue() : 0.0);
-        resp.put("paymentDate", LocalDateTime.now().toString());
+        resp.put("paymentDate", now.toString());
         resp.put("paymentMode", mode);
         resp.put("receiptNumber", "RCP-" + invoice.getId());
         return ResponseEntity.ok(resp);
@@ -484,8 +534,14 @@ public class MaintenanceDuesController {
     public ResponseEntity<Map<String, Object>> generateBulkDues(
             @RequestBody(required = false) Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long commId = principal != null && principal.getCommunityId() != null ? principal.getCommunityId() : 1L;
-        Community community = principal != null && principal.getUser() != null ? principal.getUser().getCommunity() : null;
+        if (principal == null || !isCommunityStaff(principal)) {
+            throw new AccessDeniedException("Community finance staff privileges required to generate dues.");
+        }
+        Long requestedSocietyId = body != null && body.get("societyId") != null
+                ? Long.valueOf(body.get("societyId").toString())
+                : null;
+        Long commId = resolveScopedCommunityId(principal, requestedSocietyId);
+        Community community = principal.getUser() != null ? principal.getUser().getCommunity() : null;
         List<AppUser> residents = appUserRepository.findByCommunityIdAndIsActiveTrue(commId);
         int generated = 0;
         for (AppUser res : residents) {
@@ -493,11 +549,11 @@ public class MaintenanceDuesController {
             Invoice inv = Invoice.builder()
                     .invoiceNumber(String.format("INV-%s-%04d", datePrefix, invoiceRepository.countByCommunityId(commId) + 1))
                     .resident(res)
-                    .community(community)
+                    .community(res.getCommunity() != null ? res.getCommunity() : community)
                     .taxableAmount(new BigDecimal("4703.39"))
                     .cgst(new BigDecimal("423.31"))
                     .sgst(new BigDecimal("423.30"))
-                    .totalAmount(new BigDecimal("5550.00"))
+                    .totalAmount(DEFAULT_TOTAL)
                     .dueDate(LocalDate.now().plusDays(15))
                     .status("PENDING")
                     .generatedAt(LocalDateTime.now())
@@ -512,6 +568,13 @@ public class MaintenanceDuesController {
     public ResponseEntity<Map<String, Object>> sendDuesReminders(
             @RequestBody(required = false) Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null || !isCommunityStaff(principal)) {
+            throw new AccessDeniedException("Community finance staff privileges required to send reminders.");
+        }
+        Long requestedSocietyId = body != null && body.get("societyId") != null
+                ? Long.valueOf(body.get("societyId").toString())
+                : null;
+        resolveScopedCommunityId(principal, requestedSocietyId);
         return ResponseEntity.ok(Map.of("sent", 1, "status", "SUCCESS"));
     }
 
@@ -607,13 +670,28 @@ public class MaintenanceDuesController {
             throw new AccessDeniedException("This invoice belongs to another community.");
         }
 
-        boolean isCommunityStaff = hasAuthority(principal,
-                "ROLE_ADMIN", "ROLE_COMMUNITY_ADMIN", "ROLE_FINANCE_MANAGER");
-        if (!isCommunityStaff
+        boolean isStaff = isCommunityStaff(principal);
+        if (!isStaff
                 && (invoice.getResident() == null || !principal.getId().equals(invoice.getResident().getId()))) {
             throw new AccessDeniedException("You do not have permission to access or pay this invoice.");
         }
         return invoice;
+    }
+
+    private boolean isCommunityStaff(UserPrincipal principal) {
+        return hasAuthority(principal,
+                "ROLE_ADMIN", "ROLE_COMMUNITY_ADMIN", "ROLE_FINANCE_MANAGER", "ROLE_SUPER_ADMIN");
+    }
+
+    private Long resolveScopedCommunityId(UserPrincipal principal, Long requestedCommunityId) {
+        if (hasAuthority(principal, "ROLE_SUPER_ADMIN")) {
+            return requestedCommunityId != null ? requestedCommunityId : requireCommunityId(principal);
+        }
+        Long callerCommunityId = requireCommunityId(principal);
+        if (requestedCommunityId != null && !callerCommunityId.equals(requestedCommunityId)) {
+            throw new AccessDeniedException("Cannot access financial data for another community.");
+        }
+        return callerCommunityId;
     }
 
     private boolean hasAuthority(UserPrincipal principal, String... roles) {
