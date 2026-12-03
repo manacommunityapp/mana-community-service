@@ -16,6 +16,12 @@ public class WaitlistService {
         return repo.findByBookingIdOrderByPosition(bookingId);
     }
 
+    public List<CourtSlotWaitlist> listByBooking(Long communityId, Long bookingId) {
+        return repo.findByBookingIdOrderByPosition(bookingId).stream()
+            .filter(e -> communityId != null && communityId.equals(e.getCommunityId()))
+            .toList();
+    }
+
     public List<CourtSlotWaitlist> listByUser(Long communityId, Long userId) {
         return repo.findByCommunityIdAndUserId(communityId, userId);
     }

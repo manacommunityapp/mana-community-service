@@ -64,19 +64,24 @@ public class MarketOrderService {
 
         BigDecimal subtotal = BigDecimal.ZERO;
 
+        BigDecimal discount = req.getCouponCode() != null ? BigDecimal.valueOf(50) : BigDecimal.ZERO;
+        BigDecimal deliveryFee = req.getDeliveryFee() != null ? req.getDeliveryFee().max(BigDecimal.ZERO) : BigDecimal.ZERO;
+        MarketOrder.PaymentMethod payMethod = req.getPaymentMethod() != null ? req.getPaymentMethod() : MarketOrder.PaymentMethod.UPI;
+        boolean cod = payMethod == MarketOrder.PaymentMethod.CASH_ON_HANDOVER;
+
         MarketOrder order = MarketOrder.builder()
                 .orderNumber(orderNumber)
                 .buyer(buyer)
                 .seller(seller)
                 .community(community)
-                .status(MarketOrder.OrderStatus.CONFIRMED)
+                .status(cod ? MarketOrder.OrderStatus.CONFIRMED : MarketOrder.OrderStatus.PENDING)
                 .subtotalAmount(BigDecimal.ZERO)
-                .discountAmount(req.getCouponCode() != null ? BigDecimal.valueOf(50) : BigDecimal.ZERO)
-                .deliveryFee(req.getDeliveryFee() != null ? req.getDeliveryFee() : BigDecimal.ZERO)
-                .totalAmount(req.getTotalAmount())
+                .discountAmount(discount)
+                .deliveryFee(deliveryFee)
+                .totalAmount(BigDecimal.ZERO)
                 .couponCode(req.getCouponCode())
-                .paymentMethod(req.getPaymentMethod() != null ? req.getPaymentMethod() : MarketOrder.PaymentMethod.UPI)
-                .paymentStatus(MarketOrder.PaymentStatus.PAID)
+                .paymentMethod(payMethod)
+                .paymentStatus(MarketOrder.PaymentStatus.PENDING)
                 .deliveryMode(req.getDeliveryMode() != null ? req.getDeliveryMode() : MarketOrder.DeliveryMode.DOORSTEP)
                 .deliveryAddress(req.getDeliveryAddress())
                 .notes(req.getNotes())
@@ -88,25 +93,37 @@ public class MarketOrderService {
         for (MarketOrderRequest.OrderItemRequest itemReq : req.getItems()) {
             MarketListing listing = listingRepository.findById(itemReq.getListingId())
                     .orElseThrow(() -> new ResourceNotFoundException("Listing not found with id: " + itemReq.getListingId()));
+            if (community != null && listing.getCommunity() != null && !community.getId().equals(listing.getCommunity().getId())) {
+                throw new IllegalArgumentException("Listing does not belong to active community");
+            }
+            if (itemReq.getQuantity() <= 0) {
+                throw new IllegalArgumentException("Order item quantity must be positive");
+            }
+            BigDecimal unitPrice = listing.getPrice();
+            if (unitPrice == null || unitPrice.compareTo(BigDecimal.ZERO) < 0) {
+                throw new IllegalStateException("Listing has invalid price: " + listing.getId());
+            }
 
             // Reserve stock per item
             inventoryEngine.reserveStock(listing.getId(), buyer.getId(), itemReq.getQuantity(), orderNumber);
 
-            BigDecimal total = itemReq.getUnitPrice().multiply(BigDecimal.valueOf(itemReq.getQuantity()));
+            BigDecimal total = unitPrice.multiply(BigDecimal.valueOf(itemReq.getQuantity()));
             subtotal = subtotal.add(total);
 
             MarketOrderItem item = MarketOrderItem.builder()
                     .order(savedOrder)
                     .listing(listing)
                     .quantity(itemReq.getQuantity())
-                    .unitPrice(itemReq.getUnitPrice())
+                    .unitPrice(unitPrice)
                     .totalPrice(total)
                     .build();
 
             savedOrder.getItems().add(orderItemRepository.save(item));
         }
 
+        BigDecimal serverTotal = subtotal.subtract(discount).add(deliveryFee).max(BigDecimal.ZERO);
         savedOrder.setSubtotalAmount(subtotal);
+        savedOrder.setTotalAmount(serverTotal);
         savedOrder = orderRepository.save(savedOrder);
 
         // Commit stock reservations upon order placement

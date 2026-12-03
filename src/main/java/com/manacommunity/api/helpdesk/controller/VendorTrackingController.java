@@ -12,6 +12,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,6 +20,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/helpdesk/tracking")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 @Slf4j
 public class VendorTrackingController {
@@ -28,26 +30,35 @@ public class VendorTrackingController {
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
 
     /**
-     * Returns the vendor's last known location for a booking.
-     * Residents use this to see where the technician is.
+     * Returns the vendor's last known location for a booking, scoped to caller's community.
      */
     @GetMapping("/{bookingId}")
-    public ResponseEntity<Map<String, Object>> getLastLocation(@PathVariable Long bookingId) {
+    public ResponseEntity<Map<String, Object>> getLastLocation(
+            @PathVariable Long bookingId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        Long callerCommunityId = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
         return repo.findLatestByBookingId(bookingId)
-                .map(t -> ResponseEntity.ok(Map.<String, Object>of(
-                        "latitude", t.getLatitude(),
-                        "longitude", t.getLongitude(),
-                        "accuracy", t.getAccuracy() != null ? t.getAccuracy() : 0.0,
-                        "recordedAt", t.getRecordedAt().toString()
-                )))
+                .map(t -> {
+                    if (!caller.hasRole("SUPER_ADMIN") && t.getCommunityId() != null
+                            && !t.getCommunityId().equals(callerCommunityId)) {
+                        throw new AccessDeniedException("Cross-community tracking access denied");
+                    }
+                    return ResponseEntity.ok(Map.<String, Object>of(
+                            "latitude", t.getLatitude(),
+                            "longitude", t.getLongitude(),
+                            "accuracy", t.getAccuracy() != null ? t.getAccuracy() : 0.0,
+                            "recordedAt", t.getRecordedAt().toString()
+                    ));
+                })
                 .orElse(ResponseEntity.ok(Map.of("message", "No location data yet")));
     }
 
     /**
      * Vendor/technician pushes their current GPS coordinates.
-     * Verified via authentication and broadcast to real-time WebSocket subscriber topic.
      */
     @PostMapping("/update")
+    @PreAuthorize("hasAnyRole('VENDOR','STAFF','TECHNICIAN','ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<VendorTrackingSession> updateLocation(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody LocationUpdateRequest request) {

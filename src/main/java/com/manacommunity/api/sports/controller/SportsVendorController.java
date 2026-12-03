@@ -9,8 +9,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.Map;
  */
 @RestController
 @RequestMapping("/api/sports/vendor")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class SportsVendorController {
 
@@ -38,6 +41,7 @@ public class SportsVendorController {
     }
 
     @PostMapping("/facilities")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','VENDOR','COMMUNITY_ADMIN')")
     public ResponseEntity<FacilityResponse> createFacility(@RequestBody FacilityResponse req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(vendorService.createFacility(req));
     }
@@ -48,6 +52,7 @@ public class SportsVendorController {
     }
 
     @PutMapping("/facilities/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','VENDOR','COMMUNITY_ADMIN')")
     public ResponseEntity<FacilityResponse> updateFacility(@PathVariable Long id, @RequestBody FacilityResponse req) {
         return ResponseEntity.ok(vendorService.updateFacility(id, req));
     }
@@ -60,6 +65,7 @@ public class SportsVendorController {
     }
 
     @PostMapping("/facilities/{facilityId}/courts")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','VENDOR','COMMUNITY_ADMIN')")
     public ResponseEntity<CourtResponse> createCourt(
             @PathVariable Long facilityId,
             @RequestBody CourtResponse req) {
@@ -75,6 +81,7 @@ public class SportsVendorController {
     }
 
     @PostMapping("/courts/{courtId}/slots/toggle-status")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','VENDOR','COMMUNITY_ADMIN')")
     public ResponseEntity<SlotResponse> toggleSlotStatus(
             @PathVariable Long courtId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
@@ -89,32 +96,21 @@ public class SportsVendorController {
     public ResponseEntity<BookingResponse> reserveSlot(
             @RequestBody CreateBookingRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long residentId = 1L;
-        if (principal != null) {
-            AppUser user = loggedInUserService.resolve(principal);
-            if (user != null && user.getId() != null) {
-                residentId = user.getId();
-            }
-        }
-        return ResponseEntity.status(HttpStatus.CREATED).body(vendorService.reserveSlot(residentId, request));
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(vendorService.reserveSlot(requireUserId(principal), request));
     }
 
     @RequestMapping(value = {"/bookings/{bookingId}/check-in", "/bookings/{bookingId}/checkin"}, method = {RequestMethod.POST, RequestMethod.PUT})
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','VENDOR','STAFF','COMMUNITY_ADMIN')")
     public ResponseEntity<BookingResponse> checkInResident(
             @PathVariable Long bookingId,
             @RequestParam(required = false) String qrToken,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long staffUserId = 1L;
-        if (principal != null) {
-            AppUser user = loggedInUserService.resolve(principal);
-            if (user != null && user.getId() != null) {
-                staffUserId = user.getId();
-            }
-        }
-        return ResponseEntity.ok(vendorService.checkInResident(bookingId, qrToken, staffUserId));
+        return ResponseEntity.ok(vendorService.checkInResident(bookingId, qrToken, requireUserId(principal)));
     }
 
     @GetMapping("/bookings")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','VENDOR','COMMUNITY_ADMIN')")
     public ResponseEntity<List<BookingResponse>> getBookings(
             @RequestParam(required = false) Long venueId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
@@ -125,27 +121,13 @@ public class SportsVendorController {
     public ResponseEntity<BookingResponse> cancelBooking(
             @PathVariable Long bookingId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long residentId = 1L;
-        if (principal != null) {
-            AppUser user = loggedInUserService.resolve(principal);
-            if (user != null && user.getId() != null) {
-                residentId = user.getId();
-            }
-        }
-        return ResponseEntity.ok(vendorService.cancelBooking(bookingId, residentId));
+        return ResponseEntity.ok(vendorService.cancelBooking(bookingId, requireUserId(principal)));
     }
 
     @GetMapping("/bookings/my")
     public ResponseEntity<List<BookingResponse>> getMyBookings(
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long residentId = 1L;
-        if (principal != null) {
-            AppUser user = loggedInUserService.resolve(principal);
-            if (user != null && user.getId() != null) {
-                residentId = user.getId();
-            }
-        }
-        return ResponseEntity.ok(vendorService.getMyBookings(residentId));
+        return ResponseEntity.ok(vendorService.getMyBookings(requireUserId(principal)));
     }
 
     // ── 4. Coaching & Batches ──────────────────────────────────────────────────
@@ -170,7 +152,19 @@ public class SportsVendorController {
     // ── 6. Vendor Dashboard Analytics ──────────────────────────────────────────
 
     @GetMapping("/dashboard/stats")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','VENDOR','COMMUNITY_ADMIN')")
     public ResponseEntity<Map<String, Object>> getDashboardStats(@RequestParam(required = false) Long vendorId) {
         return ResponseEntity.ok(vendorService.getDashboardStats(vendorId));
+    }
+
+    private Long requireUserId(UserPrincipal principal) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        AppUser user = loggedInUserService.resolve(principal);
+        if (user == null || user.getId() == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authenticated user not found");
+        }
+        return user.getId();
     }
 }

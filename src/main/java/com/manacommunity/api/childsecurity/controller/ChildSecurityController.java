@@ -25,7 +25,7 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/child-security")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
+@PreAuthorize("isAuthenticated()")
 public class ChildSecurityController {
 
     private final ExitEscalationStateMachine escalationService;
@@ -40,16 +40,19 @@ public class ChildSecurityController {
     private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/exit/dashboard")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
     public ResponseEntity<?> getExitDashboard() {
         return ResponseEntity.ok(escalationService.getDashboard());
     }
 
     @GetMapping("/bus/dashboard")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
     public ResponseEntity<?> getBusDashboard() {
         return ResponseEntity.ok(busService.getDashboard());
     }
 
     @PostMapping("/exit/request")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
     public ResponseEntity<?> initiateExit(@RequestParam Long childId, @RequestParam String guard,
                                             @RequestParam String gate, @RequestParam String exitType,
                                             @RequestParam(required = false) String companionName,
@@ -60,33 +63,39 @@ public class ChildSecurityController {
     }
 
     @PostMapping("/exit/{requestId}/respond")
+    @PreAuthorize("hasAnyRole('RESIDENT','PARENT','GUARDIAN','ADMIN','SOCIETY_ADMIN','SUPER_ADMIN')")
     public ResponseEntity<?> guardianRespond(@PathVariable Long requestId,
                                                @RequestParam Long guardianId, @RequestParam boolean approved) {
         return ResponseEntity.ok(escalationService.guardianRespond(requestId, guardianId, approved));
     }
 
     @PostMapping("/exit/{requestId}/timeout")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
     public ResponseEntity<?> processTimeout(@PathVariable Long requestId) {
         return ResponseEntity.ok(escalationService.processTimeout(requestId));
     }
 
     @PostMapping("/bus/rfid-scan")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
     public ResponseEntity<?> rfidScan(@RequestParam String rfidTagId, @RequestParam String gateId,
                                         @RequestParam String guard) {
         return ResponseEntity.ok(busService.processRfidGateEntry(rfidTagId, gateId, guard));
     }
 
     @PostMapping("/bus/boarding/{boardingId}/confirm")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
     public ResponseEntity<?> confirmDropoff(@PathVariable Long boardingId, @RequestParam String confirmedBy) {
         return ResponseEntity.ok(busService.confirmDropoff(boardingId, confirmedBy));
     }
 
     @GetMapping("/children")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
     public ResponseEntity<?> getAllChildren() {
         return ResponseEntity.ok(childRepo.findAll());
     }
 
     @GetMapping("/bus/routes")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> getAllRoutes() {
         return ResponseEntity.ok(busRouteRepo.findAll());
     }

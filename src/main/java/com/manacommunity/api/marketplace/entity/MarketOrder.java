@@ -74,7 +74,7 @@ public class MarketOrder extends BaseAuditEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "payment_status", length = 20)
     @Builder.Default
-    private PaymentStatus paymentStatus = PaymentStatus.PAID;
+    private PaymentStatus paymentStatus = PaymentStatus.PENDING;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "delivery_mode", length = 30)
@@ -100,7 +100,7 @@ public class MarketOrder extends BaseAuditEntity {
         if (discountAmount == null) discountAmount = BigDecimal.ZERO;
         if (deliveryFee == null) deliveryFee = BigDecimal.ZERO;
         if (paymentMethod == null) paymentMethod = PaymentMethod.UPI;
-        if (paymentStatus == null) paymentStatus = PaymentStatus.PAID;
+        if (paymentStatus == null) paymentStatus = PaymentStatus.PENDING;
         if (deliveryMode == null) deliveryMode = DeliveryMode.DOORSTEP;
     }
 

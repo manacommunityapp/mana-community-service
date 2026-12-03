@@ -7,6 +7,7 @@ import com.manacommunity.api.iot.edge.repository.PrepaidMeterAccountRepository;
 import com.manacommunity.api.iot.edge.service.BarrierAccessService;
 import com.manacommunity.api.iot.edge.service.DeviceHeartbeatService;
 import com.manacommunity.api.iot.edge.service.PrepaidMeterDeductionService;
+import com.manacommunity.api.rbac.service.CrossSocietyTenantGuard;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
@@ -24,6 +25,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/iot-edge")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 @Validated
 public class IoTEdgeController {
@@ -33,10 +35,12 @@ public class IoTEdgeController {
     private final BarrierAccessService barrierService;
     private final EdgeGatewayDeviceRepository deviceRepository;
     private final PrepaidMeterAccountRepository meterAccountRepository;
+    private final CrossSocietyTenantGuard tenantGuard;
 
     // ── Device Heartbeat & Monitoring ──
 
     @PostMapping("/heartbeat")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','GATE_DEVICE')")
     public ResponseEntity<Map<String, String>> receiveHeartbeat(@RequestBody HeartbeatRequest request) {
         heartbeatService.processHeartbeat(request.serialNumber(), request.latencyMs(),
                 request.cpuPct(), request.memoryPct(), request.uptimeSeconds(),
@@ -45,7 +49,7 @@ public class IoTEdgeController {
     }
 
     @PostMapping("/heartbeat/sweep")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<DeviceHeartbeatService.SweepResult> runOfflineSweep() {
         return ResponseEntity.ok(heartbeatService.runOfflineDetectionSweep());
     }
@@ -54,18 +58,21 @@ public class IoTEdgeController {
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<DeviceHeartbeatService.DeviceHealthSummary> getDeviceHealth(
             @PathVariable Long communityId) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(heartbeatService.getHealthSummary(communityId));
     }
 
     @GetMapping("/devices/{communityId}")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<List<EdgeGatewayDevice>> getDevices(@PathVariable Long communityId) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(deviceRepository.findByCommunityId(communityId));
     }
 
     @PostMapping("/devices")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<EdgeGatewayDevice> registerDevice(@RequestBody EdgeGatewayDevice device) {
+        tenantGuard.assertMatchesActiveTenant(device.getCommunityId());
         device.setCreatedAt(Instant.now());
         device.setIsOnline(true);
         device.setConsecutiveMisses(0);
@@ -75,8 +82,11 @@ public class IoTEdgeController {
     // ── Prepaid Meter Deductions ──
 
     @PostMapping("/meter/telemetry")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','GATE_DEVICE')")
     public ResponseEntity<PrepaidMeterDeductionService.DeductionResult> processTelemetry(
             @RequestBody TelemetryRequest request) {
+        meterAccountRepository.findById(request.meterId())
+                .ifPresent(acc -> tenantGuard.assertMatchesActiveTenant(acc.getCommunityId()));
         PrepaidMeterDeductionService.DeductionResult result = meterService.processTelemetryReading(
                 request.meterId(), request.sequenceNumber(), request.deltaConsumption(), request.readingTimestamp());
         return ResponseEntity.ok(result);
@@ -86,6 +96,8 @@ public class IoTEdgeController {
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<PrepaidMeterAccount> rechargeMeter(
             @PathVariable Long meterId, @RequestBody Map<String, BigDecimal> body) {
+        meterAccountRepository.findById(meterId)
+                .ifPresent(acc -> tenantGuard.assertMatchesActiveTenant(acc.getCommunityId()));
         BigDecimal amount = body.get("amount");
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             return ResponseEntity.badRequest().build();
@@ -96,6 +108,7 @@ public class IoTEdgeController {
     @GetMapping("/meter/{communityId}/accounts")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<List<PrepaidMeterAccount>> getMeterAccounts(@PathVariable Long communityId) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(meterService.getAccountsByCommunity(communityId));
     }
 
@@ -108,6 +121,7 @@ public class IoTEdgeController {
     @PostMapping("/meter/accounts")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<PrepaidMeterAccount> createMeterAccount(@RequestBody PrepaidMeterAccount account) {
+        tenantGuard.assertMatchesActiveTenant(account.getCommunityId());
         account.setCreatedAt(Instant.now());
         return ResponseEntity.ok(meterAccountRepository.save(account));
     }
@@ -120,6 +134,7 @@ public class IoTEdgeController {
             @RequestParam @Positive Long communityId,
             @RequestParam @NotBlank @Size(max = 20) String credentialType,
             @RequestParam @NotBlank @Size(max = 100) String credentialValue) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(barrierService.validateAccess(communityId, credentialType, credentialValue));
     }
 
@@ -128,6 +143,7 @@ public class IoTEdgeController {
     public ResponseEntity<Map<String, String>> syncBarrierCache(
             @PathVariable @Positive Long communityId,
             @Valid @RequestBody List<BarrierAccessService.@Valid CacheEntry> entries) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         barrierService.syncCacheForCommunity(communityId, entries);
         return ResponseEntity.ok(Map.of("status", "synced", "count", String.valueOf(entries.size())));
     }
@@ -135,6 +151,7 @@ public class IoTEdgeController {
     @GetMapping("/barrier/{communityId}/cache-stats")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<BarrierAccessService.CacheStats> getBarrierCacheStats(@PathVariable Long communityId) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(barrierService.getCacheStats(communityId));
     }
 

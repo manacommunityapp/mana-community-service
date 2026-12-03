@@ -13,15 +13,21 @@ import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import com.manacommunity.api.rbac.service.CrossSocietyTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/iot")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class IoTMeshController {
 
     private final IoTMeshService iotService;
+    private final CrossSocietyTenantGuard tenantGuard;
 
     // ── Sensor registry ───────────────────────────────────────────────────
 
@@ -30,18 +36,19 @@ public class IoTMeshController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) String type) {
-        Long cid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId() : (communityId != null ? communityId : 1L);
+        Long cid = resolveCommunity(principal, communityId);
         return ResponseEntity.ok(ApiResponse.ok(iotService.getSensors(cid, type)));
     }
 
     @PostMapping("/sensors")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','MANAGER')")
     public ResponseEntity<ApiResponse<IoTSensor>> registerSensor(
             @RequestBody RegisterSensorRequest req) {
         return ResponseEntity.ok(ApiResponse.ok(iotService.registerSensor(req)));
     }
 
     @PutMapping("/sensors/{sensorId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','MANAGER')")
     public ResponseEntity<ApiResponse<IoTSensor>> updateSensor(
             @PathVariable Long sensorId,
             @RequestBody RegisterSensorRequest req) {
@@ -51,6 +58,7 @@ public class IoTMeshController {
     // ── Telemetry ─────────────────────────────────────────────────────────
 
     @PostMapping("/sensors/{sensorId}/reading")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','GATE_DEVICE','MANAGER')")
     public ResponseEntity<ApiResponse<TelemetryPoint>> ingestReading(
             @PathVariable Long sensorId,
             @RequestBody IngestReadingRequest req) {
@@ -59,6 +67,7 @@ public class IoTMeshController {
     }
 
     @PostMapping("/sensors/{sensorId}/poll")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','MANAGER')")
     public ResponseEntity<ApiResponse<BigDecimal>> pollSensor(@PathVariable Long sensorId) {
         return ResponseEntity.ok(ApiResponse.ok(iotService.pollSensor(sensorId)));
     }
@@ -80,6 +89,7 @@ public class IoTMeshController {
     // ── Alert configs ─────────────────────────────────────────────────────
 
     @PostMapping("/sensors/{sensorId}/alert-configs")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','MANAGER')")
     public ResponseEntity<ApiResponse<SensorAlertConfig>> configureAlert(
             @PathVariable Long sensorId,
             @RequestBody AlertConfigRequest req) {
@@ -92,30 +102,51 @@ public class IoTMeshController {
     public ResponseEntity<ApiResponse<List<SensorAnomalyEvent>>> getActiveAnomalies(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId) {
-        Long cid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId() : (communityId != null ? communityId : 1L);
+        Long cid = resolveCommunity(principal, communityId);
         return ResponseEntity.ok(ApiResponse.ok(iotService.getActiveAnomalies(cid)));
     }
 
     @RequestMapping(value = "/anomalies/{anomalyId}/resolve", method = {RequestMethod.PUT, RequestMethod.POST})
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','MANAGER')")
     public ResponseEntity<ApiResponse<SensorAnomalyEvent>> resolveAnomaly(
             @PathVariable Long anomalyId,
-            @RequestParam(required = false) Long resolvedBy,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long resolverId = resolvedBy != null ? resolvedBy : (principal != null ? principal.getId() : 1L);
-        return ResponseEntity.ok(ApiResponse.ok(iotService.resolveAnomaly(anomalyId, resolverId)));
+        if (principal == null || principal.getId() == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        return ResponseEntity.ok(ApiResponse.ok(iotService.resolveAnomaly(anomalyId, principal.getId())));
     }
 
     // ── Emergency ─────────────────────────────────────────────────────────
 
     @PostMapping("/emergency")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FM','MANAGER','GUARD')")
     public ResponseEntity<ApiResponse<Void>> broadcastEmergency(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
             @RequestBody EmergencyBroadcastRequest req) {
-        Long cid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId() : (communityId != null ? communityId : 1L);
+        Long cid = resolveCommunity(principal, communityId);
         iotService.broadcastEmergency(cid, req.message(), req.severity());
         return ResponseEntity.ok(ApiResponse.ok(null));
+    }
+
+    private Long resolveCommunity(UserPrincipal principal, Long requestedCommunityId) {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Authentication required");
+        }
+        if (requestedCommunityId != null) {
+            tenantGuard.assertMatchesActiveTenant(requestedCommunityId);
+        }
+        Long active = principal.getCommunityId();
+        boolean isSuper = principal.getAuthorities() != null && principal.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
+        if (!isSuper && requestedCommunityId != null && active != null && !active.equals(requestedCommunityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community IoT access denied");
+        }
+        Long resolved = isSuper && requestedCommunityId != null ? requestedCommunityId : active;
+        if (resolved == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Community context required");
+        }
+        return resolved;
     }
 }
