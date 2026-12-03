@@ -2,7 +2,7 @@ package com.manacommunity.api.access.controller;
 
 import com.manacommunity.api.access.entity.AccessCard;
 import com.manacommunity.api.access.service.AccessCardService;
-import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.Data;
@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,6 +20,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/access/cards")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class AccessCardController {
 
@@ -28,18 +30,21 @@ public class AccessCardController {
     @GetMapping
     public ResponseEntity<List<AccessCard>> getCards(
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam Long communityId,
+            @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) Long userId) {
-        return ResponseEntity.ok(accessCardService.getCards(communityId, userId));
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        Long targetUserId = ErpTenantGuard.isCommunityStaff(principal) ? userId : ErpTenantGuard.requireUserId(principal);
+        return ResponseEntity.ok(accessCardService.getCards(scopedCommunityId, targetUserId));
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<AccessCard> issueCard(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody IssueCardRequest request) {
-        AppUser caller = loggedInUserService.resolve(principal);
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         AccessCard card = AccessCard.builder()
-                .communityId(caller.getCommunity().getId())
+                .communityId(communityId)
                 .userId(request.getUserId())
                 .flatNo(request.getFlatNo())
                 .cardNumber(request.getCardNumber())
@@ -51,15 +56,22 @@ public class AccessCardController {
     }
 
     @PutMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<AccessCard> updateStatus(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestBody Map<String, String> body) {
-        return ResponseEntity.ok(accessCardService.updateStatus(id, body.get("status"), body.get("reason")));
+        Long expectedCommunityId = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.ok(accessCardService.updateStatus(id, body.get("status"), body.get("reason"), expectedCommunityId));
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deactivateCard(@PathVariable Long id) {
-        accessCardService.deactivateCard(id);
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    public ResponseEntity<Void> deactivateCard(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        Long expectedCommunityId = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
+        accessCardService.deactivateCard(id, expectedCommunityId);
         return ResponseEntity.noContent().build();
     }
 

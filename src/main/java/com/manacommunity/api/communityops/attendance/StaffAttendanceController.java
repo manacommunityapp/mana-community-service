@@ -1,9 +1,11 @@
 package com.manacommunity.api.communityops.attendance;
 
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,6 +15,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/staff/attendance")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class StaffAttendanceController {
 
@@ -21,55 +24,70 @@ public class StaffAttendanceController {
     @PostMapping("/clock-in")
     public ResponseEntity<StaffShift> clockIn(@RequestBody ClockRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.clockIn(principal.getCommunityId(), req.staffUserId(), principal.getUserId()));
+        Long callerId = ErpTenantGuard.requireUserId(principal);
+        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req.staffUserId() != null)
+                ? req.staffUserId() : callerId;
+        return ResponseEntity.ok(service.clockIn(ErpTenantGuard.requireCommunityId(principal), targetStaffId, callerId));
     }
 
     @PostMapping("/clock-out")
     public ResponseEntity<StaffShift> clockOut(@RequestBody ClockRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.clockOut(principal.getCommunityId(), req.staffUserId()));
+        Long callerId = ErpTenantGuard.requireUserId(principal);
+        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req.staffUserId() != null)
+                ? req.staffUserId() : callerId;
+        return ResponseEntity.ok(service.clockOut(ErpTenantGuard.requireCommunityId(principal), targetStaffId));
     }
 
     @PostMapping("/mark")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER','STAFF')")
     public ResponseEntity<StaffShift> mark(@RequestBody MarkAttendanceRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.markAttendance(principal.getCommunityId(),
-            req.staffUserId(), req.status(), principal.getUserId(), req.notes()));
+        return ResponseEntity.ok(service.markAttendance(ErpTenantGuard.requireCommunityId(principal),
+            req.staffUserId(), req.status(), ErpTenantGuard.requireUserId(principal), req.notes()));
     }
 
     @GetMapping("/report")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER','STAFF')")
     public ResponseEntity<List<StaffShift>> report(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getReport(principal.getCommunityId(), from, to));
+        return ResponseEntity.ok(service.getReport(ErpTenantGuard.requireCommunityId(principal), from, to));
     }
 
     @GetMapping("/summary")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER','STAFF')")
     public ResponseEntity<Map<AttendanceStatus, Long>> summary(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getSummary(principal.getCommunityId(), from, to));
+        return ResponseEntity.ok(service.getSummary(ErpTenantGuard.requireCommunityId(principal), from, to));
     }
 
     @PostMapping("/leave")
     public ResponseEntity<StaffLeaveRequest> applyLeave(@RequestBody LeaveRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.status(201).body(service.createLeaveRequest(principal.getCommunityId(),
-            req.staffUserId(), req.leaveType(), req.fromDate(), req.toDate(), req.reason()));
+        Long callerId = ErpTenantGuard.requireUserId(principal);
+        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req.staffUserId() != null)
+                ? req.staffUserId() : callerId;
+        return ResponseEntity.status(201).body(service.createLeaveRequest(ErpTenantGuard.requireCommunityId(principal),
+            targetStaffId, req.leaveType(), req.fromDate(), req.toDate(), req.reason()));
     }
 
     @PutMapping("/leave/{id}/review")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER','STAFF')")
     public ResponseEntity<StaffLeaveRequest> reviewLeave(@PathVariable Long id,
             @RequestBody LeaveReviewRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.reviewLeave(id, principal.getUserId(), req.approved(), req.notes()));
+        Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.ok(service.reviewLeave(id, ErpTenantGuard.requireUserId(principal), req.approved(), req.notes(), expectedCid));
     }
 
     @GetMapping("/leave/pending")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER','STAFF')")
     public ResponseEntity<List<StaffLeaveRequest>> pendingLeaves(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getPendingLeaves(principal.getCommunityId()));
+        return ResponseEntity.ok(service.getPendingLeaves(ErpTenantGuard.requireCommunityId(principal)));
     }
 
     record ClockRequest(Long staffUserId) {}

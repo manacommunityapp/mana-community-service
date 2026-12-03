@@ -5,6 +5,7 @@ import com.manacommunity.api.finance.dto.FinanceSalesOrderDto;
 import com.manacommunity.api.finance.entity.FinanceSalesOrder;
 import com.manacommunity.api.finance.entity.FinanceLineItem;
 import com.manacommunity.api.finance.repository.FinanceSalesOrderRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,20 +26,39 @@ public class FinanceSalesOrderService {
 
     @Transactional(readOnly = true)
     public List<FinanceSalesOrderDto> getAll(String status) {
+        return getAll(status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinanceSalesOrderDto> getAll(String status, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         List<FinanceSalesOrder> docs = (status != null && !status.isBlank())
-                ? repo.findByStatusOrderByDocDateDesc(status)
-                : repo.findAllByOrderByDocDateDesc();
+                ? repo.findByCommunityIdAndStatusOrderByDocDateDesc(communityId, status)
+                : repo.findByCommunityIdOrderByDocDateDesc(communityId);
         return docs.stream().map(this::toDto).toList();
     }
 
     @Transactional(readOnly = true)
     public FinanceSalesOrderDto get(Long id) {
-        return toDto(require(id));
+        return get(id, null);
+    }
+
+    @Transactional(readOnly = true)
+    public FinanceSalesOrderDto get(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        return toDto(require(id, communityId));
     }
 
     @Transactional
     public FinanceSalesOrderDto create(FinanceSalesOrderDto dto) {
+        return create(dto, null);
+    }
+
+    @Transactional
+    public FinanceSalesOrderDto create(FinanceSalesOrderDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         FinanceSalesOrder doc = FinanceSalesOrder.builder()
+                .communityId(communityId)
                 .code(dto.getCode())
                 .status(dto.getStatus())
                 .customerId(dto.getCustomerId())
@@ -68,7 +88,13 @@ public class FinanceSalesOrderService {
 
     @Transactional
     public FinanceSalesOrderDto update(Long id, FinanceSalesOrderDto dto) {
-        FinanceSalesOrder doc = require(id);
+        return update(id, dto, null);
+    }
+
+    @Transactional
+    public FinanceSalesOrderDto update(Long id, FinanceSalesOrderDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        FinanceSalesOrder doc = require(id, communityId);
         doc.setStatus(dto.getStatus());
         doc.setCustomerId(dto.getCustomerId());
         doc.setCustomerName(dto.getCustomerName());
@@ -91,14 +117,21 @@ public class FinanceSalesOrderService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("FinanceSalesOrder", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("FinanceSalesOrder", id);
         repo.deleteById(id);
     }
 
     // ── Mapping ──────────────────────────────────────────────────────────────
 
-    private FinanceSalesOrder require(Long id) {
-        return repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("FinanceSalesOrder", id));
+    private FinanceSalesOrder require(Long id, Long communityId) {
+        return repo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("FinanceSalesOrder", id));
     }
 
     private void applyLines(FinanceSalesOrder doc, FinanceSalesOrderDto dto) {

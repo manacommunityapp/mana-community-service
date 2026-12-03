@@ -22,6 +22,9 @@ public class FinanceEstimate {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
     /** Human-readable code, e.g. EST/001. */
     @Column(length = 24)
     private String code;

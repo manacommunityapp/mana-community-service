@@ -87,8 +87,16 @@ public class StaffAttendanceService {
 
     @Transactional
     public StaffLeaveRequest reviewLeave(Long leaveId, Long reviewerId, boolean approved, String notes) {
+        return reviewLeave(leaveId, reviewerId, approved, notes, null);
+    }
+
+    @Transactional
+    public StaffLeaveRequest reviewLeave(Long leaveId, Long reviewerId, boolean approved, String notes, Long expectedCommunityId) {
         StaffLeaveRequest leave = leaveRepo.findById(leaveId)
             .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
+        if (expectedCommunityId != null && !expectedCommunityId.equals(leave.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community leave review denied.");
+        }
         leave.setStatus(approved ? LeaveStatus.APPROVED : LeaveStatus.REJECTED);
         leave.setReviewedBy(reviewerId);
         leave.setReviewedAt(Instant.now());

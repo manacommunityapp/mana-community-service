@@ -3,6 +3,7 @@ package com.manacommunity.api.finance.service;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.finance.entity.LedgerCustomer;
 import com.manacommunity.api.finance.repository.LedgerCustomerRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,18 +17,37 @@ public class LedgerCustomerService {
     private final LedgerCustomerRepository repo;
 
     public List<LedgerCustomer> getAll() {
-        return repo.findAllByOrderByNameAsc();
+        return getAll(null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LedgerCustomer> getAll(Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        return repo.findByCommunityIdOrderByNameAsc(communityId);
     }
 
     @Transactional
     public LedgerCustomer create(LedgerCustomer in) {
+        return create(in, null);
+    }
+
+    @Transactional
+    public LedgerCustomer create(LedgerCustomer in, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         in.setId(null);
+        in.setCommunityId(communityId);
         return repo.save(in);
     }
 
     @Transactional
     public LedgerCustomer update(Long id, LedgerCustomer in) {
-        LedgerCustomer c = repo.findById(id)
+        return update(id, in, null);
+    }
+
+    @Transactional
+    public LedgerCustomer update(Long id, LedgerCustomer in, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        LedgerCustomer c = repo.findByIdAndCommunityId(id, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("LedgerCustomer", id));
         c.setName(in.getName());
         c.setEmail(in.getEmail());
@@ -55,7 +75,13 @@ public class LedgerCustomerService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("LedgerCustomer", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("LedgerCustomer", id);
         repo.deleteById(id);
     }
 }

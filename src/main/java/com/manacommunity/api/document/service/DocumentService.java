@@ -178,6 +178,41 @@ public class DocumentService {
                 .toList();
     }
 
+    @Transactional
+    public DocumentAccessGrant grantAccess(Long documentId, DocumentAccessGrantRequest request, UserPrincipal principal) {
+        Document doc = documentRepo.findById(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!accessService.canAccess(doc, principal.getUserId(), principalRole(principal), "MANAGE")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        DocumentAccessGrant grant = new DocumentAccessGrant();
+        grant.setDocumentId(documentId);
+        grant.setGranteeType(request.granteeType());
+        grant.setGranteeId(request.granteeId());
+        grant.setPermission(request.permission());
+        grant.setGrantedBy(principal.getUserId());
+        grant.setGrantedAt(Instant.now());
+        if (request.expiresAt() != null) {
+            grant.setExpiresAt(request.expiresAt().atStartOfDay(ZoneOffset.UTC).toInstant());
+        }
+        return grantRepo.save(grant);
+    }
+
+    @Transactional
+    public void revokeAccess(Long documentId, Long grantId, UserPrincipal principal) {
+        Document doc = documentRepo.findById(documentId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!accessService.canAccess(doc, principal.getUserId(), principalRole(principal), "MANAGE")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+        DocumentAccessGrant grant = grantRepo.findById(grantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        if (!documentId.equals(grant.getDocumentId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Grant does not belong to document " + documentId);
+        }
+        grantRepo.deleteById(grantId);
+    }
+
     @Transactional(readOnly = true)
     public List<DocumentDownloadLog> getAuditLog(Long documentId, UserPrincipal principal) {
         Document doc = documentRepo.findById(documentId)

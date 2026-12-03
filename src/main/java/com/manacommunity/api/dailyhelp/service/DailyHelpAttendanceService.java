@@ -21,4 +21,6 @@ public interface DailyHelpAttendanceService {
     StaffGateScanResultDto recordGateExit(StaffGateScanRequest request);
 
     CrossSocietyStaffProfileDto registerMultiSocietyWorker(MultiSocietyAffiliationRequest request);
+
+    Long resolveContractCommunityId(Long contractId);
 }

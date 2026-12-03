@@ -27,6 +27,9 @@ public class FinanceDocument {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
     /** Human-readable code, e.g. INV/001, EST/001, SLSODR/001, CN/001. */
     @Column(length = 24)
     private String code;

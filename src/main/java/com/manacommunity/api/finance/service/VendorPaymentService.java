@@ -3,6 +3,7 @@ package com.manacommunity.api.finance.service;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.finance.entity.VendorPayment;
 import com.manacommunity.api.finance.repository.VendorPaymentRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,14 +18,27 @@ public class VendorPaymentService {
     private final VendorPaymentRepository repo;
 
     public List<VendorPayment> getAll(VendorPayment.PaymentType type) {
+        return getAll(type, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<VendorPayment> getAll(VendorPayment.PaymentType type, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         return (type != null)
-                ? repo.findByPaymentTypeOrderByPaymentDateDesc(type)
-                : repo.findAllByOrderByPaymentDateDesc();
+                ? repo.findByCommunityIdAndPaymentTypeOrderByPaymentDateDesc(communityId, type)
+                : repo.findByCommunityIdOrderByPaymentDateDesc(communityId);
     }
 
     @Transactional
     public VendorPayment create(VendorPayment in) {
+        return create(in, null);
+    }
+
+    @Transactional
+    public VendorPayment create(VendorPayment in, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         in.setId(null);
+        in.setCommunityId(communityId);
         if (in.getPaymentType() == null) in.setPaymentType(VendorPayment.PaymentType.PAID_BILL);
         if (in.getPaymentDate() == null) in.setPaymentDate(LocalDate.now());
         if (in.getStatus() == null || in.getStatus().isBlank()) in.setStatus("Paid");
@@ -38,7 +52,13 @@ public class VendorPaymentService {
 
     @Transactional
     public VendorPayment update(Long id, VendorPayment in) {
-        VendorPayment p = repo.findById(id)
+        return update(id, in, null);
+    }
+
+    @Transactional
+    public VendorPayment update(Long id, VendorPayment in, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        VendorPayment p = repo.findByIdAndCommunityId(id, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("VendorPayment", id));
         if (in.getPaymentType() != null) p.setPaymentType(in.getPaymentType());
         p.setVendorId(in.getVendorId());
@@ -56,7 +76,13 @@ public class VendorPaymentService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("VendorPayment", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("VendorPayment", id);
         repo.deleteById(id);
     }
 }

@@ -7,12 +7,14 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/inventory/products")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','FINANCE_MGMT_ADMIN','TREASURER','SECRETARY','PRESIDENT','ACCOUNTANT','VENDOR_MANAGEMENT_ADMIN','STAFF','MANAGER')")
 @RequiredArgsConstructor
 public class InventoryProductController {
 

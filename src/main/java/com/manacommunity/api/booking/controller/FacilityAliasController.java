@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
@@ -19,6 +20,7 @@ import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/facilities")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class FacilityAliasController {
 
@@ -40,7 +42,8 @@ public class FacilityAliasController {
             @PathVariable Long id,
             @RequestParam String date,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        resourceService.getResource(id, user.getCommunity().getId());
         LocalDate d = LocalDate.parse(date);
         return ResponseEntity.ok(bookingService.generateSlots(id, d));
     }

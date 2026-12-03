@@ -12,6 +12,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/inventory/maintenance")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','STAFF','MANAGER')")
 public class MaintenanceController {
 
     private final MaintenanceService maintenanceService;

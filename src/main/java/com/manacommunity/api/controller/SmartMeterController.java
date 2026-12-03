@@ -48,7 +48,7 @@ public class SmartMeterController {
     }
 
     @PostMapping("/meters")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     public ResponseEntity<SmartMeter> createMeter(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody SmartMeterRequest request) {
@@ -69,6 +69,7 @@ public class SmartMeterController {
     }
 
     @PostMapping("/meters/{id}/readings")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','STAFF')")
     public ResponseEntity<MeterReading> addReading(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,

@@ -2,8 +2,8 @@ package com.manacommunity.api.document.controller;
 
 import com.manacommunity.api.document.dto.*;
 import com.manacommunity.api.document.entity.*;
-import com.manacommunity.api.document.repository.DocumentAccessGrantRepository;
 import com.manacommunity.api.document.service.DocumentService;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -16,17 +16,15 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.time.Instant;
-import java.time.ZoneOffset;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/documents")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class DocumentController {
 
     private final DocumentService documentService;
-    private final DocumentAccessGrantRepository grantRepo;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<DocumentDto> upload(
@@ -78,7 +76,7 @@ public class DocumentController {
     public ResponseEntity<List<DocumentDto>> list(
             @RequestParam(required = false) DocumentCategory category,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(documentService.listByCommunity(principal.getCommunityId(), category, principal));
+        return ResponseEntity.ok(documentService.listByCommunity(ErpTenantGuard.requireCommunityId(principal), category, principal));
     }
 
     @PostMapping("/{id}/access-grants")
@@ -86,24 +84,16 @@ public class DocumentController {
             @PathVariable Long id,
             @RequestBody @Valid DocumentAccessGrantRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        DocumentAccessGrant grant = new DocumentAccessGrant();
-        grant.setDocumentId(id);
-        grant.setGranteeType(request.granteeType());
-        grant.setGranteeId(request.granteeId());
-        grant.setPermission(request.permission());
-        grant.setGrantedBy(principal.getUserId());
-        grant.setGrantedAt(Instant.now());
-        if (request.expiresAt() != null)
-            grant.setExpiresAt(request.expiresAt().atStartOfDay(ZoneOffset.UTC).toInstant());
-        grantRepo.save(grant);
+        documentService.grantAccess(id, request, principal);
         return ResponseEntity.status(HttpStatus.CREATED).build();
     }
 
     @DeleteMapping("/{id}/access-grants/{grantId}")
     public ResponseEntity<Void> revokeAccess(
             @PathVariable Long id,
-            @PathVariable Long grantId) {
-        grantRepo.deleteById(grantId);
+            @PathVariable Long grantId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        documentService.revokeAccess(id, grantId, principal);
         return ResponseEntity.noContent().build();
     }
 

@@ -25,6 +25,9 @@ public class FinanceReceipt {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
     /** Human-readable code, e.g. RCPT/001, ARCPT/001, OINC/001. */
     @Column(length = 24)
     private String code;
