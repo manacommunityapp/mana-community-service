@@ -8,4 +8,6 @@ public interface DataRightsRequestRepository extends JpaRepository<DataRightsReq
     List<DataRightsRequest> findByResidentId(Long residentId);
 
     List<DataRightsRequest> findByCommunityIdAndStatus(Long communityId, String status);
+
+    List<DataRightsRequest> findByCommunityIdOrderByCreatedAtDesc(Long communityId);
 }

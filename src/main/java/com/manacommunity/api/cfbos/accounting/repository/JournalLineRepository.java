@@ -5,6 +5,7 @@ import com.manacommunity.api.cfbos.accounting.entity.JournalLine;
 import com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -15,4 +16,12 @@ public interface JournalLineRepository extends JpaRepository<JournalLine, Long> 
     List<JournalLine> findByAccountAndStatusAndDateRange(Account account,
                                                           JournalEntryStatus status,
                                                           LocalDate from, LocalDate to);
+
+    @Query("SELECT jl FROM JournalLine jl JOIN FETCH jl.account a JOIN FETCH jl.journalEntry je " +
+           "WHERE je.status = :status AND je.fiscalYear.id = :fiscalYearId " +
+           "AND (:communityId IS NULL OR a.communityId = :communityId OR a.communityId IS NULL)")
+    List<JournalLine> findPostedLinesForFiscalYear(
+            @Param("fiscalYearId") Long fiscalYearId,
+            @Param("communityId") Long communityId,
+            @Param("status") JournalEntryStatus status);
 }

@@ -3,18 +3,24 @@ package com.manacommunity.api.cfbos.accounting.service;
 import com.manacommunity.api.cfbos.accounting.dto.TrialBalanceDto;
 import com.manacommunity.api.cfbos.accounting.entity.Account;
 import com.manacommunity.api.cfbos.accounting.entity.FiscalYear;
+import com.manacommunity.api.cfbos.accounting.entity.JournalLine;
 import com.manacommunity.api.cfbos.accounting.enums.AccountType;
+import com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus;
 import com.manacommunity.api.cfbos.accounting.repository.AccountRepository;
 import com.manacommunity.api.cfbos.accounting.repository.FiscalYearRepository;
+import com.manacommunity.api.cfbos.accounting.repository.JournalLineRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -23,23 +29,58 @@ public class TrialBalanceService {
     private final AccountRepository accountRepository;
     private final FiscalYearRepository fiscalYearRepository;
 
+    @Autowired(required = false)
+    private JournalLineRepository journalLineRepository;
+
     /**
-     * Generates a trial balance from each active account's current running balance.
-     * This is NOT a historical point-in-time snapshot — it always reflects balances
-     * as of "now", regardless of the fiscal year requested.
+     * Generates a fiscal-year and community-scoped Trial Balance from posted {@link JournalLine}
+     * movements combined with each balance-sheet account's opening balance.
      */
     @Transactional(readOnly = true)
     public TrialBalanceDto generate(Long fiscalYearId) {
         FiscalYear fy = fiscalYearRepository.findById(fiscalYearId)
                 .orElseThrow(() -> new CfbosResourceNotFoundException("FiscalYear", fiscalYearId));
 
-        List<Account> accounts = accountRepository.findByIsActiveTrue();
+        Long commId = fy.getCommunityId();
+        List<Account> accounts = commId != null
+                ? accountRepository.findByCommunityIdAndIsActiveTrue(commId)
+                : accountRepository.findByIsActiveTrue();
+        if (commId != null && accounts.isEmpty()) {
+            accounts = accountRepository.findByIsActiveTrue().stream()
+                    .filter(a -> a.getCommunityId() == null || commId.equals(a.getCommunityId()))
+                    .toList();
+        }
+
+        Map<Long, BigDecimal[]> movements = new HashMap<>();
+        if (journalLineRepository != null) {
+            List<JournalLine> postedLines = journalLineRepository.findPostedLinesForFiscalYear(
+                    fy.getId(), commId, JournalEntryStatus.POSTED);
+            for (JournalLine jl : postedLines) {
+                if (jl.getAccount() == null || jl.getAccount().getId() == null) continue;
+                BigDecimal[] pair = movements.computeIfAbsent(
+                        jl.getAccount().getId(), k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+                if (jl.getDebitAmount() != null) pair[0] = pair[0].add(jl.getDebitAmount());
+                if (jl.getCreditAmount() != null) pair[1] = pair[1].add(jl.getCreditAmount());
+            }
+        }
+
         List<TrialBalanceDto.TrialBalanceLine> lines = new ArrayList<>();
         BigDecimal totalDebit = BigDecimal.ZERO;
         BigDecimal totalCredit = BigDecimal.ZERO;
 
         for (Account account : accounts) {
-            BigDecimal balance = account.getCurrentBalance();
+            BigDecimal[] drCr = movements.getOrDefault(account.getId(), new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            BigDecimal opening = (account.getAccountType() == AccountType.INCOME || account.getAccountType() == AccountType.EXPENSE)
+                    ? BigDecimal.ZERO
+                    : (account.getOpeningBalance() != null ? account.getOpeningBalance() : BigDecimal.ZERO);
+
+            BigDecimal balance;
+            if (account.getAccountType() == AccountType.ASSET
+                    || account.getAccountType() == AccountType.EXPENSE) {
+                balance = opening.add(drCr[0]).subtract(drCr[1]);
+            } else {
+                balance = opening.add(drCr[1]).subtract(drCr[0]);
+            }
             if (balance.compareTo(BigDecimal.ZERO) == 0) continue;
 
             BigDecimal debitBal = BigDecimal.ZERO;

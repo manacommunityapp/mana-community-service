@@ -440,6 +440,13 @@
             <version>${razorpay.version}</version>
         </dependency>
 
+        <!-- OpenPDF — real application/pdf document generation (invoices, receipts, NOCs) -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>1.3.43</version>
+        </dependency>
+
     </dependencies>
 
     <build>
@@ -521,6 +528,7 @@
                         <include>**/security/WebCookieAndCsrfSecurityTest.java</include>
                         <include>**/security/UnifiedJwtSecurityTest.java</include>
                         <include>**/security/ErpP0SecurityLockdownTest.java</include>
+                        <include>**/security/ErpP1CanonicalSpineTest.java</include>
                         <include>**/unit/tenant/CrossTenantIdorSecurityTest.java</include>
                         <include>**/unit/tenant/TenantSecurityFilterTest.java</include>
                         <include>**/platform/tenant/DomainModulesCrossCommunityTest.java</include>

@@ -486,8 +486,7 @@ public final class PermissionConstants {
                             ServicePlatformPermissions.VIEW_WORK_ORDERS),
                     List.of(VendorPermissions.VIEW_VENDOR_MANAGEMENT),
                     List.of(AdminPermissions.VIEW_USER_DASHBOARD)
-            ).flatMap(List::stream).toList()
-    );
+            ).flatMap(List::stream).toList());
 
     public static final List<String> VENDOR_PERMISSIONS = Collections.unmodifiableList(
             Stream.of(

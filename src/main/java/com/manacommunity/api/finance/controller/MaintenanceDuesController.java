@@ -60,18 +60,56 @@ public class MaintenanceDuesController {
     /** Prefix of the order ids minted by {@link #initiatePayment}. */
     private static final String LOCAL_ORDER_PREFIX = "order_mana_";
 
-    private static final BigDecimal DEFAULT_MAINTENANCE   = new BigDecimal("3500.00");
-    private static final BigDecimal DEFAULT_WATER         = new BigDecimal("450.00");
-    private static final BigDecimal DEFAULT_SINKING_FUND  = new BigDecimal("800.00");
-    private static final BigDecimal DEFAULT_PARKING       = new BigDecimal("500.00");
-    private static final BigDecimal DEFAULT_CLUBHOUSE     = new BigDecimal("300.00");
-    private static final BigDecimal DEFAULT_TOTAL         = new BigDecimal("5550.00");
-
     private final InvoiceRepository invoiceRepository;
     private final AppUserRepository appUserRepository;
     private final GeneralLedgerEntryRepository generalLedgerEntryRepository;
     private final CommunityWalletService walletService;
     private final RazorpayProperties razorpayProperties;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.notification.orchestrator.UnifiedNotificationService notificationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.ErpPdfGeneratorService pdfGeneratorService;
+
+    @GetMapping(value = "/receipt/{billId}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> downloadReceiptPdf(
+            @PathVariable String billId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Invoice invoice = getAuthorizedInvoice(billId, principal);
+        var generator = pdfGeneratorService != null
+                ? pdfGeneratorService : new com.manacommunity.api.finance.service.ErpPdfGeneratorService();
+        String payerName = invoice.getResident() != null ? invoice.getResident().getFullName() : "Resident";
+        String flatNo = invoice.getResident() != null ? invoice.getResident().getFlatNo() : "-";
+        String rcptNo = "RCP-" + invoice.getId();
+        byte[] pdf = generator.generateReceiptPdf(
+                rcptNo, invoice.getInvoiceNumber(), invoice.getPaidAt(),
+                payerName, flatNo, "ONLINE",
+                invoice.getTotalAmount() != null ? invoice.getTotalAmount() : BigDecimal.ZERO);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"receipt-" + invoice.getId() + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf);
+    }
+
+    @GetMapping(value = "/invoices/{billId}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> downloadInvoicePdf(
+            @PathVariable String billId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Invoice invoice = getAuthorizedInvoice(billId, principal);
+        var generator = pdfGeneratorService != null
+                ? pdfGeneratorService : new com.manacommunity.api.finance.service.ErpPdfGeneratorService();
+        byte[] pdf = generator.generateMaintenanceInvoicePdf(invoice);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"invoice-" + invoice.getId() + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf);
+    }
 
     @Data
     @Builder
@@ -217,7 +255,10 @@ public class MaintenanceDuesController {
             @AuthenticationPrincipal UserPrincipal principal) {
 
         Invoice invoice = getAuthorizedInvoice(billId, principal);
-        BigDecimal amount = invoice.getTotalAmount() != null ? invoice.getTotalAmount() : DEFAULT_TOTAL;
+        BigDecimal amount = invoice.getTotalAmount();
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalStateException("Invoice " + invoice.getId() + " has no payable amount.");
+        }
 
         String orderId = LOCAL_ORDER_PREFIX + billId + "_" + System.currentTimeMillis();
         PaymentInitiationResponse resp = PaymentInitiationResponse.builder()
@@ -541,27 +582,69 @@ public class MaintenanceDuesController {
                 ? Long.valueOf(body.get("societyId").toString())
                 : null;
         Long commId = resolveScopedCommunityId(principal, requestedSocietyId);
+        BigDecimal ratePerSqft = parsePositiveOrZero(body != null ? body.get("maintenancePerSqft") : null);
+        BigDecimal flatRate = parsePositiveOrZero(body != null ? body.get("flatRate") : null);
+        BigDecimal sinkingFund = parsePositiveOrZero(body != null ? body.get("sinkingFund") : null);
+        BigDecimal waterCharges = parsePositiveOrZero(body != null ? body.get("waterCharges") : null);
+        BigDecimal parkingCharges = parsePositiveOrZero(body != null ? body.get("parkingCharges") : null);
+        if (ratePerSqft.signum() == 0 && flatRate.signum() == 0
+                && sinkingFund.signum() == 0 && waterCharges.signum() == 0 && parkingCharges.signum() == 0) {
+            throw new IllegalArgumentException("At least one positive billing rate or charge head is required.");
+        }
+        boolean applyGst = body == null || body.get("applyGst") == null || Boolean.parseBoolean(body.get("applyGst").toString());
+        int dueDays = body != null && body.get("dueDays") != null ? Integer.parseInt(body.get("dueDays").toString()) : 15;
+
         Community community = principal.getUser() != null ? principal.getUser().getCommunity() : null;
         List<AppUser> residents = appUserRepository.findByCommunityIdAndIsActiveTrue(commId);
         int generated = 0;
+        long seqBase = invoiceRepository.countByCommunityId(commId);
+        String datePrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
         for (AppUser res : residents) {
-            String datePrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
+            BigDecimal sqft = canonicalBillingHelper != null
+                    ? canonicalBillingHelper.resolveResidentFlatSqft(res, commId)
+                    : new BigDecimal("1000.00");
+            BigDecimal baseMaint = flatRate.add(ratePerSqft.multiply(sqft).setScale(2, java.math.RoundingMode.HALF_UP));
+            BigDecimal gstSubject = baseMaint.add(sinkingFund).add(parkingCharges);
+            BigDecimal taxable = gstSubject.add(waterCharges);
+            BigDecimal cgst = BigDecimal.ZERO;
+            BigDecimal sgst = BigDecimal.ZERO;
+            if (applyGst) {
+                if (canonicalBillingHelper != null) {
+                    var split = canonicalBillingHelper.computeRwaMaintenanceGst(
+                            gstSubject, waterCharges, canonicalBillingHelper.isCommunityGstRegistered(community));
+                    cgst = split.cgst();
+                    sgst = split.sgst();
+                } else if (gstSubject.compareTo(com.manacommunity.api.finance.service.CanonicalBillingHelper.RWA_GST_CLIFF_LIMIT) > 0) {
+                    cgst = gstSubject.multiply(new BigDecimal("0.09")).setScale(2, java.math.RoundingMode.HALF_UP);
+                    sgst = gstSubject.multiply(new BigDecimal("0.09")).setScale(2, java.math.RoundingMode.HALF_UP);
+                }
+            }
+            BigDecimal total = taxable.add(cgst).add(sgst);
             Invoice inv = Invoice.builder()
-                    .invoiceNumber(String.format("INV-%s-%04d", datePrefix, invoiceRepository.countByCommunityId(commId) + 1))
+                    .invoiceNumber(String.format("INV-%s-%04d", datePrefix, seqBase + generated + 1))
                     .resident(res)
                     .community(res.getCommunity() != null ? res.getCommunity() : community)
-                    .taxableAmount(new BigDecimal("4703.39"))
-                    .cgst(new BigDecimal("423.31"))
-                    .sgst(new BigDecimal("423.30"))
-                    .totalAmount(DEFAULT_TOTAL)
-                    .dueDate(LocalDate.now().plusDays(15))
-                    .status("PENDING")
+                    .taxableAmount(taxable)
+                    .cgst(cgst)
+                    .sgst(sgst)
+                    .totalAmount(total)
+                    .dueDate(LocalDate.now().plusDays(dueDays))
+                    .status("UNPAID")
                     .generatedAt(LocalDateTime.now())
                     .build();
             invoiceRepository.save(inv);
             generated++;
         }
         return ResponseEntity.ok(Map.of("generated", generated, "status", "SUCCESS"));
+    }
+
+    private static BigDecimal parsePositiveOrZero(Object raw) {
+        if (raw == null || raw.toString().isBlank()) return BigDecimal.ZERO;
+        BigDecimal parsed = new BigDecimal(raw.toString().trim());
+        if (parsed.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Billing charge amounts cannot be negative.");
+        }
+        return parsed;
     }
 
     @PostMapping("/dues/remind")
@@ -574,8 +657,32 @@ public class MaintenanceDuesController {
         Long requestedSocietyId = body != null && body.get("societyId") != null
                 ? Long.valueOf(body.get("societyId").toString())
                 : null;
-        resolveScopedCommunityId(principal, requestedSocietyId);
-        return ResponseEntity.ok(Map.of("sent", 1, "status", "SUCCESS"));
+        Long commId = resolveScopedCommunityId(principal, requestedSocietyId);
+        List<Invoice> openInvoices = invoiceRepository
+                .findByCommunityIdOrderByGeneratedAtDesc(commId, org.springframework.data.domain.PageRequest.of(0, 5000))
+                .getContent()
+                .stream()
+                .filter(inv -> !"PAID".equalsIgnoreCase(inv.getStatus()) && inv.getResident() != null)
+                .toList();
+        int sent = 0;
+        for (Invoice inv : openInvoices) {
+            if (notificationService != null) {
+                try {
+                    notificationService.orchestrate(
+                            com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationRequest.builder()
+                                    .recipientUserId(inv.getResident().getId())
+                                    .title("Maintenance Dues Reminder: " + inv.getInvoiceNumber())
+                                    .body("Amount ₹" + (inv.getTotalAmount() != null ? inv.getTotalAmount() : BigDecimal.ZERO)
+                                            + " is due by " + inv.getDueDate())
+                                    .category(com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory.FINANCIAL_BILLING)
+                                    .build());
+                } catch (Exception ex) {
+                    log.debug("Notification dispatch skipped for invoice {}: {}", inv.getId(), ex.getMessage());
+                }
+            }
+            sent++;
+        }
+        return ResponseEntity.ok(Map.of("sent", sent, "status", "SUCCESS"));
     }
 
     private Map<String, Object> toDueMap(Invoice inv) {
@@ -679,8 +786,7 @@ public class MaintenanceDuesController {
     }
 
     private boolean isCommunityStaff(UserPrincipal principal) {
-        return hasAuthority(principal,
-                "ROLE_ADMIN", "ROLE_COMMUNITY_ADMIN", "ROLE_FINANCE_MANAGER", "ROLE_SUPER_ADMIN");
+        return com.manacommunity.api.rbac.service.ErpTenantGuard.isCommunityStaff(principal);
     }
 
     private Long resolveScopedCommunityId(UserPrincipal principal, Long requestedCommunityId) {
@@ -724,41 +830,26 @@ public class MaintenanceDuesController {
         if (existing.stream().anyMatch(i -> !"PAID".equalsIgnoreCase(i.getStatus()))) {
             return;
         }
-
-        Optional<AppUser> userOpt = appUserRepository.findById(userId);
-        if (userOpt.isEmpty()) return;
-
-        AppUser resident = userOpt.get();
-        Community community = resident.getCommunity();
-
-        String monthPrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM"));
-        Invoice newInv = Invoice.builder()
-                .invoiceNumber("BILL-" + monthPrefix + "-U" + userId)
-                .resident(resident)
-                .community(community)
-                .taxableAmount(new BigDecimal("4703.39"))
-                .cgst(new BigDecimal("423.31"))
-                .sgst(new BigDecimal("423.30"))
-                .totalAmount(DEFAULT_TOTAL)
-                .dueDate(LocalDate.now().plusDays(15))
-                .status("PENDING")
-                .generatedAt(LocalDateTime.now())
-                .build();
-
-        invoiceRepository.save(newInv);
+        // Only issue real invoices via explicit billing runs or generateBulkDues — never fabricate dummy ₹5,550 bills.
+        log.debug("No open maintenance bill exists for user {} — awaiting configured billing run.", userId);
     }
 
     private MaintenanceBillDto toBillDto(Invoice inv) {
-        BigDecimal total = inv.getTotalAmount() != null ? inv.getTotalAmount() : DEFAULT_TOTAL;
+        BigDecimal taxable = inv.getTaxableAmount() != null ? inv.getTaxableAmount() : BigDecimal.ZERO;
+        BigDecimal cgst = inv.getCgst() != null ? inv.getCgst() : BigDecimal.ZERO;
+        BigDecimal sgst = inv.getSgst() != null ? inv.getSgst() : BigDecimal.ZERO;
+        BigDecimal taxTotal = cgst.add(sgst);
+        BigDecimal total = inv.getTotalAmount() != null ? inv.getTotalAmount() : taxable.add(taxTotal);
         boolean isPaid = "PAID".equalsIgnoreCase(inv.getStatus());
 
-        List<BillChargeDto> charges = List.of(
-                new BillChargeDto("Society Maintenance Fee", DEFAULT_MAINTENANCE),
-                new BillChargeDto("Water Consumption Charges", DEFAULT_WATER),
-                new BillChargeDto("Power Backup & DG Surcharge", DEFAULT_SINKING_FUND),
-                new BillChargeDto("Covered Parking Slot 1", DEFAULT_PARKING),
-                new BillChargeDto("Clubhouse & Gym Membership", DEFAULT_CLUBHOUSE)
-        );
+        List<BillChargeDto> charges = new ArrayList<>();
+        charges.add(new BillChargeDto("Maintenance & Community Charges", taxable));
+        if (cgst.compareTo(BigDecimal.ZERO) > 0) {
+            charges.add(new BillChargeDto("CGST (9%)", cgst));
+        }
+        if (sgst.compareTo(BigDecimal.ZERO) > 0) {
+            charges.add(new BillChargeDto("SGST (9%)", sgst));
+        }
 
         String monthYear = inv.getGeneratedAt() != null
                 ? inv.getGeneratedAt().format(DateTimeFormatter.ofPattern("MMMM yyyy"))
@@ -768,18 +859,18 @@ public class MaintenanceDuesController {
                 .id(String.valueOf(inv.getId()))
                 .monthYear(monthYear)
                 .billNumber(inv.getInvoiceNumber() != null ? inv.getInvoiceNumber() : "BILL-" + inv.getId())
-                .maintenanceAmount(DEFAULT_MAINTENANCE)
-                .waterCharges(DEFAULT_WATER)
-                .sinkingFund(DEFAULT_SINKING_FUND)
+                .maintenanceAmount(taxable)
+                .waterCharges(BigDecimal.ZERO)
+                .sinkingFund(BigDecimal.ZERO)
                 .penaltyLateFee(BigDecimal.ZERO)
                 .totalAmount(total)
                 .paidAmount(isPaid ? total : BigDecimal.ZERO)
                 .dueAmount(isPaid ? BigDecimal.ZERO : total)
                 .dueDate(inv.getDueDate() != null ? inv.getDueDate().toString() : LocalDate.now().plusDays(15).toString())
-                .status(isPaid ? "PAID" : "PENDING")
+                .status(isPaid ? "PAID" : (inv.getStatus() != null ? inv.getStatus() : "UNPAID"))
                 .charges(charges)
-                .receiptUrl(isPaid ? "https://manacommunity.app/receipts/" + inv.getInvoiceNumber() + ".pdf" : null)
-                .paymentMethod(isPaid ? "UPI" : null)
+                .receiptUrl(isPaid ? "/api/finance/maintenance/receipt/" + inv.getId() + "/pdf" : null)
+                .paymentMethod(isPaid ? "ONLINE" : null)
                 .paidAt(inv.getPaidAt() != null ? inv.getPaidAt().toString() : null)
                 .build();
     }

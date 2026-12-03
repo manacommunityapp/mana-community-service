@@ -29,6 +29,30 @@ public class NocController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.platform.audit.AuditJournalService auditJournalService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.ErpPdfGeneratorService pdfGeneratorService;
+
+    @GetMapping(value = "/{id}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> downloadNocPdf(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requirePrincipal(principal);
+        NocRequest noc = nocRepo.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("NOC request not found: " + id));
+        requireSameCommunity(principal, noc.getCommunityId());
+        if (!isStaff(principal) && !principal.getUserId().equals(noc.getResidentId())) {
+            throw new AccessDeniedException("Cannot download another resident's NOC PDF.");
+        }
+        var generator = pdfGeneratorService != null
+                ? pdfGeneratorService : new com.manacommunity.api.finance.service.ErpPdfGeneratorService();
+        byte[] pdf = generator.generateNocPdf(noc);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"noc-" + noc.getId() + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf);
+    }
+
     @GetMapping("/my")
     public ResponseEntity<ApiResponse<List<NocRequest>>> getMyRequests(
             @AuthenticationPrincipal UserPrincipal principal,

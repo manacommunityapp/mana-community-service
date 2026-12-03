@@ -1,9 +1,15 @@
 package com.manacommunity.api.cfbos.integrations.service;
 
+import com.manacommunity.api.cfbos.invoice.entity.CfbosInvoice;
+import com.manacommunity.api.cfbos.invoice.enums.InvoiceStatus;
+import com.manacommunity.api.cfbos.invoice.repository.CfbosInvoiceRepository;
 import com.manacommunity.api.cfbos.payment.entity.CfbosPayment;
 import com.manacommunity.api.cfbos.payment.enums.PaymentStatus;
 import com.manacommunity.api.cfbos.payment.repository.CfbosPaymentRepository;
+import com.manacommunity.api.finance.ledger.GeneralLedgerEntryService;
+import com.manacommunity.api.model.Invoice;
 import com.manacommunity.api.payments.repository.RazorpayOrderRepository;
+import com.manacommunity.api.repository.InvoiceRepository;
 import com.manacommunity.api.transactioncore.dto.ConfirmPaymentRequest;
 import com.manacommunity.api.transactioncore.entity.TransactionIntent;
 import com.manacommunity.api.transactioncore.enums.PaymentRail;
@@ -33,6 +39,15 @@ public class PaymentWebhookReconciliationService {
     /** Used for durable webhook idempotency — checks the DB unique index on webhook_event_id. */
     private final RazorpayOrderRepository razorpayOrderRepository;
     private final TripP2PCollectService tripP2PCollectService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CfbosInvoiceRepository cfbosInvoiceRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private InvoiceRepository invoiceRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GeneralLedgerEntryService generalLedgerEntryService;
 
     private final java.util.Set<String> processedEventIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -186,8 +201,113 @@ public class PaymentWebhookReconciliationService {
                     .rail(rail)
                     .build());
         } else {
-            log.info("[WebhookMatch] No TransactionIntent found for orderId={} paymentId={}. Checking CFBOS...",
-                    orderId, paymentId);
+            reconcileCfbosOrMaintenanceInvoice(orderId, paymentId, rrn, paymentEntity);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void reconcileCfbosOrMaintenanceInvoice(String orderId,
+                                                    String paymentId,
+                                                    String rrn,
+                                                    Map<String, Object> paymentEntity) {
+        BigDecimal paidAmount = null;
+        if (paymentEntity != null && paymentEntity.get("amount") instanceof Number rawAmount) {
+            paidAmount = BigDecimal.valueOf(rawAmount.longValue(), 2);
+        }
+
+        // 1. Settle matching CfbosPayment if present by gateway order/payment reference
+        Optional<CfbosPayment> cfbosPaymentOpt = Optional.empty();
+        if (orderId != null && !orderId.isBlank()) {
+            cfbosPaymentOpt = paymentRepository.findByGatewayReference(orderId);
+        }
+        if (cfbosPaymentOpt.isEmpty() && paymentId != null && !paymentId.isBlank()) {
+            cfbosPaymentOpt = paymentRepository.findByGatewayReference(paymentId);
+        }
+        if (cfbosPaymentOpt.isPresent()) {
+            CfbosPayment cfbosPayment = cfbosPaymentOpt.get();
+            if (paidAmount != null && cfbosPayment.getAmount() != null
+                    && paidAmount.compareTo(cfbosPayment.getAmount()) != 0) {
+                log.error("[WebhookAmountMismatch] CfbosPayment {} expected={} got={}",
+                        cfbosPayment.getPaymentNumber(), cfbosPayment.getAmount(), paidAmount);
+                return;
+            }
+            cfbosPayment.setStatus(PaymentStatus.SUCCESS);
+            if (paymentId != null) {
+                cfbosPayment.setGatewayReference(paymentId);
+            }
+            paymentRepository.save(cfbosPayment);
+        }
+
+        // 2. Settle matching CfbosInvoice via Razorpay notes (cfbosInvoiceId / cfbosInvoiceNumber)
+        Map<String, Object> notes = (paymentEntity != null && paymentEntity.get("notes") instanceof Map)
+                ? (Map<String, Object>) paymentEntity.get("notes") : Map.of();
+
+        Optional<CfbosInvoice> cfbosInvOpt = Optional.empty();
+        if (cfbosInvoiceRepository != null) {
+            Object rawCfbosId = notes.get("cfbosInvoiceId");
+            if (rawCfbosId != null) {
+                try {
+                    cfbosInvOpt = cfbosInvoiceRepository.findById(Long.parseLong(rawCfbosId.toString()));
+                } catch (NumberFormatException ignored) {}
+            }
+            if (cfbosInvOpt.isEmpty() && notes.get("cfbosInvoiceNumber") != null) {
+                cfbosInvOpt = cfbosInvoiceRepository.findByInvoiceNumber(notes.get("cfbosInvoiceNumber").toString());
+            }
+        }
+        if (cfbosInvOpt.isPresent()) {
+            CfbosInvoice cfbosInv = cfbosInvOpt.get();
+            BigDecimal expected = cfbosInv.getBalanceDue() != null && cfbosInv.getBalanceDue().compareTo(BigDecimal.ZERO) > 0
+                    ? cfbosInv.getBalanceDue() : cfbosInv.getTotalAmount();
+            if (paidAmount != null && expected != null && paidAmount.compareTo(expected) != 0) {
+                log.error("[WebhookAmountMismatch] CfbosInvoice {} expected={} got={}",
+                        cfbosInv.getInvoiceNumber(), expected, paidAmount);
+                return;
+            }
+            BigDecimal settled = paidAmount != null ? paidAmount : (expected != null ? expected : BigDecimal.ZERO);
+            cfbosInv.setAmountPaid((cfbosInv.getAmountPaid() != null ? cfbosInv.getAmountPaid() : BigDecimal.ZERO).add(settled));
+            cfbosInv.setBalanceDue(BigDecimal.ZERO);
+            cfbosInv.setStatus(InvoiceStatus.PAID);
+            cfbosInvoiceRepository.save(cfbosInv);
+            if (generalLedgerEntryService != null && cfbosInv.getCommunityId() != null && settled.compareTo(BigDecimal.ZERO) > 0) {
+                generalLedgerEntryService.postDoubleEntry(
+                        cfbosInv.getCommunityId(),
+                        "1010", "1100",
+                        settled,
+                        "Razorpay payment " + (rrn != null ? rrn : paymentId) + " for " + cfbosInv.getInvoiceNumber(),
+                        "PAYMENT",
+                        "CFBOS-INV-" + cfbosInv.getId(),
+                        java.time.LocalDate.now());
+            }
+            return;
+        }
+
+        // 3. Fallback: settle legacy maintenance Invoice if invoiceId is specified in webhook notes
+        final BigDecimal expectedPaidAmount = paidAmount;
+        if (invoiceRepository != null && notes.get("invoiceId") != null) {
+            try {
+                Long invId = Long.parseLong(notes.get("invoiceId").toString());
+                invoiceRepository.findById(invId).ifPresent(inv -> {
+                    if (expectedPaidAmount != null && inv.getTotalAmount() != null
+                            && expectedPaidAmount.compareTo(inv.getTotalAmount()) != 0) {
+                        log.error("[WebhookAmountMismatch] Invoice {} expected={} got={}",
+                                inv.getId(), inv.getTotalAmount(), expectedPaidAmount);
+                        return;
+                    }
+                    inv.setStatus("PAID");
+                    inv.setPaidAt(java.time.LocalDateTime.now());
+                    invoiceRepository.save(inv);
+                    if (generalLedgerEntryService != null && inv.getCommunity() != null && inv.getTotalAmount() != null) {
+                        generalLedgerEntryService.postDoubleEntry(
+                                inv.getCommunity().getId(),
+                                "1010", "1100",
+                                inv.getTotalAmount(),
+                                "Webhook settlement for " + inv.getInvoiceNumber(),
+                                "PAYMENT",
+                                "INV-" + inv.getId(),
+                                java.time.LocalDate.now());
+                    }
+                });
+            } catch (NumberFormatException ignored) {}
         }
     }
 

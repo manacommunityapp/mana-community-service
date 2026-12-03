@@ -1,13 +1,23 @@
 package com.manacommunity.api.procurement.service;
 
+import com.manacommunity.api.accounting.dto.AccountingDtos;
+import com.manacommunity.api.accounting.service.StatutoryTaxRuleService;
+import com.manacommunity.api.finance.entity.SocietyVendorBill;
+import com.manacommunity.api.finance.ledger.GeneralLedgerEntryService;
+import com.manacommunity.api.finance.repository.SocietyVendorBillRepository;
+import com.manacommunity.api.finance.service.AccountingFreezeChecker;
 import com.manacommunity.api.procurement.entity.*;
 import com.manacommunity.api.procurement.repository.*;
+import com.manacommunity.api.service.BudgetService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -23,6 +33,21 @@ public class ThreeWayMatchingService {
     private final ProcGoodsReceiptRepository grnRepo;
     private final ProcVendorInvoiceRepository invoiceRepo;
     private final ProcApprovalWorkflowRepository approvalRepo;
+
+    @Autowired(required = false)
+    private GeneralLedgerEntryService generalLedgerEntryService;
+
+    @Autowired(required = false)
+    private StatutoryTaxRuleService statutoryTaxRuleService;
+
+    @Autowired(required = false)
+    private BudgetService budgetService;
+
+    @Autowired(required = false)
+    private AccountingFreezeChecker accountingFreezeChecker;
+
+    @Autowired(required = false)
+    private SocietyVendorBillRepository vendorBillRepository;
 
     @Transactional
     public MatchResult performThreeWayMatch(Long invoiceId) {
@@ -70,6 +95,9 @@ public class ThreeWayMatchingService {
                         "PO → GRN → Invoice matched. Amount >" + MAKER_CHECKER_THRESHOLD + ", approval initiated.",
                         workflow.getId());
             }
+            invoice.setStatus(ProcVendorInvoice.InvoiceStatus.APPROVED);
+            invoiceRepo.save(invoice);
+            postApprovedInvoiceToGlAndBudget(invoice);
             return new MatchResult(true, "FULL_MATCH", "PO → GRN → Invoice matched. Auto-approved (below threshold).", null);
         }
 
@@ -164,6 +192,7 @@ public class ThreeWayMatchingService {
                 if (invoice != null) {
                     invoice.setStatus(ProcVendorInvoice.InvoiceStatus.APPROVED);
                     invoiceRepo.save(invoice);
+                    postApprovedInvoiceToGlAndBudget(invoice);
                 }
                 log.info("Invoice {} FULLY APPROVED (₹{})", wf.getInvoiceNumber(), wf.getAmount());
                 return new ApprovalStepResult(true, "Secretary approved. Invoice fully approved for payment.",
@@ -171,6 +200,112 @@ public class ThreeWayMatchingService {
             }
             default -> {
                 return new ApprovalStepResult(false, "Unknown approval level", wf.getCurrentLevel().name(), null);
+            }
+        }
+    }
+
+    /**
+     * Applies statutory TDS deduction via {@link StatutoryTaxRuleService} (or default Section 194C 2%)
+     * and computes net payable amount.
+     */
+    public void applyStatutoryTds(ProcVendorInvoice invoice, String vendorPan, String tdsSection) {
+        BigDecimal gross = invoice.getInvoiceAmount() != null ? invoice.getInvoiceAmount() : BigDecimal.ZERO;
+        BigDecimal gst = invoice.getGstAmount() != null ? invoice.getGstAmount() : BigDecimal.ZERO;
+        BigDecimal tds = invoice.getTdsDeducted() != null ? invoice.getTdsDeducted() : BigDecimal.ZERO;
+
+        if (tds.compareTo(BigDecimal.ZERO) == 0 && gross.compareTo(BigDecimal.ZERO) > 0) {
+            String section = tdsSection != null && !tdsSection.isBlank() ? tdsSection : "194C";
+            if (statutoryTaxRuleService != null && vendorPan != null && !vendorPan.isBlank()) {
+                long grossPaise = gross.multiply(new BigDecimal("100")).longValue();
+                AccountingDtos.VendorTdsResult res = statutoryTaxRuleService.calculateVendorTds(
+                        new AccountingDtos.VendorTdsRequest(
+                                invoice.getCommunityId() != null ? invoice.getCommunityId() : 1L,
+                                BudgetService.currentFinancialYearCode(),
+                                (invoice.getInvoiceDate() != null ? invoice.getInvoiceDate() : LocalDate.now()).toString(),
+                                invoice.getInvoiceNumber(),
+                                vendorPan,
+                                null,
+                                section,
+                                grossPaise,
+                                true));
+                tds = BigDecimal.valueOf(res.tdsDeductedPaise(), 2);
+            } else if ("194J".equalsIgnoreCase(section)) {
+                tds = gross.multiply(new BigDecimal("0.10")).setScale(2, RoundingMode.HALF_UP);
+            } else if ("194C".equalsIgnoreCase(section) && gross.compareTo(new BigDecimal("30000")) > 0) {
+                tds = gross.multiply(new BigDecimal("0.02")).setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+        invoice.setTdsDeducted(tds);
+        invoice.setNetPayable(gross.add(gst).subtract(tds));
+    }
+
+    @Transactional
+    public void postApprovedInvoiceToGlAndBudget(ProcVendorInvoice invoice) {
+        LocalDate postDate = invoice.getInvoiceDate() != null ? invoice.getInvoiceDate() : LocalDate.now();
+        if (accountingFreezeChecker != null && invoice.getCommunityId() != null) {
+            accountingFreezeChecker.assertNotFrozen(invoice.getCommunityId(), postDate);
+        }
+
+        BigDecimal baseAmount = invoice.getInvoiceAmount() != null ? invoice.getInvoiceAmount() : BigDecimal.ZERO;
+        BigDecimal gstAmount = invoice.getGstAmount() != null ? invoice.getGstAmount() : BigDecimal.ZERO;
+        BigDecimal tdsAmount = invoice.getTdsDeducted() != null ? invoice.getTdsDeducted() : BigDecimal.ZERO;
+        BigDecimal grossTotal = baseAmount.add(gstAmount);
+        BigDecimal netPayable = invoice.getNetPayable() != null
+                ? invoice.getNetPayable()
+                : grossTotal.subtract(tdsAmount);
+
+        if (budgetService != null && invoice.getCommunityId() != null) {
+            String catRaw = invoice.getPurchaseOrder() != null ? invoice.getPurchaseOrder().getCategory() : "OpEx_Maintenance";
+            budgetService.assertWithinBudgetAndConsume(
+                    invoice.getCommunityId(),
+                    BudgetService.currentFinancialYearCode(),
+                    BudgetService.mapCategory(catRaw),
+                    grossTotal);
+        }
+
+        if (generalLedgerEntryService != null && invoice.getCommunityId() != null && grossTotal.compareTo(BigDecimal.ZERO) > 0) {
+            // Dr Repairs & Maintenance / Procurement Expense (5200), Cr Vendor Payables (2030)
+            generalLedgerEntryService.postDoubleEntry(
+                    invoice.getCommunityId(),
+                    "5200", "2030",
+                    grossTotal,
+                    "Procurement invoice approved: " + invoice.getInvoiceNumber(),
+                    "PROC_INVOICE",
+                    "PROC-INV-" + invoice.getId(),
+                    postDate);
+            if (tdsAmount.compareTo(BigDecimal.ZERO) > 0) {
+                // Dr Vendor Payables (2030), Cr TDS Payable (2150)
+                generalLedgerEntryService.postDoubleEntry(
+                        invoice.getCommunityId(),
+                        "2030", "2150",
+                        tdsAmount,
+                        "TDS deducted on procurement invoice: " + invoice.getInvoiceNumber(),
+                        "PROC_TDS",
+                        "PROC-INV-" + invoice.getId(),
+                        postDate);
+            }
+        }
+
+        if (vendorBillRepository != null && invoice.getCommunityId() != null) {
+            String billNo = "PROC-" + invoice.getInvoiceNumber();
+            boolean exists = vendorBillRepository.findByCommunityIdOrderByCreatedAtDesc(invoice.getCommunityId())
+                    .stream().anyMatch(b -> billNo.equals(b.getBillNumber()));
+            if (!exists) {
+                vendorBillRepository.save(SocietyVendorBill.builder()
+                        .communityId(invoice.getCommunityId())
+                        .billNumber(billNo)
+                        .vendorName(invoice.getPurchaseOrder() != null ? invoice.getPurchaseOrder().getVendorName() : "Vendor")
+                        .billDate(postDate)
+                        .dueDate(invoice.getDueDate())
+                        .description("3-way matched PO "
+                                + (invoice.getPurchaseOrder() != null ? invoice.getPurchaseOrder().getPoNumber() : ""))
+                        .grossAmount(baseAmount)
+                        .gstAmount(gstAmount)
+                        .tdsAmount(tdsAmount)
+                        .netPayable(netPayable)
+                        .balanceDue(netPayable)
+                        .status(SocietyVendorBill.BillStatus.APPROVED)
+                        .build());
             }
         }
     }

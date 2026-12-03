@@ -58,6 +58,34 @@ public class BillingController {
     private final AppUserRepository appUserRepository;
     private final CommunityRepository communityRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.ErpPdfGeneratorService pdfGeneratorService;
+
+    @GetMapping(value = "/invoices/{id}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> downloadInvoicePdf(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        Long communityId = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
+        Invoice invoice = invoiceRepository.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new IllegalArgumentException("Invoice not found: " + id));
+        if (!com.manacommunity.api.rbac.service.ErpTenantGuard.isCommunityStaff(principal)
+                && (invoice.getResident() == null || !caller.getId().equals(invoice.getResident().getId()))) {
+            throw new org.springframework.security.access.AccessDeniedException("Access denied to invoice PDF.");
+        }
+        var generator = pdfGeneratorService != null
+                ? pdfGeneratorService : new com.manacommunity.api.finance.service.ErpPdfGeneratorService();
+        byte[] pdf = generator.generateMaintenanceInvoicePdf(invoice);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"invoice-" + invoice.getId() + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf);
+    }
+
     public BillingController(InvoiceRepository invoiceRepository,
                              BillingService billingService,
                              LoggedInUserService loggedInUserService,
@@ -108,6 +136,22 @@ public class BillingController {
         return ResponseEntity.ok(invoices.map(this::toInvoiceResponse));
     }
 
+    @GetMapping("/my-bill")
+    public ResponseEntity<ResidentInvoiceResponse> getMyCurrentBill(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
+            @RequestParam(required = false) String flatNumber) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        List<Invoice> myInvoices = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(caller.getId());
+        return myInvoices.stream()
+                .filter(i -> i.getStatus() != null && Set.of("UNPAID", "OVERDUE", "PARTIAL").contains(i.getStatus().toUpperCase(java.util.Locale.ROOT)))
+                .filter(i -> communityId == null || (i.getCommunity() != null && communityId.equals(i.getCommunity().getId())))
+                .filter(i -> flatNumber == null || flatNumber.isBlank() || (caller.getFlatNo() != null && flatNumber.equalsIgnoreCase(caller.getFlatNo())))
+                .findFirst()
+                .map(i -> ResponseEntity.ok(toInvoiceResponse(i)))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
     @PostMapping("/invoices/{id}/pay")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<ResidentInvoiceResponse> markAsPaid(
@@ -143,12 +187,13 @@ public class BillingController {
         BigDecimal sinkingFund = zero(body.sinkingFund());
         BigDecimal waterCharges = zero(body.waterChargesPerUnit());
         BigDecimal dgCharges = zero(body.dgCharges());
-        if (maintenancePerSqft.signum() > 0) {
+        if (maintenancePerSqft.signum() > 0 && canonicalBillingHelper == null) {
             throw new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
                     "Per-square-foot billing is unavailable until verified flat-area records are connected.");
         }
-        if (sinkingFund.signum() == 0 && waterCharges.signum() == 0 && dgCharges.signum() == 0) {
+        if (maintenancePerSqft.signum() == 0 && sinkingFund.signum() == 0
+                && waterCharges.signum() == 0 && dgCharges.signum() == 0) {
             throw new IllegalArgumentException("At least one positive billing charge is required.");
         }
         boolean applyGst = body.applyGst() == null || body.applyGst();
@@ -161,13 +206,25 @@ public class BillingController {
 
         int generated = 0;
         for (AppUser resident : residents) {
-            BigDecimal taxable = sinkingFund.add(waterCharges).add(dgCharges);
+            BigDecimal sqft = canonicalBillingHelper != null
+                    ? canonicalBillingHelper.resolveResidentFlatSqft(resident, communityId)
+                    : new BigDecimal("1000.00");
+            BigDecimal areaCharge = maintenancePerSqft.multiply(sqft).setScale(2, java.math.RoundingMode.HALF_UP);
+            BigDecimal gstSubjectCharges = areaCharge.add(sinkingFund).add(dgCharges);
+            BigDecimal taxable = gstSubjectCharges.add(waterCharges);
             BigDecimal cgst = BigDecimal.ZERO;
             BigDecimal sgst = BigDecimal.ZERO;
             if (applyGst) {
-                BillingService.GstBreakdown gst = billingService.calculateGst(taxable);
-                cgst = gst.cgst();
-                sgst = gst.sgst();
+                if (canonicalBillingHelper != null) {
+                    var gst = canonicalBillingHelper.computeRwaMaintenanceGst(
+                            gstSubjectCharges, waterCharges, canonicalBillingHelper.isCommunityGstRegistered(community));
+                    cgst = gst.cgst();
+                    sgst = gst.sgst();
+                } else {
+                    BillingService.GstBreakdown gst = billingService.calculateGst(gstSubjectCharges);
+                    cgst = gst.cgst();
+                    sgst = gst.sgst();
+                }
             }
             BigDecimal total = taxable.add(cgst).add(sgst);
             String invoiceNumber = String.format("INV-%s-%04d", datePrefix, baseSeq + generated + 1);

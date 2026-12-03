@@ -1,5 +1,10 @@
 package com.manacommunity.api.iot.metering;
 
+import com.manacommunity.api.cfbos.invoice.entity.CfbosInvoice;
+import com.manacommunity.api.cfbos.invoice.entity.CfbosInvoiceLine;
+import com.manacommunity.api.cfbos.invoice.enums.InvoiceStatus;
+import com.manacommunity.api.cfbos.invoice.enums.InvoiceType;
+import com.manacommunity.api.cfbos.invoice.repository.CfbosInvoiceRepository;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.iot.metering.MeteringEnums.*;
 import com.manacommunity.api.iot.metering.dto.MeteringDtos.*;
@@ -7,8 +12,11 @@ import com.manacommunity.api.iot.metering.engine.MeterPulseIngestionEngine;
 import com.manacommunity.api.iot.metering.engine.UtilityTierSlabEngine;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.repository.CommunityRepository;
+import com.manacommunity.api.resident.repository.CommunityFlatRepository;
+import com.manacommunity.api.resident.repository.FlatMembershipRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -16,6 +24,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +44,15 @@ public class SmartMeterServiceImpl implements SmartMeterService {
     private final MeterPulseIngestionEngine ingestionEngine;
     private final UtilityTierSlabEngine slabEngine;
     private final SimpMessagingTemplate messagingTemplate;
+
+    @Autowired(required = false)
+    private CfbosInvoiceRepository cfbosInvoiceRepository;
+
+    @Autowired(required = false)
+    private CommunityFlatRepository communityFlatRepository;
+
+    @Autowired(required = false)
+    private FlatMembershipRepository flatMembershipRepository;
 
     @Override
     @Transactional
@@ -187,9 +206,67 @@ public class SmartMeterServiceImpl implements SmartMeterService {
         List<MeterBillingCycleDto> dtos = new ArrayList<>();
 
         for (MeterBillingCycleSummary s : summaries) {
-            // Simulated CFBOS invoice link
+            if (s.getBillingStatus() == MeterBillingStatus.BILLED_IN_CFBOS && s.getCfbosInvoiceId() != null) {
+                dtos.add(mapToSummaryDto(s));
+                continue;
+            }
+            if (cfbosInvoiceRepository != null && s.getSlabAmount() != null && s.getSlabAmount().compareTo(BigDecimal.ZERO) > 0) {
+                BigDecimal amount = s.getSlabAmount().setScale(2, RoundingMode.HALF_UP);
+                Long propertyId = null;
+                Long residentId = null;
+                if (communityFlatRepository != null && s.getUnitNumber() != null) {
+                    var matchingFlat = communityFlatRepository.findByCommunityId(communityId).stream()
+                            .filter(f -> s.getUnitNumber().equalsIgnoreCase(f.getFlatNumber()))
+                            .findFirst()
+                            .orElse(null);
+                    if (matchingFlat != null) {
+                        propertyId = matchingFlat.getId();
+                        if (flatMembershipRepository != null) {
+                            residentId = flatMembershipRepository.findByFlatIdAndIsPrimaryResidentTrue(matchingFlat.getId())
+                                    .map(fm -> fm.getUser() != null ? fm.getUser().getId() : null)
+                                    .orElse(null);
+                        }
+                    }
+                }
+                String invoiceNumber = "UTL-" + communityId + "-" + billingMonth.replace("-", "") + "-" + s.getId();
+                CfbosInvoice invoice = CfbosInvoice.builder()
+                        .invoiceNumber(invoiceNumber)
+                        .invoiceDate(LocalDate.now())
+                        .dueDate(LocalDate.now().plusDays(15))
+                        .communityId(communityId)
+                        .propertyId(propertyId)
+                        .residentId(residentId)
+                        .sourceModule("SMART_METERING")
+                        .sourceReferenceType("METER_BILLING_CYCLE")
+                        .sourceReferenceId(s.getId())
+                        .invoiceType(InvoiceType.UTILITY)
+                        .status(InvoiceStatus.ISSUED)
+                        .subtotal(amount)
+                        .taxableAmount(amount)
+                        .totalAmount(amount)
+                        .balanceDue(amount)
+                        .notes("Utility meter billing for unit " + s.getUnitNumber() + " (" + s.getMeterType() + ", " + billingMonth + ")")
+                        .lines(new ArrayList<>())
+                        .build();
+                invoice.getLines().add(CfbosInvoiceLine.builder()
+                        .invoice(invoice)
+                        .description(s.getMeterType() + " consumption (" + s.getTotalUnitsConsumed() + " units) - Unit " + s.getUnitNumber())
+                        .hsnSacCode("2716")
+                        .quantity(s.getTotalUnitsConsumed() != null ? s.getTotalUnitsConsumed() : BigDecimal.ONE)
+                        .rate(s.getTotalUnitsConsumed() != null && s.getTotalUnitsConsumed().compareTo(BigDecimal.ZERO) > 0
+                                ? amount.divide(s.getTotalUnitsConsumed(), 2, RoundingMode.HALF_UP)
+                                : amount)
+                        .amount(amount)
+                        .taxableAmount(amount)
+                        .totalAmount(amount)
+                        .lineOrder(1)
+                        .build());
+                CfbosInvoice savedInv = cfbosInvoiceRepository.save(invoice);
+                s.setCfbosInvoiceId(savedInv.getId());
+            } else if (cfbosInvoiceRepository == null) {
+                throw new IllegalStateException("CFBOS invoice repository is required for smart-meter billing sync.");
+            }
             s.setBillingStatus(MeterBillingStatus.BILLED_IN_CFBOS);
-            s.setCfbosInvoiceId(1000L + s.getId());
             summaryRepository.save(s);
             dtos.add(mapToSummaryDto(s));
         }

@@ -93,7 +93,10 @@ public class SocietyFinanceController {
         if (principal != null && principal.getCommunityId() != null) {
             return principal.getCommunityId();
         }
-        return user != null && user.getCommunity() != null ? resolveCommunityId(principal, user) : null;
+        if (user != null && user.getCommunity() != null) {
+            return user.getCommunity().getId();
+        }
+        return com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal);
     }
 
     private boolean isSuperAdmin(UserPrincipal principal) {
@@ -141,6 +144,26 @@ public class SocietyFinanceController {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(service.getGstSummary(resolveCommunityId(principal, user), month));
+    }
+
+    @GetMapping("/reports/cash-book")
+    public ResponseEntity<Map<String, Object>> cashBook(
+            @RequestParam(required = false) java.time.LocalDate from,
+            @RequestParam(required = false) java.time.LocalDate to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(service.getCashBook(resolveCommunityId(principal, user), from, to));
+    }
+
+    @GetMapping("/reports/bank-book")
+    public ResponseEntity<Map<String, Object>> bankBook(
+            @RequestParam(required = false) java.time.LocalDate from,
+            @RequestParam(required = false) java.time.LocalDate to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(service.getBankBook(resolveCommunityId(principal, user), from, to));
     }
 
     // ── Vendor Bills ──────────────────────────────────────────────
