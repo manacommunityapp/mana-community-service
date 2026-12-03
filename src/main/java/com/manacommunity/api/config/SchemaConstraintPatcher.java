@@ -2628,15 +2628,7 @@ public class SchemaConstraintPatcher {
 
                             -- Ensure valid FK constraint pointing to event_community
                             IF NOT EXISTS (
-                              SELECT 1
-                              FROM information_schema.table_constraints tc
-                              JOIN information_schema.constraint_column_usage ccu
-                                ON tc.constraint_name = ccu.constraint_name
-                               AND tc.table_schema = ccu.table_schema
-                              WHERE tc.table_schema = 'manacommunity'
-                                AND tc.table_name = 'event_ticket_categories'
-                                AND tc.constraint_type = 'FOREIGN KEY'
-                                AND ccu.table_name = 'event_community'
+                              SELECT 1 FROM pg_constraint WHERE conname = 'fk_event_ticket_categories_event'
                             ) THEN
                               ALTER TABLE manacommunity.event_ticket_categories
                                 ADD CONSTRAINT fk_event_ticket_categories_event
