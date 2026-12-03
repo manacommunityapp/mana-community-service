@@ -1,22 +1,34 @@
-CREATE TYPE document_category AS ENUM (
+DO $$ BEGIN
+  CREATE TYPE document_category AS ENUM (
   'RENTAL_AGREEMENT', 'DOCTOR_DOCUMENT', 'VENDOR_KYC',
   'SPORTS_WAIVER', 'INSURANCE_DOCUMENT', 'INVOICE',
   'EVENT_SPONSORSHIP_CONTRACT', 'GOVERNANCE_RECORD', 'OTHER'
 );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TYPE document_status AS ENUM (
+DO $$ BEGIN
+  CREATE TYPE document_status AS ENUM (
   'PENDING_SCAN', 'ACTIVE', 'EXPIRED', 'ARCHIVED', 'DELETED'
 );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TYPE doc_scan_status AS ENUM (
+DO $$ BEGIN
+  CREATE TYPE doc_scan_status AS ENUM (
   'PENDING', 'CLEAN', 'INFECTED', 'SCAN_FAILED'
 );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TYPE doc_access_level AS ENUM (
+DO $$ BEGIN
+  CREATE TYPE doc_access_level AS ENUM (
   'OWNER_ONLY', 'COMMUNITY_ADMIN', 'COMMUNITY', 'PUBLIC'
 );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE document (
+CREATE TABLE IF NOT EXISTS document (
   id                   BIGSERIAL PRIMARY KEY,
   community_id         BIGINT       NOT NULL,
   title                VARCHAR(255) NOT NULL,
@@ -36,7 +48,7 @@ CREATE TABLE document (
   updated_at           TIMESTAMP    NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE document_version (
+CREATE TABLE IF NOT EXISTS document_version (
   id                BIGSERIAL PRIMARY KEY,
   document_id       BIGINT       NOT NULL REFERENCES document(id),
   version_number    INT          NOT NULL DEFAULT 1,
@@ -54,7 +66,7 @@ CREATE TABLE document_version (
   UNIQUE(document_id, version_number)
 );
 
-CREATE TABLE document_access_grant (
+CREATE TABLE IF NOT EXISTS document_access_grant (
   id           BIGSERIAL PRIMARY KEY,
   document_id  BIGINT      NOT NULL REFERENCES document(id),
   grantee_type VARCHAR(30) NOT NULL,
@@ -66,7 +78,7 @@ CREATE TABLE document_access_grant (
   UNIQUE(document_id, grantee_type, grantee_id, permission)
 );
 
-CREATE TABLE document_download_log (
+CREATE TABLE IF NOT EXISTS document_download_log (
   id                  BIGSERIAL PRIMARY KEY,
   document_id         BIGINT    NOT NULL REFERENCES document(id),
   version_id          BIGINT    NOT NULL REFERENCES document_version(id),
@@ -75,11 +87,11 @@ CREATE TABLE document_download_log (
   downloaded_at       TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_doc_community   ON document(community_id, status);
-CREATE INDEX idx_doc_entity      ON document(entity_type, entity_id);
-CREATE INDEX idx_doc_owner       ON document(owner_user_id);
-CREATE INDEX idx_doc_category    ON document(community_id, category);
-CREATE INDEX idx_doc_expires     ON document(expires_at) WHERE expires_at IS NOT NULL AND status = 'ACTIVE';
-CREATE INDEX idx_dv_document     ON document_version(document_id, is_current);
-CREATE INDEX idx_ddl_document    ON document_download_log(document_id, downloaded_at DESC);
-CREATE INDEX idx_dag_document    ON document_access_grant(document_id);
+CREATE INDEX IF NOT EXISTS idx_doc_community   ON document(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_doc_entity      ON document(entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_doc_owner       ON document(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_doc_category    ON document(community_id, category);
+CREATE INDEX IF NOT EXISTS idx_doc_expires     ON document(expires_at) WHERE expires_at IS NOT NULL AND status = 'ACTIVE';
+CREATE INDEX IF NOT EXISTS idx_dv_document     ON document_version(document_id, is_current);
+CREATE INDEX IF NOT EXISTS idx_ddl_document    ON document_download_log(document_id, downloaded_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dag_document    ON document_access_grant(document_id);

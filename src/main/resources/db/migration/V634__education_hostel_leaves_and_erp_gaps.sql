@@ -1,7 +1,7 @@
 -- Formal School/College ERP Gap Closure:
 -- 1. Hostel Leave / Out-Pass & Warden Gate Check-In/Check-Out (education_hostel_leaves)
 
-CREATE TABLE manacommunity.education_hostel_leaves (
+CREATE TABLE IF NOT EXISTS manacommunity.education_hostel_leaves (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -29,9 +29,9 @@ CREATE TABLE manacommunity.education_hostel_leaves (
         REFERENCES manacommunity.education_students(id, institution_id, community_id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_edu_hostel_leaves_inst_status
+CREATE INDEX IF NOT EXISTS idx_edu_hostel_leaves_inst_status
     ON manacommunity.education_hostel_leaves (institution_id, community_id, status, created_at DESC);
-CREATE INDEX idx_edu_hostel_leaves_student
+CREATE INDEX IF NOT EXISTS idx_edu_hostel_leaves_student
     ON manacommunity.education_hostel_leaves (student_id, starts_at DESC);
 
 ALTER TABLE manacommunity.education_hostel_leaves ENABLE ROW LEVEL SECURITY;

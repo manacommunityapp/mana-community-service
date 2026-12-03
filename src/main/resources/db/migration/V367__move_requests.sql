@@ -1,7 +1,13 @@
-CREATE TYPE move_type AS ENUM ('MOVE_IN','MOVE_OUT');
-CREATE TYPE move_status AS ENUM ('REQUESTED','APPROVED','IN_PROGRESS','COMPLETED','CANCELLED','REJECTED');
+DO $$ BEGIN
+  CREATE TYPE move_type AS ENUM ('MOVE_IN','MOVE_OUT');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE move_status AS ENUM ('REQUESTED','APPROVED','IN_PROGRESS','COMPLETED','CANCELLED','REJECTED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE move_request (
+CREATE TABLE IF NOT EXISTS move_request (
     id               BIGSERIAL PRIMARY KEY,
     community_id     BIGINT NOT NULL,
     resident_user_id BIGINT NOT NULL,
@@ -22,7 +28,7 @@ CREATE TABLE move_request (
     updated_at       TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE move_checklist_item (
+CREATE TABLE IF NOT EXISTS move_checklist_item (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     move_type       move_type NOT NULL,
@@ -31,7 +37,7 @@ CREATE TABLE move_checklist_item (
     display_order   INT NOT NULL DEFAULT 0
 );
 
-CREATE TABLE move_checklist_completion (
+CREATE TABLE IF NOT EXISTS move_checklist_completion (
     id                BIGSERIAL PRIMARY KEY,
     move_request_id   BIGINT NOT NULL REFERENCES move_request(id),
     checklist_item_id BIGINT NOT NULL REFERENCES move_checklist_item(id),
@@ -54,5 +60,5 @@ INSERT INTO move_checklist_item (community_id, move_type, item_name, is_mandator
 (0, 'MOVE_OUT', 'Security deposit refund processed', FALSE, 4),
 (0, 'MOVE_OUT', 'NOC from RWA',                      TRUE,  5);
 
-CREATE INDEX idx_move_comm ON move_request(community_id, status);
-CREATE INDEX idx_move_res  ON move_request(resident_user_id);
+CREATE INDEX IF NOT EXISTS idx_move_comm ON move_request(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_move_res  ON move_request(resident_user_id);

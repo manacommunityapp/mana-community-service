@@ -2,7 +2,7 @@
 -- Note: utility metering (water/electricity/gas) already handled by smart_meters (V146).
 -- This extends the IoT estate to environmental, structural, and emergency sensors.
 
-CREATE TABLE iot_sensors (
+CREATE TABLE IF NOT EXISTS iot_sensors (
   id                       BIGSERIAL PRIMARY KEY,
   community_id             BIGINT NOT NULL,
   sensor_name              VARCHAR(200) NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE iot_sensors (
   created_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE sensor_telemetry (
+CREATE TABLE IF NOT EXISTS sensor_telemetry (
   id            BIGSERIAL,
   sensor_id     BIGINT NOT NULL,
   community_id  BIGINT NOT NULL,
@@ -32,19 +32,19 @@ CREATE TABLE sensor_telemetry (
   quality       VARCHAR(20) NOT NULL DEFAULT 'GOOD'  -- GOOD, ESTIMATED, BAD
 ) PARTITION BY RANGE (reading_at);
 
-CREATE TABLE sensor_telemetry_2025_11 PARTITION OF sensor_telemetry
+CREATE TABLE IF NOT EXISTS sensor_telemetry_2025_11 PARTITION OF sensor_telemetry
   FOR VALUES FROM ('2025-11-01') TO ('2025-12-01');
-CREATE TABLE sensor_telemetry_2025_12 PARTITION OF sensor_telemetry
+CREATE TABLE IF NOT EXISTS sensor_telemetry_2025_12 PARTITION OF sensor_telemetry
   FOR VALUES FROM ('2025-12-01') TO ('2026-01-01');
-CREATE TABLE sensor_telemetry_2026_01 PARTITION OF sensor_telemetry
+CREATE TABLE IF NOT EXISTS sensor_telemetry_2026_01 PARTITION OF sensor_telemetry
   FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
-CREATE TABLE sensor_telemetry_2026_02 PARTITION OF sensor_telemetry
+CREATE TABLE IF NOT EXISTS sensor_telemetry_2026_02 PARTITION OF sensor_telemetry
   FOR VALUES FROM ('2026-02-01') TO ('2026-03-01');
-CREATE TABLE sensor_telemetry_2026_03 PARTITION OF sensor_telemetry
+CREATE TABLE IF NOT EXISTS sensor_telemetry_2026_03 PARTITION OF sensor_telemetry
   FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
-CREATE TABLE sensor_telemetry_default PARTITION OF sensor_telemetry DEFAULT;
+CREATE TABLE IF NOT EXISTS sensor_telemetry_default PARTITION OF sensor_telemetry DEFAULT;
 
-CREATE TABLE sensor_alert_configs (
+CREATE TABLE IF NOT EXISTS sensor_alert_configs (
   id               BIGSERIAL PRIMARY KEY,
   sensor_id        BIGINT NOT NULL REFERENCES iot_sensors(id),
   alert_type       VARCHAR(50) NOT NULL,
@@ -57,7 +57,7 @@ CREATE TABLE sensor_alert_configs (
   is_active        BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-CREATE TABLE sensor_anomaly_events (
+CREATE TABLE IF NOT EXISTS sensor_anomaly_events (
   id               BIGSERIAL PRIMARY KEY,
   sensor_id        BIGINT NOT NULL REFERENCES iot_sensors(id),
   community_id     BIGINT NOT NULL,
@@ -72,7 +72,7 @@ CREATE TABLE sensor_anomaly_events (
   detected_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_iot_sensors_community ON iot_sensors(community_id, sensor_type);
-CREATE INDEX idx_telemetry_sensor ON sensor_telemetry(sensor_id, reading_at DESC);
-CREATE INDEX idx_anomaly_community_open ON sensor_anomaly_events(community_id, severity, detected_at DESC)
+CREATE INDEX IF NOT EXISTS idx_iot_sensors_community ON iot_sensors(community_id, sensor_type);
+CREATE INDEX IF NOT EXISTS idx_telemetry_sensor ON sensor_telemetry(sensor_id, reading_at DESC);
+CREATE INDEX IF NOT EXISTS idx_anomaly_community_open ON sensor_anomaly_events(community_id, severity, detected_at DESC)
   WHERE resolved_at IS NULL;

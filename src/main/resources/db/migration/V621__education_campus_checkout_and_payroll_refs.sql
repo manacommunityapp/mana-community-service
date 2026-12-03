@@ -10,4 +10,4 @@ ALTER TABLE manacommunity.education_fee_refunds
     ADD CONSTRAINT education_fee_refunds_status_check CHECK (status IN ('PENDING','APPROVED','REJECTED','PROCESSING','PAID')),
     ADD COLUMN gateway_payment_id VARCHAR(100),
     ADD COLUMN gateway_refund_id VARCHAR(100);
-CREATE UNIQUE INDEX uq_education_gateway_refund ON manacommunity.education_fee_refunds(gateway_refund_id) WHERE gateway_refund_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_gateway_refund ON manacommunity.education_fee_refunds(gateway_refund_id) WHERE gateway_refund_id IS NOT NULL;

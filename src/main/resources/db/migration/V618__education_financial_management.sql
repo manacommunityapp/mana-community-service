@@ -17,7 +17,7 @@ ALTER TABLE finance_invoice ADD COLUMN IF NOT EXISTS related_entity_type VARCHAR
 ALTER TABLE finance_invoice ADD COLUMN IF NOT EXISTS related_entity_id BIGINT;
 UPDATE finance_invoice SET fund_owner_id = community_id WHERE fund_owner_id IS NULL;
 
-CREATE TABLE manacommunity.education_fee_structures (
+CREATE TABLE IF NOT EXISTS manacommunity.education_fee_structures (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -32,7 +32,7 @@ CREATE TABLE manacommunity.education_fee_structures (
     FOREIGN KEY (academic_year_id, institution_id, community_id) REFERENCES manacommunity.education_academic_years(id, institution_id, community_id),
     UNIQUE (id, institution_id, community_id)
 );
-CREATE TABLE manacommunity.education_fee_structure_lines (
+CREATE TABLE IF NOT EXISTS manacommunity.education_fee_structure_lines (
     id BIGSERIAL PRIMARY KEY,
     structure_id BIGINT NOT NULL REFERENCES manacommunity.education_fee_structures(id) ON DELETE CASCADE,
     community_id BIGINT NOT NULL,
@@ -43,7 +43,7 @@ CREATE TABLE manacommunity.education_fee_structure_lines (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (structure_id, fee_code)
 );
-CREATE TABLE manacommunity.education_installment_plans (
+CREATE TABLE IF NOT EXISTS manacommunity.education_installment_plans (
     id BIGSERIAL PRIMARY KEY,
     structure_id BIGINT NOT NULL REFERENCES manacommunity.education_fee_structures(id) ON DELETE CASCADE,
     community_id BIGINT NOT NULL,
@@ -53,7 +53,7 @@ CREATE TABLE manacommunity.education_installment_plans (
     percentage NUMERIC(5,2) NOT NULL CHECK (percentage > 0 AND percentage <= 100),
     UNIQUE (structure_id, sequence_number)
 );
-CREATE TABLE manacommunity.education_student_fee_awards (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_fee_awards (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -72,7 +72,7 @@ CREATE TABLE manacommunity.education_student_fee_awards (
     FOREIGN KEY (student_id, institution_id, community_id) REFERENCES manacommunity.education_students(id, institution_id, community_id),
     FOREIGN KEY (academic_year_id, institution_id, community_id) REFERENCES manacommunity.education_academic_years(id, institution_id, community_id)
 );
-CREATE TABLE manacommunity.education_fee_invoices (
+CREATE TABLE IF NOT EXISTS manacommunity.education_fee_invoices (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -91,8 +91,8 @@ CREATE TABLE manacommunity.education_fee_invoices (
     FOREIGN KEY (student_id, institution_id, community_id) REFERENCES manacommunity.education_students(id, institution_id, community_id),
     FOREIGN KEY (academic_year_id, institution_id, community_id) REFERENCES manacommunity.education_academic_years(id, institution_id, community_id)
 );
-CREATE INDEX idx_education_fee_invoice_due ON manacommunity.education_fee_invoices(institution_id, community_id, status, created_at);
-CREATE TABLE manacommunity.education_fee_payments (
+CREATE INDEX IF NOT EXISTS idx_education_fee_invoice_due ON manacommunity.education_fee_invoices(institution_id, community_id, status, created_at);
+CREATE TABLE IF NOT EXISTS manacommunity.education_fee_payments (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -109,8 +109,8 @@ CREATE TABLE manacommunity.education_fee_payments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (community_id, method, reference)
 );
-CREATE UNIQUE INDEX uq_education_gateway_payment ON manacommunity.education_fee_payments(gateway_payment_id) WHERE gateway_payment_id IS NOT NULL;
-CREATE TABLE manacommunity.education_fee_refunds (
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_gateway_payment ON manacommunity.education_fee_payments(gateway_payment_id) WHERE gateway_payment_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS manacommunity.education_fee_refunds (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -124,7 +124,7 @@ CREATE TABLE manacommunity.education_fee_refunds (
     payment_reference VARCHAR(120),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE TABLE manacommunity.education_expenses (
+CREATE TABLE IF NOT EXISTS manacommunity.education_expenses (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -139,7 +139,7 @@ CREATE TABLE manacommunity.education_expenses (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (institution_id, reference)
 );
-CREATE TABLE manacommunity.education_finance_audit (
+CREATE TABLE IF NOT EXISTS manacommunity.education_finance_audit (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,

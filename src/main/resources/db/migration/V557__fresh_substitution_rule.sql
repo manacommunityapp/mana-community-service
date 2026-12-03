@@ -16,5 +16,5 @@ CREATE TABLE IF NOT EXISTS fresh_substitution_rule (
     CONSTRAINT chk_fsr_different CHECK (original_product_id != substitute_product_id)
 );
 
-CREATE INDEX idx_fsr_original  ON fresh_substitution_rule (original_product_id);
-CREATE INDEX idx_fsr_community ON fresh_substitution_rule (community_id);
+CREATE INDEX IF NOT EXISTS idx_fsr_original  ON fresh_substitution_rule (original_product_id);
+CREATE INDEX IF NOT EXISTS idx_fsr_community ON fresh_substitution_rule (community_id);

@@ -7,7 +7,7 @@
 -- 6. SECURITY DEFINER helpers for public admissions & scheduled billing/dunning jobs
 
 -- 1. Bulk Academic-Year Student Promotions
-CREATE TABLE manacommunity.education_student_promotions (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_promotions (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -25,7 +25,7 @@ CREATE TABLE manacommunity.education_student_promotions (
     CONSTRAINT fk_edu_promo_student FOREIGN KEY (student_id, institution_id, community_id)
         REFERENCES manacommunity.education_students(id, institution_id, community_id) ON DELETE CASCADE
 );
-CREATE INDEX idx_edu_promotions_inst ON manacommunity.education_student_promotions
+CREATE INDEX IF NOT EXISTS idx_edu_promotions_inst ON manacommunity.education_student_promotions
     (institution_id, community_id, promoted_at DESC);
 
 -- 2. Public Admission Enquiries: allow anonymous submissions (created_by nullable) & track converted student
@@ -175,7 +175,7 @@ GRANT EXECUTE ON FUNCTION manacommunity.education_public_institution_branches(VA
 GRANT EXECUTE ON FUNCTION manacommunity.education_submit_public_enquiry(VARCHAR, BIGINT, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, VARCHAR, TEXT) TO PUBLIC;
 
 -- 3. QR Bus Boarding / Drop-off Logs
-CREATE TABLE manacommunity.education_transport_boarding_logs (
+CREATE TABLE IF NOT EXISTS manacommunity.education_transport_boarding_logs (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -193,13 +193,13 @@ CREATE TABLE manacommunity.education_transport_boarding_logs (
     CONSTRAINT fk_edu_boarding_student FOREIGN KEY (student_id, institution_id, community_id)
         REFERENCES manacommunity.education_students(id, institution_id, community_id) ON DELETE CASCADE
 );
-CREATE INDEX idx_edu_boarding_vehicle ON manacommunity.education_transport_boarding_logs
+CREATE INDEX IF NOT EXISTS idx_edu_boarding_vehicle ON manacommunity.education_transport_boarding_logs
     (institution_id, community_id, vehicle_id, recorded_at DESC);
-CREATE INDEX idx_edu_boarding_student ON manacommunity.education_transport_boarding_logs
+CREATE INDEX IF NOT EXISTS idx_edu_boarding_student ON manacommunity.education_transport_boarding_logs
     (institution_id, community_id, student_id, recorded_at DESC);
 
 -- 4. Exam Invigilator Allocation
-CREATE TABLE manacommunity.education_exam_invigilators (
+CREATE TABLE IF NOT EXISTS manacommunity.education_exam_invigilators (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -213,7 +213,7 @@ CREATE TABLE manacommunity.education_exam_invigilators (
         REFERENCES manacommunity.education_examinations(id, institution_id, community_id) ON DELETE CASCADE,
     UNIQUE (examination_id, teacher_user_id)
 );
-CREATE INDEX idx_edu_invigilators_exam ON manacommunity.education_exam_invigilators
+CREATE INDEX IF NOT EXISTS idx_edu_invigilators_exam ON manacommunity.education_exam_invigilators
     (institution_id, community_id, examination_id);
 
 -- 5. Payment Gateway Adapter Metadata on education_fee_payments (Cashfree + Razorpay)

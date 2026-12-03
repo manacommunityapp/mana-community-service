@@ -16,7 +16,7 @@ UPDATE manacommunity.education_students
 SET student_code = 'STU-' || institution_id || '-' || id
 WHERE student_code IS NULL;
 
-CREATE UNIQUE INDEX uq_education_student_code
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_student_code
     ON manacommunity.education_students (institution_id, student_code);
 
 ALTER TABLE manacommunity.education_student_guardians
@@ -25,15 +25,15 @@ ALTER TABLE manacommunity.education_student_guardians
     ADD COLUMN portal_access BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
-CREATE INDEX idx_education_guardians_user_status
+CREATE INDEX IF NOT EXISTS idx_education_guardians_user_status
     ON manacommunity.education_student_guardians (community_id, guardian_user_id, status, student_id);
-CREATE UNIQUE INDEX uq_education_student_primary_guardian
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_student_primary_guardian
     ON manacommunity.education_student_guardians (student_id) WHERE is_primary_contact=true;
 
 ALTER TABLE manacommunity.education_student_enrollments
     ADD CONSTRAINT uq_education_enrollment_scope UNIQUE (id, institution_id, community_id);
 
-CREATE TABLE manacommunity.education_student_id_cards (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_id_cards (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -51,12 +51,12 @@ CREATE TABLE manacommunity.education_student_id_cards (
     CONSTRAINT uq_education_id_card_scope UNIQUE (id, community_id),
     CONSTRAINT ck_education_id_card_status CHECK (status IN ('ACTIVE','REVOKED','EXPIRED'))
 );
-CREATE UNIQUE INDEX uq_education_one_active_id_card_per_student
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_one_active_id_card_per_student
     ON manacommunity.education_student_id_cards (student_id) WHERE status='ACTIVE';
-CREATE INDEX idx_education_id_card_number
+CREATE INDEX IF NOT EXISTS idx_education_id_card_number
     ON manacommunity.education_student_id_cards (institution_id, card_number, issued_at DESC);
 
-CREATE TABLE manacommunity.education_student_documents (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_documents (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -78,10 +78,10 @@ CREATE TABLE manacommunity.education_student_documents (
     CONSTRAINT ck_education_document_visibility CHECK (visibility IN ('ADMIN','GUARDIAN')),
     CONSTRAINT ck_education_document_status CHECK (status IN ('PENDING','APPROVED','REJECTED'))
 );
-CREATE INDEX idx_education_student_documents ON manacommunity.education_student_documents
+CREATE INDEX IF NOT EXISTS idx_education_student_documents ON manacommunity.education_student_documents
     (student_id, community_id, status, uploaded_at DESC);
 
-CREATE TABLE manacommunity.education_attendance_records (
+CREATE TABLE IF NOT EXISTS manacommunity.education_attendance_records (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -105,10 +105,10 @@ CREATE TABLE manacommunity.education_attendance_records (
     CONSTRAINT uq_education_attendance_student_day UNIQUE (student_id, attendance_date),
     CONSTRAINT ck_education_attendance_status CHECK (status IN ('PRESENT','ABSENT','LATE','EXCUSED'))
 );
-CREATE INDEX idx_education_attendance_history ON manacommunity.education_attendance_records
+CREATE INDEX IF NOT EXISTS idx_education_attendance_history ON manacommunity.education_attendance_records
     (student_id, community_id, attendance_date DESC);
 
-CREATE TABLE manacommunity.education_academic_records (
+CREATE TABLE IF NOT EXISTS manacommunity.education_academic_records (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -133,10 +133,10 @@ CREATE TABLE manacommunity.education_academic_records (
     CONSTRAINT ck_education_academic_score CHECK (score IS NULL OR score >= 0),
     CONSTRAINT ck_education_academic_max_score CHECK (maximum_score IS NULL OR maximum_score > 0)
 );
-CREATE INDEX idx_education_academic_history ON manacommunity.education_academic_records
+CREATE INDEX IF NOT EXISTS idx_education_academic_history ON manacommunity.education_academic_records
     (student_id, community_id, academic_year_id, achieved_on DESC);
 
-CREATE TABLE manacommunity.education_parent_messages (
+CREATE TABLE IF NOT EXISTS manacommunity.education_parent_messages (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -152,10 +152,10 @@ CREATE TABLE manacommunity.education_parent_messages (
         REFERENCES manacommunity.education_students(id, institution_id, community_id) ON DELETE CASCADE,
     CONSTRAINT uq_education_parent_message_scope UNIQUE (id, community_id)
 );
-CREATE INDEX idx_education_parent_messages_inbox ON manacommunity.education_parent_messages
+CREATE INDEX IF NOT EXISTS idx_education_parent_messages_inbox ON manacommunity.education_parent_messages
     (community_id, recipient_user_id, sent_at DESC);
 
-CREATE TABLE manacommunity.education_student_transfers (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_transfers (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -173,7 +173,7 @@ CREATE TABLE manacommunity.education_student_transfers (
     CONSTRAINT fk_education_transfer_to FOREIGN KEY (to_enrollment_id, institution_id, community_id)
         REFERENCES manacommunity.education_student_enrollments(id, institution_id, community_id)
 );
-CREATE INDEX idx_education_student_transfer_history ON manacommunity.education_student_transfers
+CREATE INDEX IF NOT EXISTS idx_education_student_transfer_history ON manacommunity.education_student_transfers
     (student_id, community_id, transferred_on DESC);
 
 DO $$

@@ -16,9 +16,9 @@ CREATE TABLE IF NOT EXISTS fresh_vendor_picklist (
     CONSTRAINT chk_fvpl_status CHECK (status IN ('DRAFT','RELEASED','ACKNOWLEDGED'))
 );
 
-CREATE INDEX idx_fvpl_vendor   ON fresh_vendor_picklist (vendor_id);
-CREATE INDEX idx_fvpl_date     ON fresh_vendor_picklist (delivery_date);
-CREATE INDEX idx_fvpl_location ON fresh_vendor_picklist (fulfilment_location_id);
+CREATE INDEX IF NOT EXISTS idx_fvpl_vendor   ON fresh_vendor_picklist (vendor_id);
+CREATE INDEX IF NOT EXISTS idx_fvpl_date     ON fresh_vendor_picklist (delivery_date);
+CREATE INDEX IF NOT EXISTS idx_fvpl_location ON fresh_vendor_picklist (fulfilment_location_id);
 
 -- Picklist items
 CREATE TABLE IF NOT EXISTS fresh_picklist_item (
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS fresh_picklist_item (
     CONSTRAINT chk_fpli_qty CHECK (required_qty > 0 AND packed_qty >= 0)
 );
 
-CREATE INDEX idx_fpli_picklist ON fresh_picklist_item (picklist_id);
+CREATE INDEX IF NOT EXISTS idx_fpli_picklist ON fresh_picklist_item (picklist_id);
 
 -- Delivery agent route / run sheet
 CREATE TABLE IF NOT EXISTS fresh_delivery_route (
@@ -52,6 +52,6 @@ CREATE TABLE IF NOT EXISTS fresh_delivery_route (
     CONSTRAINT chk_fdr_status CHECK (status IN ('PENDING','IN_PROGRESS','COMPLETED','CANCELLED'))
 );
 
-CREATE INDEX idx_fdr_date     ON fresh_delivery_route (delivery_date);
-CREATE INDEX idx_fdr_agent    ON fresh_delivery_route (agent_user_id);
-CREATE INDEX idx_fdr_location ON fresh_delivery_route (fulfilment_location_id);
+CREATE INDEX IF NOT EXISTS idx_fdr_date     ON fresh_delivery_route (delivery_date);
+CREATE INDEX IF NOT EXISTS idx_fdr_agent    ON fresh_delivery_route (agent_user_id);
+CREATE INDEX IF NOT EXISTS idx_fdr_location ON fresh_delivery_route (fulfilment_location_id);

@@ -1,11 +1,26 @@
 -- Home Services: photos, quality checks, warranty, ratings, payouts, recurring plans
-CREATE TYPE hs_photo_stage AS ENUM ('PRE_WORK','POST_WORK','ISSUE');
-CREATE TYPE hs_warranty_status AS ENUM ('ACTIVE','CLAIMED','EXPIRED','VOID');
-CREATE TYPE hs_rework_status AS ENUM ('REQUESTED','APPROVED','SCHEDULED','COMPLETED','REJECTED');
-CREATE TYPE hs_plan_frequency AS ENUM ('WEEKLY','FORTNIGHTLY','MONTHLY','QUARTERLY');
-CREATE TYPE hs_plan_status AS ENUM ('ACTIVE','PAUSED','CANCELLED');
+DO $$ BEGIN
+  CREATE TYPE hs_photo_stage AS ENUM ('PRE_WORK','POST_WORK','ISSUE');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE hs_warranty_status AS ENUM ('ACTIVE','CLAIMED','EXPIRED','VOID');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE hs_rework_status AS ENUM ('REQUESTED','APPROVED','SCHEDULED','COMPLETED','REJECTED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE hs_plan_frequency AS ENUM ('WEEKLY','FORTNIGHTLY','MONTHLY','QUARTERLY');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE hs_plan_status AS ENUM ('ACTIVE','PAUSED','CANCELLED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE hs_booking_photo (
+CREATE TABLE IF NOT EXISTS hs_booking_photo (
     id              BIGSERIAL PRIMARY KEY,
     booking_id      BIGINT NOT NULL REFERENCES hs_booking(id) ON DELETE CASCADE,
     stage           hs_photo_stage NOT NULL,
@@ -15,7 +30,7 @@ CREATE TABLE hs_booking_photo (
     uploaded_at     TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE hs_quality_check (
+CREATE TABLE IF NOT EXISTS hs_quality_check (
     id              BIGSERIAL PRIMARY KEY,
     booking_id      BIGINT NOT NULL REFERENCES hs_booking(id),
     checked_by      BIGINT NOT NULL,
@@ -28,7 +43,7 @@ CREATE TABLE hs_quality_check (
     UNIQUE(booking_id)
 );
 
-CREATE TABLE hs_warranty (
+CREATE TABLE IF NOT EXISTS hs_warranty (
     id              BIGSERIAL PRIMARY KEY,
     booking_id      BIGINT NOT NULL REFERENCES hs_booking(id),
     community_id    BIGINT NOT NULL,
@@ -40,7 +55,7 @@ CREATE TABLE hs_warranty (
     UNIQUE(booking_id)
 );
 
-CREATE TABLE hs_rework_request (
+CREATE TABLE IF NOT EXISTS hs_rework_request (
     id              BIGSERIAL PRIMARY KEY,
     booking_id      BIGINT NOT NULL REFERENCES hs_booking(id),
     community_id    BIGINT NOT NULL,
@@ -53,7 +68,7 @@ CREATE TABLE hs_rework_request (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE hs_booking_rating (
+CREATE TABLE IF NOT EXISTS hs_booking_rating (
     id              BIGSERIAL PRIMARY KEY,
     booking_id      BIGINT NOT NULL REFERENCES hs_booking(id),
     user_id         BIGINT NOT NULL,
@@ -66,7 +81,7 @@ CREATE TABLE hs_booking_rating (
     UNIQUE(booking_id)
 );
 
-CREATE TABLE hs_worker_payout (
+CREATE TABLE IF NOT EXISTS hs_worker_payout (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     worker_id       BIGINT NOT NULL REFERENCES hs_worker(id),
@@ -82,7 +97,7 @@ CREATE TABLE hs_worker_payout (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE hs_recurring_plan (
+CREATE TABLE IF NOT EXISTS hs_recurring_plan (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -96,7 +111,7 @@ CREATE TABLE hs_recurring_plan (
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_hsbp_booking  ON hs_booking_photo(booking_id, stage);
-CREATE INDEX idx_hswp_worker   ON hs_worker_payout(worker_id, paid);
-CREATE INDEX idx_hsrp_user     ON hs_recurring_plan(user_id, status);
-CREATE INDEX idx_hsrp_next     ON hs_recurring_plan(next_service_date, status) WHERE status = 'ACTIVE';
+CREATE INDEX IF NOT EXISTS idx_hsbp_booking  ON hs_booking_photo(booking_id, stage);
+CREATE INDEX IF NOT EXISTS idx_hswp_worker   ON hs_worker_payout(worker_id, paid);
+CREATE INDEX IF NOT EXISTS idx_hsrp_user     ON hs_recurring_plan(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_hsrp_next     ON hs_recurring_plan(next_service_date, status) WHERE status = 'ACTIVE';

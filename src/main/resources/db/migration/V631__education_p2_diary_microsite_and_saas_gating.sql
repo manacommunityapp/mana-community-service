@@ -4,7 +4,7 @@
 -- 3. Public Institution Micro-site (Guest View) SECURITY DEFINER read helpers reusing horizontal Mana Events, Ticketing, Gallery & Sports
 
 -- 1. Digital Diary
-CREATE TABLE manacommunity.education_digital_diary_entries (
+CREATE TABLE IF NOT EXISTS manacommunity.education_digital_diary_entries (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -25,10 +25,10 @@ CREATE TABLE manacommunity.education_digital_diary_entries (
         REFERENCES manacommunity.education_students(id, institution_id, community_id) ON DELETE CASCADE,
     CONSTRAINT uq_edu_diary_scope UNIQUE (id, institution_id, community_id)
 );
-CREATE INDEX idx_edu_diary_section_date ON manacommunity.education_digital_diary_entries
+CREATE INDEX IF NOT EXISTS idx_edu_diary_section_date ON manacommunity.education_digital_diary_entries
     (institution_id, community_id, section_id, diary_date DESC, id DESC);
 
-CREATE TABLE manacommunity.education_digital_diary_acks (
+CREATE TABLE IF NOT EXISTS manacommunity.education_digital_diary_acks (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,

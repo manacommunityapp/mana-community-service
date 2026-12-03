@@ -1,6 +1,9 @@
-CREATE TYPE cold_chain_type AS ENUM ('AMBIENT', 'CHILLED', 'FROZEN');
+DO $$ BEGIN
+  CREATE TYPE cold_chain_type AS ENUM ('AMBIENT', 'CHILLED', 'FROZEN');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE delivery_batch (
+CREATE TABLE IF NOT EXISTS delivery_batch (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     vendor_id       BIGINT NOT NULL,
@@ -12,7 +15,7 @@ CREATE TABLE delivery_batch (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE delivery_batch_order (
+CREATE TABLE IF NOT EXISTS delivery_batch_order (
     id              BIGSERIAL PRIMARY KEY,
     batch_id        BIGINT NOT NULL REFERENCES delivery_batch(id),
     order_id        BIGINT NOT NULL,
@@ -23,7 +26,7 @@ CREATE TABLE delivery_batch_order (
     delivery_notes  TEXT
 );
 
-CREATE TABLE product_cold_chain (
+CREATE TABLE IF NOT EXISTS product_cold_chain (
     id              BIGSERIAL PRIMARY KEY,
     vendor_id       BIGINT NOT NULL,
     product_id      BIGINT NOT NULL,
@@ -32,6 +35,6 @@ CREATE TABLE product_cold_chain (
     UNIQUE(vendor_id, product_id, product_type)
 );
 
-CREATE INDEX idx_db_slot   ON delivery_batch(slot_id, tower_block);
-CREATE INDEX idx_dbo_batch ON delivery_batch_order(batch_id);
-CREATE INDEX idx_dbo_order ON delivery_batch_order(order_id, order_type);
+CREATE INDEX IF NOT EXISTS idx_db_slot   ON delivery_batch(slot_id, tower_block);
+CREATE INDEX IF NOT EXISTS idx_dbo_batch ON delivery_batch_order(batch_id);
+CREATE INDEX IF NOT EXISTS idx_dbo_order ON delivery_batch_order(order_id, order_type);

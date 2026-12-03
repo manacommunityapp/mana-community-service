@@ -1,5 +1,5 @@
 -- Registry of IoT/smart devices installed in the community
-CREATE TABLE smart_devices (
+CREATE TABLE IF NOT EXISTS smart_devices (
     id               BIGSERIAL PRIMARY KEY,
     community_id     BIGINT NOT NULL,
     device_name      VARCHAR(200) NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE smart_devices (
 );
 
 -- Append-only audit of every control action
-CREATE TABLE device_control_log (
+CREATE TABLE IF NOT EXISTS device_control_log (
     id              BIGSERIAL PRIMARY KEY,
     device_id       BIGINT NOT NULL REFERENCES smart_devices(id),
     community_id    BIGINT NOT NULL,
@@ -38,7 +38,7 @@ CREATE TABLE device_control_log (
 );
 
 -- OTP-based one-time visitor access
-CREATE TABLE device_visitor_otps (
+CREATE TABLE IF NOT EXISTS device_visitor_otps (
     id           BIGSERIAL PRIMARY KEY,
     device_id    BIGINT NOT NULL REFERENCES smart_devices(id),
     community_id BIGINT NOT NULL,
@@ -52,8 +52,8 @@ CREATE TABLE device_visitor_otps (
     UNIQUE (device_id, otp_code, valid_until)
 );
 
-CREATE INDEX idx_smart_devices_community ON smart_devices(community_id, device_type);
-CREATE INDEX idx_device_control_log_device ON device_control_log(device_id, occurred_at DESC);
-CREATE INDEX idx_device_control_log_actor ON device_control_log(actor_id, occurred_at DESC);
-CREATE INDEX idx_visitor_otps_lookup ON device_visitor_otps(device_id, otp_code)
+CREATE INDEX IF NOT EXISTS idx_smart_devices_community ON smart_devices(community_id, device_type);
+CREATE INDEX IF NOT EXISTS idx_device_control_log_device ON device_control_log(device_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_device_control_log_actor ON device_control_log(actor_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_visitor_otps_lookup ON device_visitor_otps(device_id, otp_code)
     WHERE revoked = FALSE AND used_at IS NULL;

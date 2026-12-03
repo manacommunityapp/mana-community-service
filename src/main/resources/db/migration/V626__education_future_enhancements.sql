@@ -2,7 +2,7 @@
 -- Substitute-Teacher Swaps, Alumni Mentorship & Endowments, and Granular Minor-Safety / Pickup Delegate Controls.
 
 -- 1. Automated Recurring Hostel / Mess / Transport Billing Plans & Idempotent Period Runs
-CREATE TABLE manacommunity.education_recurring_billing_plans (
+CREATE TABLE IF NOT EXISTS manacommunity.education_recurring_billing_plans (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -20,7 +20,7 @@ CREATE TABLE manacommunity.education_recurring_billing_plans (
     UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_recurring_billing_runs (
+CREATE TABLE IF NOT EXISTS manacommunity.education_recurring_billing_runs (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -37,7 +37,7 @@ CREATE TABLE manacommunity.education_recurring_billing_runs (
 );
 
 -- 2. Overdue-Fee Dunning Rules & Execution Logs
-CREATE TABLE manacommunity.education_fee_dunning_rules (
+CREATE TABLE IF NOT EXISTS manacommunity.education_fee_dunning_rules (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -54,7 +54,7 @@ CREATE TABLE manacommunity.education_fee_dunning_rules (
     UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_fee_dunning_logs (
+CREATE TABLE IF NOT EXISTS manacommunity.education_fee_dunning_logs (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -67,7 +67,7 @@ CREATE TABLE manacommunity.education_fee_dunning_logs (
 );
 
 -- 3. Substitute-Teacher Swap Assignments
-CREATE TABLE manacommunity.education_teacher_substitutions (
+CREATE TABLE IF NOT EXISTS manacommunity.education_teacher_substitutions (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -86,7 +86,7 @@ CREATE TABLE manacommunity.education_teacher_substitutions (
 );
 
 -- 4. Alumni Mentorship Scheduling & Endowments
-CREATE TABLE manacommunity.education_alumni_mentorships (
+CREATE TABLE IF NOT EXISTS manacommunity.education_alumni_mentorships (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -104,7 +104,7 @@ CREATE TABLE manacommunity.education_alumni_mentorships (
         REFERENCES manacommunity.education_institutions(id, community_id)
 );
 
-CREATE TABLE manacommunity.education_endowment_campaigns (
+CREATE TABLE IF NOT EXISTS manacommunity.education_endowment_campaigns (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -122,7 +122,7 @@ CREATE TABLE manacommunity.education_endowment_campaigns (
     UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_endowment_pledges (
+CREATE TABLE IF NOT EXISTS manacommunity.education_endowment_pledges (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -139,7 +139,7 @@ CREATE TABLE manacommunity.education_endowment_pledges (
 );
 
 -- 5. Granular Minor-Safety & Pickup Delegate Controls
-CREATE TABLE manacommunity.education_student_safety_controls (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_safety_controls (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -156,7 +156,7 @@ CREATE TABLE manacommunity.education_student_safety_controls (
     UNIQUE (institution_id, student_id)
 );
 
-CREATE TABLE manacommunity.education_pickup_delegates (
+CREATE TABLE IF NOT EXISTS manacommunity.education_pickup_delegates (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,

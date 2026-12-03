@@ -1,5 +1,5 @@
 -- Daily snapshot of key community metrics (append-only time series)
-CREATE TABLE community_metrics_snapshots (
+CREATE TABLE IF NOT EXISTS community_metrics_snapshots (
   id               BIGSERIAL PRIMARY KEY,
   community_id     BIGINT NOT NULL,
   snapshot_date    DATE NOT NULL,
@@ -21,7 +21,7 @@ CREATE TABLE community_metrics_snapshots (
 );
 
 -- Rule-based insight cards surfaced on the ops dashboard
-CREATE TABLE community_insights (
+CREATE TABLE IF NOT EXISTS community_insights (
   id               BIGSERIAL PRIMARY KEY,
   community_id     BIGINT NOT NULL,
   insight_type     VARCHAR(50) NOT NULL,
@@ -38,6 +38,6 @@ CREATE TABLE community_insights (
   expires_at       TIMESTAMPTZ
 );
 
-CREATE INDEX idx_metrics_community ON community_metrics_snapshots(community_id, snapshot_date DESC);
-CREATE INDEX idx_insights_active ON community_insights(community_id, severity, generated_at DESC)
+CREATE INDEX IF NOT EXISTS idx_metrics_community ON community_metrics_snapshots(community_id, snapshot_date DESC);
+CREATE INDEX IF NOT EXISTS idx_insights_active ON community_insights(community_id, severity, generated_at DESC)
   WHERE is_dismissed = false;

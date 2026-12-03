@@ -1,6 +1,6 @@
 -- Payments: shared timeline, bill reminders, approved mandates
 
-CREATE TABLE payment_timeline_event (
+CREATE TABLE IF NOT EXISTS payment_timeline_event (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -12,11 +12,11 @@ CREATE TABLE payment_timeline_event (
     metadata        JSONB,
     occurred_at     TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_pte_community ON payment_timeline_event(community_id);
-CREATE INDEX idx_pte_user ON payment_timeline_event(user_id);
-CREATE INDEX idx_pte_occurred ON payment_timeline_event(occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_pte_community ON payment_timeline_event(community_id);
+CREATE INDEX IF NOT EXISTS idx_pte_user ON payment_timeline_event(user_id);
+CREATE INDEX IF NOT EXISTS idx_pte_occurred ON payment_timeline_event(occurred_at DESC);
 
-CREATE TABLE bill_reminder (
+CREATE TABLE IF NOT EXISTS bill_reminder (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -31,11 +31,11 @@ CREATE TABLE bill_reminder (
     paid_at         TIMESTAMP WITH TIME ZONE,
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_br_community ON bill_reminder(community_id);
-CREATE INDEX idx_br_user ON bill_reminder(user_id);
-CREATE INDEX idx_br_due ON bill_reminder(due_date);
+CREATE INDEX IF NOT EXISTS idx_br_community ON bill_reminder(community_id);
+CREATE INDEX IF NOT EXISTS idx_br_user ON bill_reminder(user_id);
+CREATE INDEX IF NOT EXISTS idx_br_due ON bill_reminder(due_date);
 
-CREATE TABLE payment_mandate (
+CREATE TABLE IF NOT EXISTS payment_mandate (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -49,5 +49,5 @@ CREATE TABLE payment_mandate (
     cancelled_at    TIMESTAMP WITH TIME ZONE,
     cancel_reason   VARCHAR(500)
 );
-CREATE INDEX idx_pm_community ON payment_mandate(community_id);
-CREATE INDEX idx_pm_user ON payment_mandate(user_id);
+CREATE INDEX IF NOT EXISTS idx_pm_community ON payment_mandate(community_id);
+CREATE INDEX IF NOT EXISTS idx_pm_user ON payment_mandate(user_id);
