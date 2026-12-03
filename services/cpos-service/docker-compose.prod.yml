@@ -1,0 +1,32 @@
+services:
+  cpos-service:
+    build: .
+    image: mana/cpos-service:${CPOS_IMAGE_TAG:-local}
+    ports:
+      - "127.0.0.1:${CPOS_PUBLISH_PORT:-8090}:8090"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      CPOS_DB_URL: ${CPOS_DB_URL:?Set CPOS_DB_URL to the managed PostgreSQL JDBC URL with TLS}
+      CPOS_DB_USERNAME: ${CPOS_DB_USERNAME:?Set CPOS_DB_USERNAME}
+      CPOS_DB_PASSWORD: ${CPOS_DB_PASSWORD:?Set CPOS_DB_PASSWORD}
+      CPOS_DB_SSLMODE: ${CPOS_DB_SSLMODE:-verify-full}
+      CPOS_DB_SSLROOTCERT: /run/secrets/postgres-ca.crt
+      CPOS_API_USER: ${CPOS_API_USER:?Set CPOS_API_USER}
+      CPOS_API_PASSWORD: ${CPOS_API_PASSWORD:?Set CPOS_API_PASSWORD}
+      CPOS_CORS_ORIGINS: ${CPOS_CORS_ORIGINS:?Set CPOS_CORS_ORIGINS}
+    read_only: true
+    volumes:
+      - ${CPOS_DB_SSLROOTCERT_FILE:?Set CPOS_DB_SSLROOTCERT_FILE}:/run/secrets/postgres-ca.crt:ro
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8090/actuator/health"]
+      interval: 30s
+      timeout: 3s
+      start_period: 40s
+      retries: 3

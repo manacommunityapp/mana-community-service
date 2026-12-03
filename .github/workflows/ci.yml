@@ -5,10 +5,14 @@ on:
     branches:
       - main
       - develop
+    paths-ignore:
+      - "services/**"
   push:
     branches:
       - main
       - develop
+    paths-ignore:
+      - "services/**"
   workflow_dispatch:
 
 concurrency:
