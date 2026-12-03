@@ -1,5 +1,5 @@
 -- Community wallet: per-resident in-community wallet for maintenance payments and embedded credit
-CREATE TABLE community_resident_wallets (
+CREATE TABLE IF NOT EXISTS community_resident_wallets (
   id               BIGSERIAL PRIMARY KEY,
   resident_id      BIGINT NOT NULL,
   community_id     BIGINT NOT NULL,
@@ -15,7 +15,7 @@ CREATE TABLE community_resident_wallets (
 );
 
 -- Append-only double-entry ledger; never UPDATE or DELETE rows
-CREATE TABLE community_wallet_transactions (
+CREATE TABLE IF NOT EXISTS community_wallet_transactions (
   id               BIGSERIAL PRIMARY KEY,
   wallet_id        BIGINT NOT NULL REFERENCES community_resident_wallets(id),
   community_id     BIGINT NOT NULL,
@@ -37,7 +37,7 @@ CREATE TABLE community_wallet_transactions (
 );
 
 -- Committee-approved credit lines for maintenance fund advances
-CREATE TABLE community_wallet_credit_lines (
+CREATE TABLE IF NOT EXISTS community_wallet_credit_lines (
   id                BIGSERIAL PRIMARY KEY,
   wallet_id         BIGINT NOT NULL REFERENCES community_resident_wallets(id),
   approved_by       BIGINT NOT NULL,
@@ -50,6 +50,6 @@ CREATE TABLE community_wallet_credit_lines (
   expires_at        TIMESTAMPTZ
 );
 
-CREATE INDEX idx_comm_wallet_resident ON community_resident_wallets(resident_id, community_id);
-CREATE INDEX idx_comm_wallet_txn_wallet ON community_wallet_transactions(wallet_id, initiated_at DESC);
-CREATE INDEX idx_comm_wallet_txn_community ON community_wallet_transactions(community_id, txn_type, initiated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_comm_wallet_resident ON community_resident_wallets(resident_id, community_id);
+CREATE INDEX IF NOT EXISTS idx_comm_wallet_txn_wallet ON community_wallet_transactions(wallet_id, initiated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_comm_wallet_txn_community ON community_wallet_transactions(community_id, txn_type, initiated_at DESC);

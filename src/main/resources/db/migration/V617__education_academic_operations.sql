@@ -1,5 +1,5 @@
 -- Academic operations: schedules, classroom work, assessment and reporting.
-CREATE TABLE manacommunity.education_timetable_entries (
+CREATE TABLE IF NOT EXISTS manacommunity.education_timetable_entries (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -31,9 +31,9 @@ CREATE TABLE manacommunity.education_timetable_entries (
         REFERENCES manacommunity.education_courses(id,institution_id,community_id),
     CONSTRAINT uq_education_timetable_scope UNIQUE (id,institution_id,community_id)
 );
-CREATE INDEX idx_education_timetable_section ON manacommunity.education_timetable_entries
+CREATE INDEX IF NOT EXISTS idx_education_timetable_section ON manacommunity.education_timetable_entries
     (institution_id,community_id,section_id,academic_year_id,day_of_week,starts_at) WHERE active=true;
-CREATE INDEX idx_education_timetable_teacher ON manacommunity.education_timetable_entries
+CREATE INDEX IF NOT EXISTS idx_education_timetable_teacher ON manacommunity.education_timetable_entries
     (institution_id,community_id,teacher_user_id,day_of_week,starts_at) WHERE active=true;
 
 ALTER TABLE manacommunity.education_attendance_records
@@ -42,14 +42,14 @@ ALTER TABLE manacommunity.education_attendance_records
 ALTER TABLE manacommunity.education_attendance_records
     ADD CONSTRAINT fk_education_attendance_timetable FOREIGN KEY (timetable_entry_id,institution_id,community_id)
         REFERENCES manacommunity.education_timetable_entries(id,institution_id,community_id);
-CREATE UNIQUE INDEX uq_education_daily_attendance
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_daily_attendance
     ON manacommunity.education_attendance_records(student_id,attendance_date)
     WHERE timetable_entry_id IS NULL;
-CREATE UNIQUE INDEX uq_education_timetable_attendance
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_timetable_attendance
     ON manacommunity.education_attendance_records(student_id,attendance_date,timetable_entry_id)
     WHERE timetable_entry_id IS NOT NULL;
 
-CREATE TABLE manacommunity.education_learning_tasks (
+CREATE TABLE IF NOT EXISTS manacommunity.education_learning_tasks (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -81,10 +81,10 @@ CREATE TABLE manacommunity.education_learning_tasks (
         REFERENCES manacommunity.education_courses(id,institution_id,community_id),
     CONSTRAINT uq_education_task_scope UNIQUE (id,institution_id,community_id)
 );
-CREATE INDEX idx_education_learning_tasks ON manacommunity.education_learning_tasks
+CREATE INDEX IF NOT EXISTS idx_education_learning_tasks ON manacommunity.education_learning_tasks
     (institution_id,community_id,section_id,task_type,status,due_at DESC);
 
-CREATE TABLE manacommunity.education_learning_submissions (
+CREATE TABLE IF NOT EXISTS manacommunity.education_learning_submissions (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -108,10 +108,10 @@ CREATE TABLE manacommunity.education_learning_submissions (
     CONSTRAINT ck_education_submission_status CHECK (status IN ('SUBMITTED','LATE','GRADED','RETURNED')),
     CONSTRAINT ck_education_submission_score CHECK (score IS NULL OR score >= 0)
 );
-CREATE INDEX idx_education_student_submissions ON manacommunity.education_learning_submissions
+CREATE INDEX IF NOT EXISTS idx_education_student_submissions ON manacommunity.education_learning_submissions
     (student_id,community_id,submitted_at DESC);
 
-CREATE TABLE manacommunity.education_examinations (
+CREATE TABLE IF NOT EXISTS manacommunity.education_examinations (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -144,10 +144,10 @@ CREATE TABLE manacommunity.education_examinations (
         REFERENCES manacommunity.education_courses(id,institution_id,community_id),
     CONSTRAINT uq_education_exam_scope UNIQUE (id,institution_id,community_id)
 );
-CREATE INDEX idx_education_exams_section_date ON manacommunity.education_examinations
+CREATE INDEX IF NOT EXISTS idx_education_exams_section_date ON manacommunity.education_examinations
     (institution_id,community_id,section_id,exam_date);
 
-CREATE TABLE manacommunity.education_grading_scales (
+CREATE TABLE IF NOT EXISTS manacommunity.education_grading_scales (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -164,7 +164,7 @@ CREATE TABLE manacommunity.education_grading_scales (
     CONSTRAINT uq_education_grade_entry UNIQUE (institution_id,name,grade)
 );
 
-CREATE TABLE manacommunity.education_exam_marks (
+CREATE TABLE IF NOT EXISTS manacommunity.education_exam_marks (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -182,10 +182,10 @@ CREATE TABLE manacommunity.education_exam_marks (
     CONSTRAINT uq_education_exam_student_mark UNIQUE (examination_id,student_id),
     CONSTRAINT ck_education_exam_mark_score CHECK (score >= 0)
 );
-CREATE INDEX idx_education_exam_marks_student ON manacommunity.education_exam_marks
+CREATE INDEX IF NOT EXISTS idx_education_exam_marks_student ON manacommunity.education_exam_marks
     (institution_id,community_id,student_id,examination_id);
 
-CREATE TABLE manacommunity.education_report_cards (
+CREATE TABLE IF NOT EXISTS manacommunity.education_report_cards (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -205,10 +205,10 @@ CREATE TABLE manacommunity.education_report_cards (
     CONSTRAINT uq_education_report_student_term UNIQUE (student_id,academic_year_id,term),
     CONSTRAINT ck_education_report_status CHECK (status IN ('DRAFT','PUBLISHED','REVOKED'))
 );
-CREATE INDEX idx_education_report_cards_student ON manacommunity.education_report_cards
+CREATE INDEX IF NOT EXISTS idx_education_report_cards_student ON manacommunity.education_report_cards
     (institution_id,community_id,student_id,academic_year_id);
 
-CREATE TABLE manacommunity.education_certificates (
+CREATE TABLE IF NOT EXISTS manacommunity.education_certificates (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -231,7 +231,7 @@ CREATE TABLE manacommunity.education_certificates (
     CONSTRAINT ck_education_certificate_status CHECK (status IN ('ACTIVE','REVOKED'))
 );
 
-CREATE TABLE manacommunity.education_virtual_classrooms (
+CREATE TABLE IF NOT EXISTS manacommunity.education_virtual_classrooms (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -262,7 +262,7 @@ CREATE TABLE manacommunity.education_virtual_classrooms (
     CONSTRAINT uq_education_virtual_scope UNIQUE (id,institution_id,community_id)
 );
 
-CREATE TABLE manacommunity.education_question_bank (
+CREATE TABLE IF NOT EXISTS manacommunity.education_question_bank (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -282,7 +282,7 @@ CREATE TABLE manacommunity.education_question_bank (
         REFERENCES manacommunity.education_courses(id,institution_id,community_id),
     CONSTRAINT ck_education_question_marks CHECK (marks > 0)
 );
-CREATE INDEX idx_education_question_bank_course ON manacommunity.education_question_bank
+CREATE INDEX IF NOT EXISTS idx_education_question_bank_course ON manacommunity.education_question_bank
     (institution_id,community_id,course_id,active,difficulty);
 
 DO $$
@@ -297,7 +297,7 @@ BEGIN
     END IF;
 END $$;
 
-CREATE TABLE manacommunity.education_lesson_plans (
+CREATE TABLE IF NOT EXISTS manacommunity.education_lesson_plans (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -330,7 +330,7 @@ CREATE TABLE manacommunity.education_lesson_plans (
     CONSTRAINT fk_education_lesson_timetable FOREIGN KEY (timetable_entry_id,institution_id,community_id)
         REFERENCES manacommunity.education_timetable_entries(id,institution_id,community_id)
 );
-CREATE INDEX idx_education_lesson_plan_section_date ON manacommunity.education_lesson_plans
+CREATE INDEX IF NOT EXISTS idx_education_lesson_plan_section_date ON manacommunity.education_lesson_plans
     (institution_id,community_id,section_id,lesson_date);
 
 DO $$

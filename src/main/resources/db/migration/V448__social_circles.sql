@@ -1,5 +1,5 @@
 -- Social groups: resident-created interest groups within a community
-CREATE TABLE social_groups (
+CREATE TABLE IF NOT EXISTS social_groups (
   id               BIGSERIAL PRIMARY KEY,
   community_id     BIGINT NOT NULL,
   created_by       BIGINT NOT NULL,
@@ -14,7 +14,7 @@ CREATE TABLE social_groups (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE social_group_members (
+CREATE TABLE IF NOT EXISTS social_group_members (
   id               BIGSERIAL PRIMARY KEY,
   group_id         BIGINT NOT NULL REFERENCES social_groups(id),
   user_id          BIGINT NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE social_group_members (
   UNIQUE(group_id, user_id)
 );
 
-CREATE TABLE group_messages (
+CREATE TABLE IF NOT EXISTS group_messages (
   id               BIGSERIAL PRIMARY KEY,
   group_id         BIGINT NOT NULL REFERENCES social_groups(id),
   sender_id        BIGINT NOT NULL,
@@ -35,7 +35,7 @@ CREATE TABLE group_messages (
   deleted_at       TIMESTAMPTZ
 );
 
-CREATE TABLE group_events (
+CREATE TABLE IF NOT EXISTS group_events (
   id               BIGSERIAL PRIMARY KEY,
   group_id         BIGINT NOT NULL REFERENCES social_groups(id),
   created_by       BIGINT NOT NULL,
@@ -47,7 +47,7 @@ CREATE TABLE group_events (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE group_event_rsvps (
+CREATE TABLE IF NOT EXISTS group_event_rsvps (
   id               BIGSERIAL PRIMARY KEY,
   event_id         BIGINT NOT NULL REFERENCES group_events(id),
   user_id          BIGINT NOT NULL,
@@ -56,7 +56,7 @@ CREATE TABLE group_event_rsvps (
   UNIQUE(event_id, user_id)
 );
 
-CREATE TABLE group_expenses (
+CREATE TABLE IF NOT EXISTS group_expenses (
   id               BIGSERIAL PRIMARY KEY,
   group_id         BIGINT NOT NULL REFERENCES social_groups(id),
   paid_by          BIGINT NOT NULL,
@@ -66,7 +66,7 @@ CREATE TABLE group_expenses (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE group_expense_splits (
+CREATE TABLE IF NOT EXISTS group_expense_splits (
   id               BIGSERIAL PRIMARY KEY,
   expense_id       BIGINT NOT NULL REFERENCES group_expenses(id),
   member_id        BIGINT NOT NULL,
@@ -75,8 +75,8 @@ CREATE TABLE group_expense_splits (
   settled_at       TIMESTAMPTZ
 );
 
-CREATE INDEX idx_social_groups_community ON social_groups(community_id, is_active);
-CREATE INDEX idx_group_members_user ON social_group_members(user_id);
-CREATE INDEX idx_group_messages_group ON group_messages(group_id, sent_at DESC);
-CREATE INDEX idx_group_events_group ON group_events(group_id, event_date);
-CREATE INDEX idx_group_expense_splits_member ON group_expense_splits(member_id, is_settled);
+CREATE INDEX IF NOT EXISTS idx_social_groups_community ON social_groups(community_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_group_members_user ON social_group_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_group_messages_group ON group_messages(group_id, sent_at DESC);
+CREATE INDEX IF NOT EXISTS idx_group_events_group ON group_events(group_id, event_date);
+CREATE INDEX IF NOT EXISTS idx_group_expense_splits_member ON group_expense_splits(member_id, is_settled);

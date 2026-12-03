@@ -38,6 +38,6 @@ CREATE TABLE IF NOT EXISTS fresh_order_refund (
     CONSTRAINT chk_forr_amount    CHECK (refund_amount >= 0)
 );
 
-CREATE INDEX idx_for_order  ON fresh_order_refund (order_id);
-CREATE INDEX idx_for_item   ON fresh_order_refund (order_item_id);
-CREATE INDEX idx_for_status ON fresh_order_refund (status);
+CREATE INDEX IF NOT EXISTS idx_for_order  ON fresh_order_refund (order_id);
+CREATE INDEX IF NOT EXISTS idx_for_item   ON fresh_order_refund (order_item_id);
+CREATE INDEX IF NOT EXISTS idx_for_status ON fresh_order_refund (status);

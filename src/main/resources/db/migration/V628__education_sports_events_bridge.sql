@@ -1,7 +1,7 @@
 -- Bridge Mana Education directly into Mana's existing horizontal Sports (sports_tournament / sports_event)
 -- and Events (event_community, ticketing, cultural, sponsors, budgets, gallery) modules instead of duplicating them.
 
-CREATE TABLE manacommunity.education_sports_tournament_links (
+CREATE TABLE IF NOT EXISTS manacommunity.education_sports_tournament_links (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -20,10 +20,10 @@ CREATE TABLE manacommunity.education_sports_tournament_links (
     CONSTRAINT uq_education_stl_inst_tourn UNIQUE (institution_id, sports_tournament_id)
 );
 
-CREATE INDEX idx_education_stl_inst_div
+CREATE INDEX IF NOT EXISTS idx_education_stl_inst_div
     ON manacommunity.education_sports_tournament_links(institution_id, division);
 
-CREATE TABLE manacommunity.education_community_event_links (
+CREATE TABLE IF NOT EXISTS manacommunity.education_community_event_links (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -41,7 +41,7 @@ CREATE TABLE manacommunity.education_community_event_links (
     CONSTRAINT uq_education_cel_inst_event UNIQUE (institution_id, event_id)
 );
 
-CREATE INDEX idx_education_cel_inst_cat
+CREATE INDEX IF NOT EXISTS idx_education_cel_inst_cat
     ON manacommunity.education_community_event_links(institution_id, event_category);
 
 -- Fail-closed tenant isolation + cross-community read for verified NETWORK links

@@ -5,7 +5,7 @@
 -- 4. Horizontal Mana Commerce (commerce_product_id) & Mana SchoolBus (schoolbus_route_id) bridges
 
 -- 1. Exam Seating Allocations
-CREATE TABLE manacommunity.education_exam_seating_allocations (
+CREATE TABLE IF NOT EXISTS manacommunity.education_exam_seating_allocations (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -23,11 +23,11 @@ CREATE TABLE manacommunity.education_exam_seating_allocations (
     UNIQUE (examination_id, student_id),
     UNIQUE (examination_id, room_number, seat_number)
 );
-CREATE INDEX idx_edu_seat_exam_room ON manacommunity.education_exam_seating_allocations
+CREATE INDEX IF NOT EXISTS idx_edu_seat_exam_room ON manacommunity.education_exam_seating_allocations
     (institution_id, community_id, examination_id, room_number, seat_number);
 
 -- 2. Cross-Community Moderation & Abuse Reporting
-CREATE TABLE manacommunity.education_moderation_reports (
+CREATE TABLE IF NOT EXISTS manacommunity.education_moderation_reports (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -46,7 +46,7 @@ CREATE TABLE manacommunity.education_moderation_reports (
     CONSTRAINT fk_edu_mod_inst FOREIGN KEY (institution_id, community_id)
         REFERENCES manacommunity.education_institutions(id, community_id) ON DELETE CASCADE
 );
-CREATE INDEX idx_edu_mod_inst_status ON manacommunity.education_moderation_reports
+CREATE INDEX IF NOT EXISTS idx_edu_mod_inst_status ON manacommunity.education_moderation_reports
     (institution_id, community_id, status, created_at DESC);
 
 -- 3. Expand Recurring Billing Plans charge_type to allow CANTEEN

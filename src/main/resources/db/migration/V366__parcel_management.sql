@@ -1,6 +1,9 @@
-CREATE TYPE parcel_status AS ENUM ('RECEIVED','NOTIFIED','PICKED_UP','RETURNED','LOST');
+DO $$ BEGIN
+  CREATE TYPE parcel_status AS ENUM ('RECEIVED','NOTIFIED','PICKED_UP','RETURNED','LOST');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE parcel_log (
+CREATE TABLE IF NOT EXISTS parcel_log (
     id               BIGSERIAL PRIMARY KEY,
     community_id     BIGINT NOT NULL,
     flat_number      VARCHAR(20) NOT NULL,
@@ -21,6 +24,6 @@ CREATE TABLE parcel_log (
     created_at       TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_parcel_comm ON parcel_log(community_id, status);
-CREATE INDEX idx_parcel_flat ON parcel_log(community_id, flat_number, status);
-CREATE INDEX idx_parcel_res  ON parcel_log(resident_user_id, status);
+CREATE INDEX IF NOT EXISTS idx_parcel_comm ON parcel_log(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_parcel_flat ON parcel_log(community_id, flat_number, status);
+CREATE INDEX IF NOT EXISTS idx_parcel_res  ON parcel_log(resident_user_id, status);

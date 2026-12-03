@@ -1,5 +1,5 @@
 -- Platform-level metrics time series (Mana platform team only)
-CREATE TABLE platform_metrics_history (
+CREATE TABLE IF NOT EXISTS platform_metrics_history (
   id               BIGSERIAL PRIMARY KEY,
   metric_type      VARCHAR(80) NOT NULL,
   value            NUMERIC(15,4) NOT NULL,
@@ -8,7 +8,7 @@ CREATE TABLE platform_metrics_history (
 );
 
 -- Platform incident / alert log
-CREATE TABLE platform_alerts (
+CREATE TABLE IF NOT EXISTS platform_alerts (
   id               BIGSERIAL PRIMARY KEY,
   alert_type       VARCHAR(80) NOT NULL,
   severity         VARCHAR(20) NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE platform_alerts (
 );
 
 -- CI/CD deploy event log
-CREATE TABLE platform_deploy_events (
+CREATE TABLE IF NOT EXISTS platform_deploy_events (
   id               BIGSERIAL PRIMARY KEY,
   service_name     VARCHAR(100) NOT NULL,
   version          VARCHAR(100) NOT NULL,
@@ -36,6 +36,6 @@ CREATE TABLE platform_deploy_events (
   finished_at      TIMESTAMPTZ
 );
 
-CREATE INDEX idx_platform_metrics_type ON platform_metrics_history(metric_type, recorded_at DESC);
-CREATE INDEX idx_platform_alerts_open  ON platform_alerts(severity, created_at DESC) WHERE resolved_at IS NULL;
-CREATE INDEX idx_deploy_events_svc     ON platform_deploy_events(service_name, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_platform_metrics_type ON platform_metrics_history(metric_type, recorded_at DESC);
+CREATE INDEX IF NOT EXISTS idx_platform_alerts_open  ON platform_alerts(severity, created_at DESC) WHERE resolved_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_deploy_events_svc     ON platform_deploy_events(service_name, started_at DESC);

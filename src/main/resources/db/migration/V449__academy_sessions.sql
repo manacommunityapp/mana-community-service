@@ -1,5 +1,5 @@
 -- Academy sessions: community-led workshops, courses, and tutoring
-CREATE TABLE academy_sessions (
+CREATE TABLE IF NOT EXISTS academy_sessions (
   id               BIGSERIAL PRIMARY KEY,
   community_id     BIGINT NOT NULL,
   instructor_id    BIGINT NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE academy_sessions (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE academy_session_enrollments (
+CREATE TABLE IF NOT EXISTS academy_session_enrollments (
   id               BIGSERIAL PRIMARY KEY,
   session_id       BIGINT NOT NULL REFERENCES academy_sessions(id),
   student_id       BIGINT NOT NULL,
@@ -36,6 +36,6 @@ CREATE TABLE academy_session_enrollments (
   UNIQUE(session_id, student_id)
 );
 
-CREATE INDEX idx_academy_sessions_community ON academy_sessions(community_id, status, starts_at);
-CREATE INDEX idx_academy_sessions_instructor ON academy_sessions(instructor_id);
-CREATE INDEX idx_academy_session_enrollments_student ON academy_session_enrollments(student_id);
+CREATE INDEX IF NOT EXISTS idx_academy_sessions_community ON academy_sessions(community_id, status, starts_at);
+CREATE INDEX IF NOT EXISTS idx_academy_sessions_instructor ON academy_sessions(instructor_id);
+CREATE INDEX IF NOT EXISTS idx_academy_session_enrollments_student ON academy_session_enrollments(student_id);

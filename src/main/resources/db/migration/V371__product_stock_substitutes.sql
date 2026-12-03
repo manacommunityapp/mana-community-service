@@ -1,4 +1,4 @@
-CREATE TABLE product_stock_status (
+CREATE TABLE IF NOT EXISTS product_stock_status (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     vendor_id       BIGINT NOT NULL,
@@ -11,7 +11,7 @@ CREATE TABLE product_stock_status (
     UNIQUE(vendor_id, product_id, product_type)
 );
 
-CREATE TABLE product_substitute (
+CREATE TABLE IF NOT EXISTS product_substitute (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     vendor_id       BIGINT NOT NULL,
@@ -24,5 +24,5 @@ CREATE TABLE product_substitute (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_pss_vendor ON product_stock_status(vendor_id, is_in_stock);
-CREATE INDEX idx_psub_orig  ON product_substitute(vendor_id, original_product_id, original_product_type);
+CREATE INDEX IF NOT EXISTS idx_pss_vendor ON product_stock_status(vendor_id, is_in_stock);
+CREATE INDEX IF NOT EXISTS idx_psub_orig  ON product_substitute(vendor_id, original_product_id, original_product_type);

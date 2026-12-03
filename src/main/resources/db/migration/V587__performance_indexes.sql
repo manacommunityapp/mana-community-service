@@ -1,6 +1,6 @@
 -- Performance: composite indexes for high-traffic query patterns
 -- Created alongside the caching/routing architecture (V587)
--- Note: use "CREATE INDEX CONCURRENTLY" manually in production when running
+-- Note: use "CREATE INDEX IF NOT EXISTS CONCURRENTLY" manually in production when running
 --       against a live database to avoid table locks.
 
 -- visitor_pass: gate-scan and dashboard queries

@@ -1,7 +1,7 @@
 -- Complete P1/P2 Education ERP schema: LMS materials/quizzes, sports divisions, scholarship programs, inter-community network feed, and SaaS subscriptions.
 
 -- 1. LMS Study Materials & Quizzes
-CREATE TABLE manacommunity.education_learning_materials (
+CREATE TABLE IF NOT EXISTS manacommunity.education_learning_materials (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -28,10 +28,10 @@ CREATE TABLE manacommunity.education_learning_materials (
     CONSTRAINT fk_education_material_course FOREIGN KEY (course_id,institution_id,community_id)
         REFERENCES manacommunity.education_courses(id,institution_id,community_id)
 );
-CREATE INDEX idx_education_learning_materials ON manacommunity.education_learning_materials
+CREATE INDEX IF NOT EXISTS idx_education_learning_materials ON manacommunity.education_learning_materials
     (institution_id,community_id,section_id,course_id,created_at DESC);
 
-CREATE TABLE manacommunity.education_quizzes (
+CREATE TABLE IF NOT EXISTS manacommunity.education_quizzes (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -57,10 +57,10 @@ CREATE TABLE manacommunity.education_quizzes (
         REFERENCES manacommunity.education_courses(id,institution_id,community_id),
     CONSTRAINT uq_education_quiz_scope UNIQUE (id,institution_id,community_id)
 );
-CREATE INDEX idx_education_quizzes_section ON manacommunity.education_quizzes
+CREATE INDEX IF NOT EXISTS idx_education_quizzes_section ON manacommunity.education_quizzes
     (institution_id,community_id,section_id,status,created_at DESC);
 
-CREATE TABLE manacommunity.education_quiz_questions (
+CREATE TABLE IF NOT EXISTS manacommunity.education_quiz_questions (
     id BIGSERIAL PRIMARY KEY,
     quiz_id BIGINT NOT NULL,
     institution_id BIGINT NOT NULL,
@@ -73,7 +73,7 @@ CREATE TABLE manacommunity.education_quiz_questions (
     UNIQUE (quiz_id, question_id)
 );
 
-CREATE TABLE manacommunity.education_quiz_attempts (
+CREATE TABLE IF NOT EXISTS manacommunity.education_quiz_attempts (
     id BIGSERIAL PRIMARY KEY,
     quiz_id BIGINT NOT NULL,
     institution_id BIGINT NOT NULL,
@@ -91,7 +91,7 @@ CREATE TABLE manacommunity.education_quiz_attempts (
     CONSTRAINT fk_education_attempt_student FOREIGN KEY (student_id,institution_id,community_id)
         REFERENCES manacommunity.education_students(id,institution_id,community_id) ON DELETE CASCADE
 );
-CREATE INDEX idx_education_quiz_attempts_student ON manacommunity.education_quiz_attempts
+CREATE INDEX IF NOT EXISTS idx_education_quiz_attempts_student ON manacommunity.education_quiz_attempts
     (quiz_id,student_id,submitted_at DESC);
 
 -- 2. Inter-School & Inter-College Sports Division
@@ -100,7 +100,7 @@ ALTER TABLE manacommunity.education_sports_leagues
     ADD COLUMN IF NOT EXISTS description VARCHAR(600);
 
 -- 3. Public & Institution Scholarship Programs
-CREATE TABLE manacommunity.education_scholarship_programs (
+CREATE TABLE IF NOT EXISTS manacommunity.education_scholarship_programs (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -124,7 +124,7 @@ CREATE TABLE manacommunity.education_scholarship_programs (
         REFERENCES manacommunity.education_academic_years(id,institution_id,community_id)
 );
 
-CREATE TABLE manacommunity.education_scholarship_applications (
+CREATE TABLE IF NOT EXISTS manacommunity.education_scholarship_applications (
     id BIGSERIAL PRIMARY KEY,
     program_id BIGINT NOT NULL REFERENCES manacommunity.education_scholarship_programs(id) ON DELETE CASCADE,
     institution_id BIGINT NOT NULL,
@@ -142,7 +142,7 @@ CREATE TABLE manacommunity.education_scholarship_applications (
 );
 
 -- 4. Inter-Community Education Network Feed
-CREATE TABLE manacommunity.education_network_posts (
+CREATE TABLE IF NOT EXISTS manacommunity.education_network_posts (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -158,7 +158,7 @@ CREATE TABLE manacommunity.education_network_posts (
         REFERENCES manacommunity.education_institutions(id,community_id)
 );
 
-CREATE TABLE manacommunity.education_network_post_comments (
+CREATE TABLE IF NOT EXISTS manacommunity.education_network_post_comments (
     id BIGSERIAL PRIMARY KEY,
     post_id BIGINT NOT NULL REFERENCES manacommunity.education_network_posts(id) ON DELETE CASCADE,
     author_user_id BIGINT NOT NULL REFERENCES manacommunity.app_user(id),
@@ -168,7 +168,7 @@ CREATE TABLE manacommunity.education_network_post_comments (
 );
 
 -- 5. Institution SaaS Plans & Subscriptions
-CREATE TABLE manacommunity.education_subscription_plans (
+CREATE TABLE IF NOT EXISTS manacommunity.education_subscription_plans (
     code VARCHAR(32) PRIMARY KEY,
     name VARCHAR(120) NOT NULL,
     monthly_price NUMERIC(12,2) NOT NULL DEFAULT 0,
@@ -186,7 +186,7 @@ VALUES
     ('CAMPUS_PRO', 'Mana Ecosystem Pro', 14999.00, 149990.00, 25000, 50, '["ALL_ERP","PAYROLL","RFID_DEVICES","ANALYTICS","MANA_BUDDY","ALUMNI","PLACEMENTS","SPORTS_LEAGUES","MARKETPLACE","SCHOLARSHIPS","NETWORK"]'::jsonb)
 ON CONFLICT (code) DO NOTHING;
 
-CREATE TABLE manacommunity.education_institution_subscriptions (
+CREATE TABLE IF NOT EXISTS manacommunity.education_institution_subscriptions (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -206,7 +206,7 @@ CREATE TABLE manacommunity.education_institution_subscriptions (
     UNIQUE (institution_id)
 );
 
-CREATE TABLE manacommunity.education_subscription_invoices (
+CREATE TABLE IF NOT EXISTS manacommunity.education_subscription_invoices (
     id BIGSERIAL PRIMARY KEY,
     subscription_id BIGINT NOT NULL REFERENCES manacommunity.education_institution_subscriptions(id) ON DELETE CASCADE,
     institution_id BIGINT NOT NULL,

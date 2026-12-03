@@ -1,5 +1,5 @@
 -- NOC (No Objection Certificate) requests issued by committee to residents
-CREATE TABLE noc_requests (
+CREATE TABLE IF NOT EXISTS noc_requests (
     id               BIGSERIAL    PRIMARY KEY,
     community_id     BIGINT       NOT NULL,
     resident_id      BIGINT       NOT NULL,
@@ -16,5 +16,5 @@ CREATE TABLE noc_requests (
     valid_until      DATE,
     created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_noc_requests_community ON noc_requests(community_id, status);
-CREATE INDEX idx_noc_requests_resident  ON noc_requests(resident_id);
+CREATE INDEX IF NOT EXISTS idx_noc_requests_community ON noc_requests(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_noc_requests_resident  ON noc_requests(resident_id);

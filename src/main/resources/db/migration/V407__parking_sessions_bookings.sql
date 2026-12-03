@@ -16,9 +16,9 @@ CREATE TABLE IF NOT EXISTS parking_session (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_parking_session_community ON parking_session(community_id, entry_time DESC);
-CREATE INDEX idx_parking_session_active     ON parking_session(community_id) WHERE exit_time IS NULL;
-CREATE INDEX idx_parking_session_slot       ON parking_session(slot_id, entry_time DESC);
+CREATE INDEX IF NOT EXISTS idx_parking_session_community ON parking_session(community_id, entry_time DESC);
+CREATE INDEX IF NOT EXISTS idx_parking_session_active     ON parking_session(community_id) WHERE exit_time IS NULL;
+CREATE INDEX IF NOT EXISTS idx_parking_session_slot       ON parking_session(slot_id, entry_time DESC);
 
 CREATE TABLE IF NOT EXISTS parking_slot_booking (
     id               BIGSERIAL PRIMARY KEY,
@@ -35,5 +35,5 @@ CREATE TABLE IF NOT EXISTS parking_slot_booking (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_parking_slot_booking_date ON parking_slot_booking(community_id, booking_date, status);
-CREATE INDEX idx_parking_slot_booking_user ON parking_slot_booking(booked_by, booking_date DESC);
+CREATE INDEX IF NOT EXISTS idx_parking_slot_booking_date ON parking_slot_booking(community_id, booking_date, status);
+CREATE INDEX IF NOT EXISTS idx_parking_slot_booking_user ON parking_slot_booking(booked_by, booking_date DESC);

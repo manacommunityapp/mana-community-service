@@ -1,6 +1,6 @@
 -- Sports: player ratings, coach packages, referee assignment
 
-CREATE TABLE player_rating (
+CREATE TABLE IF NOT EXISTS player_rating (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     rated_user_id   BIGINT NOT NULL,
@@ -14,10 +14,10 @@ CREATE TABLE player_rating (
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     UNIQUE (community_id, rated_user_id, rated_by, sport, session_id)
 );
-CREATE INDEX idx_pr_community ON player_rating(community_id);
-CREATE INDEX idx_pr_rated_user ON player_rating(rated_user_id);
+CREATE INDEX IF NOT EXISTS idx_pr_community ON player_rating(community_id);
+CREATE INDEX IF NOT EXISTS idx_pr_rated_user ON player_rating(rated_user_id);
 
-CREATE TABLE coach_package (
+CREATE TABLE IF NOT EXISTS coach_package (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     coach_id        BIGINT NOT NULL,
@@ -31,10 +31,10 @@ CREATE TABLE coach_package (
     active          BOOLEAN NOT NULL DEFAULT TRUE,
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_cp_community ON coach_package(community_id);
-CREATE INDEX idx_cp_coach ON coach_package(coach_id);
+CREATE INDEX IF NOT EXISTS idx_cp_community ON coach_package(community_id);
+CREATE INDEX IF NOT EXISTS idx_cp_coach ON coach_package(coach_id);
 
-CREATE TABLE coach_package_enrollment (
+CREATE TABLE IF NOT EXISTS coach_package_enrollment (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     package_id      BIGINT NOT NULL REFERENCES coach_package(id),
@@ -44,10 +44,10 @@ CREATE TABLE coach_package_enrollment (
     expires_at      TIMESTAMP WITH TIME ZONE,
     active          BOOLEAN NOT NULL DEFAULT TRUE
 );
-CREATE INDEX idx_cpe_package ON coach_package_enrollment(package_id);
-CREATE INDEX idx_cpe_user ON coach_package_enrollment(user_id);
+CREATE INDEX IF NOT EXISTS idx_cpe_package ON coach_package_enrollment(package_id);
+CREATE INDEX IF NOT EXISTS idx_cpe_user ON coach_package_enrollment(user_id);
 
-CREATE TABLE referee_assignment (
+CREATE TABLE IF NOT EXISTS referee_assignment (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     referee_id      BIGINT NOT NULL,
@@ -60,6 +60,6 @@ CREATE TABLE referee_assignment (
     fee             NUMERIC(12,2),
     notes           VARCHAR(500)
 );
-CREATE INDEX idx_ra_community ON referee_assignment(community_id);
-CREATE INDEX idx_ra_referee ON referee_assignment(referee_id);
-CREATE INDEX idx_ra_event ON referee_assignment(event_id);
+CREATE INDEX IF NOT EXISTS idx_ra_community ON referee_assignment(community_id);
+CREATE INDEX IF NOT EXISTS idx_ra_referee ON referee_assignment(referee_id);
+CREATE INDEX IF NOT EXISTS idx_ra_event ON referee_assignment(event_id);

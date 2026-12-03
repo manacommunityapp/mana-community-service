@@ -1,6 +1,6 @@
 -- Healthcare: appointment no-show management + provider credential expiry
 
-CREATE TABLE appointment_no_show (
+CREATE TABLE IF NOT EXISTS appointment_no_show (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     appointment_id  BIGINT NOT NULL,
@@ -14,11 +14,11 @@ CREATE TABLE appointment_no_show (
     notes           VARCHAR(1000),
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_no_show_community ON appointment_no_show(community_id);
-CREATE INDEX idx_no_show_doctor ON appointment_no_show(doctor_id);
-CREATE INDEX idx_no_show_patient ON appointment_no_show(patient_user_id);
+CREATE INDEX IF NOT EXISTS idx_no_show_community ON appointment_no_show(community_id);
+CREATE INDEX IF NOT EXISTS idx_no_show_doctor ON appointment_no_show(doctor_id);
+CREATE INDEX IF NOT EXISTS idx_no_show_patient ON appointment_no_show(patient_user_id);
 
-CREATE TABLE provider_credential (
+CREATE TABLE IF NOT EXISTS provider_credential (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     provider_id     BIGINT NOT NULL,
@@ -36,6 +36,6 @@ CREATE TABLE provider_credential (
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_cred_community ON provider_credential(community_id);
-CREATE INDEX idx_cred_provider ON provider_credential(provider_id);
-CREATE INDEX idx_cred_expiry ON provider_credential(expiry_date);
+CREATE INDEX IF NOT EXISTS idx_cred_community ON provider_credential(community_id);
+CREATE INDEX IF NOT EXISTS idx_cred_provider ON provider_credential(provider_id);
+CREATE INDEX IF NOT EXISTS idx_cred_expiry ON provider_credential(expiry_date);

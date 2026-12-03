@@ -1,6 +1,6 @@
 -- Payments: receipts, reconciliation, dispute tracking, payment request links, rewards
 
-CREATE TABLE payment_receipt (
+CREATE TABLE IF NOT EXISTS payment_receipt (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -14,10 +14,10 @@ CREATE TABLE payment_receipt (
     paid_at         TIMESTAMP WITH TIME ZONE NOT NULL,
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_prec_community ON payment_receipt(community_id);
-CREATE INDEX idx_prec_user ON payment_receipt(user_id);
+CREATE INDEX IF NOT EXISTS idx_prec_community ON payment_receipt(community_id);
+CREATE INDEX IF NOT EXISTS idx_prec_user ON payment_receipt(user_id);
 
-CREATE TABLE payment_reconciliation (
+CREATE TABLE IF NOT EXISTS payment_reconciliation (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     period_start    DATE NOT NULL,
@@ -33,9 +33,9 @@ CREATE TABLE payment_reconciliation (
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     UNIQUE (community_id, period_start, period_end)
 );
-CREATE INDEX idx_recon_community ON payment_reconciliation(community_id);
+CREATE INDEX IF NOT EXISTS idx_recon_community ON payment_reconciliation(community_id);
 
-CREATE TABLE payment_dispute (
+CREATE TABLE IF NOT EXISTS payment_dispute (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -49,10 +49,10 @@ CREATE TABLE payment_dispute (
     resolved_at     TIMESTAMP WITH TIME ZONE,
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_pd_community ON payment_dispute(community_id);
-CREATE INDEX idx_pd_user ON payment_dispute(user_id);
+CREATE INDEX IF NOT EXISTS idx_pd_community ON payment_dispute(community_id);
+CREATE INDEX IF NOT EXISTS idx_pd_user ON payment_dispute(user_id);
 
-CREATE TABLE payment_request_link (
+CREATE TABLE IF NOT EXISTS payment_request_link (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     created_by      BIGINT NOT NULL,
@@ -66,10 +66,10 @@ CREATE TABLE payment_request_link (
     paid_by         BIGINT,
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_prl_community ON payment_request_link(community_id);
-CREATE INDEX idx_prl_token ON payment_request_link(link_token);
+CREATE INDEX IF NOT EXISTS idx_prl_community ON payment_request_link(community_id);
+CREATE INDEX IF NOT EXISTS idx_prl_token ON payment_request_link(link_token);
 
-CREATE TABLE payment_reward (
+CREATE TABLE IF NOT EXISTS payment_reward (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -83,5 +83,5 @@ CREATE TABLE payment_reward (
     redeemed_at     TIMESTAMP WITH TIME ZONE,
     created_at      TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_preward_community ON payment_reward(community_id);
-CREATE INDEX idx_preward_user ON payment_reward(user_id);
+CREATE INDEX IF NOT EXISTS idx_preward_community ON payment_reward(community_id);
+CREATE INDEX IF NOT EXISTS idx_preward_user ON payment_reward(user_id);

@@ -18,5 +18,5 @@ CREATE TABLE IF NOT EXISTS fresh_product_stock (
     CONSTRAINT chk_fps_reserved_lte   CHECK (reserved_qty  <= on_hand_qty)
 );
 
-CREATE INDEX idx_fps_product   ON fresh_product_stock (vendor_product_id);
-CREATE INDEX idx_fps_location  ON fresh_product_stock (fulfilment_location_id);
+CREATE INDEX IF NOT EXISTS idx_fps_product   ON fresh_product_stock (vendor_product_id);
+CREATE INDEX IF NOT EXISTS idx_fps_location  ON fresh_product_stock (fulfilment_location_id);

@@ -3,7 +3,7 @@
 -- Support tickets, Tutor discovery, and Marketplace reviews with fail-closed tenant RLS.
 
 -- 1. Admissions CRM & Merit Lists
-CREATE TABLE manacommunity.education_admission_enquiries (
+CREATE TABLE IF NOT EXISTS manacommunity.education_admission_enquiries (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE manacommunity.education_admission_enquiries (
     UNIQUE (institution_id, enquiry_code)
 );
 
-CREATE TABLE manacommunity.education_merit_lists (
+CREATE TABLE IF NOT EXISTS manacommunity.education_merit_lists (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -47,7 +47,7 @@ CREATE TABLE manacommunity.education_merit_lists (
     UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_merit_list_entries (
+CREATE TABLE IF NOT EXISTS manacommunity.education_merit_list_entries (
     id BIGSERIAL PRIMARY KEY,
     merit_list_id BIGINT NOT NULL,
     institution_id BIGINT NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE manacommunity.education_merit_list_entries (
 );
 
 -- 2. Pre-School Daily Activity / Meal / Nap Logs
-CREATE TABLE manacommunity.education_preschool_logs (
+CREATE TABLE IF NOT EXISTS manacommunity.education_preschool_logs (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -82,7 +82,7 @@ CREATE TABLE manacommunity.education_preschool_logs (
 );
 
 -- 3. Student Healthcare / Medical Records
-CREATE TABLE manacommunity.education_student_medical_records (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_medical_records (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -101,7 +101,7 @@ CREATE TABLE manacommunity.education_student_medical_records (
 );
 
 -- 4. Leave Management & Staff Daily Attendance
-CREATE TABLE manacommunity.education_leave_requests (
+CREATE TABLE IF NOT EXISTS manacommunity.education_leave_requests (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -121,7 +121,7 @@ CREATE TABLE manacommunity.education_leave_requests (
         REFERENCES manacommunity.education_institutions(id,community_id)
 );
 
-CREATE TABLE manacommunity.education_staff_attendance (
+CREATE TABLE IF NOT EXISTS manacommunity.education_staff_attendance (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -138,7 +138,7 @@ CREATE TABLE manacommunity.education_staff_attendance (
 );
 
 -- 5. Transport Stops & Authorized Guardian Pickup OTPs
-CREATE TABLE manacommunity.education_transport_stops (
+CREATE TABLE IF NOT EXISTS manacommunity.education_transport_stops (
     id BIGSERIAL PRIMARY KEY,
     route_id BIGINT NOT NULL REFERENCES manacommunity.education_transport_routes(id) ON DELETE CASCADE,
     institution_id BIGINT NOT NULL,
@@ -151,7 +151,7 @@ CREATE TABLE manacommunity.education_transport_stops (
     UNIQUE (route_id, stop_order)
 );
 
-CREATE TABLE manacommunity.education_pickup_verifications (
+CREATE TABLE IF NOT EXISTS manacommunity.education_pickup_verifications (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -168,7 +168,7 @@ CREATE TABLE manacommunity.education_pickup_verifications (
 );
 
 -- 6. Higher-Ed OBE (CO-PO) & Exam Hall Tickets / Re-evaluation / Moderation
-CREATE TABLE manacommunity.education_course_outcomes (
+CREATE TABLE IF NOT EXISTS manacommunity.education_course_outcomes (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -181,7 +181,7 @@ CREATE TABLE manacommunity.education_course_outcomes (
     UNIQUE (course_id, code)
 );
 
-CREATE TABLE manacommunity.education_program_outcomes (
+CREATE TABLE IF NOT EXISTS manacommunity.education_program_outcomes (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -193,7 +193,7 @@ CREATE TABLE manacommunity.education_program_outcomes (
     UNIQUE (institution_id, code)
 );
 
-CREATE TABLE manacommunity.education_co_po_mappings (
+CREATE TABLE IF NOT EXISTS manacommunity.education_co_po_mappings (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -203,7 +203,7 @@ CREATE TABLE manacommunity.education_co_po_mappings (
     UNIQUE (course_outcome_id, program_outcome_id)
 );
 
-CREATE TABLE manacommunity.education_exam_hall_tickets (
+CREATE TABLE IF NOT EXISTS manacommunity.education_exam_hall_tickets (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -220,7 +220,7 @@ CREATE TABLE manacommunity.education_exam_hall_tickets (
     UNIQUE (examination_id, student_id)
 );
 
-CREATE TABLE manacommunity.education_exam_reevaluations (
+CREATE TABLE IF NOT EXISTS manacommunity.education_exam_reevaluations (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -239,7 +239,7 @@ CREATE TABLE manacommunity.education_exam_reevaluations (
 );
 
 -- 7. Support Tickets, Tutor Discovery & Marketplace Reviews
-CREATE TABLE manacommunity.education_support_tickets (
+CREATE TABLE IF NOT EXISTS manacommunity.education_support_tickets (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -256,7 +256,7 @@ CREATE TABLE manacommunity.education_support_tickets (
         REFERENCES manacommunity.education_institutions(id,community_id)
 );
 
-CREATE TABLE manacommunity.education_tutor_profiles (
+CREATE TABLE IF NOT EXISTS manacommunity.education_tutor_profiles (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -274,7 +274,7 @@ CREATE TABLE manacommunity.education_tutor_profiles (
     UNIQUE (institution_id, user_id)
 );
 
-CREATE TABLE manacommunity.education_marketplace_reviews (
+CREATE TABLE IF NOT EXISTS manacommunity.education_marketplace_reviews (
     id BIGSERIAL PRIMARY KEY,
     listing_id BIGINT NOT NULL REFERENCES manacommunity.education_marketplace_listings(id) ON DELETE CASCADE,
     reviewer_user_id BIGINT NOT NULL REFERENCES manacommunity.app_user(id),

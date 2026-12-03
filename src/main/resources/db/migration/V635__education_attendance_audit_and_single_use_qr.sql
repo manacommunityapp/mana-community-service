@@ -2,7 +2,7 @@
 -- 1. Attendance Correction Audit History (education_attendance_audit)
 -- 2. Single-Use Timed Bus Boarding QR Token Replay Lock (uq_edu_transport_boarding_qr_hash)
 
-CREATE TABLE manacommunity.education_attendance_audit (
+CREATE TABLE IF NOT EXISTS manacommunity.education_attendance_audit (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -21,7 +21,7 @@ CREATE TABLE manacommunity.education_attendance_audit (
         REFERENCES manacommunity.education_students(id, institution_id, community_id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_edu_att_audit_student
+CREATE INDEX IF NOT EXISTS idx_edu_att_audit_student
     ON manacommunity.education_attendance_audit (institution_id, community_id, student_id, corrected_at DESC);
 
 ALTER TABLE manacommunity.education_attendance_audit ENABLE ROW LEVEL SECURITY;

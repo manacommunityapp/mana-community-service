@@ -2,7 +2,7 @@
 -- Every row is scoped to a Mana community tenant; composite foreign keys prevent
 -- an institution's records from being attached to another tenant's branch/data.
 
-CREATE TABLE manacommunity.education_institutions (
+CREATE TABLE IF NOT EXISTS manacommunity.education_institutions (
     id BIGSERIAL PRIMARY KEY,
     community_id BIGINT NOT NULL REFERENCES manacommunity.community(id),
     name VARCHAR(200) NOT NULL,
@@ -25,10 +25,10 @@ CREATE TABLE manacommunity.education_institutions (
     CONSTRAINT uq_education_institution_id_community UNIQUE (id, community_id)
 );
 
-CREATE INDEX idx_education_institution_community_status
+CREATE INDEX IF NOT EXISTS idx_education_institution_community_status
     ON manacommunity.education_institutions (community_id, status, created_at DESC);
 
-CREATE TABLE manacommunity.education_institution_members (
+CREATE TABLE IF NOT EXISTS manacommunity.education_institution_members (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -43,9 +43,9 @@ CREATE TABLE manacommunity.education_institution_members (
     CONSTRAINT uq_education_member_user UNIQUE (institution_id, user_id)
 );
 
-CREATE INDEX idx_education_members_user ON manacommunity.education_institution_members (community_id, user_id, status);
+CREATE INDEX IF NOT EXISTS idx_education_members_user ON manacommunity.education_institution_members (community_id, user_id, status);
 
-CREATE TABLE manacommunity.education_branches (
+CREATE TABLE IF NOT EXISTS manacommunity.education_branches (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -63,9 +63,9 @@ CREATE TABLE manacommunity.education_branches (
     CONSTRAINT uq_education_branch_id_scope UNIQUE (id, institution_id, community_id)
 );
 
-CREATE INDEX idx_education_branches_scope ON manacommunity.education_branches (institution_id, community_id, status);
+CREATE INDEX IF NOT EXISTS idx_education_branches_scope ON manacommunity.education_branches (institution_id, community_id, status);
 
-CREATE TABLE manacommunity.education_verifications (
+CREATE TABLE IF NOT EXISTS manacommunity.education_verifications (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -80,10 +80,10 @@ CREATE TABLE manacommunity.education_verifications (
     CONSTRAINT uq_education_verification_id_scope UNIQUE (id, community_id)
 );
 
-CREATE INDEX idx_education_verification_history ON manacommunity.education_verifications
+CREATE INDEX IF NOT EXISTS idx_education_verification_history ON manacommunity.education_verifications
     (institution_id, community_id, submitted_at DESC);
 
-CREATE TABLE manacommunity.education_verification_evidence (
+CREATE TABLE IF NOT EXISTS manacommunity.education_verification_evidence (
     id BIGSERIAL PRIMARY KEY,
     verification_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -94,7 +94,7 @@ CREATE TABLE manacommunity.education_verification_evidence (
     CONSTRAINT uq_education_verification_media UNIQUE (verification_id, media_id)
 );
 
-CREATE TABLE manacommunity.education_academic_years (
+CREATE TABLE IF NOT EXISTS manacommunity.education_academic_years (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -112,13 +112,13 @@ CREATE TABLE manacommunity.education_academic_years (
     CONSTRAINT uq_education_year_scope UNIQUE (id, institution_id, community_id)
 );
 
-CREATE INDEX idx_education_years_scope ON manacommunity.education_academic_years
+CREATE INDEX IF NOT EXISTS idx_education_years_scope ON manacommunity.education_academic_years
     (institution_id, community_id, status, starts_on);
-CREATE UNIQUE INDEX uq_education_one_active_year_per_institution
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_one_active_year_per_institution
     ON manacommunity.education_academic_years (institution_id, community_id)
     WHERE status = 'ACTIVE';
 
-CREATE TABLE manacommunity.education_departments (
+CREATE TABLE IF NOT EXISTS manacommunity.education_departments (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -135,7 +135,7 @@ CREATE TABLE manacommunity.education_departments (
     CONSTRAINT uq_education_department_scope UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_courses (
+CREATE TABLE IF NOT EXISTS manacommunity.education_courses (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -156,7 +156,7 @@ CREATE TABLE manacommunity.education_courses (
     CONSTRAINT uq_education_course_scope UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_classes (
+CREATE TABLE IF NOT EXISTS manacommunity.education_classes (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -174,7 +174,7 @@ CREATE TABLE manacommunity.education_classes (
     CONSTRAINT uq_education_class_scope UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_sections (
+CREATE TABLE IF NOT EXISTS manacommunity.education_sections (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -198,7 +198,7 @@ CREATE TABLE manacommunity.education_sections (
     CONSTRAINT uq_education_section_scope UNIQUE (id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_students (
+CREATE TABLE IF NOT EXISTS manacommunity.education_students (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -219,10 +219,10 @@ CREATE TABLE manacommunity.education_students (
     CONSTRAINT uq_education_student_scope UNIQUE (id, institution_id, community_id)
 );
 
-CREATE INDEX idx_education_students_scope_status ON manacommunity.education_students
+CREATE INDEX IF NOT EXISTS idx_education_students_scope_status ON manacommunity.education_students
     (institution_id, community_id, branch_id, status, family_name, given_name);
 
-CREATE TABLE manacommunity.education_student_guardians (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_guardians (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -238,7 +238,7 @@ CREATE TABLE manacommunity.education_student_guardians (
     CONSTRAINT uq_education_student_guardian UNIQUE (student_id, guardian_user_id)
 );
 
-CREATE TABLE manacommunity.education_student_enrollments (
+CREATE TABLE IF NOT EXISTS manacommunity.education_student_enrollments (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -262,10 +262,10 @@ CREATE TABLE manacommunity.education_student_enrollments (
         REFERENCES manacommunity.education_branches(id, institution_id, community_id)
 );
 
-CREATE UNIQUE INDEX uq_education_active_student_year ON manacommunity.education_student_enrollments
+CREATE UNIQUE INDEX IF NOT EXISTS uq_education_active_student_year ON manacommunity.education_student_enrollments
     (student_id, academic_year_id) WHERE status = 'ACTIVE';
 
-CREATE TABLE manacommunity.education_curricula (
+CREATE TABLE IF NOT EXISTS manacommunity.education_curricula (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -291,7 +291,7 @@ CREATE TABLE manacommunity.education_curricula (
     CONSTRAINT uq_education_curriculum_scope UNIQUE (id, community_id)
 );
 
-CREATE TABLE manacommunity.education_syllabus_units (
+CREATE TABLE IF NOT EXISTS manacommunity.education_syllabus_units (
     id BIGSERIAL PRIMARY KEY,
     curriculum_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -309,7 +309,7 @@ CREATE TABLE manacommunity.education_syllabus_units (
     CONSTRAINT uq_education_syllabus_sequence UNIQUE (curriculum_id, sequence_number)
 );
 
-CREATE TABLE manacommunity.education_calendar_events (
+CREATE TABLE IF NOT EXISTS manacommunity.education_calendar_events (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,
@@ -335,7 +335,7 @@ CREATE TABLE manacommunity.education_calendar_events (
         REFERENCES manacommunity.education_sections(id, institution_id, community_id)
 );
 
-CREATE TABLE manacommunity.education_teacher_allocations (
+CREATE TABLE IF NOT EXISTS manacommunity.education_teacher_allocations (
     id BIGSERIAL PRIMARY KEY,
     institution_id BIGINT NOT NULL,
     community_id BIGINT NOT NULL,

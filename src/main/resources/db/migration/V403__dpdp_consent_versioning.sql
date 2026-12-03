@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS privacy_notice_version (
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'consent_purpose_code') THEN
-        CREATE TYPE consent_purpose_code AS ENUM (
+        DO $$ BEGIN
+  CREATE TYPE consent_purpose_code AS ENUM (
             'SERVICE_OPERATION',
             'HEALTHCARE_DATA',
             'ANALYTICS',
@@ -22,6 +23,8 @@ BEGIN
             'PROFILE_ENHANCEMENT',
             'PUSH_NOTIFICATIONS'
         );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
     END IF;
 END $$;
 
@@ -51,18 +54,24 @@ CREATE INDEX IF NOT EXISTS idx_consent_record_community  ON user_consent_record(
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'data_rights_request_type') THEN
-        CREATE TYPE data_rights_request_type AS ENUM (
+        DO $$ BEGIN
+  CREATE TYPE data_rights_request_type AS ENUM (
             'ACCESS', 'CORRECTION', 'ERASURE', 'NOMINATION', 'GRIEVANCE'
         );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
     END IF;
 END $$;
 
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'data_rights_request_status') THEN
-        CREATE TYPE data_rights_request_status AS ENUM (
+        DO $$ BEGIN
+  CREATE TYPE data_rights_request_status AS ENUM (
             'PENDING', 'IN_REVIEW', 'COMPLETED', 'REJECTED', 'WITHDRAWN'
         );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
     END IF;
 END $$;
 

@@ -1,14 +1,14 @@
 -- Committee elections: positions, nominations, and votes
-CREATE TABLE committee_positions (
+CREATE TABLE IF NOT EXISTS committee_positions (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT       NOT NULL,
     title           VARCHAR(200) NOT NULL,
     max_holders     SMALLINT     NOT NULL DEFAULT 1,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_committee_positions_community ON committee_positions(community_id);
+CREATE INDEX IF NOT EXISTS idx_committee_positions_community ON committee_positions(community_id);
 
-CREATE TABLE committee_elections (
+CREATE TABLE IF NOT EXISTS committee_elections (
     id               BIGSERIAL   PRIMARY KEY,
     community_id     BIGINT      NOT NULL,
     position_id      BIGINT      NOT NULL REFERENCES committee_positions(id),
@@ -20,9 +20,9 @@ CREATE TABLE committee_elections (
     -- NOMINATIONS_OPEN, VOTING_OPEN, CLOSED, CANCELLED
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_committee_elections_community ON committee_elections(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_committee_elections_community ON committee_elections(community_id, status);
 
-CREATE TABLE election_nominations (
+CREATE TABLE IF NOT EXISTS election_nominations (
     id            BIGSERIAL   PRIMARY KEY,
     election_id   BIGINT      NOT NULL REFERENCES committee_elections(id),
     nominee_id    BIGINT      NOT NULL,
@@ -30,9 +30,9 @@ CREATE TABLE election_nominations (
     nominated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (election_id, nominee_id)
 );
-CREATE INDEX idx_election_nominations_election ON election_nominations(election_id);
+CREATE INDEX IF NOT EXISTS idx_election_nominations_election ON election_nominations(election_id);
 
-CREATE TABLE election_votes (
+CREATE TABLE IF NOT EXISTS election_votes (
     id            BIGSERIAL   PRIMARY KEY,
     election_id   BIGINT      NOT NULL REFERENCES committee_elections(id),
     voter_id      BIGINT      NOT NULL,
@@ -40,4 +40,4 @@ CREATE TABLE election_votes (
     voted_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (election_id, voter_id)   -- one vote per resident per election
 );
-CREATE INDEX idx_election_votes_election ON election_votes(election_id);
+CREATE INDEX IF NOT EXISTS idx_election_votes_election ON election_votes(election_id);
