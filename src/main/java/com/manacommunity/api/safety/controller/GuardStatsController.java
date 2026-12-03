@@ -82,10 +82,13 @@ public class GuardStatsController {
     }
 
     @GetMapping("/visitors")
-    public ResponseEntity<List<Map<String, Object>>> getVisitors(
+    public ResponseEntity<?> getVisitors(
             @RequestParam(required = false) String status,
             @AuthenticationPrincipal UserPrincipal principal) {
-        ErpTenantGuard.requireCommunityId(principal);
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        if (visitorPassService != null) {
+            return ResponseEntity.ok(visitorPassService.getCommunityPasses(communityId));
+        }
         return ResponseEntity.ok(List.of());
     }
 
