@@ -147,7 +147,13 @@ app:
     secret-key: ${APP_CAPTCHA_SECRET_KEY:}
 
   privacy:
-    dpo-email: ${APP_DPO_EMAIL:dpo@manacommunity.app}   # [REQUIRED] real monitored mailbox
+    notice-version: ${APP_PRIVACY_NOTICE_VERSION:2026-10-13-v1}
+    notice-effective-date: ${APP_PRIVACY_NOTICE_EFFECTIVE_DATE:2026-10-13}
+    notice-language: ${APP_PRIVACY_NOTICE_LANGUAGE:en}
+    dpo-email: ${APP_DPO_EMAIL:}
+    grievance-officer-name: ${APP_PRIVACY_GRIEVANCE_OFFICER_NAME:}
+    grievance-officer-address: ${APP_PRIVACY_GRIEVANCE_OFFICER_ADDRESS:}
+    organization-name: ${APP_PRIVACY_ORGANIZATION_NAME:}
     rights-request:
       max-per-day: ${APP_RIGHTS_MAX_PER_DAY:5}
       window-hours: ${APP_RIGHTS_WINDOW_HOURS:24}

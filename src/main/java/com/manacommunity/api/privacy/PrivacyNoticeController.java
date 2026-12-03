@@ -18,9 +18,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PrivacyNoticeController {
 
-    private static final String CURRENT_VERSION = "1.0";
-
     private final PrivacyNoticeAcceptanceRepository acceptanceRepository;
+    private final PrivacyNoticeMetadata noticeMetadata;
 
     /**
      * POST /api/privacy/accept
@@ -37,9 +36,10 @@ public class PrivacyNoticeController {
         String ip         = resolveIp(request);
         String userAgent  = request.getHeader("User-Agent");
 
-        if (acceptanceRepository.existsByResidentIdAndNoticeVersion(residentId, CURRENT_VERSION)) {
+        String currentVersion = noticeMetadata.getVersion();
+        if (acceptanceRepository.existsByResidentIdAndNoticeVersion(residentId, currentVersion)) {
             PrivacyNoticeAcceptance existing = acceptanceRepository
-                    .findByResidentIdAndNoticeVersion(residentId, CURRENT_VERSION)
+                    .findByResidentIdAndNoticeVersion(residentId, currentVersion)
                     .orElseThrow();
             return ResponseEntity.ok(ApiResponse.ok(existing, "Already accepted"));
         }
@@ -47,7 +47,7 @@ public class PrivacyNoticeController {
         PrivacyNoticeAcceptance acceptance = PrivacyNoticeAcceptance.builder()
                 .residentId(residentId)
                 .communityId(communityId)
-                .noticeVersion(CURRENT_VERSION)
+                .noticeVersion(currentVersion)
                 .ipAddress(ip)
                 .userAgent(userAgent)
                 .build();
@@ -67,11 +67,11 @@ public class PrivacyNoticeController {
 
         Long residentId = principal.getId();
         boolean accepted = acceptanceRepository
-                .existsByResidentIdAndNoticeVersion(residentId, CURRENT_VERSION);
+                .existsByResidentIdAndNoticeVersion(residentId, noticeMetadata.getVersion());
 
         return ResponseEntity.ok(ApiResponse.ok(Map.of(
                 "accepted",       accepted,
-                "noticeVersion",  CURRENT_VERSION
+                "noticeVersion",  noticeMetadata.getVersion()
         )));
     }
 
@@ -102,7 +102,7 @@ public class PrivacyNoticeController {
         }
 
         List<Long> pending = acceptanceRepository
-                .findResidentIdsWithoutAcceptance(scopedCommunityId, CURRENT_VERSION);
+                .findResidentIdsWithoutAcceptance(scopedCommunityId, noticeMetadata.getVersion());
         return ResponseEntity.ok(ApiResponse.ok(pending));
     }
 
