@@ -147,6 +147,15 @@ public class VisitorPassService {
         return auditLogRepo.findTop50ByOrderByTimestampDesc();
     }
 
+    @Transactional(readOnly = true)
+    public List<VisitorAuditLog> getRecentAuditLogs(Long communityId) {
+        if (communityId == null) {
+            return List.of();
+        }
+        return auditLogRepo.findTopByCommunityIdOrderByTimestampDesc(
+                communityId, org.springframework.data.domain.PageRequest.of(0, 50));
+    }
+
     @Transactional
     public VisitorPassResponse create(VisitorPassRequest req, AppUser resident, Community community) {
         String code = generatePassCode();

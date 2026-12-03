@@ -62,7 +62,8 @@ public class GuardController {
             @PathVariable Long id,
             @Valid @RequestBody GuardProfileRequest request) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_GUARDS);
-        return ResponseEntity.ok(guardService.updateGuard(id, request));
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(guardService.updateGuard(callerCommunityId(caller), id, request));
     }
 
     @PatchMapping("/{id}/status")
@@ -71,7 +72,8 @@ public class GuardController {
             @PathVariable Long id,
             @RequestParam String status) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_GUARDS);
-        return ResponseEntity.ok(guardService.updateGuardStatus(id, status));
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(guardService.updateGuardStatus(callerCommunityId(caller), id, status));
     }
 
     @DeleteMapping("/{id}")
@@ -79,7 +81,8 @@ public class GuardController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_GUARDS);
-        guardService.deleteGuard(id);
+        AppUser caller = loggedInUserService.resolve(principal);
+        guardService.deleteGuard(callerCommunityId(caller), id);
         return ResponseEntity.noContent().build();
     }
 
@@ -109,7 +112,8 @@ public class GuardController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long guardId) {
         permissionCheckService.requireAnyPermission(principal, VIEW_GUARDS);
-        return ResponseEntity.ok(guardService.getGuardShifts(guardId));
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(guardService.getGuardShifts(callerCommunityId(caller), guardId));
     }
 
     @PostMapping("/shifts")
@@ -127,7 +131,8 @@ public class GuardController {
             @PathVariable Long id,
             @Valid @RequestBody GuardShiftRequest request) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_GUARDS);
-        return ResponseEntity.ok(guardService.updateShift(id, request));
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(guardService.updateShift(callerCommunityId(caller), id, request));
     }
 
     @PostMapping("/shifts/{id}/check-in")
@@ -135,7 +140,8 @@ public class GuardController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_GUARDS);
-        return ResponseEntity.ok(guardService.checkInShift(id));
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(guardService.checkInShift(callerCommunityId(caller), id));
     }
 
     @PostMapping("/shifts/{id}/check-out")
@@ -143,7 +149,8 @@ public class GuardController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_GUARDS);
-        return ResponseEntity.ok(guardService.checkOutShift(id));
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(guardService.checkOutShift(callerCommunityId(caller), id));
     }
 
     @DeleteMapping("/shifts/{id}")
@@ -151,7 +158,15 @@ public class GuardController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_GUARDS);
-        guardService.deleteShift(id);
+        AppUser caller = loggedInUserService.resolve(principal);
+        guardService.deleteShift(callerCommunityId(caller), id);
         return ResponseEntity.noContent().build();
+    }
+
+    private Long callerCommunityId(AppUser caller) {
+        if (caller == null || caller.getCommunity() == null) {
+            throw new com.manacommunity.api.exception.UnauthorizedActionException("Community context required");
+        }
+        return caller.getCommunity().getId();
     }
 }

@@ -57,8 +57,14 @@ public class ResourceCategoryService {
 
     @Transactional
     public ResourceCategoryResponse updateCategory(Long id, ResourceCategoryRequest req) {
+        return updateCategory(id, req, null);
+    }
+
+    @Transactional
+    public ResourceCategoryResponse updateCategory(Long id, ResourceCategoryRequest req, Long communityId) {
         ResourceCategory category = categoryRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Resource category not found: " + id));
+        assertCategoryCommunity(category, communityId);
 
         if (req.getName() != null) category.setName(req.getName());
         if (req.getIcon() != null) category.setIcon(req.getIcon());
@@ -75,10 +81,26 @@ public class ResourceCategoryService {
 
     @Transactional
     public void deleteCategory(Long id) {
+        deleteCategory(id, null);
+    }
+
+    @Transactional
+    public void deleteCategory(Long id, Long communityId) {
         ResourceCategory category = categoryRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Resource category not found: " + id));
+        assertCategoryCommunity(category, communityId);
         category.setStatus(ResourceCategory.CategoryStatus.INACTIVE);
         categoryRepo.save(category);
+    }
+
+    private void assertCategoryCommunity(ResourceCategory category, Long communityId) {
+        if (communityId == null) {
+            return;
+        }
+        Long ownerCommunityId = category.getCommunity() != null ? category.getCommunity().getId() : null;
+        if (!communityId.equals(ownerCommunityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Category belongs to another community");
+        }
     }
 
     private ResourceCategoryResponse toResponse(ResourceCategory c) {

@@ -52,8 +52,13 @@ public class MarketOrderController {
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('View Marketplace')")
-    public ResponseEntity<MarketOrderResponse> getById(@PathVariable Long id) {
-        return ResponseEntity.ok(orderService.getById(id));
+    public ResponseEntity<MarketOrderResponse> getById(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        MarketOrderResponse order = orderService.getById(id);
+        assertOrderAccess(caller, order, false);
+        return ResponseEntity.ok(order);
     }
 
     @PostMapping
@@ -70,8 +75,28 @@ public class MarketOrderController {
     @PreAuthorize("hasAuthority('View Marketplace')")
     public ResponseEntity<MarketOrderResponse> updateStatus(
             @PathVariable Long id,
-            @RequestParam String status) {
+            @RequestParam String status,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        MarketOrderResponse existing = orderService.getById(id);
+        assertOrderAccess(caller, existing, true);
         return ResponseEntity.ok(orderService.updateStatus(id, status));
+    }
+
+    private void assertOrderAccess(AppUser caller, MarketOrderResponse order, boolean mutation) {
+        if (caller.hasRole("SUPER_ADMIN")) {
+            return;
+        }
+        Long callerCid = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
+        if (order.getCommunityId() != null && (callerCid == null || !callerCid.equals(order.getCommunityId()))) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community marketplace order access denied");
+        }
+        boolean isAdmin = caller.hasRole("ADMIN") || caller.hasRole("COMMUNITY_ADMIN");
+        boolean isBuyer = caller.getId() != null && caller.getId().equals(order.getBuyerId());
+        boolean isSeller = caller.getId() != null && caller.getId().equals(order.getSellerId());
+        if (mutation ? (!isAdmin && !isSeller && !isBuyer) : (!isAdmin && !isSeller && !isBuyer)) {
+            throw new org.springframework.security.access.AccessDeniedException("Only order participants or community admins may access this order");
+        }
     }
 
     @PostMapping("/verify-gate-pass")

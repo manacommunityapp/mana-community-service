@@ -20,6 +20,12 @@ public class MerchandiseService {
         return itemRepo.findByTournamentIdAndIsAvailableTrue(tournamentId);
     }
 
+    public List<TournamentMerchandise> getItems(Long communityId, Long tournamentId) {
+        return itemRepo.findByTournamentIdAndIsAvailableTrue(tournamentId).stream()
+            .filter(i -> i.getCommunityId() == null || java.util.Objects.equals(i.getCommunityId(), communityId))
+            .toList();
+    }
+
     @Transactional
     public TournamentMerchandise addItem(TournamentMerchandise item) {
         return itemRepo.save(item);
@@ -27,8 +33,14 @@ public class MerchandiseService {
 
     @Transactional
     public MerchandiseOrder placeOrder(Long merchandiseId, Long userId, Long communityId, int qty) {
+        if (qty <= 0) {
+            throw new IllegalArgumentException("Quantity must be positive");
+        }
         TournamentMerchandise item = itemRepo.findById(merchandiseId)
             .orElseThrow(() -> new IllegalArgumentException("Merchandise not found"));
+        if (item.getCommunityId() != null && !java.util.Objects.equals(item.getCommunityId(), communityId)) {
+            throw new IllegalArgumentException("Merchandise not found in active community");
+        }
         if (!Boolean.TRUE.equals(item.getIsAvailable())) throw new IllegalStateException("Item not available");
         if (item.getStockQty() < qty) throw new IllegalStateException("Insufficient stock");
         item.setStockQty(item.getStockQty() - qty);
