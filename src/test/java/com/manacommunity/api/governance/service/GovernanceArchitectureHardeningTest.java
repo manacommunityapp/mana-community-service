@@ -144,7 +144,15 @@ class GovernanceArchitectureHardeningTest {
         ElectionController controller = new ElectionController(positionRepo, electionRepo, nominationRepo, electionVoteRepo);
         ReflectionTestUtils.setField(controller, "flatMembershipRepo", flatMembershipRepo);
 
-        var resp = controller.nominate(7L, Map.of("nomineeId", 88L, "manifesto", "Test"));
+        UserPrincipal staffPrincipal = new UserPrincipal(
+                1L,
+                "admin@mana.local",
+                "",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN")),
+                null,
+                10L
+        );
+        var resp = controller.nominate(7L, staffPrincipal, Map.of("nomineeId", 88L, "manifesto", "Test"));
         assertThat(resp.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         verify(nominationRepo, never()).save(any());
     }
@@ -199,12 +207,21 @@ class GovernanceArchitectureHardeningTest {
         ReflectionTestUtils.setField(controller, "ballotVoteRepo", ballotVoteRepo);
         ReflectionTestUtils.setField(controller, "auditJournalService", auditJournalService);
 
-        var first = controller.castVote(30L, null, Map.of("userId", 50L, "flatId", 100L, "optionId", "YES"));
+        UserPrincipal voter50 = new UserPrincipal(
+                50L, "voter50@mana.local", "",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER")),
+                null, 10L);
+        UserPrincipal voter52 = new UserPrincipal(
+                52L, "voter52@mana.local", "",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_USER")),
+                null, 10L);
+
+        var first = controller.castVote(30L, voter50, Map.of("userId", 50L, "flatId", 100L, "optionId", "YES"));
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(first.getBody()).containsKey("receiptHash");
         assertThat(ballot.getVotesCast()).isEqualTo(1);
 
-        var duplicateFlat = controller.castVote(30L, null, Map.of("userId", 52L, "flatId", 100L, "optionId", "NO"));
+        var duplicateFlat = controller.castVote(30L, voter52, Map.of("userId", 52L, "flatId", 100L, "optionId", "NO"));
         assertThat(duplicateFlat.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
     }
 
@@ -228,7 +245,12 @@ class GovernanceArchitectureHardeningTest {
         ReflectionTestUtils.setField(controller, "pollQuorumEngine", new PollQuorumEngine());
         ReflectionTestUtils.setField(controller, "auditJournalService", auditJournalService);
 
-        var res = controller.finalizeResolution(40L, null);
+        UserPrincipal staffPrincipal = new UserPrincipal(
+                101L, "admin@mana.local", "",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN")),
+                null, 10L);
+
+        var res = controller.finalizeResolution(40L, staffPrincipal);
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(res.getBody().get("status")).isEqualTo("PASSED");
         assertThat((Double) res.getBody().get("approvalPercentage")).isEqualTo(80.0);
@@ -312,11 +334,20 @@ class GovernanceArchitectureHardeningTest {
                 meetingRepo, proposalRepo, ballotRepo, resolutionRepo, vaultRepo);
         ReflectionTestUtils.setField(controller, "auditJournalService", auditJournalService);
 
-        var uploaded = controller.uploadVaultDoc(null, doc);
+        UserPrincipal staffPrincipal = new UserPrincipal(
+                101L,
+                "admin@mana.local",
+                "",
+                List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN")),
+                null,
+                10L
+        );
+
+        var uploaded = controller.uploadVaultDoc(staffPrincipal, doc);
         assertThat(uploaded.getBody().getSha256Hash()).hasSize(64);
         assertThat(uploaded.getBody().isDigitalSealVerified()).isTrue();
 
-        var verifyResp = controller.verifyVaultDocument(12L);
+        var verifyResp = controller.verifyVaultDocument(12L, staffPrincipal);
         assertThat(verifyResp.getBody().get("digitalSealVerified")).isEqualTo(true);
     }
 }

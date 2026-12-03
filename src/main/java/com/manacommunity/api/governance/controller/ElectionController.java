@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -42,12 +43,17 @@ public class ElectionController {
 
     @GetMapping("/positions")
     public ResponseEntity<ApiResponse<List<CommitteePosition>>> getPositions(@AuthenticationPrincipal UserPrincipal principal) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         return ok(positionRepo.findByCommunityId(communityId));
     }
 
     @PostMapping("/positions")
-    public ResponseEntity<ApiResponse<CommitteePosition>> createPosition(@RequestBody CommitteePosition position) {
+    public ResponseEntity<ApiResponse<CommitteePosition>> createPosition(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody CommitteePosition position) {
+        requireCommunityStaff(principal);
+        position.setCommunityId(resolveScopedCommunityId(principal, position.getCommunityId()));
         return ok(positionRepo.save(position));
     }
 
@@ -57,7 +63,8 @@ public class ElectionController {
     public ResponseEntity<ApiResponse<List<CommitteeElection>>> getElections(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String status) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         List<CommitteeElection> list = status != null
                 ? electionRepo.findByCommunityIdAndStatus(communityId, status)
                 : electionRepo.findByCommunityIdOrderByCreatedAtDesc(communityId);
@@ -68,9 +75,8 @@ public class ElectionController {
     public ResponseEntity<ApiResponse<CommitteeElection>> createElection(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody CommitteeElection election) {
-        if (election.getCommunityId() == null && principal != null) {
-            election.setCommunityId(principal.getCommunityId());
-        }
+        requireCommunityStaff(principal);
+        election.setCommunityId(resolveScopedCommunityId(principal, election.getCommunityId()));
         var bylaws = bylawService != null && election.getCommunityId() != null
                 ? bylawService.getEffectiveConfig(election.getCommunityId())
                 : null;
@@ -92,8 +98,12 @@ public class ElectionController {
     }
 
     @GetMapping("/elections/{id}")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> getElection(@PathVariable Long id) {
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getElection(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requirePrincipal(principal);
         return electionRepo.findById(id).map(election -> {
+            requireSameCommunity(principal, election.getCommunityId());
             List<ElectionNomination> nominations = nominationRepo.findByElectionId(id);
             List<Object[]> voteCounts = voteRepo.countVotesByNomination(id);
             Map<Long, Long> countMap = voteCounts.stream()
@@ -123,8 +133,11 @@ public class ElectionController {
     @Transactional
     public ResponseEntity<ApiResponse<ElectionNomination>> nominate(
             @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         return electionRepo.findById(id).map(election -> {
+            requireSameCommunity(principal, election.getCommunityId());
             OffsetDateTime now = OffsetDateTime.now();
             if (!"NOMINATIONS_OPEN".equals(election.getStatus())
                     || (election.getNominationEnd() != null && election.getNominationEnd().isBefore(now))) {
@@ -132,7 +145,12 @@ public class ElectionController {
                         .<ApiResponse<ElectionNomination>>body(ApiResponse.<ElectionNomination>error(
                                 "Nominations are not open for this election"));
             }
-            Long nomineeId = Long.valueOf(body.get("nomineeId").toString());
+            Long nomineeId = body != null && body.get("nomineeId") != null
+                    ? Long.valueOf(body.get("nomineeId").toString())
+                    : principal.getUserId();
+            if (!principal.getUserId().equals(nomineeId) && !isStaff(principal)) {
+                throw new AccessDeniedException("Residents may only submit nominations for themselves.");
+            }
             if (flatMembershipRepo != null) {
                 var memberships = flatMembershipRepo.findByUserIdWithFlatAndCommunity(nomineeId);
                 boolean memberInCommunity = memberships.stream()
@@ -171,14 +189,33 @@ public class ElectionController {
     @Transactional
     public ResponseEntity<ApiResponse<Void>> vote(
             @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         return electionRepo.findById(id).map(election -> {
+            requireSameCommunity(principal, election.getCommunityId());
             if (!"VOTING_OPEN".equals(election.getStatus())) {
                 return ResponseEntity.status(HttpStatus.CONFLICT)
                         .<ApiResponse<Void>>body(ApiResponse.error(
                                 "Voting is not open for this election"));
             }
-            Long voterId = Long.valueOf(body.get("voterId").toString());
+            if (body != null && body.get("voterId") != null) {
+                Long claimedVoterId = Long.valueOf(body.get("voterId").toString());
+                if (!principal.getUserId().equals(claimedVoterId)) {
+                    throw new AccessDeniedException("Cannot cast an election vote on behalf of another user.");
+                }
+            }
+            Long voterId = principal.getUserId();
+            if (flatMembershipRepo != null) {
+                boolean memberInCommunity = flatMembershipRepo.findByUserIdWithFlatAndCommunity(voterId).stream()
+                        .anyMatch(m -> m.getFlat() != null
+                                && m.getFlat().getCommunity() != null
+                                && election.getCommunityId().equals(m.getFlat().getCommunity().getId())
+                                && !"REVOKED".equalsIgnoreCase(m.getAppAccessStatus()));
+                if (!memberInCommunity) {
+                    throw new AccessDeniedException("Only verified active residents of this community may vote.");
+                }
+            }
             if (voteRepo.findByElectionIdAndVoterId(id, voterId).isPresent()) {
                 return ResponseEntity.status(HttpStatus.CONFLICT)
                         .<ApiResponse<Void>>body(ApiResponse.error("Already voted"));
@@ -198,8 +235,13 @@ public class ElectionController {
     // ── Tamper-Evident Secret Ballot (Blind Signatures) ──────────────────────
 
     @GetMapping("/elections/{id}/public-key")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> getElectionPublicKey(@PathVariable Long id) {
-        if (secretBallotService == null) return notFound();
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getElectionPublicKey(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requirePrincipal(principal);
+        CommitteeElection election = electionRepo.findById(id).orElse(null);
+        if (election == null || secretBallotService == null) return notFound();
+        requireSameCommunity(principal, election.getCommunityId());
         return ok(secretBallotService.getElectionPublicKey(id));
     }
 
@@ -208,11 +250,18 @@ public class ElectionController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
-        if (secretBallotService == null) return notFound();
+        requirePrincipal(principal);
+        CommitteeElection election = electionRepo.findById(id).orElse(null);
+        if (election == null || secretBallotService == null) return notFound();
+        requireSameCommunity(principal, election.getCommunityId());
         Long flatId = Long.valueOf(body.get("flatId").toString());
-        Long userId = body.containsKey("userId")
-                ? Long.valueOf(body.get("userId").toString())
-                : principal.getUserId();
+        if (body.get("userId") != null) {
+            Long claimedUserId = Long.valueOf(body.get("userId").toString());
+            if (!principal.getUserId().equals(claimedUserId)) {
+                throw new AccessDeniedException("Cannot issue a blind ballot token on behalf of another user.");
+            }
+        }
+        Long userId = principal.getUserId();
         String blindedMessageHex = body.get("blindedMessageHex").toString();
         return ok(secretBallotService.issueBlindToken(id, flatId, userId, blindedMessageHex));
     }
@@ -231,8 +280,12 @@ public class ElectionController {
     @GetMapping("/elections/{id}/audit")
     public ResponseEntity<ApiResponse<Map<String, Object>>> auditSecretBallots(
             @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String receiptCode) {
-        if (secretBallotService == null) return notFound();
+        requirePrincipal(principal);
+        CommitteeElection election = electionRepo.findById(id).orElse(null);
+        if (election == null || secretBallotService == null) return notFound();
+        requireSameCommunity(principal, election.getCommunityId());
         return ok(secretBallotService.verifyBallotAuditChain(id, receiptCode));
     }
 
@@ -240,8 +293,11 @@ public class ElectionController {
     @Transactional
     public ResponseEntity<ApiResponse<CommitteeElection>> updateStatus(
             @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, String> body) {
+        requireCommunityStaff(principal);
         return electionRepo.findById(id).map(election -> {
+            requireSameCommunity(principal, election.getCommunityId());
             String previous = election.getStatus();
             election.setStatus(body.get("status"));
             CommitteeElection saved = electionRepo.save(election);
@@ -255,6 +311,57 @@ public class ElectionController {
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private void requirePrincipal(UserPrincipal principal) {
+        if (principal == null || principal.getUserId() == null) {
+            throw new AccessDeniedException("Authentication required.");
+        }
+    }
+
+    private Long requireCommunityId(UserPrincipal principal) {
+        Long commId = principal.getCommunityId();
+        if (commId == null) {
+            throw new AccessDeniedException("No community is associated with this account.");
+        }
+        return commId;
+    }
+
+    private boolean isSuperAdmin(UserPrincipal principal) {
+        return principal.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
+    }
+
+    private boolean isStaff(UserPrincipal principal) {
+        return principal.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .anyMatch(a -> Set.of("ROLE_ADMIN", "ROLE_COMMUNITY_ADMIN", "ROLE_COMMITTEE_MEMBER", "ROLE_SUPER_ADMIN").contains(a));
+    }
+
+    private void requireCommunityStaff(UserPrincipal principal) {
+        requirePrincipal(principal);
+        if (!isStaff(principal)) {
+            throw new AccessDeniedException("Community governance committee or admin privileges required.");
+        }
+    }
+
+    private void requireSameCommunity(UserPrincipal principal, Long targetCommunityId) {
+        if (isSuperAdmin(principal)) return;
+        Long callerCommunityId = requireCommunityId(principal);
+        if (targetCommunityId == null || !callerCommunityId.equals(targetCommunityId)) {
+            throw new AccessDeniedException("Cross-community governance access denied.");
+        }
+    }
+
+    private Long resolveScopedCommunityId(UserPrincipal principal, Long requestedCommunityId) {
+        if (isSuperAdmin(principal)) {
+            return requestedCommunityId != null ? requestedCommunityId : requireCommunityId(principal);
+        }
+        Long callerCommunityId = requireCommunityId(principal);
+        if (requestedCommunityId != null && !callerCommunityId.equals(requestedCommunityId)) {
+            throw new AccessDeniedException("Cannot act on another community's election.");
+        }
+        return callerCommunityId;
+    }
 
     private <T> ResponseEntity<ApiResponse<T>> ok(T data) {
         return ResponseEntity.ok(ApiResponse.ok(data));

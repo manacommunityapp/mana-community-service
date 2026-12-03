@@ -6,13 +6,17 @@ import com.manacommunity.api.governance.entity.*;
 import com.manacommunity.api.governance.repository.*;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/api/governance")
@@ -52,11 +56,17 @@ public class GovernanceController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.resident.repository.FlatMembershipRepository flatMembershipRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GovernanceProposalSupportRepository proposalSupportRepo;
+
+    private final Set<String> fallbackProposalSupportKeys = ConcurrentHashMap.newKeySet();
+
     // ── Stats ─────────────────────────────────────────────────────────────────
 
     @GetMapping("/stats")
     public ResponseEntity<StatsDto> getStats(@AuthenticationPrincipal UserPrincipal principal) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         return ResponseEntity.ok(StatsDto.builder()
                 .upcomingMeetings(meetingRepo.countByCommunityIdAndStatus(communityId, "SCHEDULED"))
                 .activeProposals(proposalRepo.countByCommunityIdAndStatus(communityId, "OPEN"))
@@ -74,7 +84,8 @@ public class GovernanceController {
     public ResponseEntity<List<MeetingDto>> getMeetings(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String type) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         List<GovernanceMeeting> list = (type != null && !type.isBlank())
                 ? meetingRepo.findByCommunityIdAndTypeOrderByMeetingDateDesc(communityId, type)
                 : meetingRepo.findByCommunityIdOrderByMeetingDateDesc(communityId);
@@ -82,9 +93,15 @@ public class GovernanceController {
     }
 
     @GetMapping("/meetings/{id}")
-    public ResponseEntity<MeetingDto> getMeeting(@PathVariable Long id) {
+    public ResponseEntity<MeetingDto> getMeeting(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requirePrincipal(principal);
         return meetingRepo.findById(id)
-                .map(m -> ResponseEntity.ok(toMeetingDto(m)))
+                .map(m -> {
+                    requireSameCommunity(principal, m.getCommunityId());
+                    return ResponseEntity.ok(toMeetingDto(m));
+                })
                 .orElse(ResponseEntity.notFound().build());
     }
 
@@ -92,9 +109,8 @@ public class GovernanceController {
     public ResponseEntity<MeetingDto> createMeeting(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody GovernanceMeeting meeting) {
-        if (meeting.getCommunityId() == null && principal != null) {
-            meeting.setCommunityId(principal.getCommunityId());
-        }
+        requireCommunityStaff(principal);
+        meeting.setCommunityId(resolveScopedCommunityId(principal, meeting.getCommunityId()));
         CommunityBylawConfig bylaws = (bylawService != null && meeting.getCommunityId() != null)
                 ? bylawService.getEffectiveConfig(meeting.getCommunityId())
                 : null;
@@ -119,14 +135,17 @@ public class GovernanceController {
     @Transactional
     public ResponseEntity<Map<String, Object>> rsvp(
             @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         return meetingRepo.findById(id).map(m -> {
+            requireSameCommunity(principal, m.getCommunityId());
             m.setQuorumConfirmed(m.getQuorumConfirmed() + 1);
             meetingRepo.save(m);
             return ResponseEntity.ok(Map.<String, Object>of(
                     "success", true,
                     "quorumConfirmed", m.getQuorumConfirmed(),
-                    "mode", body.getOrDefault("mode", "PHYSICAL")
+                    "mode", body != null ? body.getOrDefault("mode", "PHYSICAL") : "PHYSICAL"
             ));
         }).orElse(ResponseEntity.notFound().build());
     }
@@ -136,11 +155,13 @@ public class GovernanceController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         if (agmQuorumService == null) return ResponseEntity.notFound().build();
+        GovernanceMeeting meeting = meetingRepo.findById(id).orElse(null);
+        if (meeting == null) return ResponseEntity.notFound().build();
+        requireSameCommunity(principal, meeting.getCommunityId());
         Long flatId = Long.valueOf(body.get("flatId").toString());
-        Long ownerUserId = body.containsKey("ownerUserId")
-                ? Long.valueOf(body.get("ownerUserId").toString())
-                : principal.getUserId();
+        Long ownerUserId = resolveActorUserId(principal, body, "ownerUserId", true);
         Long proxyHolderUserId = Long.valueOf(body.get("proxyHolderUserId").toString());
         return ResponseEntity.ok(agmQuorumService.registerProxy(id, flatId, ownerUserId, proxyHolderUserId));
     }
@@ -150,11 +171,13 @@ public class GovernanceController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         if (agmQuorumService == null) return ResponseEntity.notFound().build();
+        GovernanceMeeting meeting = meetingRepo.findById(id).orElse(null);
+        if (meeting == null) return ResponseEntity.notFound().build();
+        requireSameCommunity(principal, meeting.getCommunityId());
         Long flatId = Long.valueOf(body.get("flatId").toString());
-        Long userId = body.containsKey("userId")
-                ? Long.valueOf(body.get("userId").toString())
-                : principal.getUserId();
+        Long userId = resolveActorUserId(principal, body, "userId", true);
         String role = body.getOrDefault("attendeeRole", "OWNER").toString();
         String mode = body.getOrDefault("attendanceMode", "IN_PERSON_QR").toString();
         return ResponseEntity.ok(agmQuorumService.checkIn(id, flatId, userId, role, mode));
@@ -165,25 +188,38 @@ public class GovernanceController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         if (agmQuorumService == null) return ResponseEntity.notFound().build();
+        GovernanceMeeting meeting = meetingRepo.findById(id).orElse(null);
+        if (meeting == null) return ResponseEntity.notFound().build();
+        requireSameCommunity(principal, meeting.getCommunityId());
         Long flatId = Long.valueOf(body.get("flatId").toString());
-        Long ownerUserId = body.containsKey("ownerUserId")
-                ? Long.valueOf(body.get("ownerUserId").toString())
-                : principal.getUserId();
+        Long ownerUserId = resolveActorUserId(principal, body, "ownerUserId", true);
         return ResponseEntity.ok(agmQuorumService.revokeProxy(id, flatId, ownerUserId));
     }
 
     @GetMapping("/meetings/{id}/quorum")
-    public ResponseEntity<Map<String, Object>> getLiveQuorum(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> getLiveQuorum(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requirePrincipal(principal);
         if (agmQuorumService == null) return ResponseEntity.notFound().build();
+        GovernanceMeeting meeting = meetingRepo.findById(id).orElse(null);
+        if (meeting == null) return ResponseEntity.notFound().build();
+        requireSameCommunity(principal, meeting.getCommunityId());
         return ResponseEntity.ok(agmQuorumService.getLiveQuorumStatus(id));
     }
 
     @PostMapping("/resolutions/{id}/open-voting")
     public ResponseEntity<GovernanceResolution> openResolutionVoting(
             @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requireCommunityStaff(principal);
         if (agmQuorumService == null) return ResponseEntity.notFound().build();
+        GovernanceResolution resolution = resolutionRepo.findById(id).orElse(null);
+        if (resolution == null) return ResponseEntity.notFound().build();
+        requireSameCommunity(principal, resolution.getCommunityId());
         Long meetingId = Long.valueOf(body.get("meetingId").toString());
         return ResponseEntity.ok(agmQuorumService.openResolutionVoting(id, meetingId));
     }
@@ -194,22 +230,66 @@ public class GovernanceController {
     public ResponseEntity<List<ProposalDto>> getProposals(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String category) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         List<GovernanceProposal> list = (category != null && !category.isBlank() && !category.equals("ALL"))
                 ? proposalRepo.findByCommunityIdAndCategoryOrderByCreatedAtDesc(communityId, category)
                 : proposalRepo.findByCommunityIdOrderByCreatedAtDesc(communityId);
-        return ResponseEntity.ok(list.stream().map(this::toProposalDto).toList());
+        Set<Long> supportedIds = Set.of();
+        if (proposalSupportRepo != null && !list.isEmpty()) {
+            List<Long> ids = list.stream().map(GovernanceProposal::getId).toList();
+            supportedIds = proposalSupportRepo.findByUserIdAndProposalIdIn(principal.getUserId(), ids)
+                    .stream().map(GovernanceProposalSupport::getProposalId)
+                    .collect(java.util.stream.Collectors.toSet());
+        }
+        final Set<Long> supportedFinal = supportedIds;
+        return ResponseEntity.ok(list.stream().map(p -> toProposalDto(p, supportedFinal.contains(p.getId()))).toList());
     }
 
     @PostMapping("/proposals")
-    public ResponseEntity<ProposalDto> createProposal(@RequestBody GovernanceProposal proposal) {
-        return ResponseEntity.ok(toProposalDto(proposalRepo.save(proposal)));
+    public ResponseEntity<ProposalDto> createProposal(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody GovernanceProposal proposal) {
+        requirePrincipal(principal);
+        proposal.setCommunityId(resolveScopedCommunityId(principal, proposal.getCommunityId()));
+        proposal.setSubmittedBy(principal.getUserId());
+        proposal.setStatus("OPEN");
+        proposal.setSupportCount(0);
+        return ResponseEntity.ok(toProposalDto(proposalRepo.save(proposal), false));
     }
 
     @PostMapping("/proposals/{id}/support")
     @Transactional
-    public ResponseEntity<Map<String, Object>> supportProposal(@PathVariable Long id) {
-        return proposalRepo.findById(id).map(p -> {
+    public ResponseEntity<Map<String, Object>> supportProposal(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requirePrincipal(principal);
+        return proposalRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(p -> {
+            requireSameCommunity(principal, p.getCommunityId());
+            Long userId = principal.getUserId();
+            if (proposalSupportRepo != null) {
+                if (proposalSupportRepo.existsByProposalIdAndUserId(id, userId)) {
+                    return ResponseEntity.status(HttpStatus.CONFLICT)
+                            .body(Map.<String, Object>of(
+                                    "error", "You have already supported this proposal.",
+                                    "supportCount", p.getSupportCount(),
+                                    "hasUserSupported", true));
+                }
+                proposalSupportRepo.save(GovernanceProposalSupport.builder()
+                        .proposalId(id)
+                        .communityId(p.getCommunityId())
+                        .userId(userId)
+                        .build());
+            } else {
+                String key = id + ":" + userId;
+                if (!fallbackProposalSupportKeys.add(key)) {
+                    return ResponseEntity.status(HttpStatus.CONFLICT)
+                            .body(Map.<String, Object>of(
+                                    "error", "You have already supported this proposal.",
+                                    "supportCount", p.getSupportCount(),
+                                    "hasUserSupported", true));
+                }
+            }
             p.setSupportCount(p.getSupportCount() + 1);
             proposalRepo.save(p);
             return ResponseEntity.ok(Map.<String, Object>of(
@@ -226,7 +306,8 @@ public class GovernanceController {
     public ResponseEntity<List<BallotDto>> getBallots(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String status) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         List<GovernanceBallot> list = (status != null && !status.isBlank())
                 ? ballotRepo.findByCommunityIdAndStatusOrderByCreatedAtDesc(communityId, status)
                 : ballotRepo.findByCommunityIdOrderByCreatedAtDesc(communityId);
@@ -239,31 +320,32 @@ public class GovernanceController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         return ballotRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(b -> {
+            requireSameCommunity(principal, b.getCommunityId());
             if (!"ACTIVE".equalsIgnoreCase(b.getStatus())
                     || (b.getCloseAt() != null && b.getCloseAt().isBefore(java.time.LocalDateTime.now()))) {
-                return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                return ResponseEntity.status(HttpStatus.CONFLICT)
                         .body(Map.<String, Object>of("error", "Ballot is closed or inactive"));
             }
 
-            Long userId = body.containsKey("userId")
-                    ? Long.valueOf(body.get("userId").toString())
-                    : (principal != null ? principal.getUserId() : null);
-            Long flatId = body.containsKey("flatId") && body.get("flatId") != null
+            Long userId = resolveActorUserId(principal, body, "userId", false);
+            Long flatId = body != null && body.get("flatId") != null
                     ? Long.valueOf(body.get("flatId").toString())
                     : resolveDefaultFlatId(userId, b.getCommunityId());
-            if (userId == null || flatId == null) {
+            if (flatId == null) {
                 return ResponseEntity.badRequest()
-                        .body(Map.<String, Object>of("error", "userId and flatId are required for one-flat-one-vote ballot verification"));
+                        .body(Map.<String, Object>of("error", "Verified flat membership is required for one-flat-one-vote ballot verification"));
             }
+            verifyFlatMembershipIfAvailable(userId, flatId, b.getCommunityId());
 
             if (ballotVoteRepo != null) {
                 if (ballotVoteRepo.existsByBallotIdAndFlatId(id, flatId)) {
-                    return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                    return ResponseEntity.status(HttpStatus.CONFLICT)
                             .body(Map.<String, Object>of("error", "One-flat-one-vote rule: this flat has already voted on ballot " + id));
                 }
                 if (ballotVoteRepo.existsByBallotIdAndVoterUserId(id, userId)) {
-                    return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                    return ResponseEntity.status(HttpStatus.CONFLICT)
                             .body(Map.<String, Object>of("error", "Duplicate vote blocked: user has already voted on ballot " + id));
                 }
             }
@@ -324,7 +406,8 @@ public class GovernanceController {
     public ResponseEntity<List<ResolutionDto>> getResolutions(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String status) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         return ResponseEntity.ok(resolutionRepo.findByCommunityIdOrderByPassedOnDesc(communityId)
                 .stream()
                 .filter(r -> status == null || status.isBlank() || status.equalsIgnoreCase(r.getStatus()))
@@ -336,9 +419,8 @@ public class GovernanceController {
     public ResponseEntity<ResolutionDto> createResolution(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody GovernanceResolution resolution) {
-        if (resolution.getCommunityId() == null && principal != null) {
-            resolution.setCommunityId(principal.getCommunityId());
-        }
+        requireCommunityStaff(principal);
+        resolution.setCommunityId(resolveScopedCommunityId(principal, resolution.getCommunityId()));
         CommunityBylawConfig bylaws = (bylawService != null && resolution.getCommunityId() != null)
                 ? bylawService.getEffectiveConfig(resolution.getCommunityId())
                 : null;
@@ -370,21 +452,22 @@ public class GovernanceController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requirePrincipal(principal);
         return resolutionRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(r -> {
+            requireSameCommunity(principal, r.getCommunityId());
             if (!"VOTING_OPEN".equalsIgnoreCase(r.getVotingStatus())) {
-                return ResponseEntity.status(org.springframework.http.HttpStatus.CONFLICT)
+                return ResponseEntity.status(HttpStatus.CONFLICT)
                         .body(Map.<String, Object>of("error", "Resolution voting is not open (status: " + r.getVotingStatus() + ")"));
             }
-            Long userId = body.containsKey("userId")
-                    ? Long.valueOf(body.get("userId").toString())
-                    : (principal != null ? principal.getUserId() : null);
-            Long flatId = body.containsKey("flatId") && body.get("flatId") != null
+            Long userId = resolveActorUserId(principal, body, "userId", false);
+            Long flatId = body != null && body.get("flatId") != null
                     ? Long.valueOf(body.get("flatId").toString())
                     : resolveDefaultFlatId(userId, r.getCommunityId());
-            if (userId == null || flatId == null) {
+            if (flatId == null) {
                 return ResponseEntity.badRequest()
-                        .body(Map.<String, Object>of("error", "userId and flatId are required"));
+                        .body(Map.<String, Object>of("error", "Verified flat membership is required for resolution voting"));
             }
+            verifyFlatMembershipIfAvailable(userId, flatId, r.getCommunityId());
             if (resolutionVoteRepo == null) {
                 return ResponseEntity.internalServerError()
                         .body(Map.<String, Object>of("error", "Resolution voting repository not configured"));
@@ -447,7 +530,9 @@ public class GovernanceController {
     public ResponseEntity<Map<String, Object>> finalizeResolution(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
+        requireCommunityStaff(principal);
         return resolutionRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(r -> {
+            requireSameCommunity(principal, r.getCommunityId());
             List<GovernanceResolutionVote> votes = resolutionVoteRepo != null
                     ? resolutionVoteRepo.findByResolutionId(id) : List.of();
             long forOpt = 1L;
@@ -507,17 +592,19 @@ public class GovernanceController {
     public ResponseEntity<List<Map<String, Object>>> listCommitteeApprovals(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String status) {
+        requirePrincipal(principal);
         if (approvalService == null) return ResponseEntity.ok(List.of());
-        return ResponseEntity.ok(approvalService.listApprovals(principal.getCommunityId(), status));
+        return ResponseEntity.ok(approvalService.listApprovals(requireCommunityId(principal), status));
     }
 
     @PostMapping("/approvals")
     public ResponseEntity<GovernanceCommitteeApproval> createCommitteeApproval(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody GovernanceCommitteeApproval req) {
+        requireCommunityStaff(principal);
         if (approvalService == null) return ResponseEntity.notFound().build();
-        if (req.getCommunityId() == null && principal != null) req.setCommunityId(principal.getCommunityId());
-        if (req.getRequestedBy() == null && principal != null) req.setRequestedBy(principal.getUserId());
+        req.setCommunityId(resolveScopedCommunityId(principal, req.getCommunityId()));
+        req.setRequestedBy(principal.getUserId());
         return ResponseEntity.ok(approvalService.createApproval(req));
     }
 
@@ -526,10 +613,9 @@ public class GovernanceController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
+        requireCommunityStaff(principal);
         if (approvalService == null) return ResponseEntity.notFound().build();
-        Long memberUserId = body.containsKey("memberUserId")
-                ? Long.valueOf(body.get("memberUserId").toString())
-                : principal.getUserId();
+        Long memberUserId = resolveActorUserId(principal, body, "memberUserId", false);
         String decision = String.valueOf(body.getOrDefault("decision", "APPROVE"));
         String remarks = body.containsKey("remarks") && body.get("remarks") != null ? body.get("remarks").toString() : null;
         return ResponseEntity.ok(approvalService.signoff(id, memberUserId, decision, remarks));
@@ -541,7 +627,8 @@ public class GovernanceController {
     public ResponseEntity<List<VaultDocumentDto>> getVault(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String category) {
-        Long communityId = principal.getCommunityId();
+        requirePrincipal(principal);
+        Long communityId = requireCommunityId(principal);
         List<GovernanceVaultDocument> list = (category != null && !category.isBlank())
                 ? vaultRepo.findByCommunityIdAndCategoryOrderByCreatedAtDesc(communityId, category)
                 : vaultRepo.findByCommunityIdOrderByCreatedAtDesc(communityId);
@@ -552,12 +639,9 @@ public class GovernanceController {
     public ResponseEntity<VaultDocumentDto> uploadVaultDoc(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody GovernanceVaultDocument doc) {
-        if (doc.getCommunityId() == null && principal != null) {
-            doc.setCommunityId(principal.getCommunityId());
-        }
-        if (doc.getUploadedBy() == null && principal != null) {
-            doc.setUploadedBy(principal.getUserId());
-        }
+        requireCommunityStaff(principal);
+        doc.setCommunityId(resolveScopedCommunityId(principal, doc.getCommunityId()));
+        doc.setUploadedBy(principal.getUserId());
         String computedHash = computeVaultHash(doc);
         if (doc.getSha256Hash() == null || doc.getSha256Hash().isBlank()) {
             doc.setSha256Hash(computedHash);
@@ -574,8 +658,12 @@ public class GovernanceController {
     }
 
     @GetMapping("/vault/{id}/verify")
-    public ResponseEntity<Map<String, Object>> verifyVaultDocument(@PathVariable Long id) {
+    public ResponseEntity<Map<String, Object>> verifyVaultDocument(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requirePrincipal(principal);
         return vaultRepo.findById(id).<ResponseEntity<Map<String, Object>>>map(doc -> {
+            requireSameCommunity(principal, doc.getCommunityId());
             String expectedHash = computeVaultHash(doc);
             boolean hashMatches = doc.getSha256Hash() != null && expectedHash.equalsIgnoreCase(doc.getSha256Hash());
             return ResponseEntity.ok(Map.<String, Object>of(
@@ -586,6 +674,82 @@ public class GovernanceController {
                     "digitalSealVerified", hashMatches && Boolean.TRUE.equals(doc.getDigitalSealVerified()),
                     "sealedAt", doc.getSealedAt() != null ? doc.getSealedAt().toString() : ""));
         }).orElse(ResponseEntity.notFound().build());
+    }
+
+    private void requirePrincipal(UserPrincipal principal) {
+        if (principal == null || principal.getUserId() == null) {
+            throw new AccessDeniedException("Authentication required.");
+        }
+    }
+
+    private Long requireCommunityId(UserPrincipal principal) {
+        Long communityId = principal.getCommunityId();
+        if (communityId == null) {
+            throw new AccessDeniedException("No community is associated with this account.");
+        }
+        return communityId;
+    }
+
+    private boolean isSuperAdmin(UserPrincipal principal) {
+        return principal.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
+    }
+
+    private boolean isStaff(UserPrincipal principal) {
+        return principal.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority)
+                .anyMatch(a -> Set.of("ROLE_ADMIN", "ROLE_COMMUNITY_ADMIN", "ROLE_COMMITTEE_MEMBER", "ROLE_SUPER_ADMIN").contains(a));
+    }
+
+    private void requireCommunityStaff(UserPrincipal principal) {
+        requirePrincipal(principal);
+        if (!isStaff(principal)) {
+            throw new AccessDeniedException("Community governance staff privileges required.");
+        }
+    }
+
+    private void requireSameCommunity(UserPrincipal principal, Long resourceCommunityId) {
+        if (isSuperAdmin(principal)) return;
+        Long callerCommunityId = requireCommunityId(principal);
+        if (resourceCommunityId == null || !callerCommunityId.equals(resourceCommunityId)) {
+            throw new AccessDeniedException("Cross-community governance access denied.");
+        }
+    }
+
+    private Long resolveScopedCommunityId(UserPrincipal principal, Long requestedCommunityId) {
+        if (isSuperAdmin(principal)) {
+            return requestedCommunityId != null ? requestedCommunityId : requireCommunityId(principal);
+        }
+        Long callerCommunityId = requireCommunityId(principal);
+        if (requestedCommunityId != null && !callerCommunityId.equals(requestedCommunityId)) {
+            throw new AccessDeniedException("Cannot act on another community's governance records.");
+        }
+        return callerCommunityId;
+    }
+
+    private Long resolveActorUserId(UserPrincipal principal, Map<String, Object> body, String fieldName, boolean allowStaffOverride) {
+        Long authenticatedUserId = principal.getUserId();
+        if (body == null || body.get(fieldName) == null) {
+            return authenticatedUserId;
+        }
+        Long claimedUserId = Long.valueOf(body.get(fieldName).toString());
+        if (!authenticatedUserId.equals(claimedUserId) && (!allowStaffOverride || !isStaff(principal))) {
+            throw new AccessDeniedException("Cannot impersonate or act on behalf of another user.");
+        }
+        return claimedUserId;
+    }
+
+    private void verifyFlatMembershipIfAvailable(Long userId, Long flatId, Long communityId) {
+        if (flatMembershipRepo == null || userId == null || flatId == null) return;
+        var membershipOpt = flatMembershipRepo.findByUserIdAndFlatId(userId, flatId);
+        if (membershipOpt.isEmpty() || "REVOKED".equalsIgnoreCase(membershipOpt.get().getAppAccessStatus())) {
+            throw new AccessDeniedException("User is not an active verified member of flat " + flatId);
+        }
+        var flat = membershipOpt.get().getFlat();
+        if (communityId != null && flat != null && flat.getCommunity() != null
+                && !communityId.equals(flat.getCommunity().getId())) {
+            throw new AccessDeniedException("Flat does not belong to this community.");
+        }
     }
 
     private Long resolveDefaultFlatId(Long userId, Long communityId) {
@@ -643,7 +807,7 @@ public class GovernanceController {
                 .build();
     }
 
-    private ProposalDto toProposalDto(GovernanceProposal p) {
+    private ProposalDto toProposalDto(GovernanceProposal p, boolean hasUserSupported) {
         return ProposalDto.builder()
                 .id(String.valueOf(p.getId()))
                 .title(p.getTitle())
@@ -653,7 +817,7 @@ public class GovernanceController {
                 .submittedDate(p.getCreatedAt() != null ? p.getCreatedAt().toLocalDate().toString() : null)
                 .supportCount(p.getSupportCount())
                 .supportThreshold(10)
-                .hasUserSupported(false)
+                .hasUserSupported(hasUserSupported)
                 .status(p.getStatus())
                 .pros(List.of())
                 .cons(List.of())
