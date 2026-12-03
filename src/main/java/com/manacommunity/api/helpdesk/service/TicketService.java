@@ -38,6 +38,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.security.SecureRandom;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 @Service
 @RequiredArgsConstructor
@@ -52,6 +55,18 @@ public class TicketService {
     private final HelpdeskAiClassificationEngine aiClassificationEngine;
     private final HelpdeskAssignmentEngine assignmentEngine;
     private final UnifiedNotificationService notificationService;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private static final Set<String> MANAGER_ROLES = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN", "MANAGER");
+
+    private static boolean hasManagerRole(AppUser user) {
+        return user != null && user.getRole() != null && java.util.Arrays.stream(user.getRole().toUpperCase().split(","))
+                .map(String::trim).anyMatch(MANAGER_ROLES::contains);
+    }
+
+    private static String generateClosureOtp() {
+        return String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
+    }
 
     @Transactional(readOnly = true)
     public List<TicketResponse> getCommunityTickets(Long communityId, String statusFilter) {
@@ -59,11 +74,11 @@ public class TicketService {
             Ticket.TicketStatus s = parseEnum(Ticket.TicketStatus.class, statusFilter);
             if (s != null) {
                 return repo.findByCommunityAndStatuses(communityId, List.of(s))
-                        .stream().map(this::toResponse).toList();
+                        .stream().map(ticket -> toResponse(ticket, false)).toList();
             }
         }
         return repo.findByCommunityIdOrderByCreatedAtDesc(communityId)
-                .stream().map(this::toResponse).toList();
+                .stream().map(ticket -> toResponse(ticket, false)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -71,22 +86,22 @@ public class TicketService {
         if (statusFilter != null && !"All".equalsIgnoreCase(statusFilter)) {
             Ticket.TicketStatus status = parseEnum(Ticket.TicketStatus.class, statusFilter);
             if (status == null) throw new IllegalArgumentException("Invalid ticket status: " + statusFilter);
-            return repo.findByCommunityAndStatuses(communityId, List.of(status), pageable).map(this::toResponse);
+            return repo.findByCommunityAndStatuses(communityId, List.of(status), pageable).map(ticket -> toResponse(ticket, false));
         }
-        return repo.findByCommunityIdOrderByCreatedAtDesc(communityId, pageable).map(this::toResponse);
+        return repo.findByCommunityIdOrderByCreatedAtDesc(communityId, pageable).map(ticket -> toResponse(ticket, false));
     }
 
     @Transactional(readOnly = true)
     public List<TicketResponse> getOpenTickets(Long communityId) {
         return repo.findByCommunityAndStatuses(communityId,
                         List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS))
-                .stream().map(this::toResponse).toList();
+                .stream().map(ticket -> toResponse(ticket, false)).toList();
     }
 
     @Transactional(readOnly = true)
     public Page<TicketResponse> getOpenTickets(Long communityId, Pageable pageable) {
         return repo.findByCommunityAndStatuses(communityId,
-                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS), pageable).map(this::toResponse);
+                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS), pageable).map(ticket -> toResponse(ticket, false));
     }
 
     @Transactional(readOnly = true)
@@ -139,13 +154,12 @@ public class TicketService {
 
         assertSameCommunity(ticket.getCommunity(), currentUser);
 
-        String role = currentUser.getRole() != null ? currentUser.getRole().toUpperCase() : "";
-        boolean isManager = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN").contains(role);
+        boolean isManager = hasManagerRole(currentUser);
         if (!isManager && !ticket.getRaisedBy().getId().equals(currentUser.getId())) {
             throw new AccessDeniedException("You can only view your own tickets.");
         }
 
-        return toResponse(ticket);
+        return toResponse(ticket, ticket.getRaisedBy().getId().equals(currentUser.getId()));
     }
 
     @Transactional
@@ -201,6 +215,9 @@ public class TicketService {
                 .assignedTo(assignee)
                 .community(community)
                 .slaDueAt(slaDueAt)
+                .preferredTimeSlot(req.getPreferredTimeSlot() != null ? HtmlSanitizer.sanitizePlainText(req.getPreferredTimeSlot()) : null)
+                .locationArea(req.getLocationArea() != null ? HtmlSanitizer.sanitizePlainText(req.getLocationArea()) : null)
+                .subCategory(req.getSubCategory() != null ? HtmlSanitizer.sanitizePlainText(req.getSubCategory()) : null)
                 .slaStatus(Ticket.SlaStatus.ON_TRACK)
                 .urgencyScore(aiResult.urgencyScore())
                 .aiClassificationJson(aiResult.toJson())
@@ -209,6 +226,7 @@ public class TicketService {
                 .escalated(false)
                 .reopenCount(0)
                 .residentSignoff(false)
+                .closureOtp(generateClosureOtp())
                 .build();
 
         Ticket saved = repo.save(ticket);
@@ -216,6 +234,10 @@ public class TicketService {
                 "Ticket raised: " + saved.getTicketNumber(),
                 "Your complaint '" + saved.getSubject() + "' has been received. We'll keep you updated.",
                 NotificationPriority.NORMAL);
+        if (saved.getAssignedTo() != null) {
+            notifyResident(saved.getAssignedTo().getId(), "New assigned ticket: " + saved.getTicketNumber(),
+                    "A new helpdesk request has been assigned to you.", NotificationPriority.HIGH);
+        }
         return toResponse(saved);
     }
 
@@ -230,17 +252,32 @@ public class TicketService {
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket", id));
         assertSameCommunity(ticket.getCommunity(), currentUser);
 
-        // #10: proof of work is mandatory before resolution
+        if (ticket.getStatus() != Ticket.TicketStatus.OPEN && ticket.getStatus() != Ticket.TicketStatus.IN_PROGRESS) {
+            throw new IllegalStateException("Only open or in-progress tickets can be resolved.");
+        }
+        if (ticket.getAssignedTo() != null && !ticket.getAssignedTo().getId().equals(currentUser.getId())
+                && !hasManagerRole(currentUser)) {
+            throw new AccessDeniedException("Only the assigned technician or a helpdesk manager may resolve this ticket.");
+        }
+        String issuedCode = ticket.getClosureOtp();
+        String submittedCode = req.resolutionCode();
+        if (issuedCode == null || submittedCode == null
+                || !MessageDigest.isEqual(issuedCode.getBytes(StandardCharsets.UTF_8), submittedCode.getBytes(StandardCharsets.UTF_8))) {
+            throw new IllegalArgumentException("The resident's handoff code is required to resolve this ticket.");
+        }
+
+        // Proof of work is mandatory before resolution.
         if (req.resolutionProofUrl() == null || req.resolutionProofUrl().isBlank()) {
             throw new IllegalArgumentException(
                     "Resolution proof (photo/document URL) is required before a ticket can be resolved.");
         }
 
         ticket.setStatus(Ticket.TicketStatus.RESOLVED);
+        ticket.setClosureOtp(null);
         ticket.setResolvedAt(LocalDateTime.now());
         ticket.setResolutionNotes(HtmlSanitizer.sanitizeRichText(req.resolutionNotes()));
         ticket.setResolutionProofUrl(req.resolutionProofUrl());
-        ticket.setResolutionCode(req.resolutionCode());
+        ticket.setResolutionCode(null);
         if (req.remarks() != null && !req.remarks().isBlank()) {
             ticket.setAdminRemarks(HtmlSanitizer.sanitizePlainText(req.remarks()));
         }
@@ -258,7 +295,7 @@ public class TicketService {
                 "Ticket resolved: " + saved.getTicketNumber(),
                 "Your complaint '" + saved.getSubject() + "' has been resolved. Please sign off if you are satisfied.",
                 NotificationPriority.HIGH);
-        return toResponse(saved);
+        return toResponse(saved, false);
     }
 
     @Transactional
@@ -266,8 +303,7 @@ public class TicketService {
         Ticket ticket = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket", id));
         assertSameCommunity(ticket.getCommunity(), currentUser);
-        String role = currentUser.getRole() != null ? currentUser.getRole().toUpperCase() : "";
-        boolean isManager = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN").contains(role);
+        boolean isManager = hasManagerRole(currentUser);
         if (!isManager && !ticket.getRaisedBy().getId().equals(currentUser.getId())) {
             throw new AccessDeniedException("Only the ticket owner or a helpdesk manager may reopen it.");
         }
@@ -279,6 +315,7 @@ public class TicketService {
         }
 
         ticket.setStatus(Ticket.TicketStatus.IN_PROGRESS);
+        ticket.setClosureOtp(generateClosureOtp());
         ticket.setReopenCount(ticket.getReopenCount() + 1);
         ticket.setResidentSignoff(false);
 
@@ -297,7 +334,11 @@ public class TicketService {
                 "Ticket re-opened: " + saved.getTicketNumber(),
                 "Your complaint '" + saved.getSubject() + "' has been re-opened and is being worked on.",
                 NotificationPriority.NORMAL);
-        return toResponse(saved);
+        if (saved.getAssignedTo() != null) {
+            notifyResident(saved.getAssignedTo().getId(), "Ticket reopened: " + saved.getTicketNumber(),
+                    "The resident reopened this request. Please follow up.", NotificationPriority.HIGH);
+        }
+        return toResponse(saved, ticket.getRaisedBy().getId().equals(currentUser.getId()));
     }
 
     @Transactional
@@ -315,7 +356,11 @@ public class TicketService {
         }
         ticket.setStatus(s);
         if (remarks != null) ticket.setAdminRemarks(HtmlSanitizer.sanitizePlainText(remarks));
-        return toResponse(repo.save(ticket));
+        Ticket saved = repo.save(ticket);
+        notifyResident(saved.getRaisedBy().getId(), "Ticket update: " + saved.getTicketNumber(),
+                "Your ticket is now " + saved.getStatus().name().replace('_', ' ').toLowerCase() + ".",
+                NotificationPriority.NORMAL);
+        return toResponse(saved, false);
     }
 
     @Transactional
@@ -327,6 +372,9 @@ public class TicketService {
         if (!ticket.getRaisedBy().getId().equals(currentUser.getId())) {
             throw new AccessDeniedException("Only the resident who raised the ticket can submit sign-off feedback.");
         }
+        if (ticket.getStatus() != Ticket.TicketStatus.RESOLVED) {
+            throw new IllegalStateException("Resident sign-off is available only after the ticket has been resolved.");
+        }
 
         ticket.setSatisfactionRating(feedback.getSatisfactionRating());
         ticket.setFeedbackRemarks(feedback.getFeedbackRemarks());
@@ -335,6 +383,7 @@ public class TicketService {
 
         if (feedback.isSignOffConfirmed()) {
             ticket.setStatus(Ticket.TicketStatus.CLOSED);
+            ticket.setClosureOtp(null);
             TicketComment signoffComment = TicketComment.builder()
                     .ticket(ticket)
                     .author(currentUser)
@@ -344,6 +393,7 @@ public class TicketService {
         } else {
             // Reopen ticket if resident is not satisfied
             ticket.setStatus(Ticket.TicketStatus.IN_PROGRESS);
+            ticket.setClosureOtp(generateClosureOtp());
             ticket.setReopenCount(ticket.getReopenCount() + 1);
             ticket.setResolvedAt(null);
             TicketComment rejectionComment = TicketComment.builder()
@@ -353,9 +403,39 @@ public class TicketService {
                             (feedback.getFeedbackRemarks() != null ? feedback.getFeedbackRemarks() : "Unsatisfactory resolution"))
                     .build();
             commentRepository.save(rejectionComment);
+            if (ticket.getAssignedTo() != null) {
+                notifyResident(ticket.getAssignedTo().getId(), "Resolution declined: " + ticket.getTicketNumber(),
+                        "The resident did not accept the proposed resolution. Please follow up.",
+                        NotificationPriority.HIGH);
+            }
         }
 
         return toResponse(repo.save(ticket));
+    }
+
+    @Transactional
+    public TicketResponse scheduleTicket(Long id, String scheduledAt, AppUser currentUser) {
+        Ticket ticket = repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Ticket", id));
+        assertSameCommunity(ticket.getCommunity(), currentUser);
+        if (!hasManagerRole(currentUser)) throw new AccessDeniedException("Only helpdesk managers may confirm a visit time.");
+        if (ticket.getStatus() != Ticket.TicketStatus.OPEN && ticket.getStatus() != Ticket.TicketStatus.IN_PROGRESS) {
+            throw new IllegalStateException("Visit times can only be scheduled for open or in-progress tickets.");
+        }
+        final LocalDateTime visitAt;
+        try { visitAt = LocalDateTime.parse(scheduledAt); }
+        catch (RuntimeException ex) { throw new IllegalArgumentException("scheduledAt must be an ISO local date-time."); }
+        if (!visitAt.isAfter(LocalDateTime.now())) throw new IllegalArgumentException("Visit time must be in the future.");
+        if (ticket.getAssignedTo() == null) {
+            throw new IllegalStateException("Assign a technician before confirming a visit time.");
+        }
+        ticket.setScheduledAt(visitAt);
+        TicketComment comment = TicketComment.builder().ticket(ticket).author(currentUser)
+                .message("Visit confirmed for " + visitAt.format(DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a")) + ".").build();
+        commentRepository.save(comment);
+        Ticket saved = repo.save(ticket);
+        notifyResident(saved.getRaisedBy().getId(), "Helpdesk visit scheduled: " + saved.getTicketNumber(),
+                "A visit has been confirmed for " + visitAt.format(DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a")) + ".", NotificationPriority.NORMAL);
+        return toResponse(saved, false);
     }
 
     @Transactional
@@ -369,11 +449,21 @@ public class TicketService {
                 || !assignee.getCommunity().getId().equals(ticket.getCommunity().getId())) {
             throw new IllegalArgumentException("Assignee must belong to the ticket's community.");
         }
+        Set<String> assignableRoles = Set.of("STAFF", "TECHNICIAN", "HELPDESK_ADMIN", "MANAGER", "COMMUNITY_ADMIN", "ADMIN", "SUPER_ADMIN");
+        boolean isAssignable = assignee.getRole() != null && java.util.Arrays.stream(assignee.getRole().toUpperCase().split(","))
+                .map(String::trim).anyMatch(assignableRoles::contains);
+        if (!isAssignable) {
+            throw new IllegalArgumentException("Assignee must be a community staff member or helpdesk manager.");
+        }
         ticket.setAssignedTo(assignee);
         if (ticket.getStatus() == Ticket.TicketStatus.OPEN) {
             ticket.setStatus(Ticket.TicketStatus.IN_PROGRESS);
         }
-        return toResponse(repo.save(ticket));
+        Ticket saved = repo.save(ticket);
+        notifyResident(saved.getRaisedBy().getId(), "Ticket assigned: " + saved.getTicketNumber(),
+                "Your request is assigned to " + assignee.getFullName() + ".",
+                NotificationPriority.NORMAL);
+        return toResponse(saved, false);
     }
 
     @Transactional
@@ -381,8 +471,7 @@ public class TicketService {
         Ticket ticket = repo.findById(ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Ticket", ticketId));
         assertSameCommunity(ticket.getCommunity(), author);
-        String authorRole = author.getRole() != null ? author.getRole().toUpperCase() : "";
-        boolean isManager = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN").contains(authorRole);
+        boolean isManager = hasManagerRole(author);
         if (!isManager && !ticket.getRaisedBy().getId().equals(author.getId())) {
             throw new AccessDeniedException("Only the ticket owner or a helpdesk manager may add comments.");
         }
@@ -395,7 +484,7 @@ public class TicketService {
                 .author(author)
                 .build();
         ticket.getComments().add(comment);
-        return toResponse(repo.save(ticket));
+        return toResponse(repo.save(ticket), ticket.getRaisedBy().getId().equals(author.getId()));
     }
 
     @Transactional
@@ -421,7 +510,7 @@ public class TicketService {
             ticket = repo.save(ticket);
         }
 
-        return toResponse(ticket);
+        return toResponse(ticket, false);
     }
 
     @Transactional(readOnly = true)
@@ -443,6 +532,10 @@ public class TicketService {
     }
 
     private TicketResponse toResponse(Ticket t) {
+        return toResponse(t, true);
+    }
+
+    private TicketResponse toResponse(Ticket t, boolean includeClosureOtp) {
         return TicketResponse.builder()
                 .id(t.getId())
                 .ticketNumber(t.getTicketNumber())
@@ -456,14 +549,19 @@ public class TicketService {
                 .raisedByName(t.getRaisedBy().getFullName())
                 .assignedToId(t.getAssignedTo() != null ? t.getAssignedTo().getId() : null)
                 .assignedToName(t.getAssignedTo() != null ? t.getAssignedTo().getFullName() : null)
+                .assignedToPhone(includeClosureOtp && t.getAssignedTo() != null ? t.getAssignedTo().getPhone() : null)
                 .communityId(t.getCommunity() != null ? t.getCommunity().getId() : null)
                 .slaDueAt(formatDt(t.getSlaDueAt()))
+                .preferredTimeSlot(t.getPreferredTimeSlot())
+                .scheduledAt(formatDt(t.getScheduledAt()))
+                .locationArea(t.getLocationArea())
+                .subCategory(t.getSubCategory())
+                .closureOtp(includeClosureOtp && (t.getStatus() == Ticket.TicketStatus.OPEN || t.getStatus() == Ticket.TicketStatus.IN_PROGRESS) ? t.getClosureOtp() : null)
                 .slaStatus(t.getSlaStatus() != null ? t.getSlaStatus().name() : null)
                 .urgencyScore(t.getUrgencyScore())
                 .aiClassificationJson(t.getAiClassificationJson())
                 .resolutionNotes(t.getResolutionNotes())
                 .resolutionProofUrl(t.getResolutionProofUrl())
-                .resolutionCode(t.getResolutionCode())
                 .reopenCount(t.getReopenCount())
                 .isEscalated(t.isEscalated())
                 .escalatedAt(formatDt(t.getEscalatedAt()))
@@ -540,7 +638,7 @@ public class TicketService {
                     + " cannot be closed: resident sign-off is required first.");
         }
         if (ticket.getStatus() == Ticket.TicketStatus.CLOSED) {
-            return toResponse(ticket);
+            return toResponse(ticket, false);
         }
 
         ticket.setStatus(Ticket.TicketStatus.CLOSED);
@@ -551,6 +649,6 @@ public class TicketService {
                 .build();
         commentRepository.save(comment);
 
-        return toResponse(repo.save(ticket));
+        return toResponse(repo.save(ticket), false);
     }
 }
