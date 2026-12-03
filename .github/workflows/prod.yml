@@ -1,4 +1,4 @@
-name: Backend Deployment
+name: Backend Deployment to new Production server
 
 on:
   push:
@@ -57,18 +57,18 @@ jobs:
       - name: Copy JAR to Server
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ secrets.LIGHTSAIL_HOST }}
-          username: ${{ secrets.LIGHTSAIL_USER }}
-          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          host: ${{ secrets.PROD_LIGHTSAIL_HOST }}
+          username: ${{ secrets.PROD_LIGHTSAIL_USER }}
+          key: ${{ secrets.PROD_LIGHTSAIL_SSH_KEY }}
           source: "target/*.jar"
           target: "/tmp"
 
       - name: Copy Deployment Files to Server
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ secrets.LIGHTSAIL_HOST }}
-          username: ${{ secrets.LIGHTSAIL_USER }}
-          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          host: ${{ secrets.PROD_LIGHTSAIL_HOST }}
+          username: ${{ secrets.PROD_LIGHTSAIL_USER }}
+          key: ${{ secrets.PROD_LIGHTSAIL_SSH_KEY }}
           source: "deploy/backend.service,deploy/deploy-backend.sh"
           target: "/tmp"
           
