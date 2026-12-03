@@ -182,6 +182,8 @@ class HelpdeskClosedLoopWorkflowTest {
         acceptFeedback.setSignOffConfirmed(true);
         acceptFeedback.setFeedbackRemarks("Fixed properly now, tested and working safely");
         acceptFeedback.setSatisfactionRating(5);
+        ticketService.resolveTicket(1001L, resReq, technician);
+        acceptFeedback.setClosureOtp(existingTicket.getClosureOtp());
 
         TicketResponse closedTicket = ticketService.submitResidentFeedback(1001L, acceptFeedback, resident);
         assertEquals("CLOSED", closedTicket.getStatus());

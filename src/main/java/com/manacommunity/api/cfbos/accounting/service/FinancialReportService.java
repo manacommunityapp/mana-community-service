@@ -64,6 +64,33 @@ public class FinancialReportService {
     private final FiscalYearRepository fiscalYearRepository;
     private final TrialBalanceService trialBalanceService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.cfbos.accounting.repository.JournalLineRepository journalLineRepository;
+
+    @Data @Builder
+    public static class CashBookReport {
+        private String bookType;
+        private String fiscalYearName;
+        private LocalDate fromDate;
+        private LocalDate toDate;
+        private BigDecimal totalReceipts;
+        private BigDecimal totalPayments;
+        private BigDecimal netCashFlow;
+        private List<CashBookEntry> entries;
+    }
+
+    @Data @Builder
+    public static class CashBookEntry {
+        private LocalDate entryDate;
+        private String entryNumber;
+        private String accountCode;
+        private String accountName;
+        private String narration;
+        private BigDecimal receipt;
+        private BigDecimal payment;
+        private BigDecimal runningBalance;
+    }
+
     // ---- Public API ---- //
 
     @Transactional(readOnly = true)
@@ -73,37 +100,39 @@ public class FinancialReportService {
 
     @Transactional(readOnly = true)
     public ProfitAndLoss generateProfitAndLoss(Long fiscalYearId) {
-        FiscalYear fy = getOrThrow(fiscalYearId);
-        List<Account> accounts = accountRepository.findByIsActiveTrue();
+        TrialBalanceDto tb = trialBalanceService.generate(fiscalYearId);
 
         List<ReportLine> incomeLines  = new ArrayList<>();
         List<ReportLine> expenseLines = new ArrayList<>();
         BigDecimal totalIncome  = BigDecimal.ZERO;
         BigDecimal totalExpense = BigDecimal.ZERO;
 
-        for (Account account : accounts) {
-            BigDecimal bal = account.getCurrentBalance();
-            if (bal.compareTo(BigDecimal.ZERO) == 0) continue;
-
-            if (account.getAccountType() == AccountType.INCOME) {
-                // Credit-normal: positive balance = income
-                BigDecimal incomeAmt = bal.compareTo(BigDecimal.ZERO) > 0 ? bal : BigDecimal.ZERO;
-                if (incomeAmt.compareTo(BigDecimal.ZERO) > 0) {
-                    incomeLines.add(line(account, incomeAmt));
-                    totalIncome = totalIncome.add(incomeAmt);
+        for (TrialBalanceDto.TrialBalanceLine line : tb.getLines()) {
+            if (AccountType.INCOME.name().equals(line.getAccountType())) {
+                BigDecimal amt = line.getCreditBalance().subtract(line.getDebitBalance());
+                if (amt.compareTo(BigDecimal.ZERO) > 0) {
+                    incomeLines.add(ReportLine.builder()
+                            .accountCode(line.getAccountCode())
+                            .accountName(line.getAccountName())
+                            .balance(amt)
+                            .build());
+                    totalIncome = totalIncome.add(amt);
                 }
-            } else if (account.getAccountType() == AccountType.EXPENSE) {
-                // Debit-normal: positive balance = expense
-                BigDecimal expenseAmt = bal.compareTo(BigDecimal.ZERO) > 0 ? bal : BigDecimal.ZERO;
-                if (expenseAmt.compareTo(BigDecimal.ZERO) > 0) {
-                    expenseLines.add(line(account, expenseAmt));
-                    totalExpense = totalExpense.add(expenseAmt);
+            } else if (AccountType.EXPENSE.name().equals(line.getAccountType())) {
+                BigDecimal amt = line.getDebitBalance().subtract(line.getCreditBalance());
+                if (amt.compareTo(BigDecimal.ZERO) > 0) {
+                    expenseLines.add(ReportLine.builder()
+                            .accountCode(line.getAccountCode())
+                            .accountName(line.getAccountName())
+                            .balance(amt)
+                            .build());
+                    totalExpense = totalExpense.add(amt);
                 }
             }
         }
 
         return ProfitAndLoss.builder()
-                .fiscalYearName(fy.getName())
+                .fiscalYearName(tb.getFiscalYearName())
                 .generatedAt(LocalDate.now())
                 .incomeLines(incomeLines)
                 .expenseLines(expenseLines)
@@ -115,8 +144,7 @@ public class FinancialReportService {
 
     @Transactional(readOnly = true)
     public BalanceSheet generateBalanceSheet(Long fiscalYearId) {
-        FiscalYear fy = getOrThrow(fiscalYearId);
-        List<Account> accounts = accountRepository.findByIsActiveTrue();
+        TrialBalanceDto tb = trialBalanceService.generate(fiscalYearId);
 
         List<ReportLine> assetLines     = new ArrayList<>();
         List<ReportLine> liabilityLines = new ArrayList<>();
@@ -125,32 +153,27 @@ public class FinancialReportService {
         BigDecimal totalLiabilities = BigDecimal.ZERO;
         BigDecimal totalEquity      = BigDecimal.ZERO;
 
-        for (Account account : accounts) {
-            BigDecimal bal = account.getCurrentBalance();
-            if (bal.compareTo(BigDecimal.ZERO) == 0) continue;
-
-            switch (account.getAccountType()) {
-                case ASSET -> {
-                    BigDecimal amt = bal.abs();
-                    assetLines.add(line(account, amt));
-                    totalAssets = totalAssets.add(amt);
-                }
-                case LIABILITY -> {
-                    BigDecimal amt = bal.abs();
-                    liabilityLines.add(line(account, amt));
-                    totalLiabilities = totalLiabilities.add(amt);
-                }
-                case EQUITY -> {
-                    BigDecimal amt = bal.abs();
-                    equityLines.add(line(account, amt));
-                    totalEquity = totalEquity.add(amt);
-                }
-                default -> { /* INCOME/EXPENSE belong in P&L, not balance sheet */ }
+        for (TrialBalanceDto.TrialBalanceLine line : tb.getLines()) {
+            if (AccountType.ASSET.name().equals(line.getAccountType())) {
+                BigDecimal amt = line.getDebitBalance().subtract(line.getCreditBalance()).abs();
+                assetLines.add(ReportLine.builder().accountCode(line.getAccountCode())
+                        .accountName(line.getAccountName()).balance(amt).build());
+                totalAssets = totalAssets.add(amt);
+            } else if (AccountType.LIABILITY.name().equals(line.getAccountType())) {
+                BigDecimal amt = line.getCreditBalance().subtract(line.getDebitBalance()).abs();
+                liabilityLines.add(ReportLine.builder().accountCode(line.getAccountCode())
+                        .accountName(line.getAccountName()).balance(amt).build());
+                totalLiabilities = totalLiabilities.add(amt);
+            } else if (AccountType.EQUITY.name().equals(line.getAccountType())) {
+                BigDecimal amt = line.getCreditBalance().subtract(line.getDebitBalance()).abs();
+                equityLines.add(ReportLine.builder().accountCode(line.getAccountCode())
+                        .accountName(line.getAccountName()).balance(amt).build());
+                totalEquity = totalEquity.add(amt);
             }
         }
 
         return BalanceSheet.builder()
-                .fiscalYearName(fy.getName())
+                .fiscalYearName(tb.getFiscalYearName())
                 .generatedAt(LocalDate.now())
                 .assetLines(assetLines)
                 .liabilityLines(liabilityLines)
@@ -158,6 +181,64 @@ public class FinancialReportService {
                 .totalAssets(totalAssets)
                 .totalLiabilities(totalLiabilities)
                 .totalEquity(totalEquity)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public CashBookReport generateCashOrBankBook(Long fiscalYearId, boolean bankOnly, LocalDate from, LocalDate to) {
+        FiscalYear fy = getOrThrow(fiscalYearId);
+        LocalDate start = from != null ? from : fy.getStartDate();
+        LocalDate end = to != null ? to : fy.getEndDate();
+        List<CashBookEntry> entries = new ArrayList<>();
+        BigDecimal totalReceipts = BigDecimal.ZERO;
+        BigDecimal totalPayments = BigDecimal.ZERO;
+        BigDecimal running = BigDecimal.ZERO;
+
+        if (journalLineRepository != null) {
+            var lines = journalLineRepository.findPostedLinesForFiscalYear(
+                    fiscalYearId, fy.getCommunityId(),
+                    com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus.POSTED).stream()
+                    .filter(jl -> jl.getJournalEntry() != null && jl.getJournalEntry().getEntryDate() != null
+                            && !jl.getJournalEntry().getEntryDate().isBefore(start)
+                            && !jl.getJournalEntry().getEntryDate().isAfter(end))
+                    .filter(jl -> {
+                        Account a = jl.getAccount();
+                        if (a == null) return false;
+                        if (bankOnly) return Boolean.TRUE.equals(a.getIsBankAccount()) || "1010".equals(a.getCode());
+                        String name = a.getName() != null ? a.getName().toUpperCase() : "";
+                        return "1000".equals(a.getCode()) || (!Boolean.TRUE.equals(a.getIsBankAccount()) && name.contains("CASH"));
+                    })
+                    .sorted(java.util.Comparator.comparing(jl -> jl.getJournalEntry().getEntryDate()))
+                    .toList();
+
+            for (var jl : lines) {
+                BigDecimal dr = jl.getDebitAmount() != null ? jl.getDebitAmount() : BigDecimal.ZERO;
+                BigDecimal cr = jl.getCreditAmount() != null ? jl.getCreditAmount() : BigDecimal.ZERO;
+                running = running.add(dr).subtract(cr);
+                totalReceipts = totalReceipts.add(dr);
+                totalPayments = totalPayments.add(cr);
+                entries.add(CashBookEntry.builder()
+                        .entryDate(jl.getJournalEntry().getEntryDate())
+                        .entryNumber(jl.getJournalEntry().getEntryNumber())
+                        .accountCode(jl.getAccount().getCode())
+                        .accountName(jl.getAccount().getName())
+                        .narration(jl.getNarration() != null ? jl.getNarration() : jl.getJournalEntry().getNarration())
+                        .receipt(dr)
+                        .payment(cr)
+                        .runningBalance(running)
+                        .build());
+            }
+        }
+
+        return CashBookReport.builder()
+                .bookType(bankOnly ? "BANK_BOOK" : "CASH_BOOK")
+                .fiscalYearName(fy.getName())
+                .fromDate(start)
+                .toDate(end)
+                .totalReceipts(totalReceipts)
+                .totalPayments(totalPayments)
+                .netCashFlow(running)
+                .entries(entries)
                 .build();
     }
 

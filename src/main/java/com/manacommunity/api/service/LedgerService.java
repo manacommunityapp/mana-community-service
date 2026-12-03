@@ -22,6 +22,9 @@ public class LedgerService {
     private final LedgerEntryRepository entryRepo;
     private final CommunityRepository communityRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.AccountingFreezeChecker accountingFreezeChecker;
+
     public LedgerService(LedgerAccountRepository accountRepo,
                          LedgerEntryRepository entryRepo,
                          CommunityRepository communityRepo) {
@@ -82,6 +85,9 @@ public class LedgerService {
     @Transactional
     public String postJournalEntry(Long communityId, List<JournalLine> lines, String narration,
                                     String referenceType, Long referenceId, Long postedBy) {
+        if (accountingFreezeChecker != null && communityId != null) {
+            accountingFreezeChecker.assertNotFrozen(communityId, java.time.LocalDate.now());
+        }
         BigDecimal totalDebits = BigDecimal.ZERO;
         BigDecimal totalCredits = BigDecimal.ZERO;
 

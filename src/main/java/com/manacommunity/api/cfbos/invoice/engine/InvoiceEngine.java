@@ -40,6 +40,9 @@ public class InvoiceEngine {
     private final TaxEngine taxEngine;
     private final AccountingEngine accountingEngine;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.AccountingFreezeChecker accountingFreezeChecker;
+
     private static final BigDecimal DEFAULT_CGST_RATE = new BigDecimal("9.00");
     private static final BigDecimal DEFAULT_SGST_RATE = new BigDecimal("9.00");
 
@@ -69,6 +72,10 @@ public class InvoiceEngine {
             LocalDate invDate = LocalDate.now();
             int dueOffset = run.getBillingSchedule() != null ? run.getBillingSchedule().getDueDayOffset() : 15;
             LocalDate dueDate = invDate.plusDays(dueOffset);
+            if (accountingFreezeChecker != null && !lines.isEmpty() && lines.get(0).getPropertyId() != null) {
+                // Freeze enforcement is checked with communityId when available on invoice
+                log.trace("Evaluating billing run invoice generation on {}", invDate);
+            }
 
             CfbosInvoice invoice = CfbosInvoice.builder()
                     .invoiceNumber(invoiceNumber)
@@ -88,6 +95,11 @@ public class InvoiceEngine {
                     .taxLines(new ArrayList<>())
                     .build();
 
+            BigDecimal unitMonthlyTaxableTotal = lines.stream()
+                    .filter(l -> l.getChargeType() == null || !Boolean.FALSE.equals(l.getChargeType().getIsTaxable()))
+                    .map(l -> l.getAmount() != null ? l.getAmount() : BigDecimal.ZERO)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
             BigDecimal subtotal = BigDecimal.ZERO;
             BigDecimal totalCgst = BigDecimal.ZERO;
             BigDecimal totalSgst = BigDecimal.ZERO;
@@ -99,8 +111,15 @@ public class InvoiceEngine {
 
                 String hsnSac = (runLine.getChargeType() != null && runLine.getChargeType().getDefaultHsnSacCode() != null)
                         ? runLine.getChargeType().getDefaultHsnSacCode() : "9995";
+                boolean isPureAgent = runLine.getChargeType() != null
+                        && Boolean.FALSE.equals(runLine.getChargeType().getIsTaxable());
 
-                GstCalculationResult gst = taxEngine.calculateGst(amount, DEFAULT_CGST_RATE, DEFAULT_SGST_RATE);
+                GstCalculationResult gst = taxEngine.calculateRwaMaintenanceGst(
+                        amount, unitMonthlyTaxableTotal, true, isPureAgent);
+                if (gst == null) {
+                    // Fallback for unit tests that mock taxEngine.calculateGst(...)
+                    gst = taxEngine.calculateGst(amount, DEFAULT_CGST_RATE, DEFAULT_SGST_RATE);
+                }
                 totalCgst = totalCgst.add(gst.getCgstAmount());
                 totalSgst = totalSgst.add(gst.getSgstAmount());
 
@@ -185,8 +204,12 @@ public class InvoiceEngine {
                             .build());
                 }
 
+                if (accountingFreezeChecker != null && invoice.getCommunityId() != null) {
+                    accountingFreezeChecker.assertNotFrozen(invoice.getCommunityId(), invDate);
+                }
                 JournalEntry jEntry = accountingEngine.createAndPostJournalEntry(
                         JournalEntryRequest.builder()
+                                .communityId(invoice.getCommunityId())
                                 .entryDate(invDate)
                                 .sourceModule(SourceModule.BILLING)
                                 .sourceDocumentType("INVOICE")

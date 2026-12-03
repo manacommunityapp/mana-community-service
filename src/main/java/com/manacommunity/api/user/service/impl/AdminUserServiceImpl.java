@@ -11,6 +11,10 @@ import com.manacommunity.api.model.Role;
 import com.manacommunity.api.model.RolePermission;
 import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.repository.RolePermissionRepository;
+import com.manacommunity.api.resident.model.CommunityFlat;
+import com.manacommunity.api.resident.model.FlatMembership;
+import com.manacommunity.api.resident.repository.CommunityFlatRepository;
+import com.manacommunity.api.resident.repository.FlatMembershipRepository;
 import com.manacommunity.api.security.AuditLogService;
 import com.manacommunity.api.security.PasswordPolicy;
 import com.manacommunity.api.service.RoleService;
@@ -19,10 +23,12 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.service.AdminUserService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -32,8 +38,8 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class AdminUserServiceImpl implements AdminUserService {
 
-    /** Used when the admin leaves the password blank; the user resets it later. */
-    private static final String DEFAULT_TEMP_PASSWORD = "Pass1234";
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final String TEMP_PWD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
     private final AppUserRepository userRepository;
     private final CommunityRepository communityRepository;
@@ -41,6 +47,12 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final RolePermissionRepository rolePermissionRepo;
     private final PasswordEncoder passwordEncoder;
     private final AuditLogService auditLog;
+
+    @Autowired(required = false)
+    private CommunityFlatRepository communityFlatRepository;
+
+    @Autowired(required = false)
+    private FlatMembershipRepository flatMembershipRepository;
 
     @Override
     @Transactional
@@ -60,10 +72,9 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         String fullName = (req.getFirstName().trim() + " " + req.getLastName().trim()).trim();
 
-        // 3. Password (temporary when blank) + strength policy (also rejects
-        //    passwords derived from the user's own data).
+        // 3. Password (cryptographically random temporary password when blank) + strength policy
         String rawPassword = (req.getPassword() == null || req.getPassword().isBlank())
-                ? DEFAULT_TEMP_PASSWORD : req.getPassword();
+                ? generateTemporaryPassword() : req.getPassword();
         PasswordPolicy.validate(rawPassword, Arrays.asList(email, fullName, phone, community.getName()));
 
         // 4. Resolve role(s) — prefer req.getRoles() list, fall back to req.getRole() string.
@@ -124,12 +135,59 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         AppUser saved = userRepository.save(user);
 
+        // Link or provision CommunityFlat + FlatMembership when flat details are supplied
+        linkFlatMembershipIfPresent(saved, community, req);
+
         // 7. Copy permission templates for ALL assigned roles onto user-specific rows
         //    so the new account carries the full merged permission set.
         assignMultiRolePermissions(saved, distinctRoles, community.getId());
 
         auditLog.record(AuditLogService.Action.REGISTER, saved.getId(), saved.getEmail());
         return saved;
+    }
+
+    private void linkFlatMembershipIfPresent(AppUser saved, Community community, AdminCreateUserRequest req) {
+        if (communityFlatRepository == null || flatMembershipRepository == null
+                || req.getFlatNo() == null || req.getFlatNo().isBlank()) {
+            return;
+        }
+        String tower = (req.getTower() != null && !req.getTower().isBlank())
+                ? req.getTower().trim()
+                : ((req.getBlock() != null && !req.getBlock().isBlank()) ? req.getBlock().trim() : "MAIN");
+        String flatNo = req.getFlatNo().trim();
+        CommunityFlat flat = communityFlatRepository
+                .findByCommunityIdAndTowerBlockIgnoreCaseAndFlatNumberIgnoreCase(community.getId(), tower, flatNo)
+                .orElseGet(() -> communityFlatRepository.save(CommunityFlat.builder()
+                        .community(community)
+                        .towerBlock(tower)
+                        .flatNumber(flatNo)
+                        .verificationStatus("VERIFIED")
+                        .build()));
+
+        if (flatMembershipRepository.findByUserIdAndFlatId(saved.getId(), flat.getId()).isEmpty()) {
+            String occupancy = req.getOccupancyStatus() != null && !req.getOccupancyStatus().isBlank()
+                    ? req.getOccupancyStatus().trim().toUpperCase()
+                    : (req.getResidentType() != null && !req.getResidentType().isBlank()
+                    ? req.getResidentType().trim().toUpperCase() : "OWNER");
+            String residentType = occupancy.contains("TENANT") ? "TENANT"
+                    : (occupancy.contains("FAMILY") ? "FAMILY_MEMBER" : "OWNER");
+            flatMembershipRepository.save(FlatMembership.builder()
+                    .user(saved)
+                    .flat(flat)
+                    .residentType(residentType)
+                    .isPrimaryResident(!"FAMILY_MEMBER".equals(residentType))
+                    .appAccessStatus("FULL_ACCESS")
+                    .build());
+        }
+    }
+
+    private static String generateTemporaryPassword() {
+        StringBuilder sb = new StringBuilder(14);
+        sb.append("Mc").append(10 + SECURE_RANDOM.nextInt(89));
+        for (int i = 0; i < 10; i++) {
+            sb.append(TEMP_PWD_CHARS.charAt(SECURE_RANDOM.nextInt(TEMP_PWD_CHARS.length())));
+        }
+        return sb.toString();
     }
 
     /**

@@ -16,7 +16,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping({"/api/api/v1/iot/meters", "/iot/meters"})
+@RequestMapping({"/api/v1/iot/meters", "/iot/meters"})
 @RequiredArgsConstructor
 @PreAuthorize("isAuthenticated()")
 public class SmartMeterAliasController {

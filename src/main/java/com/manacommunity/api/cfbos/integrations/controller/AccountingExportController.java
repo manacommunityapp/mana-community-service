@@ -2,9 +2,8 @@ package com.manacommunity.api.cfbos.integrations.controller;
 
 import com.manacommunity.api.cfbos.integrations.service.QuickBooksExportService;
 import com.manacommunity.api.cfbos.integrations.service.TallyXmlExportService;
-import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
-import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
@@ -26,16 +25,14 @@ public class AccountingExportController {
 
     private final TallyXmlExportService tallyExportService;
     private final QuickBooksExportService quickBooksExportService;
-    private final LoggedInUserService loggedInUserService;
 
     @GetMapping(value = "/tally-xml", produces = MediaType.APPLICATION_XML_VALUE)
-    @PreAuthorize("hasAuthority('Export Accounting') or hasAuthority('Admin')")
+    @PreAuthorize("hasAuthority('Export Accounting') or hasAuthority('Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<String> exportTally(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : 1L;
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         String xml = tallyExportService.exportReceiptVouchers(communityId, startDate, endDate);
 
         return ResponseEntity.ok()
@@ -44,13 +41,12 @@ public class AccountingExportController {
     }
 
     @GetMapping(value = "/quickbooks", produces = MediaType.TEXT_PLAIN_VALUE)
-    @PreAuthorize("hasAuthority('Export Accounting') or hasAuthority('Admin')")
+    @PreAuthorize("hasAuthority('Export Accounting') or hasAuthority('Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<String> exportQuickBooks(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : 1L;
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         String iif = quickBooksExportService.exportIifVouchers(communityId, startDate, endDate);
 
         return ResponseEntity.ok()

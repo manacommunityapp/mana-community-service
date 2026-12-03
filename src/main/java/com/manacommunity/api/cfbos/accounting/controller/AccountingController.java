@@ -30,6 +30,7 @@ public class AccountingController {
     private final JournalEntryService journalEntryService;
     private final FiscalYearService fiscalYearService;
     private final TrialBalanceService trialBalanceService;
+    private final FinancialReportService financialReportService;
     private final PermissionCheckService permissionCheckService;
 
     @GetMapping("/accounts")
@@ -113,5 +114,50 @@ public class AccountingController {
             @RequestParam Long fiscalYearId) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
         return ResponseEntity.ok(trialBalanceService.generate(fiscalYearId));
+    }
+
+    @PostMapping("/fiscal-years/{id}/close")
+    public ResponseEntity<java.util.Map<String, Object>> closeFiscalYear(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        Long userId = principal != null ? principal.getUserId() : null;
+        return ResponseEntity.ok(fiscalYearService.closeFiscalYearAndRollover(id, userId));
+    }
+
+    @GetMapping("/reports/profit-and-loss")
+    public ResponseEntity<FinancialReportService.ProfitAndLoss> getProfitAndLoss(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam Long fiscalYearId) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        return ResponseEntity.ok(financialReportService.generateProfitAndLoss(fiscalYearId));
+    }
+
+    @GetMapping("/reports/balance-sheet")
+    public ResponseEntity<FinancialReportService.BalanceSheet> getBalanceSheet(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam Long fiscalYearId) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        return ResponseEntity.ok(financialReportService.generateBalanceSheet(fiscalYearId));
+    }
+
+    @GetMapping("/reports/cash-book")
+    public ResponseEntity<FinancialReportService.CashBookReport> getCashBook(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam Long fiscalYearId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        return ResponseEntity.ok(financialReportService.generateCashOrBankBook(fiscalYearId, false, from, to));
+    }
+
+    @GetMapping("/reports/bank-book")
+    public ResponseEntity<FinancialReportService.CashBookReport> getBankBook(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam Long fiscalYearId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        return ResponseEntity.ok(financialReportService.generateCashOrBankBook(fiscalYearId, true, from, to));
     }
 }

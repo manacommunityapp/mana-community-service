@@ -22,8 +22,11 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
- * Society ERP Billing & Payments REST Controller.
+ * Legacy Society ERP Billing & Payments REST Controller (in-memory prototype).
+ * @deprecated Superseded by {@link com.manacommunity.api.finance.controller.MaintenanceDuesController},
+ * {@link com.manacommunity.api.controller.BillingController}, and {@link com.manacommunity.api.cfbos.invoice.engine.InvoiceEngine}.
  */
+@Deprecated(forRemoval = false)
 @RestController
 @RequestMapping("/api/v1/society-erp")
 @RequiredArgsConstructor

@@ -32,19 +32,19 @@ public class BrsController {
     private final ChequePaymentRecordRepository chequeRepo;
 
     @GetMapping("/sessions")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<List<BrsSession>> listSessions(
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(sessionRepo.findByCommunityIdOrderByCreatedAtDesc(
-                principal.getCommunityId()));
+                com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal)));
     }
 
     @PostMapping("/sessions")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<BrsSession> createSession(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
-        Long communityId = principal.getCommunityId();
+        Long communityId = com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal);
         BrsSession session = BrsSession.builder()
                 .communityId(communityId)
                 .bankAccountName((String) body.get("bankAccountName"))
@@ -62,21 +62,21 @@ public class BrsController {
     }
 
     @GetMapping("/sessions/{id}/lines")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<List<BrsLine>> getLines(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
-        BrsSession session = getSession(id, principal.getCommunityId());
+        BrsSession session = getSession(id, com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
         return ResponseEntity.ok(lineRepo.findBySessionIdOrderByValueDateAsc(session.getId()));
     }
 
     @PostMapping("/sessions/{id}/lines/upload")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<Map<String, Integer>> uploadLines(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestBody List<Map<String, Object>> lines) {
-        BrsSession session = getSession(id, principal.getCommunityId());
+        BrsSession session = getSession(id, com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
         int count = 0;
         for (Map<String, Object> lineData : lines) {
             BrsLine line = BrsLine.builder()
@@ -97,53 +97,80 @@ public class BrsController {
     }
 
     @PostMapping("/sessions/{id}/auto-match")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<Map<String, Integer>> autoMatch(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
-        BrsSession session = getSession(id, principal.getCommunityId());
+        BrsSession session = getSession(id, com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
         List<BrsLine> unmatchedLines = lineRepo.findBySessionIdOrderByValueDateAsc(session.getId())
                 .stream().filter(l -> "UNMATCHED".equals(l.getMatchStatus())).toList();
 
-        List<Invoice> paidInvoices = invoiceRepo.findByCommunityIdOrderByGeneratedAtDesc(
-                session.getCommunityId(), org.springframework.data.domain.PageRequest.of(0, 500)).getContent();
+        List<Invoice> paidInvoices = invoiceRepo.findByCommunityIdAndStatusOrderByGeneratedAtDesc(
+                session.getCommunityId(), "PAID", org.springframework.data.domain.PageRequest.of(0, 1000)).getContent();
+        List<com.manacommunity.api.finance.entity.ChequePaymentRecord> clearedCheques =
+                chequeRepo.findByCommunityIdAndStatusOrderByCreatedAtDesc(session.getCommunityId(), "CLEARED");
 
         int matched = 0;
         for (BrsLine line : unmatchedLines) {
-            if (line.getCreditAmount() != null) {
-                boolean found = paidInvoices.stream().anyMatch(inv ->
-                        "PAID".equals(inv.getStatus())
-                                && inv.getTotalAmount().compareTo(line.getCreditAmount()) == 0);
-                if (found) {
-                    line.setMatchStatus("MATCHED_INVOICE");
-                    lineRepo.save(line);
-                    matched++;
-                    continue;
-                }
-                // Check cleared cheques
-                boolean chequeMatch = chequeRepo.findByCommunityIdAndStatusOrderByCreatedAtDesc(
-                        session.getCommunityId(), "CLEARED")
-                        .stream().anyMatch(c -> c.getAmount().compareTo(line.getCreditAmount()) == 0);
-                if (chequeMatch) {
-                    line.setMatchStatus("MATCHED_PAYMENT");
-                    lineRepo.save(line);
-                    matched++;
-                }
+            if (line.getCreditAmount() == null) {
+                continue;
+            }
+            String utr = line.getUtrReference() != null ? line.getUtrReference().trim() : "";
+            String desc = line.getDescription() != null ? line.getDescription().toUpperCase() : "";
+
+            // 1. Prefer cleared cheque match by cheque number or exact amount
+            var matchedCheque = clearedCheques.stream()
+                    .filter(c -> c.getAmount() != null && c.getAmount().compareTo(line.getCreditAmount()) == 0)
+                    .filter(c -> (!utr.isBlank() && c.getChequeNumber() != null && utr.equalsIgnoreCase(c.getChequeNumber()))
+                            || (c.getChequeNumber() != null && desc.contains(c.getChequeNumber().toUpperCase())))
+                    .findFirst()
+                    .or(() -> clearedCheques.stream()
+                            .filter(c -> c.getAmount() != null && c.getAmount().compareTo(line.getCreditAmount()) == 0)
+                            .findFirst());
+            if (matchedCheque.isPresent()) {
+                var c = matchedCheque.get();
+                line.setMatchStatus("MATCHED_PAYMENT");
+                line.setMatchedEntityId(c.getId());
+                line.setMatchedEntityType("CHEQUE");
+                line.setManualNote("Auto-matched Cheque #" + c.getChequeNumber() + (!utr.isBlank() ? " UTR=" + utr : ""));
+                lineRepo.save(line);
+                matched++;
+                continue;
+            }
+
+            // 2. Match paid invoice by invoice number / UTR or exact credit amount
+            var matchedInv = paidInvoices.stream()
+                    .filter(inv -> inv.getTotalAmount() != null && inv.getTotalAmount().compareTo(line.getCreditAmount()) == 0)
+                    .filter(inv -> (!utr.isBlank() && inv.getInvoiceNumber() != null && utr.equalsIgnoreCase(inv.getInvoiceNumber()))
+                            || (inv.getInvoiceNumber() != null && desc.contains(inv.getInvoiceNumber().toUpperCase())))
+                    .findFirst()
+                    .or(() -> paidInvoices.stream()
+                            .filter(inv -> inv.getTotalAmount() != null && inv.getTotalAmount().compareTo(line.getCreditAmount()) == 0)
+                            .findFirst());
+            if (matchedInv.isPresent()) {
+                Invoice inv = matchedInv.get();
+                line.setMatchStatus("MATCHED_INVOICE");
+                line.setMatchedEntityId(inv.getId());
+                line.setMatchedEntityType("INVOICE");
+                line.setManualNote("Auto-matched Invoice " + inv.getInvoiceNumber() + (!utr.isBlank() ? " UTR=" + utr : ""));
+                lineRepo.save(line);
+                matched++;
             }
         }
         return ResponseEntity.ok(Map.of("matched", matched, "total", unmatchedLines.size()));
     }
 
     @PutMapping("/sessions/{id}/lines/{lineId}/match")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<BrsLine> manualMatch(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @PathVariable Long lineId,
             @RequestBody Map<String, Object> body) {
-        getSession(id, principal.getCommunityId());
+        BrsSession session = getSession(id, com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
         BrsLine line = lineRepo.findById(lineId)
-                .orElseThrow(() -> new IllegalArgumentException("Line not found: " + lineId));
+                .filter(l -> l.getSession() != null && session.getId().equals(l.getSession().getId()))
+                .orElseThrow(() -> new IllegalArgumentException("Line not found in session: " + lineId));
         line.setMatchedEntityId(body.get("matchedEntityId") != null
                 ? Long.parseLong(body.get("matchedEntityId").toString()) : null);
         line.setMatchedEntityType((String) body.get("matchedEntityType"));
@@ -153,15 +180,16 @@ public class BrsController {
     }
 
     @PutMapping("/sessions/{id}/lines/{lineId}/suspense")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<BrsLine> markSuspense(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @PathVariable Long lineId,
             @RequestBody(required = false) Map<String, String> body) {
-        getSession(id, principal.getCommunityId());
+        BrsSession session = getSession(id, com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
         BrsLine line = lineRepo.findById(lineId)
-                .orElseThrow(() -> new IllegalArgumentException("Line not found: " + lineId));
+                .filter(l -> l.getSession() != null && session.getId().equals(l.getSession().getId()))
+                .orElseThrow(() -> new IllegalArgumentException("Line not found in session: " + lineId));
         line.setMatchStatus("SUSPENSE");
         if (body != null) {
             line.setManualNote(body.get("manualNote"));
@@ -170,11 +198,11 @@ public class BrsController {
     }
 
     @PostMapping("/sessions/{id}/lock")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<BrsSession> lock(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
-        BrsSession session = getSession(id, principal.getCommunityId());
+        BrsSession session = getSession(id, com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
         if ("LOCKED".equals(session.getStatus())) {
             throw new IllegalStateException("Session already locked");
         }
@@ -184,11 +212,11 @@ public class BrsController {
     }
 
     @GetMapping("/sessions/{id}/summary")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
     public ResponseEntity<Map<String, Object>> summary(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
-        BrsSession session = getSession(id, principal.getCommunityId());
+        BrsSession session = getSession(id, com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
         long matched = lineRepo.countBySessionIdAndMatchStatus(session.getId(), "MATCHED_INVOICE")
                 + lineRepo.countBySessionIdAndMatchStatus(session.getId(), "MATCHED_PAYMENT")
                 + lineRepo.countBySessionIdAndMatchStatus(session.getId(), "MATCHED_VENDOR");

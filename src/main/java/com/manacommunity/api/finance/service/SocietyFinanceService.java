@@ -26,6 +26,12 @@ public class SocietyFinanceService {
     private final ChartOfAccountRepository coaRepo;
     private final GeneralLedgerEntryRepository ledgerRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.repository.InvoiceRepository billingInvoiceRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.service.BudgetService budgetService;
+
     // ── Dashboard Summary ──────────────────────────────────────────
 
     @Transactional(readOnly = true)
@@ -37,7 +43,7 @@ public class SocietyFinanceService {
         BigDecimal sinkingFund = coaRepo.sumReserveFundBalances(communityId);
         BigDecimal fixedDeposits = coaRepo.sumFixedDepositBalances(communityId);
         BigDecimal totalCollected = ledgerRepo.sumMonthlyCollections(communityId, monthStart, today);
-        BigDecimal outstandingReceivables = invoiceRepo.sumOutstandingReceivables();
+        BigDecimal outstandingReceivables = invoiceRepo.sumOutstandingReceivables(communityId);
         BigDecimal pendingPayables = vendorBillRepo.sumPendingPayables(communityId,
                 List.of(SocietyVendorBill.BillStatus.PAID, SocietyVendorBill.BillStatus.DRAFT));
 
@@ -135,6 +141,14 @@ public class SocietyFinanceService {
                                             Long callerCommunityId, boolean isSuperAdmin) {
         SocietyExpense exp = requireExpense(id);
         assertExpenseCommunityAccess(exp, callerCommunityId, isSuperAdmin);
+        if (budgetService != null && exp.getStatus() != SocietyExpense.ApprovalStatus.APPROVED
+                && exp.getStatus() != SocietyExpense.ApprovalStatus.PAID) {
+            budgetService.assertWithinBudgetAndConsume(
+                    exp.getCommunityId(),
+                    com.manacommunity.api.service.BudgetService.currentFinancialYearCode(),
+                    com.manacommunity.api.service.BudgetService.mapCategory(exp.getCategory()),
+                    exp.getAmount());
+        }
         exp.setStatus(SocietyExpense.ApprovalStatus.APPROVED);
         exp.setApproverUserId(approver.getId());
         exp.setApproverName(approver.getFullName());
@@ -217,8 +231,74 @@ public class SocietyFinanceService {
         LocalDate today = LocalDate.now();
         LocalDate effectiveEnd = today.isBefore(fyEnd) ? today : fyEnd;
 
-        BigDecimal totalIncome = ledgerRepo.sumIncomeCredits(communityId, fyStart, effectiveEnd);
-        BigDecimal totalExpenditure = ledgerRepo.sumExpenseDebits(communityId, fyStart, effectiveEnd);
+        List<GeneralLedgerEntry> periodEntries = ledgerRepo.findByCommunityIdOrderByEntryDateDesc(communityId).stream()
+                .filter(e -> e.getEntryDate() != null
+                        && !e.getEntryDate().isBefore(fyStart)
+                        && !e.getEntryDate().isAfter(effectiveEnd))
+                .toList();
+
+        BigDecimal maintenanceCollections = BigDecimal.ZERO;
+        BigDecimal amenityBookings = BigDecimal.ZERO;
+        BigDecimal interestEarned = BigDecimal.ZERO;
+        BigDecimal otherIncome = BigDecimal.ZERO;
+        BigDecimal securityExpenses = BigDecimal.ZERO;
+        BigDecimal housekeepingExpenses = BigDecimal.ZERO;
+        BigDecimal electricityPowerExpenses = BigDecimal.ZERO;
+        BigDecimal repairsMaintenanceExpenses = BigDecimal.ZERO;
+        BigDecimal administrativeExpenses = BigDecimal.ZERO;
+
+        for (GeneralLedgerEntry e : periodEntries) {
+            String code = e.getAccountCode() != null ? e.getAccountCode() : "";
+            String desc = ((e.getAccountName() != null ? e.getAccountName() : "") + " "
+                    + (e.getDescription() != null ? e.getDescription() : "")).toUpperCase();
+            BigDecimal cr = e.getCredit() != null ? e.getCredit() : BigDecimal.ZERO;
+            BigDecimal dr = e.getDebit() != null ? e.getDebit() : BigDecimal.ZERO;
+
+            if (code.startsWith("3") && cr.compareTo(BigDecimal.ZERO) > 0) {
+                if (code.equals("3010") || code.equals("3100") || desc.contains("MAINTENANCE")) {
+                    maintenanceCollections = maintenanceCollections.add(cr);
+                } else if (desc.contains("AMENITY") || desc.contains("FACILITY") || desc.contains("CLUBHOUSE")) {
+                    amenityBookings = amenityBookings.add(cr);
+                } else if (desc.contains("INTEREST") || desc.contains("FD ")) {
+                    interestEarned = interestEarned.add(cr);
+                } else {
+                    otherIncome = otherIncome.add(cr);
+                }
+            } else if ((code.startsWith("4") || code.startsWith("5")) && dr.compareTo(BigDecimal.ZERO) > 0) {
+                if (desc.contains("SECURITY") || desc.contains("GUARD")) {
+                    securityExpenses = securityExpenses.add(dr);
+                } else if (desc.contains("HOUSEKEEP") || desc.contains("CLEAN")) {
+                    housekeepingExpenses = housekeepingExpenses.add(dr);
+                } else if (desc.contains("ELECTRIC") || desc.contains("POWER") || desc.contains("DG ") || desc.contains("DIESEL")) {
+                    electricityPowerExpenses = electricityPowerExpenses.add(dr);
+                } else if (desc.contains("REPAIR") || desc.contains("PLUMB") || desc.contains("LIFT") || desc.contains("AMC")) {
+                    repairsMaintenanceExpenses = repairsMaintenanceExpenses.add(dr);
+                } else {
+                    administrativeExpenses = administrativeExpenses.add(dr);
+                }
+            }
+        }
+
+        BigDecimal glIncome = ledgerRepo.sumIncomeCredits(communityId, fyStart, effectiveEnd);
+        BigDecimal totalIncome = maintenanceCollections.add(amenityBookings).add(interestEarned).add(otherIncome);
+        if (glIncome != null && glIncome.compareTo(totalIncome) > 0) {
+            totalIncome = glIncome;
+        }
+        if (totalIncome.compareTo(BigDecimal.ZERO) == 0 && billingInvoiceRepo != null) {
+            BigDecimal collectedInvoices = billingInvoiceRepo.sumCollectedBetween(
+                    communityId, fyStart.atStartOfDay(), effectiveEnd.atTime(23, 59, 59));
+            if (collectedInvoices != null && collectedInvoices.compareTo(BigDecimal.ZERO) > 0) {
+                maintenanceCollections = collectedInvoices;
+                totalIncome = collectedInvoices;
+            }
+        }
+
+        BigDecimal totalExpenditure = securityExpenses.add(housekeepingExpenses)
+                .add(electricityPowerExpenses).add(repairsMaintenanceExpenses).add(administrativeExpenses);
+        BigDecimal glExpense = ledgerRepo.sumExpenseDebits(communityId, fyStart, effectiveEnd);
+        if (glExpense != null && glExpense.compareTo(totalExpenditure) > 0) {
+            totalExpenditure = glExpense;
+        }
 
         Map<String, Object> report = new HashMap<>();
         report.put("financialYear", year);
@@ -226,54 +306,189 @@ public class SocietyFinanceService {
         report.put("totalIncome", totalIncome);
         report.put("totalExpenditure", totalExpenditure);
         report.put("netSurplusDeficit", totalIncome.subtract(totalExpenditure));
-        report.put("maintenanceCollections", BigDecimal.ZERO);
-        report.put("amenityBookings", BigDecimal.ZERO);
-        report.put("interestEarned", BigDecimal.ZERO);
-        report.put("otherIncome", BigDecimal.ZERO);
-        report.put("securityExpenses", BigDecimal.ZERO);
-        report.put("housekeepingExpenses", BigDecimal.ZERO);
-        report.put("electricityPowerExpenses", BigDecimal.ZERO);
-        report.put("repairsMaintenanceExpenses", BigDecimal.ZERO);
-        report.put("administrativeExpenses", BigDecimal.ZERO);
+        report.put("maintenanceCollections", maintenanceCollections);
+        report.put("amenityBookings", amenityBookings);
+        report.put("interestEarned", interestEarned);
+        report.put("otherIncome", otherIncome);
+        report.put("securityExpenses", securityExpenses);
+        report.put("housekeepingExpenses", housekeepingExpenses);
+        report.put("electricityPowerExpenses", electricityPowerExpenses);
+        report.put("repairsMaintenanceExpenses", repairsMaintenanceExpenses);
+        report.put("administrativeExpenses", administrativeExpenses);
         return report;
     }
 
     @Transactional(readOnly = true)
     public Map<String, Object> getBalanceSheet(Long communityId) {
+        List<ChartOfAccount> accounts = coaRepo.findByCommunityIdOrderByCode(communityId);
         BigDecimal assets = coaRepo.sumBalanceByType(communityId, ChartOfAccount.AccountType.ASSET);
         BigDecimal liabilities = coaRepo.sumBalanceByType(communityId, ChartOfAccount.AccountType.LIABILITY);
         BigDecimal equity = coaRepo.sumBalanceByType(communityId, ChartOfAccount.AccountType.EQUITY_RESERVE);
 
+        BigDecimal operatingBank = BigDecimal.ZERO;
+        BigDecimal fixedDeposits = coaRepo.sumFixedDepositBalances(communityId);
+        BigDecimal receivables = invoiceRepo.sumOutstandingReceivables(communityId);
+        BigDecimal securityDeposits = BigDecimal.ZERO;
+        BigDecimal sinkingReserve = BigDecimal.ZERO;
+        BigDecimal repairReserve = BigDecimal.ZERO;
+        BigDecimal memberAdvances = BigDecimal.ZERO;
+
+        for (ChartOfAccount a : accounts) {
+            BigDecimal bal = a.getBalance() != null ? a.getBalance() : BigDecimal.ZERO;
+            String upper = a.getName() != null ? a.getName().toUpperCase() : "";
+            String code = a.getCode() != null ? a.getCode() : "";
+            if (a.getType() == ChartOfAccount.AccountType.ASSET) {
+                if (code.equals("1010") || code.equals("1000") || upper.contains("BANK") || upper.contains("CASH")) {
+                    operatingBank = operatingBank.add(bal);
+                } else if (code.equals("1100") || upper.contains("RECEIVABLE")) {
+                    receivables = receivables.max(bal);
+                } else if (upper.contains("DEPOSIT") && !upper.contains("FIXED DEPOSIT")) {
+                    securityDeposits = securityDeposits.add(bal);
+                }
+            } else if (a.getType() == ChartOfAccount.AccountType.EQUITY_RESERVE) {
+                if (upper.contains("SINKING")) sinkingReserve = sinkingReserve.add(bal);
+                else if (upper.contains("REPAIR")) repairReserve = repairReserve.add(bal);
+            } else if (a.getType() == ChartOfAccount.AccountType.LIABILITY) {
+                if (upper.contains("ADVANCE")) memberAdvances = memberAdvances.add(bal);
+            }
+        }
+        if (billingInvoiceRepo != null) {
+            BigDecimal billingReceivables = billingInvoiceRepo.sumOutstandingAmount(communityId);
+            if (billingReceivables != null && billingReceivables.compareTo(receivables) > 0) {
+                receivables = billingReceivables;
+            }
+        }
+        BigDecimal pendingPayables = vendorBillRepo.sumPendingPayables(communityId,
+                List.of(SocietyVendorBill.BillStatus.PAID, SocietyVendorBill.BillStatus.DRAFT));
+        BigDecimal effectiveLiabilities = liabilities.max(pendingPayables);
+        BigDecimal effectiveAssets = assets.compareTo(BigDecimal.ZERO) > 0
+                ? assets
+                : operatingBank.add(fixedDeposits).add(receivables).add(securityDeposits);
+
         Map<String, Object> bs = new HashMap<>();
         bs.put("asOfDate", LocalDate.now().toString());
-        bs.put("totalAssets", assets);
-        bs.put("operatingBankAccounts", BigDecimal.ZERO);
-        bs.put("sinkingFundFixedDeposits", BigDecimal.ZERO);
-        bs.put("memberMaintenanceReceivables", BigDecimal.ZERO);
-        bs.put("securityDepositsWithUtilities", BigDecimal.ZERO);
-        bs.put("totalLiabilitiesAndReserves", liabilities.add(equity));
-        bs.put("sinkingFundReserve", BigDecimal.ZERO);
-        bs.put("buildingRepairReserve", BigDecimal.ZERO);
+        bs.put("totalAssets", effectiveAssets);
+        bs.put("operatingBankAccounts", operatingBank);
+        bs.put("sinkingFundFixedDeposits", fixedDeposits);
+        bs.put("memberMaintenanceReceivables", receivables);
+        bs.put("securityDepositsWithUtilities", securityDeposits);
+        bs.put("totalLiabilitiesAndReserves", effectiveLiabilities.add(equity));
+        bs.put("sinkingFundReserve", sinkingReserve.max(coaRepo.sumReserveFundBalances(communityId)));
+        bs.put("buildingRepairReserve", repairReserve);
         bs.put("generalReserveSurplus", equity);
-        bs.put("vendorPayables", liabilities);
-        bs.put("memberAdvanceCollections", BigDecimal.ZERO);
+        bs.put("vendorPayables", effectiveLiabilities);
+        bs.put("memberAdvanceCollections", memberAdvances);
         return bs;
     }
 
     @Transactional(readOnly = true)
     public Map<String, Object> getGstSummary(Long communityId, String month) {
+        java.time.YearMonth ym;
+        try {
+            ym = (month != null && !month.isBlank()) ? java.time.YearMonth.parse(month.trim()) : java.time.YearMonth.now();
+        } catch (Exception ex) {
+            ym = java.time.YearMonth.now();
+        }
+        LocalDate from = ym.atDay(1);
+        LocalDate to = ym.atEndOfMonth();
+
+        BigDecimal outwardTaxable = BigDecimal.ZERO;
+        BigDecimal cgstCollected = BigDecimal.ZERO;
+        BigDecimal sgstCollected = BigDecimal.ZERO;
+        if (billingInvoiceRepo != null) {
+            for (com.manacommunity.api.model.Invoice inv : billingInvoiceRepo.findByCommunityIdAndGeneratedAtBetween(
+                    communityId, from.atStartOfDay(), to.atTime(23, 59, 59))) {
+                if (inv.getTaxableAmount() != null) outwardTaxable = outwardTaxable.add(inv.getTaxableAmount());
+                if (inv.getCgst() != null) cgstCollected = cgstCollected.add(inv.getCgst());
+                if (inv.getSgst() != null) sgstCollected = sgstCollected.add(inv.getSgst());
+            }
+        }
+
+        BigDecimal inwardItc = BigDecimal.ZERO;
+        BigDecimal tdsTotal = BigDecimal.ZERO;
+        for (SocietyVendorBill bill : vendorBillRepo.findByCommunityIdOrderByCreatedAtDesc(communityId)) {
+            if (bill.getBillDate() == null || bill.getBillDate().isBefore(from) || bill.getBillDate().isAfter(to)) {
+                continue;
+            }
+            if (bill.getGstAmount() != null) inwardItc = inwardItc.add(bill.getGstAmount());
+            if (bill.getTdsAmount() != null) tdsTotal = tdsTotal.add(bill.getTdsAmount());
+        }
+        BigDecimal halfItc = inwardItc.divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
+        BigDecimal totalGstCollected = cgstCollected.add(sgstCollected);
+
         Map<String, Object> gst = new HashMap<>();
-        gst.put("month", month);
-        gst.put("outwardTaxableSupplies", BigDecimal.ZERO);
-        gst.put("cgstCollected", BigDecimal.ZERO);
-        gst.put("sgstCollected", BigDecimal.ZERO);
-        gst.put("totalGstCollected", BigDecimal.ZERO);
-        gst.put("inwardEligibleItc", BigDecimal.ZERO);
-        gst.put("cgstItc", BigDecimal.ZERO);
-        gst.put("sgstItc", BigDecimal.ZERO);
-        gst.put("netGstPayable", BigDecimal.ZERO);
-        gst.put("tdsDeductedTotal", BigDecimal.ZERO);
+        gst.put("month", ym.toString());
+        gst.put("outwardTaxableSupplies", outwardTaxable);
+        gst.put("cgstCollected", cgstCollected);
+        gst.put("sgstCollected", sgstCollected);
+        gst.put("totalGstCollected", totalGstCollected);
+        gst.put("inwardEligibleItc", inwardItc);
+        gst.put("cgstItc", halfItc);
+        gst.put("sgstItc", inwardItc.subtract(halfItc));
+        gst.put("netGstPayable", totalGstCollected.subtract(inwardItc).max(BigDecimal.ZERO));
+        gst.put("tdsDeductedTotal", tdsTotal);
         return gst;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getCashBook(Long communityId, LocalDate from, LocalDate to) {
+        return buildCashOrBankBook(communityId, false, from, to);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getBankBook(Long communityId, LocalDate from, LocalDate to) {
+        return buildCashOrBankBook(communityId, true, from, to);
+    }
+
+    private Map<String, Object> buildCashOrBankBook(Long communityId, boolean bankBook, LocalDate from, LocalDate to) {
+        LocalDate end = to != null ? to : LocalDate.now();
+        LocalDate start = from != null ? from : end.withDayOfMonth(1);
+        List<GeneralLedgerEntry> entries = ledgerRepo.findByCommunityIdOrderByEntryDateDesc(communityId).stream()
+                .filter(e -> e.getEntryDate() != null && !e.getEntryDate().isBefore(start) && !e.getEntryDate().isAfter(end))
+                .filter(e -> {
+                    String code = e.getAccountCode() != null ? e.getAccountCode() : "";
+                    String name = e.getAccountName() != null ? e.getAccountName().toUpperCase() : "";
+                    if (bankBook) {
+                        return code.equals("1010") || code.equals("1020") || name.contains("BANK");
+                    }
+                    return code.equals("1000") || code.equals("1001") || name.contains("CASH");
+                })
+                .sorted(java.util.Comparator.comparing(GeneralLedgerEntry::getEntryDate)
+                        .thenComparing(e -> e.getId() != null ? e.getId() : 0L))
+                .toList();
+
+        BigDecimal running = BigDecimal.ZERO;
+        BigDecimal totalReceipts = BigDecimal.ZERO;
+        BigDecimal totalPayments = BigDecimal.ZERO;
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (GeneralLedgerEntry e : entries) {
+            BigDecimal dr = e.getDebit() != null ? e.getDebit() : BigDecimal.ZERO;
+            BigDecimal cr = e.getCredit() != null ? e.getCredit() : BigDecimal.ZERO;
+            running = running.add(dr).subtract(cr);
+            totalReceipts = totalReceipts.add(dr);
+            totalPayments = totalPayments.add(cr);
+            Map<String, Object> row = new HashMap<>();
+            row.put("date", e.getEntryDate().toString());
+            row.put("voucherNumber", e.getVoucherNumber());
+            row.put("accountCode", e.getAccountCode());
+            row.put("accountName", e.getAccountName());
+            row.put("description", e.getDescription());
+            row.put("receipt", dr);
+            row.put("payment", cr);
+            row.put("runningBalance", running);
+            rows.add(row);
+        }
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("bookType", bankBook ? "BANK_BOOK" : "CASH_BOOK");
+        result.put("communityId", communityId);
+        result.put("fromDate", start.toString());
+        result.put("toDate", end.toString());
+        result.put("totalReceipts", totalReceipts);
+        result.put("totalPayments", totalPayments);
+        result.put("closingBalance", running);
+        result.put("entries", rows);
+        return result;
     }
 
     // ── Vendor Bills ───────────────────────────────────────────────

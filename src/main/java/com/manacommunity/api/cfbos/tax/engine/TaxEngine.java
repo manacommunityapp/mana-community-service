@@ -5,6 +5,7 @@ import com.manacommunity.api.cfbos.tax.dto.GstCalculationResult;
 import com.manacommunity.api.cfbos.tax.dto.TdsCalculationResult;
 import com.manacommunity.api.cfbos.tax.entity.TdsSection;
 import com.manacommunity.api.cfbos.tax.repository.TdsSectionRepository;
+import com.manacommunity.api.finance.service.CanonicalBillingHelper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -16,6 +17,37 @@ import java.math.RoundingMode;
 public class TaxEngine {
 
     private final TdsSectionRepository tdsSectionRepository;
+
+    /**
+     * Applies Indian RWA Notification 12/2017 Entry 77 GST rules:
+     * <ul>
+     *   <li>Pure-agent municipal/water pass-through lines are excluded from GST.</li>
+     *   <li>If the unit's monthly taxable maintenance total is &le; ₹7,500, entire maintenance is GST-exempt.</li>
+     *   <li>If &gt; ₹7,500 and the society is GST-registered, 18% (9% CGST + 9% SGST) applies on the line amount.</li>
+     * </ul>
+     */
+    public GstCalculationResult calculateRwaMaintenanceGst(BigDecimal lineAmount,
+                                                           BigDecimal monthlyUnitTaxableTotal,
+                                                           boolean societyGstRegistered,
+                                                           boolean pureAgentPassThrough) {
+        BigDecimal safeLine = lineAmount != null ? lineAmount.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+        BigDecimal unitTotal = monthlyUnitTaxableTotal != null ? monthlyUnitTaxableTotal : safeLine;
+        if (pureAgentPassThrough || !societyGstRegistered
+                || unitTotal.compareTo(CanonicalBillingHelper.RWA_GST_CLIFF_LIMIT) <= 0) {
+            return GstCalculationResult.builder()
+                    .taxableAmount(safeLine)
+                    .cgstRate(BigDecimal.ZERO)
+                    .cgstAmount(BigDecimal.ZERO)
+                    .sgstRate(BigDecimal.ZERO)
+                    .sgstAmount(BigDecimal.ZERO)
+                    .igstRate(BigDecimal.ZERO)
+                    .igstAmount(BigDecimal.ZERO)
+                    .totalTax(BigDecimal.ZERO)
+                    .totalAmount(safeLine)
+                    .build();
+        }
+        return calculateGst(safeLine, CanonicalBillingHelper.CGST_RATE_PERCENT, CanonicalBillingHelper.SGST_RATE_PERCENT);
+    }
 
     public GstCalculationResult calculateGst(BigDecimal taxableAmount,
                                               BigDecimal cgstRate,
