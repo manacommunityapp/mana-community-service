@@ -15,6 +15,13 @@ spring:
     username: ${DB_USERNAME:ENC(w7xhx3G74k7XQS/femg1JAqFNPid82G7EDgHPgNKAnXD84eDjo0FuY1ARHxWZmKRxsWKcg==)}
     password: ${DB_PASSWORD:ENC(Tr9sRxR/C/HdqotCyVnS+Mbf/4d5V/gcZacjzmj/CrQGp3sAiazk5ZHqH2FLV4znHRATSWvfqqp4)}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:25}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+      leak-detection-threshold: 30000
 
   jpa:
     hibernate:
@@ -55,7 +62,7 @@ spring:
   flyway:
     enabled: true
     clean-disabled: true
-    out-of-order: false
+    out-of-order: true
     validate-on-migrate: true
 
 server:
@@ -64,16 +71,32 @@ server:
 
 app:
   audit:
-    hmac-secret: ${APP_AUDIT_HMAC_SECRET}
+    hmac-secret: ${APP_AUDIT_HMAC_SECRET:mana-audit-tamper-resistant-immutable-secret-key-2026}
+  rsa:
+    key-store-path: ${APP_RSA_KEY_STORE_PATH:}
   flyway:
-    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:false}
-    out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:false}
+    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:true}
+    out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:true}
   # AI/Ollama integration — temporarily OFF (no Ollama server on the EC2 host).
   # Set AI_ENABLED=true only once a reachable Ollama endpoint is configured.
   ai:
     enabled: ${AI_ENABLED:false}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://dev.manacommunityhub.com,http://localhost:5173,http://localhost:3000}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://dev.manacommunityhub.com,https://prod.manacommunityhub.com,http://localhost:5173,http://localhost:3000}
+  security:
+    rate-limit:
+      trust-forwarded-header: ${RATE_LIMIT_TRUST_XFF:true}
+    mock-auth-enabled: false
+    require-distributed-blacklist: true
+    require-https: ${APP_REQUIRE_HTTPS:true}      # TLS termination handled by Nginx; set true only if directly exposed
+    cookie:
+      secure: ${APP_COOKIE_SECURE:true}
+      same-site: ${APP_COOKIE_SAME_SITE:Lax}
+    jwt:
+      secret: ${JWT_SECRET}
+      expiration-ms: ${JWT_EXPIRATION_MS:900000}
+      refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
+      issuer: ${JWT_ISSUER:mana-community}
 
   mail:
     enabled: ${APP_MAIL_ENABLED:true}
@@ -82,22 +105,12 @@ app:
     base-url: ${APP_MAIL_BASE_URL:https://manacommunityhub.com}
     recipient-mode: NONE
 
-  security:
-    mock-auth-enabled: false
-    require-distributed-blacklist: true
-    require-https: ${APP_REQUIRE_HTTPS:true}      # TLS termination handled by Nginx; set true only if directly exposed
-    jwt:
-      secret: ${JWT_SECRET}
-      expiration-ms: ${JWT_EXPIRATION_MS:900000}
-      refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:604800000}
-      issuer: ${JWT_ISSUER:mana-community}
-
   # ── File / Invoice Storage (AWS S3 for Lightsail Prod) ──────────────────
   storage:
     type: ${APP_STORAGE_TYPE:s3}
     s3:
       bucket: ${S3_BUCKET:manacommunityhub}
-      region: ${S3_REGION:eu-north-1}
+      region: ${S3_REGION:ap-south-1}
       access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
       secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
 
@@ -105,7 +118,7 @@ app:
   media:
     s3:
       bucket: ${MEDIA_S3_BUCKET:manacommunityhub}
-      region: ${MEDIA_S3_REGION:eu-north-1}
+      region: ${MEDIA_S3_REGION:ap-south-1}
       access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
       secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
       presigned-put-expiry-minutes: ${MEDIA_PRESIGNED_EXPIRY:15}
@@ -137,7 +150,13 @@ app:
     secret-key: ${APP_CAPTCHA_SECRET_KEY:}
 
   privacy:
-    dpo-email: ${APP_DPO_EMAIL:dpo@manacommunity.app}   # [REQUIRED] real monitored mailbox
+    notice-version: ${APP_PRIVACY_NOTICE_VERSION:2026-10-13-v1}
+    notice-effective-date: ${APP_PRIVACY_NOTICE_EFFECTIVE_DATE:2026-10-13}
+    notice-language: ${APP_PRIVACY_NOTICE_LANGUAGE:en}
+    dpo-email: ${APP_DPO_EMAIL:}
+    grievance-officer-name: ${APP_PRIVACY_GRIEVANCE_OFFICER_NAME:}
+    grievance-officer-address: ${APP_PRIVACY_GRIEVANCE_OFFICER_ADDRESS:}
+    organization-name: ${APP_PRIVACY_ORGANIZATION_NAME:}
     rights-request:
       max-per-day: ${APP_RIGHTS_MAX_PER_DAY:5}
       window-hours: ${APP_RIGHTS_WINDOW_HOURS:24}

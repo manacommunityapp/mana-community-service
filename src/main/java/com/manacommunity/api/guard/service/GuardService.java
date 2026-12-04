@@ -69,8 +69,14 @@ public class GuardService {
 
     @Transactional
     public GuardProfileResponse updateGuard(Long guardId, GuardProfileRequest req) {
+        return updateGuard(null, guardId, req);
+    }
+
+    @Transactional
+    public GuardProfileResponse updateGuard(Long communityId, Long guardId, GuardProfileRequest req) {
         GuardProfile profile = profileRepository.findById(guardId)
                 .orElseThrow(() -> new ResourceNotFoundException("GuardProfile", guardId));
+        assertProfileCommunity(profile, communityId);
 
         profile.setFullName(req.fullName());
         profile.setPhone(req.phone());
@@ -89,8 +95,14 @@ public class GuardService {
 
     @Transactional
     public GuardProfileResponse updateGuardStatus(Long guardId, String status) {
+        return updateGuardStatus(null, guardId, status);
+    }
+
+    @Transactional
+    public GuardProfileResponse updateGuardStatus(Long communityId, Long guardId, String status) {
         GuardProfile profile = profileRepository.findById(guardId)
                 .orElseThrow(() -> new ResourceNotFoundException("GuardProfile", guardId));
+        assertProfileCommunity(profile, communityId);
 
         try {
             profile.setStatus(GuardProfile.GuardStatus.valueOf(status.toUpperCase()));
@@ -103,10 +115,15 @@ public class GuardService {
 
     @Transactional
     public void deleteGuard(Long guardId) {
-        if (!profileRepository.existsById(guardId)) {
-            throw new ResourceNotFoundException("GuardProfile", guardId);
-        }
-        profileRepository.deleteById(guardId);
+        deleteGuard(null, guardId);
+    }
+
+    @Transactional
+    public void deleteGuard(Long communityId, Long guardId) {
+        GuardProfile profile = profileRepository.findById(guardId)
+                .orElseThrow(() -> new ResourceNotFoundException("GuardProfile", guardId));
+        assertProfileCommunity(profile, communityId);
+        profileRepository.delete(profile);
     }
 
     // ── Guard Shifts ────────────────────────────────────────────────────
@@ -125,6 +142,14 @@ public class GuardService {
 
     @Transactional(readOnly = true)
     public List<GuardShiftResponse> getGuardShifts(Long guardId) {
+        return getGuardShifts(null, guardId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<GuardShiftResponse> getGuardShifts(Long communityId, Long guardId) {
+        GuardProfile guard = profileRepository.findById(guardId)
+                .orElseThrow(() -> new ResourceNotFoundException("GuardProfile", guardId));
+        assertProfileCommunity(guard, communityId);
         return shiftRepository.findByGuardIdOrderByShiftDateDescStartTimeDesc(guardId)
                 .stream().map(this::toShiftResponse).toList();
     }
@@ -135,6 +160,7 @@ public class GuardService {
 
         GuardProfile guard = profileRepository.findById(req.guardId())
                 .orElseThrow(() -> new ResourceNotFoundException("GuardProfile", req.guardId()));
+        assertProfileCommunity(guard, communityId);
 
         GuardShift shift = GuardShift.builder()
                 .community(caller.getCommunity())
@@ -151,11 +177,18 @@ public class GuardService {
 
     @Transactional
     public GuardShiftResponse updateShift(Long shiftId, GuardShiftRequest req) {
+        return updateShift(null, shiftId, req);
+    }
+
+    @Transactional
+    public GuardShiftResponse updateShift(Long communityId, Long shiftId, GuardShiftRequest req) {
         GuardShift shift = shiftRepository.findById(shiftId)
                 .orElseThrow(() -> new ResourceNotFoundException("GuardShift", shiftId));
+        assertShiftCommunity(shift, communityId);
 
         GuardProfile guard = profileRepository.findById(req.guardId())
                 .orElseThrow(() -> new ResourceNotFoundException("GuardProfile", req.guardId()));
+        assertProfileCommunity(guard, communityId);
 
         shift.setGuard(guard);
         shift.setShiftDate(req.shiftDate());
@@ -183,8 +216,14 @@ public class GuardService {
 
     @Transactional
     public GuardShiftResponse checkInShift(Long shiftId) {
+        return checkInShift((Long) null, shiftId);
+    }
+
+    @Transactional
+    public GuardShiftResponse checkInShift(Long communityId, Long shiftId) {
         GuardShift shift = shiftRepository.findById(shiftId)
                 .orElseThrow(() -> new ResourceNotFoundException("GuardShift", shiftId));
+        assertShiftCommunity(shift, communityId);
 
         shift.setStatus(GuardShift.ShiftStatus.IN_PROGRESS);
         shift.setCheckInTime(LocalDateTime.now());
@@ -243,8 +282,14 @@ public class GuardService {
 
     @Transactional
     public GuardShiftResponse checkOutShift(Long shiftId) {
+        return checkOutShift(null, shiftId);
+    }
+
+    @Transactional
+    public GuardShiftResponse checkOutShift(Long communityId, Long shiftId) {
         GuardShift shift = shiftRepository.findById(shiftId)
                 .orElseThrow(() -> new ResourceNotFoundException("GuardShift", shiftId));
+        assertShiftCommunity(shift, communityId);
 
         shift.setStatus(GuardShift.ShiftStatus.COMPLETED);
         shift.setCheckOutTime(LocalDateTime.now());
@@ -253,13 +298,38 @@ public class GuardService {
 
     @Transactional
     public void deleteShift(Long shiftId) {
-        if (!shiftRepository.existsById(shiftId)) {
-            throw new ResourceNotFoundException("GuardShift", shiftId);
-        }
-        shiftRepository.deleteById(shiftId);
+        deleteShift(null, shiftId);
+    }
+
+    @Transactional
+    public void deleteShift(Long communityId, Long shiftId) {
+        GuardShift shift = shiftRepository.findById(shiftId)
+                .orElseThrow(() -> new ResourceNotFoundException("GuardShift", shiftId));
+        assertShiftCommunity(shift, communityId);
+        shiftRepository.delete(shift);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
+
+    private void assertProfileCommunity(GuardProfile profile, Long communityId) {
+        if (communityId == null) {
+            return;
+        }
+        Long profileCommunityId = profile.getCommunity() != null ? profile.getCommunity().getId() : null;
+        if (!communityId.equals(profileCommunityId)) {
+            throw new UnauthorizedActionException("Guard does not belong to your community.");
+        }
+    }
+
+    private void assertShiftCommunity(GuardShift shift, Long communityId) {
+        if (communityId == null) {
+            return;
+        }
+        Long shiftCommunityId = shift.getCommunity() != null ? shift.getCommunity().getId() : null;
+        if (!communityId.equals(shiftCommunityId)) {
+            throw new UnauthorizedActionException("Guard shift does not belong to your community.");
+        }
+    }
 
     private Long requireCommunity(AppUser caller) {
         if (caller.getCommunity() == null) {

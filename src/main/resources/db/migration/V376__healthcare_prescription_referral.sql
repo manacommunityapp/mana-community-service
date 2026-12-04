@@ -1,6 +1,6 @@
 -- Healthcare: prescription follow-up + referral transparency
 
-CREATE TABLE prescription_followup (
+CREATE TABLE IF NOT EXISTS prescription_followup (
     id                  BIGSERIAL PRIMARY KEY,
     community_id        BIGINT NOT NULL,
     appointment_id      BIGINT NOT NULL,
@@ -17,11 +17,11 @@ CREATE TABLE prescription_followup (
     completed_at        TIMESTAMP WITH TIME ZONE,
     created_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_pfup_community ON prescription_followup(community_id);
-CREATE INDEX idx_pfup_patient ON prescription_followup(patient_user_id);
-CREATE INDEX idx_pfup_due ON prescription_followup(followup_due_date);
+CREATE INDEX IF NOT EXISTS idx_pfup_community ON prescription_followup(community_id);
+CREATE INDEX IF NOT EXISTS idx_pfup_patient ON prescription_followup(patient_user_id);
+CREATE INDEX IF NOT EXISTS idx_pfup_due ON prescription_followup(followup_due_date);
 
-CREATE TABLE referral (
+CREATE TABLE IF NOT EXISTS referral (
     id                  BIGSERIAL PRIMARY KEY,
     community_id        BIGINT NOT NULL,
     referring_doctor_id BIGINT NOT NULL,
@@ -40,6 +40,6 @@ CREATE TABLE referral (
     created_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
-CREATE INDEX idx_referral_community ON referral(community_id);
-CREATE INDEX idx_referral_doctor ON referral(referring_doctor_id);
-CREATE INDEX idx_referral_patient ON referral(patient_user_id);
+CREATE INDEX IF NOT EXISTS idx_referral_community ON referral(community_id);
+CREATE INDEX IF NOT EXISTS idx_referral_doctor ON referral(referring_doctor_id);
+CREATE INDEX IF NOT EXISTS idx_referral_patient ON referral(patient_user_id);

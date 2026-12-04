@@ -1,6 +1,7 @@
 package com.manacommunity.api.platform.dpdp;
 
 import com.manacommunity.api.platform.web.ApiResponse;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +15,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/data-rights")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class DataRightsController {
 
@@ -24,11 +26,9 @@ public class DataRightsController {
     public ResponseEntity<ApiResponse<DataRightsRequest>> submitRequest(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, String> body) {
-        // body.get("requestType") = ERASURE | CORRECTION | PORTABILITY | RESTRICTION
-        // body.get("reason") = optional free text
         DataRightsRequest req = new DataRightsRequest();
-        req.setResidentId(principal.getId());
-        req.setCommunityId(principal.getCommunityId());
+        req.setResidentId(ErpTenantGuard.requireUserId(principal));
+        req.setCommunityId(ErpTenantGuard.requireCommunityId(principal));
         req.setRequestType(body.get("requestType"));
         req.setReason(body.get("reason"));
         req.setStatus("PENDING");
@@ -41,30 +41,34 @@ public class DataRightsController {
     @GetMapping("/my-requests")
     public ResponseEntity<ApiResponse<List<DataRightsRequest>>> myRequests(
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(ApiResponse.ok(repo.findByResidentId(principal.getId())));
+        return ResponseEntity.ok(ApiResponse.ok(repo.findByResidentId(ErpTenantGuard.requireUserId(principal))));
     }
 
     // Admin reviews requests for their community
     @GetMapping("/community/{communityId}")
-    @PreAuthorize("hasAuthority('Admin') or hasAuthority('Manage Privacy')")
+    @PreAuthorize("hasAnyAuthority('Admin','Manage Privacy','View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','SECRETARY','PRESIDENT')")
     public ResponseEntity<ApiResponse<List<DataRightsRequest>>> communityRequests(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long communityId,
             @RequestParam(defaultValue = "PENDING") String status) {
-        return ResponseEntity.ok(ApiResponse.ok(repo.findByCommunityIdAndStatus(communityId, status)));
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(ApiResponse.ok(repo.findByCommunityIdAndStatus(scopedCommunityId, status)));
     }
 
     // Admin resolves a request
     @PostMapping("/{id}/resolve")
-    @PreAuthorize("hasAuthority('Admin') or hasAuthority('Manage Privacy')")
+    @PreAuthorize("hasAnyAuthority('Admin','Manage Privacy','View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','SECRETARY','PRESIDENT')")
     public ResponseEntity<ApiResponse<DataRightsRequest>> resolve(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, String> body) {
+        Long actorId = ErpTenantGuard.requireUserId(principal);
         return repo.findById(id).map(req -> {
+            ErpTenantGuard.requireSameCommunity(principal, req.getCommunityId());
             req.setStatus(body.getOrDefault("status", "COMPLETED"));
             req.setResolutionNotes(body.get("notes"));
             req.setResolvedAt(Instant.now());
-            req.setResolvedBy(principal.getId());
+            req.setResolvedBy(actorId);
             return ResponseEntity.<ApiResponse<DataRightsRequest>>ok(ApiResponse.ok(repo.save(req)));
         }).orElse(ResponseEntity.notFound().<ApiResponse<DataRightsRequest>>build());
     }

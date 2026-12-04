@@ -19,35 +19,45 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 @RestController
 @RequestMapping("/api/v1/helpdesk/tickets")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 @Tag(name = "Helpdesk & SLA", description = "Enterprise community helpdesk, SLA tracking, and ticket management APIs")
 public class TicketController {
 
     private final TicketService ticketService;
     private final TicketSlaRuleRepository slaRuleRepository;
+    private final LoggedInUserService loggedInUserService;
 
     @GetMapping
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     @Operation(summary = "Get all tickets in the community with optional status filter")
     public ResponseEntity<List<TicketResponse>> getCommunityTickets(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String status) {
-        Long communityId = principal.getCommunityId();
+        AppUser currentUser = loggedInUserService.resolve(principal);
+        Long communityId = currentUser.getCommunity() != null ? currentUser.getCommunity().getId() : principal.getCommunityId();
         return ResponseEntity.ok(ticketService.getCommunityTickets(communityId, status));
     }
 
     @GetMapping("/open")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF')")
     @Operation(summary = "Get active open/in-progress tickets")
     public ResponseEntity<List<TicketResponse>> getOpenTickets(@AuthenticationPrincipal UserPrincipal principal) {
-        Long communityId = principal.getCommunityId();
+        AppUser currentUser = loggedInUserService.resolve(principal);
+        Long communityId = currentUser.getCommunity() != null ? currentUser.getCommunity().getId() : principal.getCommunityId();
         return ResponseEntity.ok(ticketService.getOpenTickets(communityId));
     }
 
     @GetMapping("/my")
     @Operation(summary = "Get tickets raised by current user")
-    public ResponseEntity<List<TicketResponse>> getMyTickets(@AuthenticationPrincipal AppUser currentUser) {
+    public ResponseEntity<List<TicketResponse>> getMyTickets(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.getMyTickets(currentUser.getId()));
     }
 
@@ -55,15 +65,18 @@ public class TicketController {
     @Operation(summary = "Get ticket details by ID")
     public ResponseEntity<TicketResponse> getById(
             @PathVariable Long id,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.getById(id, currentUser));
     }
 
     @PostMapping
+    @PreAuthorize("hasAuthority('Create Ticket')")
     @Operation(summary = "Raise a new helpdesk ticket with SLA calculation")
     public ResponseEntity<TicketResponse> create(
             @Valid @RequestBody TicketRequest req,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return new ResponseEntity<>(ticketService.create(req, currentUser, currentUser.getCommunity()), HttpStatus.CREATED);
     }
 
@@ -75,11 +88,13 @@ public class TicketController {
     }
 
     @PostMapping("/{id}/resolve")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF')")
     @Operation(summary = "Resolve ticket with resolution notes, proof URL, and completion code")
     public ResponseEntity<TicketResponse> resolveTicket(
             @PathVariable Long id,
             @Valid @RequestBody com.manacommunity.api.helpdesk.dto.HelpdeskAiDtos.TicketResolutionRequest req,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.resolveTicket(id, req, currentUser));
     }
 
@@ -88,17 +103,20 @@ public class TicketController {
     public ResponseEntity<TicketResponse> reopenTicket(
             @PathVariable Long id,
             @Valid @RequestBody com.manacommunity.api.helpdesk.dto.HelpdeskAiDtos.TicketReopenRequest req,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.reopenTicket(id, req, currentUser));
     }
 
     @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF')")
     @Operation(summary = "Update ticket status (Admin/Staff)")
     public ResponseEntity<TicketResponse> updateStatus(
             @PathVariable Long id,
             @RequestParam String status,
             @RequestParam(required = false) String remarks,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.updateStatus(id, status, remarks, currentUser));
     }
 
@@ -107,16 +125,19 @@ public class TicketController {
     public ResponseEntity<TicketResponse> submitFeedback(
             @PathVariable Long id,
             @Valid @RequestBody TicketFeedbackRequest feedback,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.submitResidentFeedback(id, feedback, currentUser));
     }
 
     @PatchMapping("/{id}/assign")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     @Operation(summary = "Assign ticket to technician or manager")
     public ResponseEntity<TicketResponse> assign(
             @PathVariable Long id,
             @RequestParam Long assigneeId,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.assign(id, assigneeId, currentUser));
     }
 
@@ -125,32 +146,44 @@ public class TicketController {
     public ResponseEntity<TicketResponse> addComment(
             @PathVariable Long id,
             @RequestParam String message,
-            @AuthenticationPrincipal AppUser currentUser) {
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.addComment(id, message, currentUser));
     }
 
     @PostMapping("/{id}/escalate-check")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     @Operation(summary = "Trigger SLA check and auto-escalate if breached")
-    public ResponseEntity<TicketResponse> checkAndEscalate(@PathVariable Long id) {
+    public ResponseEntity<TicketResponse> checkAndEscalate(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ticketService.checkAndEscalate(id));
     }
 
     @GetMapping("/analytics")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     @Operation(summary = "Get helpdesk SLA and performance analytics for a community")
     public ResponseEntity<HelpdeskAnalyticsResponse> getAnalytics(@AuthenticationPrincipal UserPrincipal principal) {
-        Long communityId = principal.getCommunityId();
+        AppUser currentUser = loggedInUserService.resolve(principal);
+        Long communityId = currentUser.getCommunity() != null ? currentUser.getCommunity().getId() : principal.getCommunityId();
         return ResponseEntity.ok(ticketService.getAnalytics(communityId));
     }
 
     @GetMapping("/sla-policies")
     @Operation(summary = "List active SLA policies for the community")
     public ResponseEntity<List<TicketSlaRule>> getSlaPolicies(
-            @RequestParam(required = false) Long communityId) {
-        List<TicketSlaRule> rules = communityId != null
-                ? slaRuleRepository.findAll().stream()
-                    .filter(r -> r.isActive() && (r.getCommunity() == null || r.getCommunity().getId().equals(communityId)))
-                    .toList()
-                : slaRuleRepository.findAll().stream().filter(TicketSlaRule::isActive).toList();
+            @RequestParam(required = false) Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        Long ownCommunityId = caller.getCommunity() != null ? caller.getCommunity().getId() : principal.getCommunityId();
+        if (communityId != null && !caller.hasRole("SUPER_ADMIN") && !communityId.equals(ownCommunityId)) {
+            throw new AccessDeniedException("Cross-community SLA policy access denied");
+        }
+        Long targetCommunity = communityId != null ? communityId : ownCommunityId;
+        List<TicketSlaRule> rules = slaRuleRepository.findAll().stream()
+                .filter(r -> r.isActive() && (r.getCommunity() == null || r.getCommunity().getId().equals(targetCommunity)))
+                .toList();
         return ResponseEntity.ok(rules);
     }
 }

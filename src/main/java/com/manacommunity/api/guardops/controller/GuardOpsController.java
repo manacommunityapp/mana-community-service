@@ -21,7 +21,7 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/guard-ops")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
+@PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
 public class GuardOpsController {
 
     private final ShiftHandoverService handoverService;

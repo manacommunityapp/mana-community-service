@@ -1,11 +1,13 @@
 package com.manacommunity.api.service;
 
+import com.manacommunity.api.finance.service.CanonicalBillingHelper;
 import com.manacommunity.api.model.*;
 import com.manacommunity.api.repository.*;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +32,9 @@ public class IdempotentBillingService {
     private final AppUserRepository appUserRepo;
     private final CommunityRepository communityRepo;
     private final LedgerService ledgerService;
+
+    @Autowired(required = false)
+    private CanonicalBillingHelper canonicalBillingHelper;
 
     public IdempotentBillingService(BillingRunRepository billingRunRepo,
                                     BillingRunLineItemRepository lineItemRepo,
@@ -141,8 +146,13 @@ public class IdempotentBillingService {
             }
 
             try {
-                BigDecimal maintenance = maintenancePerSqft.multiply(BigDecimal.TEN);
-                BigDecimal taxable = maintenance.add(sinkingFund).add(waterCharges).add(parkingCharges);
+                Long commId = run.getCommunity() != null ? run.getCommunity().getId() : null;
+                BigDecimal sqft = canonicalBillingHelper != null
+                        ? canonicalBillingHelper.resolveResidentFlatSqft(resident, commId)
+                        : new BigDecimal("1000.00");
+                BigDecimal maintenance = maintenancePerSqft.multiply(sqft).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal gstSubjectCharges = maintenance.add(sinkingFund).add(parkingCharges);
+                BigDecimal taxable = gstSubjectCharges.add(waterCharges);
 
                 BigDecimal penalty = BigDecimal.ZERO;
                 if (applyPenalty) {
@@ -155,8 +165,15 @@ public class IdempotentBillingService {
                 BigDecimal cgst = BigDecimal.ZERO;
                 BigDecimal sgst = BigDecimal.ZERO;
                 if (applyGst) {
-                    cgst = taxable.multiply(GST_RATE).setScale(2, RoundingMode.HALF_UP);
-                    sgst = taxable.multiply(GST_RATE).setScale(2, RoundingMode.HALF_UP);
+                    if (canonicalBillingHelper != null) {
+                        CanonicalBillingHelper.GstSplit gst = canonicalBillingHelper.computeRwaMaintenanceGst(
+                                gstSubjectCharges, waterCharges, canonicalBillingHelper.isCommunityGstRegistered(run.getCommunity()));
+                        cgst = gst.cgst();
+                        sgst = gst.sgst();
+                    } else if (gstSubjectCharges.compareTo(CanonicalBillingHelper.RWA_GST_CLIFF_LIMIT) > 0) {
+                        cgst = gstSubjectCharges.multiply(GST_RATE).setScale(2, RoundingMode.HALF_UP);
+                        sgst = gstSubjectCharges.multiply(GST_RATE).setScale(2, RoundingMode.HALF_UP);
+                    }
                 }
 
                 BigDecimal total = taxable.add(cgst).add(sgst).add(penalty);

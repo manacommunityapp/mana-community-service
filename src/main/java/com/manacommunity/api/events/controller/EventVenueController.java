@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping({"/api/events/venues", "/api/venues", "/events/venues", "/venues"})
+@RequestMapping({"/api/events/venues", "/events/venues"})
 public class EventVenueController {
 
     private final EventVenueService service;

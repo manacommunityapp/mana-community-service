@@ -31,6 +31,9 @@ public class AccountingEngine {
     private final AccountingPeriodRepository accountingPeriodRepository;
     private final DocumentSequenceService documentSequenceService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.AccountingFreezeChecker accountingFreezeChecker;
+
     @Transactional
     public JournalEntry createAndPostJournalEntry(JournalEntryRequest request) {
         // Idempotency: if this source document was already posted, return the existing entry.
@@ -59,6 +62,11 @@ public class AccountingEngine {
         }
 
         validateBalance(request.getLines());
+
+        Long effectiveCommunityId = request.getCommunityId() != null ? request.getCommunityId() : fy.getCommunityId();
+        if (accountingFreezeChecker != null && effectiveCommunityId != null && request.getEntryDate() != null) {
+            accountingFreezeChecker.assertNotFrozen(effectiveCommunityId, request.getEntryDate());
+        }
 
         AccountingPeriod period = accountingPeriodRepository
                 .findByFiscalYearAndDate(fy, request.getEntryDate())
@@ -139,6 +147,13 @@ public class AccountingEngine {
         if (entry.getStatus() != JournalEntryStatus.DRAFT) {
             throw new CfbosException("Only DRAFT journal entries can be posted");
         }
+        if (entry.getAccountingPeriod() != null && "CLOSED".equals(entry.getAccountingPeriod().getStatus())) {
+            throw new CfbosException("Accounting period is closed: " + entry.getAccountingPeriod().getName());
+        }
+        Long communityId = entry.getFiscalYear() != null ? entry.getFiscalYear().getCommunityId() : null;
+        if (accountingFreezeChecker != null && communityId != null && entry.getEntryDate() != null) {
+            accountingFreezeChecker.assertNotFrozen(communityId, entry.getEntryDate());
+        }
 
         entry.setStatus(JournalEntryStatus.POSTED);
         entry.setPostedAt(LocalDateTime.now());
@@ -165,6 +180,7 @@ public class AccountingEngine {
                 .toList();
 
         JournalEntryRequest reversalRequest = JournalEntryRequest.builder()
+                .communityId(original.getFiscalYear() != null ? original.getFiscalYear().getCommunityId() : null)
                 .entryDate(original.getEntryDate())
                 .narration("Reversal of " + original.getEntryNumber() + ": " + reason)
                 .sourceModule(original.getSourceModule())

@@ -3,6 +3,7 @@ package com.manacommunity.api.homeservice.model.entity;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceWorkerType;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceVerificationStatus;
 import jakarta.persistence.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -23,6 +24,7 @@ public class HomeServiceWorkerEntity {
     private String communityId;
 
     @Column(name = "user_id", length = 64)
+    @JsonIgnore
     private String userId;
 
     @Column(name = "vms_vendor_id")
@@ -40,9 +42,11 @@ public class HomeServiceWorkerEntity {
     private String displayName;
 
     @Column(name = "primary_phone", nullable = false, length = 20)
+    @JsonIgnore
     private String primaryPhone;
 
     @Column(name = "alternate_phone", length = 20)
+    @JsonIgnore
     private String alternatePhone;
 
     @Column(name = "profile_photo_url")
@@ -52,9 +56,11 @@ public class HomeServiceWorkerEntity {
     private String idProofType;
 
     @Column(name = "id_proof_number", length = 100)
+    @JsonIgnore
     private String idProofNumber;
 
     @Column(name = "id_proof_document_url")
+    @JsonIgnore
     private String idProofDocumentUrl;
 
     @Enumerated(EnumType.STRING)
@@ -90,9 +96,11 @@ public class HomeServiceWorkerEntity {
     private String languages;
 
     @Column(name = "emergency_contact_name", length = 100)
+    @JsonIgnore
     private String emergencyContactName;
 
     @Column(name = "emergency_contact_phone", length = 20)
+    @JsonIgnore
     private String emergencyContactPhone;
 
     @Column(name = "is_active")

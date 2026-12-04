@@ -171,8 +171,18 @@ public class HealthDomainService {
     }
 
     public void cancelAppointment(Long tenantId, UUID apptUuid, String reason) {
+        cancelAppointment(tenantId, null, true, apptUuid, reason);
+    }
+
+    public void cancelAppointment(Long tenantId, Long callerUserId, boolean isAdmin, UUID apptUuid, String reason) {
         HealthAppointment appt = appointmentRepository.findByAppointmentUuid(apptUuid)
                 .orElseThrow(() -> new IllegalArgumentException("Appointment not found"));
+        if (tenantId != null && !tenantId.equals(appt.getTenantId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Appointment belongs to another community");
+        }
+        if (!isAdmin && (callerUserId == null || !callerUserId.equals(appt.getBookedByUserId()))) {
+            throw new org.springframework.security.access.AccessDeniedException("Cannot cancel another resident's appointment");
+        }
         appt.setStatus(AppointmentStatus.CANCELLED);
         appt.setCancellationReason(reason);
         appointmentRepository.save(appt);
@@ -215,6 +225,12 @@ public class HealthDomainService {
 
     @Transactional(readOnly = true)
     public List<MedicalRecordDto> getPatientRecords(Long tenantId, UUID patientUuid) {
+        return getPatientRecords(tenantId, null, true, patientUuid);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MedicalRecordDto> getPatientRecords(Long tenantId, Long callerUserId, boolean isAdmin, UUID patientUuid) {
+        assertPatientOwnership(tenantId, callerUserId, isAdmin, patientUuid);
         return medicalRecordRepository.findByTenantIdAndPatientIdOrderByRecordDateDesc(tenantId, patientUuid)
                 .stream()
                 .map(r -> MedicalRecordDto.builder()
@@ -276,8 +292,19 @@ public class HealthDomainService {
     }
 
     public CareJourneyDto advanceCareJourneyStage(Long tenantId, UUID careJourneyUuid, CareJourneyStage newStage) {
+        return advanceCareJourneyStage(tenantId, null, true, careJourneyUuid, newStage);
+    }
+
+    public CareJourneyDto advanceCareJourneyStage(Long tenantId, Long callerUserId, boolean isAdmin,
+                                                    UUID careJourneyUuid, CareJourneyStage newStage) {
         HealthCareJourney journey = careJourneyRepository.findByCareJourneyUuid(careJourneyUuid)
                 .orElseThrow(() -> new IllegalArgumentException("Care journey not found"));
+        if (tenantId != null && !tenantId.equals(journey.getTenantId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Care journey belongs to another community");
+        }
+        if (!isAdmin && (callerUserId == null || !callerUserId.equals(journey.getResidentUserId()))) {
+            throw new org.springframework.security.access.AccessDeniedException("Cannot modify another resident's care journey");
+        }
         journey.setCurrentStage(newStage);
         LocalDateTime now = LocalDateTime.now();
         switch (newStage) {
@@ -606,6 +633,11 @@ public class HealthDomainService {
     // ── Dental ────────────────────────────────────────────────────────────────
 
     public List<DentalFindingDto> getDentalFindings(Long tenantId, UUID patientId) {
+        return getDentalFindings(tenantId, null, true, patientId);
+    }
+
+    public List<DentalFindingDto> getDentalFindings(Long tenantId, Long callerUserId, boolean isAdmin, UUID patientId) {
+        assertPatientOwnership(tenantId, callerUserId, isAdmin, patientId);
         return List.of(
                 DentalFindingDto.builder().id(1L).patientId(patientId)
                         .dentistName("Dr. Ramesh Gupta").visitDate(LocalDate.of(2026, 8, 12))
@@ -616,6 +648,23 @@ public class HealthDomainService {
                         .finding("Slight crowding (lower arch)").treatment("Braces consultation advised")
                         .nextVisitIn("3 months").build()
         );
+    }
+
+    private void assertPatientOwnership(Long tenantId, Long callerUserId, boolean isAdmin, UUID patientUuid) {
+        if (isAdmin) {
+            return;
+        }
+        HealthPatient patient = patientRepository.findByPatientUuid(patientUuid)
+                .orElseThrow(() -> new org.springframework.security.access.AccessDeniedException(
+                        "Patient record not accessible"));
+        if (tenantId != null && !tenantId.equals(patient.getTenantId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Patient belongs to another community");
+        }
+        if (callerUserId == null || !callerUserId.equals(patient.getResidentUserId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Cannot access another resident's medical records");
+        }
     }
 
     public DentalPackageBookingDto bookDentalPackage(Long tenantId, Long userId, Map<String, String> body) {

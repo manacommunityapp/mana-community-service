@@ -56,6 +56,8 @@ public class FinanceInvoiceService {
         Long communityId = requireCommunityId();
         FinanceInvoice doc = FinanceInvoice.builder()
                 .communityId(communityId)
+                .fundOwnerType("COMMUNITY")
+                .fundOwnerId(communityId)
                 .code(dto.getCode())
                 .status(dto.getStatus())
                 .customerId(dto.getCustomerId())

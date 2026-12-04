@@ -13,6 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -36,13 +37,11 @@ public class PrivacyController {
     private final DataRightsRequestRepository rightsRepo;
     private final EmailService emailService;
     private final DataRightsRateLimiter rateLimiter;
+    private final PrivacyNoticeMetadata noticeMetadata;
 
-    /** [LEGAL REVIEW REQUIRED] Replace with monitored DPO mailbox. */
-    @Value("${app.privacy.dpo-email:dpo@manacommunity.app}")
+    /** Configured in production only after the grievance mailbox is monitored and verified. */
+    @Value("${app.privacy.dpo-email:}")
     private String dpoEmail;
-
-    /** Current notice version — bump when privacy notice content changes. */
-    private static final String NOTICE_VERSION = "2026-10-13-v1";
 
     // ── Privacy Settings ───────────────────────────────────────────────────
 
@@ -62,6 +61,11 @@ public class PrivacyController {
     }
 
     // ── Consents (persisted) ────────────────────────────────────────────────
+
+    @GetMapping("/notice")
+    public ResponseEntity<Map<String, Object>> getPrivacyNoticeMetadata() {
+        return ResponseEntity.ok(noticeMetadata.publicMetadata());
+    }
 
     private static final List<Map<String, Object>> CONSENT_CATALOG = List.of(
         Map.of("id", "ESSENTIAL",          "type", "ESSENTIAL",          "title", "Essential Society Operations",      "required", true,  "description", "Gate access, visitor verification, and emergency alerts. Required for platform use."),
@@ -103,14 +107,22 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal,
             HttpServletRequest request) {
         AppUser user = loggedInUserService.resolve(principal);
-        String purpose = Objects.toString(body.get("purpose"), "").toUpperCase();
-        boolean granted = Boolean.parseBoolean(Objects.toString(body.get("granted"), "false"));
+        String purpose = Objects.toString(body.get("purpose"), "").trim().toUpperCase(Locale.ROOT);
+        Object grantedValue = body.get("granted");
+        if (!(grantedValue instanceof Boolean) && !List.of("true", "false").contains(Objects.toString(grantedValue, "").toLowerCase(Locale.ROOT))) {
+            return ResponseEntity.badRequest().body(Map.of("error", "granted must be a boolean"));
+        }
+        boolean granted = Boolean.parseBoolean(Objects.toString(grantedValue, "false"));
 
-        if (purpose.isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of("error", "purpose is required"));
+        if (!isSupportedConsentPurpose(purpose)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "purpose must be one of: " + supportedConsentPurposes()));
         }
         if ("ESSENTIAL".equals(purpose) && !granted) {
             return ResponseEntity.badRequest().body(Map.of("error", "Essential consent cannot be revoked"));
+        }
+        Optional<ConsentRecord> current = consentRepo.findFirstByUserIdAndConsentPurposeOrderByCreatedAtDesc(user.getId(), purpose);
+        if (current.isPresent() && Boolean.valueOf(granted).equals(current.get().getGranted())) {
+            return ResponseEntity.ok(Map.of("status", "SUCCESS", "purpose", purpose, "granted", granted, "unchanged", true));
         }
 
         ConsentRecord record = ConsentRecord.builder()
@@ -119,9 +131,11 @@ public class PrivacyController {
                 .granted(granted)
                 .sourceIp(extractIp(request))
                 .collectionPoint((String) body.getOrDefault("collectionPoint", "SETTINGS"))
-                .noticeVersion(NOTICE_VERSION)
+                .noticeVersion(noticeMetadata.getVersion())
                 .build();
         consentRepo.save(record);
+
+        if (!granted) sendConsentWithdrawalAcknowledgement(user, purpose);
 
         return ResponseEntity.ok(Map.of("status", "SUCCESS", "purpose", purpose, "granted", granted));
     }
@@ -132,19 +146,28 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal,
             HttpServletRequest request) {
         AppUser user = loggedInUserService.resolve(principal);
-        if ("ESSENTIAL".equalsIgnoreCase(purpose)) {
+        String normalizedPurpose = purpose == null ? "" : purpose.trim().toUpperCase(Locale.ROOT);
+        if (!isSupportedConsentPurpose(normalizedPurpose)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "purpose must be one of: " + supportedConsentPurposes()));
+        }
+        if ("ESSENTIAL".equals(normalizedPurpose)) {
             return ResponseEntity.badRequest().body(Map.of("error", "Essential consent cannot be revoked"));
+        }
+        Optional<ConsentRecord> current = consentRepo.findFirstByUserIdAndConsentPurposeOrderByCreatedAtDesc(user.getId(), normalizedPurpose);
+        if (current.isPresent() && Boolean.FALSE.equals(current.get().getGranted())) {
+            return ResponseEntity.ok(Map.of("status", "SUCCESS", "purpose", normalizedPurpose, "granted", false, "alreadyRevoked", true));
         }
         ConsentRecord record = ConsentRecord.builder()
                 .userId(user.getId())
-                .consentPurpose(purpose.toUpperCase())
+                .consentPurpose(normalizedPurpose)
                 .granted(false)
                 .sourceIp(extractIp(request))
                 .collectionPoint("SETTINGS")
-                .noticeVersion(NOTICE_VERSION)
+                .noticeVersion(noticeMetadata.getVersion())
                 .build();
         consentRepo.save(record);
-        return ResponseEntity.ok(Map.of("status", "SUCCESS", "message", "Consent revoked for: " + purpose));
+        sendConsentWithdrawalAcknowledgement(user, normalizedPurpose);
+        return ResponseEntity.ok(Map.of("status", "SUCCESS", "purpose", normalizedPurpose, "granted", false));
     }
 
     // ── Data Portability / View My Data ────────────────────────────────────
@@ -188,20 +211,22 @@ public class PrivacyController {
 
     // ── Data-Rights Requests (DPDP s.12–13) ──────────────────────────────
 
-    /**
-     * Grievance officer contact — published per DPDP Act s.13.
-     * [LEGAL REVIEW REQUIRED] Update with actual DPO name, address, response timeline.
-     */
+    /** Contact is published only after real officer and organization details are configured. */
     @GetMapping("/grievance-contact")
     public ResponseEntity<?> grievanceContact() {
+        if (!noticeMetadata.hasCompleteGrievanceContact()) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
+                    "status", "CONTACT_NOT_CONFIGURED",
+                    "message", "Grievance contact publication is pending verified organization and officer details."
+            ));
+        }
         return ResponseEntity.ok(Map.of(
-            "grievanceOfficer",    "Data Protection Officer",
-            "organisation",        "Mana Community Pvt. Ltd.",
-            "email",               "dpo@manacommunity.app",
-            "address",             "[LEGAL REVIEW REQUIRED: Insert registered office address]",
-            "responseTimelineDays", 30,
-            "noticeVersion",       NOTICE_VERSION,
-            "legalNote",           "LEGAL REVIEW REQUIRED: Verify DPO details, registered address, and 30-day resolution timeline comply with DPDP Act 2023 s.13 and applicable DPDP Rules."
+            "grievanceOfficer", noticeMetadata.getOfficerName(),
+            "organisation", noticeMetadata.getOrganizationName(),
+            "email", noticeMetadata.getOfficerEmail(),
+            "address", noticeMetadata.getOfficerAddress(),
+            "noticeVersion", noticeMetadata.getVersion(),
+            "reviewStatus", "DRAFT_PENDING_LEGAL_REVIEW"
         ));
     }
 
@@ -234,9 +259,9 @@ public class PrivacyController {
                 .build();
         DataRightsRequest saved = rightsRepo.save(req);
 
-        // DPDP Act 2023 s.13 — acknowledge the data principal within 72 hours.
+        // Send an acknowledgement; its wording and legal timing remain subject to review.
         sendDataRightsAcknowledgement(user, saved);
-        // Notify DPO so they can begin processing within the 30-day window.
+        // Notify the configured officer mailbox; the target date is operational, not legal advice.
         sendDpoDataRightsNotification(user, saved);
 
         return ResponseEntity.ok(Map.of(
@@ -244,7 +269,7 @@ public class PrivacyController {
                 "status", saved.getStatus(),
                 "rightType", saved.getRightType(),
                 "dueBy", saved.getDueBy().toString(),
-                "message", "Request submitted. We will respond within 30 days per DPDP Act 2023 s.13."
+                "message", "Request submitted for review. Applicable response timelines remain subject to legal review."
         ));
     }
 
@@ -277,10 +302,16 @@ public class PrivacyController {
             Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
             if (communityId == null || !communityId.equals(req.getCommunityId())) throw new org.springframework.security.access.AccessDeniedException("Request is outside the administrator community.");
         }
-        req.setStatus(Objects.toString(body.get("status"), "COMPLETED").toUpperCase());
+        String nextStatus = Objects.toString(body.get("status"), "COMPLETED").toUpperCase();
+        if (!List.of("ACKNOWLEDGED", "IN_PROGRESS", "COMPLETED", "REJECTED").contains(nextStatus)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid data-rights request status."));
+        }
+        req.setStatus(nextStatus);
         req.setAdminNotes(body.get("notes"));
         req.setProcessedBy(admin.getId());
-        return ResponseEntity.ok(rightsRepo.save(req));
+        DataRightsRequest updated = rightsRepo.save(req);
+        sendDataRightsStatusNotification(updated);
+        return ResponseEntity.ok(updated);
     }
 
     // ── Data Deletion Requests ─────────────────────────────────────────────
@@ -383,13 +414,13 @@ public class PrivacyController {
 
     /**
      * DPDP Act 2023 s.13 — acknowledge the data principal's rights request.
-     * Must be sent within 72 hours of receipt. [LEGAL REVIEW REQUIRED]
+     * Sends an acknowledgement; legal timing and wording remain subject to review.
      */
     private void sendDataRightsAcknowledgement(AppUser user, DataRightsRequest req) {
         String subject = "Your data rights request has been received — Ref #" + req.getId();
         String html = "<div style='font-family:sans-serif;max-width:600px;'>"
             + "<h2 style='color:#4f46e5;'>Data Rights Request Acknowledged</h2>"
-            + "<p>Dear " + user.getFullName() + ",</p>"
+            + "<p>Dear " + escapeHtml(user.getFullName()) + ",</p>"
             + "<p>We have received your <strong>" + req.getRightType() + "</strong> request (Reference #" + req.getId() + ") "
             + "submitted under the <strong>Digital Personal Data Protection (DPDP) Act 2023</strong>.</p>"
             + "<table style='width:100%;border-collapse:collapse;margin:16px 0;'>"
@@ -399,12 +430,13 @@ public class PrivacyController {
             + "<td style='padding:8px;'>" + req.getId() + "</td></tr>"
             + "<tr><td style='padding:8px;background:#f8fafc;font-weight:600;'>Submitted</td>"
             + "<td style='padding:8px;'>" + req.getCreatedAt().toLocalDate() + "</td></tr>"
-            + "<tr><td style='padding:8px;background:#f8fafc;font-weight:600;'>Response Due By</td>"
+            + "<tr><td style='padding:8px;background:#f8fafc;font-weight:600;'>Target review date</td>"
             + "<td style='padding:8px;'><strong>" + req.getDueBy().toLocalDate() + "</strong></td></tr>"
             + "</table>"
-            + "<p>We will respond to your request within <strong>30 days</strong> as required under DPDP Act 2023 s.13.</p>"
-            + "<p>If you have any questions, please contact our Grievance Officer at "
-            + "<a href='mailto:" + dpoEmail + "'>" + dpoEmail + "</a>.</p>"
+            + "<p>We will review your request and contact you with an update. Applicable response timelines are subject to legal review.</p>"
+            + (noticeMetadata.hasCompleteGrievanceContact() ? "<p>For questions, contact "
+                + escapeHtml(noticeMetadata.getOfficerName()) + " at <a href='mailto:" + escapeHtml(noticeMetadata.getOfficerEmail()) + "'>"
+                + escapeHtml(noticeMetadata.getOfficerEmail()) + "</a>.</p>" : "")
             + "<p style='color:#64748b;font-size:12px;margin-top:24px;'>"
             + "This is an automated acknowledgement from Mana Community Privacy Centre. "
             + "Please do not reply to this email. [LEGAL REVIEW REQUIRED: verify this notice meets DPDP s.13]</p>"
@@ -413,15 +445,15 @@ public class PrivacyController {
     }
 
     /**
-     * Notifies the DPO inbox when a new data-rights request is submitted,
-     * so processing can begin within the 30-day window.
+     * Notifies the configured officer inbox when a new privacy request is submitted.
      */
     private void sendDpoDataRightsNotification(AppUser user, DataRightsRequest req) {
+        if (dpoEmail == null || dpoEmail.isBlank()) return;
         String subject = "[ACTION REQUIRED] New DPDP Rights Request #" + req.getId()
                 + " — " + req.getRightType() + " — Due " + req.getDueBy().toLocalDate();
         String html = "<div style='font-family:sans-serif;max-width:600px;'>"
             + "<h2 style='color:#dc2626;'>New Data Rights Request — Action Required</h2>"
-            + "<p>A data principal has submitted a rights request that must be processed within <strong>30 days</strong>.</p>"
+            + "<p>A person has submitted a privacy rights request for review. The applicable response timeline is subject to legal review.</p>"
             + "<table style='width:100%;border-collapse:collapse;margin:16px 0;'>"
             + "<tr><td style='padding:8px;background:#fef2f2;font-weight:600;width:40%;'>Reference #</td>"
             + "<td style='padding:8px;'>" + req.getId() + "</td></tr>"
@@ -431,14 +463,53 @@ public class PrivacyController {
             + "<td style='padding:8px;'>" + user.getFullName() + " &lt;" + user.getEmail() + "&gt;</td></tr>"
             + "<tr><td style='padding:8px;background:#fef2f2;font-weight:600;'>Submitted</td>"
             + "<td style='padding:8px;'>" + req.getCreatedAt().toLocalDate() + "</td></tr>"
-            + "<tr><td style='padding:8px;background:#fef2f2;font-weight:600;'>Due By</td>"
+            + "<tr><td style='padding:8px;background:#fef2f2;font-weight:600;'>Target review date</td>"
             + "<td style='padding:8px;'><strong style='color:#dc2626;'>" + req.getDueBy().toLocalDate() + "</strong></td></tr>"
             + (req.getDescription() != null ? "<tr><td style='padding:8px;background:#fef2f2;font-weight:600;'>Details</td>"
-            + "<td style='padding:8px;'>" + req.getDescription() + "</td></tr>" : "")
+            + "<td style='padding:8px;'>" + escapeHtml(req.getDescription()) + "</td></tr>" : "")
             + "</table>"
             + "<p>Process via the admin panel: <em>Privacy &gt; Data Rights Requests</em> (API: POST /api/privacy/admin/data-rights/" + req.getId() + "/process).</p>"
             + "<p style='color:#64748b;font-size:12px;'>This notification was generated automatically by Mana Community. [LEGAL REVIEW REQUIRED]</p>"
             + "</div>";
         emailService.send(new EmailMessage(dpoEmail, "Grievance Officer", subject, html));
+    }
+
+    private void sendConsentWithdrawalAcknowledgement(AppUser user, String purpose) {
+        if (user.getEmail() == null || user.getEmail().isBlank()) return;
+        String html = "<div style='font-family:sans-serif;max-width:600px;'>"
+                + "<h2>Consent preference updated</h2>"
+                + "<p>Dear " + escapeHtml(user.getFullName()) + ",</p>"
+                + "<p>Your consent for <strong>" + escapeHtml(purpose) + "</strong> has been withdrawn.</p>"
+                + "<p>We have recorded this change. Processing that relies on this optional consent should stop; other legal or service requirements are handled separately.</p>"
+                + "<p>Privacy notice version: " + escapeHtml(noticeMetadata.getVersion()) + "</p>"
+                + "</div>";
+        emailService.send(new EmailMessage(user.getEmail(), user.getFullName(), "Consent withdrawal recorded", html));
+    }
+
+    private void sendDataRightsStatusNotification(DataRightsRequest req) {
+        if (req.getUserEmail() == null || req.getUserEmail().isBlank()) return;
+        String html = "<div style='font-family:sans-serif;max-width:600px;'>"
+                + "<h2>Privacy request status updated</h2>"
+                + "<p>Your privacy request (reference #" + req.getId() + ") is now <strong>"
+                + escapeHtml(req.getStatus()) + "</strong>.</p>"
+                + (req.getAdminNotes() == null || req.getAdminNotes().isBlank() ? ""
+                    : "<p>Update: " + escapeHtml(req.getAdminNotes()) + "</p>")
+                + "</div>";
+        emailService.send(new EmailMessage(req.getUserEmail(), null,
+                "Privacy request status updated — Ref #" + req.getId(), html));
+    }
+
+    private static boolean isSupportedConsentPurpose(String purpose) {
+        return supportedConsentPurposes().contains(purpose);
+    }
+
+    private static List<String> supportedConsentPurposes() {
+        return CONSENT_CATALOG.stream().map(c -> (String) c.get("id")).toList();
+    }
+
+    private static String escapeHtml(String value) {
+        if (value == null) return "";
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
     }
 }

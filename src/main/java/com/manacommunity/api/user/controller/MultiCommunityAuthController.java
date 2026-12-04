@@ -13,6 +13,7 @@ import com.manacommunity.api.user.dto.AuthResponse;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.security.UserPrincipal;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -63,10 +64,18 @@ public class MultiCommunityAuthController {
         ));
     }
 
+    public ResponseEntity<AuthResponse> switchCommunity(
+            UserPrincipal principal,
+            SwitchCommunityRequest request,
+            HttpServletResponse httpResponse) {
+        return switchCommunity(principal, request, null, httpResponse);
+    }
+
     @PostMapping("/switch-community")
     public ResponseEntity<AuthResponse> switchCommunity(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody SwitchCommunityRequest request,
+            HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
         if (principal == null || principal.getId() == null) {
             throw new UnauthorizedActionException("Authentication is required.");
@@ -110,13 +119,21 @@ public class MultiCommunityAuthController {
         String towerName = unit != null && unit.towerBlock() != null ? unit.towerBlock() : user.getTower();
         String flatNo = unit != null && unit.flatNumber() != null ? unit.flatNumber() : user.getFlatNo();
 
-        String accessToken = jwtTokenProvider.generateTokenForContext(
-                user, targetCommunityId, towerId, flatId, scopedRoles, effectivePerms);
-        String refreshToken = jwtTokenProvider.generateRefreshTokenForContext(
-                user, targetCommunityId, towerId, flatId, scopedRoles);
+        String currentSessionId = extractSessionId(httpRequest);
+        boolean hasSid = currentSessionId != null && !currentSessionId.isBlank();
+        String accessToken = hasSid
+                ? jwtTokenProvider.generateTokenForContext(
+                        user, targetCommunityId, towerId, flatId, scopedRoles, effectivePerms, currentSessionId)
+                : jwtTokenProvider.generateTokenForContext(
+                        user, targetCommunityId, towerId, flatId, scopedRoles, effectivePerms);
+        String refreshToken = hasSid
+                ? jwtTokenProvider.generateRefreshTokenForContext(
+                        user, targetCommunityId, towerId, flatId, scopedRoles, currentSessionId)
+                : jwtTokenProvider.generateRefreshTokenForContext(
+                        user, targetCommunityId, towerId, flatId, scopedRoles);
 
         if (httpResponse != null && cookieAuthHelper != null) {
-            cookieAuthHelper.setAuthCookies(httpResponse, accessToken, refreshToken);
+            cookieAuthHelper.setAuthCookies(httpRequest, httpResponse, accessToken, refreshToken, false);
         }
 
         List<String> enabledModules = communityModuleRepository.findEnabledByCommunityId(targetCommunityId)
@@ -143,6 +160,26 @@ public class MultiCommunityAuthController {
         response.setRoles(scopedRoles);
         response.setPermissions(effectivePerms);
         response.setEnabledModules(enabledModules);
+        if (cookieAuthHelper != null) {
+            cookieAuthHelper.redactWebResponseTokens(httpRequest, response);
+        }
         return ResponseEntity.ok(response);
+    }
+
+    private String extractSessionId(HttpServletRequest httpRequest) {
+        if (httpRequest == null || jwtTokenProvider == null) return null;
+        String token = null;
+        String authHeader = httpRequest.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            token = authHeader.substring(7).trim();
+        } else if (cookieAuthHelper != null) {
+            token = cookieAuthHelper.extractAccessToken(httpRequest);
+        }
+        if (token == null || token.isBlank()) return null;
+        try {
+            return jwtTokenProvider.getSessionId(token);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 }

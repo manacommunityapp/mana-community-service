@@ -64,7 +64,7 @@ public class DataRightsRequest {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    /** DPDP Act requires 30-day resolution; flag if approaching deadline. */
+    /** Provisional operational target; legal review must confirm the applicable deadline. */
     @Column(name = "due_by")
     private LocalDateTime dueBy;
 

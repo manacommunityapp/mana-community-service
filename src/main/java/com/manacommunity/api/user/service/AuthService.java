@@ -44,4 +44,9 @@ public interface AuthService {
 
     /** Verifies current password, validates new password strength, and updates the user's password. */
     void changePassword(Long userId, ChangePasswordRequest req);
+
+    /** Changes the password and immediately blacklists the caller's active tokens. */
+    default void changePassword(Long userId, ChangePasswordRequest req, String accessToken, String refreshToken) {
+        changePassword(userId, req);
+    }
 }

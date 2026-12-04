@@ -4,7 +4,9 @@
 **Audit Date:** 2026-10-13  
 **Auditor:** Claude Sonnet 4.6 (automated) + [LEGAL REVIEW REQUIRED: legal counsel review]  
 **Privacy Notice Version:** `2026-10-13-v1`  
-**Status:** Draft — Pending Legal Review
+**Status:** Draft — Pending Legal Review; not a certification
+
+> **Current status (2026-12-03):** This is an outstanding privacy/compliance workstream. The implementation notes below describe engineering work only and do not establish legal compliance or certification. Legal review, verified grievance officer details, and operational readiness remain open. Recent backend edits add consent-withdrawal acknowledgements, data-rights status emails, shared/validated notice metadata, and production checks for real grievance contact configuration. These edits have not had a successful backend compile in this work session and are unverified.
 
 ---
 
@@ -63,7 +65,7 @@ backend) and mana-community-app (React frontend).
 - Updated `PrivacyPage.tsx` (public `/privacy` route) to render the full notice.
 
 ### Open Items / Legal Review Required
-- [ ] **DPO name and registered address** — placeholder text must be replaced with actual details.
+- [ ] **Grievance officer name, monitored email, organization, and registered address** — provide verified details through production configuration; publication and production startup are blocked until configured.
 - [ ] **Cross-border transfers** — confirm whether AWS region (likely `ap-south-1`) qualifies under permissible countries under DPDP Rules once finalised.
 - [ ] **Sensitive data definitions** — confirm gender is treated as sensitive personal data under DPDP Rules.
 - [ ] **Notice adequacy** — legal counsel should review the notice against s.5 of the DPDP Act and applicable DPDP Rules once finalised.
@@ -96,7 +98,8 @@ backend) and mana-community-app (React frontend).
 
 ### Open Items
 - [ ] Biometric consent (`BIOMETRIC`) must be a separate explicit consent collected at the turnstile enrolment screen — not bundled with registration.
-- [ ] Consider adding a "consent withdrawal" email notification to users.
+- [x] Consent withdrawal is persisted as an immutable consent-history event and acknowledged to the user by email. **Implementation is unverified until backend compilation is available.**
+- [ ] Confirm every optional processing pipeline stops after withdrawal; existing analytics and AI notification gates are documented below, but this requires an end-to-end code audit.
 - [ ] Backend consent save for marketing/analytics triggered from Settings tab not fully wired (frontend calls `POST /api/privacy/consents`; confirm API contract with `PrivacySettingsTab.tsx`).
 
 ---
@@ -116,6 +119,7 @@ backend) and mana-community-app (React frontend).
 - [ ] Wire `ConsentChoices.analytics` to actually gate any analytics calls (no external analytics currently found; wire when added).
 - [ ] Wire `ConsentChoices.marketing` to gate marketing notification dispatch.
 - [ ] Consider persisting banner choices to backend via `POST /api/privacy/consents` for authenticated users.
+- [ ] Keep the web/mobile notice content and acceptance UI version aligned with the backend `APP_PRIVACY_NOTICE_VERSION` setting; clients are outside this backend checkout.
 
 ---
 
@@ -128,11 +132,11 @@ backend) and mana-community-app (React frontend).
 - Grievance Officer section added to `PrivacyContent` (Privacy Notice).
 - New **Grievance Contact** tab added to `PrivacyHub.tsx` (authenticated Privacy Centre).
 - Grievance Officer link added to **Layout sidebar footer** (`Layout.tsx`).
-- Email: `dpo@manacommunity.app` (placeholder — must be a real monitored mailbox).
+- The backend requires the grievance mailbox to be supplied at deployment; it no longer publishes or sends to a hard-coded placeholder. The frontend notice still needs the verified contact details before publication.
 
 ### Open Items
-- [ ] **[LEGAL REVIEW REQUIRED]** Replace placeholder DPO name and address with real details.
-- [ ] Ensure `dpo@manacommunity.app` mailbox is monitored and has a 30-day SLA.
+- [ ] **[LEGAL / OPERATIONS REQUIRED]** Supply and verify the real officer name, monitored email, organization name, and registered address. The API no longer returns placeholder contact details; production startup fails if these values are absent.
+- [ ] Verify the configured grievance mailbox is monitored and approve its response procedure and timeline.
 - [ ] Add grievance contact to the **mobile app footer** (if applicable).
 - [ ] Consider a dedicated `/grievance` public page.
 
@@ -151,8 +155,8 @@ backend) and mana-community-app (React frontend).
 - 30-day `dueBy` field auto-set on creation.
 
 ### Open Items
-- [ ] Add email notification to DPO when a new rights request is submitted.
-- [ ] Add email acknowledgement to the data principal (within 72 hours).
+- [x] Send submission acknowledgement to the data principal and notify the configured officer mailbox; delivery and legal timing are not guaranteed by the API and remain subject to operational/legal validation.
+- [x] Notify the requester when an administrator changes request status. **Implementation is unverified until backend compilation is available.**
 - [ ] Hook NOMINATION right to actual nomination flow (legal design required).
 - [ ] Admin UI for processing rights requests (beyond the API).
 
@@ -260,11 +264,13 @@ backend) and mana-community-app (React frontend).
 ### Code — Remaining
 - [ ] Remove or scope-limit Aadhaar field after legal review (gap #1/#5). **Blocked on legal.**
 - [ ] Admin UI for data-rights request processing (beyond API). **Product/design work.**
+- [ ] Add durable notification delivery/retry and delivery audit for privacy emails; current `EmailService` contract is best-effort.
+- [ ] Validate the actual notice content, languages, and client-rendered notice against approved text and the active backend version. Backend validates configured version/date/language metadata only.
 - [ ] Run `npm install` in `mana-community-app` after `@hcaptcha/react-hcaptcha` was added to package.json.
 - [ ] Add `VITE_HCAPTCHA_SITE_KEY` to `.env.production` and `app.captcha.secret-key` + `app.captcha.enabled=true` to production `application.properties`.
 
 ### Legal / Ops — Blocked on External Input
-- [ ] Replace DPO placeholder name and address with real details (blocks publication).
+- [ ] Supply and verify real grievance officer and registered organization details (blocks production startup/contact publication).
 - [ ] Legal review of Privacy Notice, Terms of Use, and Breach Runbook.
 - [ ] Confirm AWS `ap-south-1` and Anthropic API under DPDP permissible countries.
 - [ ] Confirm 72 h Board notice timeline under final DPDP Rules.

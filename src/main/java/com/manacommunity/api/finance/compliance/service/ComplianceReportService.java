@@ -72,10 +72,12 @@ public class ComplianceReportService {
             SELECT fi.customer_name, fi.doc_date, fi.total_amount,
                    CASE WHEN fi.total_amount > 7500 THEN fi.total_amount * 0.18 ELSE 0 END AS gst_amount
             FROM finance_invoice fi
-            WHERE fi.created_at >= :start AND fi.created_at < :end
+            WHERE fi.community_id = :cid
+              AND fi.created_at >= :start AND fi.created_at < :end
               AND fi.total_amount > 7500
             ORDER BY fi.doc_date
         """)
+        .setParameter("cid", communityId)
         .setParameter("start", monthStart(monthYear))
         .setParameter("end", monthEnd(monthYear))
         .getResultList();
@@ -100,10 +102,12 @@ public class ComplianceReportService {
             SELECT tc.vendor_name, tc.challan_date, tc.payment_amount,
                    tc.tds_amount, tc.challan_number
             FROM tds_challan tc
-            WHERE tc.created_at >= :start AND tc.created_at < :end
+            WHERE tc.community_id = :cid
+              AND tc.created_at >= :start AND tc.created_at < :end
               AND tc.payment_amount > 30000
             ORDER BY tc.challan_date
         """)
+        .setParameter("cid", communityId)
         .setParameter("start", quarterStart(quarterYear))
         .setParameter("end", quarterEnd(quarterYear))
         .getResultList();

@@ -42,6 +42,9 @@ public class ExpenseEngine {
     private final AccountingEngine accountingEngine;
     private final ApprovalWorkflowService approvalWorkflowService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.AccountingFreezeChecker accountingFreezeChecker;
+
     private static final BigDecimal DEFAULT_CGST_RATE = new BigDecimal("9.00");
     private static final BigDecimal DEFAULT_SGST_RATE = new BigDecimal("9.00");
 
@@ -51,6 +54,9 @@ public class ExpenseEngine {
                 .orElseThrow(() -> new CfbosException("Expense category not found: " + request.getExpenseCategoryId()));
 
         LocalDate expDate = request.getExpenseDate() != null ? request.getExpenseDate() : LocalDate.now();
+        if (accountingFreezeChecker != null && request.getFundId() != null) {
+            accountingFreezeChecker.assertNotFrozen(request.getFundId(), expDate);
+        }
         String fiscalYear = String.valueOf(expDate.getYear());
         String expenseNumber = documentSequenceService.nextNumber(DocumentType.EXPENSE, fiscalYear);
 
@@ -158,8 +164,12 @@ public class ExpenseEngine {
                     .narration("Payable for " + expense.getExpenseNumber())
                     .build());
 
+            if (accountingFreezeChecker != null && expense.getCommunityId() != null && expense.getExpenseDate() != null) {
+                accountingFreezeChecker.assertNotFrozen(expense.getCommunityId(), expense.getExpenseDate());
+            }
             JournalEntry entry = accountingEngine.createAndPostJournalEntry(
                     JournalEntryRequest.builder()
+                            .communityId(expense.getCommunityId())
                             .entryDate(expense.getExpenseDate())
                             .sourceModule(SourceModule.EXPENSE)
                             .sourceDocumentType("EXPENSE")

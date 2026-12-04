@@ -4,24 +4,58 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "services/**"
   workflow_dispatch:
 
+concurrency:
+  group: deploy-backend-main
+  cancel-in-progress: true
+
 jobs:
-  deploy:
+  quality-gate:
+    name: Test, Verify & Package Backend
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Source
         uses: actions/checkout@v4
 
-      - name: Setup Java 21
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 17
+          cache: maven
 
-      - name: Build Application
-        run: mvn clean package -DskipTests=true
+      - name: Run Tests, Integration Verification & Package JAR
+        run: mvn clean verify --batch-mode --no-transfer-progress
+
+      - name: Verify Packaged JAR
+        run: ls -lh target/*.jar
+
+      - name: Upload Verified JAR & Deploy Scripts
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-prod-bundle
+          path: |
+            target/*.jar
+            deploy/backend.service
+            deploy/deploy-backend.sh
+          retention-days: 1
+
+  deploy:
+    name: Deploy to Production Lightsail
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+
+    steps:
+      - name: Download Verified Bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-prod-bundle
 
       - name: Copy JAR to Server
         uses: appleboy/scp-action@v0.1.7

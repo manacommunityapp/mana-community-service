@@ -32,7 +32,9 @@ public class CommunityPinController {
     @GetMapping
     public ResponseEntity<ApiResponse<List<CommunityPinDto>>> getPins(
             @PathVariable Long communityId,
-            @RequestParam(required = false) String category) {
+            @RequestParam(required = false) String category,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertCommunityAccess(communityId, principal, "You may only view pins within your own community");
         List<CommunityPinDto> pins = pinService.getActivePins(communityId, category);
         return ResponseEntity.ok(ApiResponse.ok(pins));
     }
@@ -43,11 +45,7 @@ public class CommunityPinController {
             @PathVariable Long communityId,
             @Valid @RequestBody CreatePinRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser caller = loggedInUserService.resolve(principal);
-        Long callerCommunityId = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
-        if (!caller.hasRole("SUPER_ADMIN") && !communityId.equals(callerCommunityId)) {
-            throw new org.springframework.security.access.AccessDeniedException("You may only post pins within your own community");
-        }
+        AppUser caller = assertCommunityAccess(communityId, principal, "You may only post pins within your own community");
         CommunityPinDto pin = pinService.createPin(communityId, caller, request);
         return ResponseEntity.ok(ApiResponse.ok(pin));
     }
@@ -58,11 +56,7 @@ public class CommunityPinController {
             @PathVariable Long communityId,
             @PathVariable Long pinId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser caller = loggedInUserService.resolve(principal);
-        Long callerCommunityId = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
-        if (!caller.hasRole("SUPER_ADMIN") && !communityId.equals(callerCommunityId)) {
-            throw new org.springframework.security.access.AccessDeniedException("You may only manage pins within your own community");
-        }
+        AppUser caller = assertCommunityAccess(communityId, principal, "You may only manage pins within your own community");
         CommunityPinDto pin = pinService.closePin(pinId, communityId, caller);
         return ResponseEntity.ok(ApiResponse.ok(pin));
     }
@@ -71,8 +65,24 @@ public class CommunityPinController {
     @PostMapping("/{pinId}/like")
     public ResponseEntity<ApiResponse<CommunityPinDto>> likePin(
             @PathVariable Long communityId,
-            @PathVariable Long pinId) {
+            @PathVariable Long pinId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertCommunityAccess(communityId, principal, "You may only like pins within your own community");
         CommunityPinDto pin = pinService.toggleLike(pinId, communityId);
         return ResponseEntity.ok(ApiResponse.ok(pin));
+    }
+
+    private AppUser assertCommunityAccess(Long communityId, UserPrincipal principal, String message) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        if (caller.hasRole("SUPER_ADMIN")) {
+            return caller;
+        }
+        Long activeCommunityId = principal != null && principal.getCommunityId() != null
+                ? principal.getCommunityId()
+                : (caller.getCommunity() != null ? caller.getCommunity().getId() : null);
+        if (!communityId.equals(activeCommunityId)) {
+            throw new org.springframework.security.access.AccessDeniedException(message);
+        }
+        return caller;
     }
 }

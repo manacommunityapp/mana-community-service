@@ -1,7 +1,13 @@
-CREATE TYPE refund_trigger AS ENUM ('OUT_OF_STOCK', 'SUBSTITUTION_REJECTED', 'LATE_DELIVERY', 'QUALITY_ISSUE', 'WRONG_ITEM', 'CANCELLED_BY_VENDOR', 'MANUAL');
-CREATE TYPE refund_status AS ENUM ('INITIATED', 'APPROVED', 'PROCESSED', 'REJECTED');
+DO $$ BEGIN
+  CREATE TYPE refund_trigger AS ENUM ('OUT_OF_STOCK', 'SUBSTITUTION_REJECTED', 'LATE_DELIVERY', 'QUALITY_ISSUE', 'WRONG_ITEM', 'CANCELLED_BY_VENDOR', 'MANUAL');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE refund_status AS ENUM ('INITIATED', 'APPROVED', 'PROCESSED', 'REJECTED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE order_refund (
+CREATE TABLE IF NOT EXISTS order_refund (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     order_id        BIGINT NOT NULL,
@@ -19,7 +25,7 @@ CREATE TABLE order_refund (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE vendor_prep_analytics (
+CREATE TABLE IF NOT EXISTS vendor_prep_analytics (
     id              BIGSERIAL PRIMARY KEY,
     vendor_id       BIGINT NOT NULL,
     community_id    BIGINT NOT NULL,
@@ -33,6 +39,6 @@ CREATE TABLE vendor_prep_analytics (
     recorded_at     TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_refund_comm  ON order_refund(community_id, status);
-CREATE INDEX idx_refund_order ON order_refund(order_id, order_type);
-CREATE INDEX idx_vpa_vendor   ON vendor_prep_analytics(vendor_id, order_placed_at);
+CREATE INDEX IF NOT EXISTS idx_refund_comm  ON order_refund(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_refund_order ON order_refund(order_id, order_type);
+CREATE INDEX IF NOT EXISTS idx_vpa_vendor   ON vendor_prep_analytics(vendor_id, order_placed_at);

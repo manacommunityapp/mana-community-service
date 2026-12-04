@@ -30,7 +30,7 @@ public class SocietyFinanceAliasController {
     public ResponseEntity<?> dashboardSummary(@AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getDashboardSummary(user.getCommunity().getId()));
+        return ResponseEntity.ok(service.getDashboardSummary(resolveCommunityId(principal, user)));
     }
 
     @GetMapping("/expenses")
@@ -39,7 +39,7 @@ public class SocietyFinanceAliasController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getExpenses(user.getCommunity().getId(), status));
+        return ResponseEntity.ok(service.getExpenses(resolveCommunityId(principal, user), status));
     }
 
     @PostMapping("/expenses")
@@ -48,7 +48,7 @@ public class SocietyFinanceAliasController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.createExpense(user.getCommunity().getId(), dto, user));
+        return ResponseEntity.ok(service.createExpense(resolveCommunityId(principal, user), dto, user));
     }
 
     @RequestMapping(value = "/expenses/{id}/verify", method = {RequestMethod.POST, RequestMethod.PUT})
@@ -59,7 +59,8 @@ public class SocietyFinanceAliasController {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
         String notes = body != null ? body.get("notes") : null;
-        return ResponseEntity.ok(service.verifyExpense(id, notes, user));
+        return ResponseEntity.ok(service.verifyExpense(
+                id, notes, user, resolveCommunityId(principal, user), isSuperAdmin(principal)));
     }
 
     @RequestMapping(value = "/expenses/{id}/approve", method = {RequestMethod.POST, RequestMethod.PUT})
@@ -70,7 +71,8 @@ public class SocietyFinanceAliasController {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
         String notes = body != null ? body.get("notes") : null;
-        return ResponseEntity.ok(service.approveExpense(id, notes, user));
+        return ResponseEntity.ok(service.approveExpense(
+                id, notes, user, resolveCommunityId(principal, user), isSuperAdmin(principal)));
     }
 
     @RequestMapping(value = "/expenses/{id}/disburse", method = {RequestMethod.POST, RequestMethod.PUT})
@@ -79,23 +81,37 @@ public class SocietyFinanceAliasController {
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        AppUser user = loggedInUserService.resolve(principal);
         String utr = body != null ? body.get("utr") : null;
         String method = body != null ? body.get("method") : null;
-        return ResponseEntity.ok(service.disburseExpense(id, utr, method));
+        return ResponseEntity.ok(service.disburseExpense(
+                id, utr, method, resolveCommunityId(principal, user), isSuperAdmin(principal)));
+    }
+
+    private Long resolveCommunityId(UserPrincipal principal, AppUser user) {
+        if (principal != null && principal.getCommunityId() != null) {
+            return principal.getCommunityId();
+        }
+        return user != null && user.getCommunity() != null ? resolveCommunityId(principal, user) : null;
+    }
+
+    private boolean isSuperAdmin(UserPrincipal principal) {
+        return principal != null && principal.getAuthorities() != null && principal.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
     }
 
     @GetMapping("/chart-of-accounts")
     public ResponseEntity<?> chartOfAccounts(@AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getChartOfAccounts(user.getCommunity().getId()));
+        return ResponseEntity.ok(service.getChartOfAccounts(resolveCommunityId(principal, user)));
     }
 
     @GetMapping("/ledger-entries")
     public ResponseEntity<?> ledgerEntries(@AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getLedgerEntries(user.getCommunity().getId()));
+        return ResponseEntity.ok(service.getLedgerEntries(resolveCommunityId(principal, user)));
     }
 
     @GetMapping("/reports/income-expenditure")
@@ -104,14 +120,14 @@ public class SocietyFinanceAliasController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getIncomeExpenseStatement(user.getCommunity().getId(), year));
+        return ResponseEntity.ok(service.getIncomeExpenseStatement(resolveCommunityId(principal, user), year));
     }
 
     @GetMapping("/reports/balance-sheet")
     public ResponseEntity<?> balanceSheet(@AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getBalanceSheet(user.getCommunity().getId()));
+        return ResponseEntity.ok(service.getBalanceSheet(resolveCommunityId(principal, user)));
     }
 
     @GetMapping("/reports/gst-summary")
@@ -120,7 +136,7 @@ public class SocietyFinanceAliasController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getGstSummary(user.getCommunity().getId(), month));
+        return ResponseEntity.ok(service.getGstSummary(resolveCommunityId(principal, user), month));
     }
 
     @GetMapping("/invoices")

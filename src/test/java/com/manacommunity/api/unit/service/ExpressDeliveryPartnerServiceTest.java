@@ -58,6 +58,7 @@ class ExpressDeliveryPartnerServiceTest {
                         .communityId(1L)
                         .flatNumber("Tower A - 302")
                         .autoApproveBlinkit(true)
+                        .autoApprovalOptedIn(true)
                         .defaultLeaveAtGate(false)
                         .deliveryInstructions("Leave at door")
                         .build()));
@@ -79,6 +80,25 @@ class ExpressDeliveryPartnerServiceTest {
         assertThat(res.getStatus()).isEqualTo(ExpressPassStatus.PRE_APPROVED);
         assertThat(res.getGateInstructions()).isEqualTo("Leave at door");
         verify(passRepository).save(any(ExpressDeliveryPass.class));
+    }
+
+    @Test
+    @DisplayName("Should require explicit opt-in before honoring legacy auto-approval values")
+    void shouldIgnoreLegacyAutoApprovalWithoutOptInMarker() {
+        when(preferenceRepository.findByCommunityIdAndFlatNumber(1L, "Tower A - 302"))
+                .thenReturn(Optional.of(ResidentDeliveryPreference.builder()
+                        .communityId(1L)
+                        .flatNumber("Tower A - 302")
+                        .autoApproveBlinkit(true)
+                        .autoApprovalOptedIn(false)
+                        .build()));
+        when(passRepository.findByPartnerAndOrderId(DeliveryPartner.BLINKIT, "BLNK-ORD-101"))
+                .thenReturn(Optional.empty());
+        when(passRepository.save(any(ExpressDeliveryPass.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        ExpressEntryResponse response = service.registerDispatch(dispatchReq, "BLINKIT_API_KEY");
+
+        assertThat(response.getStatus()).isEqualTo(ExpressPassStatus.AWAITING_APPROVAL);
     }
 
     @Test

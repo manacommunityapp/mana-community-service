@@ -14,9 +14,9 @@ CREATE TABLE IF NOT EXISTS staff_household_link (
     UNIQUE(staff_id, resident_user_id)
 );
 
-CREATE INDEX idx_staff_household_resident ON staff_household_link(resident_user_id, active);
-CREATE INDEX idx_staff_household_staff    ON staff_household_link(staff_id, active);
-CREATE INDEX idx_staff_household_community ON staff_household_link(community_id);
+CREATE INDEX IF NOT EXISTS idx_staff_household_resident ON staff_household_link(resident_user_id, active);
+CREATE INDEX IF NOT EXISTS idx_staff_household_staff    ON staff_household_link(staff_id, active);
+CREATE INDEX IF NOT EXISTS idx_staff_household_community ON staff_household_link(community_id);
 
 CREATE TABLE IF NOT EXISTS staff_task (
     id               BIGSERIAL PRIMARY KEY,
@@ -32,6 +32,6 @@ CREATE TABLE IF NOT EXISTS staff_task (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_staff_task_staff       ON staff_task(staff_id, status);
-CREATE INDEX idx_staff_task_resident    ON staff_task(assigned_by, status);
-CREATE INDEX idx_staff_task_community   ON staff_task(community_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_staff_task_staff       ON staff_task(staff_id, status);
+CREATE INDEX IF NOT EXISTS idx_staff_task_resident    ON staff_task(assigned_by, status);
+CREATE INDEX IF NOT EXISTS idx_staff_task_community   ON staff_task(community_id, created_at DESC);

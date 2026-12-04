@@ -113,10 +113,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (token != null && !token.isBlank()) {
             if (jwtTokenProvider.validateToken(token) && jwtTokenProvider.isAccessToken(token)) {
                 String jti = jwtTokenProvider.getJti(token);
-                if (!tokenBlacklistService.isBlacklisted(jti)) {
-                    authenticate(jwtTokenProvider.getUserId(token), token, request);
-                } else {
+                String sid = jwtTokenProvider.getSessionId(token);
+                if (tokenBlacklistService.isBlacklisted(jti)) {
                     log.debug("Rejected blacklisted token jti={}", jti);
+                } else if (sid != null && !sid.isBlank() && tokenBlacklistService.isSessionRevoked(sid)) {
+                    log.debug("Rejected token belonging to revoked session sid={}", sid);
+                } else {
+                    authenticate(jwtTokenProvider.getUserId(token), token, request);
                 }
             } else if (mockAuthEnabled && token.startsWith("mock-token-")) {
                 authenticate(parseLegacyId(token), null, request);

@@ -72,7 +72,7 @@ public class HrAttendanceController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(attendanceService.getAttendanceReport(orgId, date, PageRequest.of(page, size)));
     }
 
@@ -84,7 +84,7 @@ public class HrAttendanceController {
             @Valid @RequestBody AttendanceCorrectionRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(attendanceService.correctAttendance(orgId, attendanceId, request, user.getId()));
     }
 
@@ -95,7 +95,7 @@ public class HrAttendanceController {
             @RequestParam Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(attendanceService.approveOvertime(orgId, attendanceId, user.getId()));
     }
 
@@ -106,7 +106,7 @@ public class HrAttendanceController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(attendanceService.getDailySummary(orgId, date));
     }
 
@@ -119,7 +119,7 @@ public class HrAttendanceController {
             @RequestParam(required = false) String month,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(attendanceService.getAttendanceByEmployee(orgId, employeeId, month));
     }
 

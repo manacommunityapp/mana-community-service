@@ -1,16 +1,25 @@
 -- Home Services: workers, availability, booking, packages
-CREATE TYPE hs_service_category AS ENUM (
+DO $$ BEGIN
+  CREATE TYPE hs_service_category AS ENUM (
     'PLUMBING','ELECTRICAL','CARPENTRY','PAINTING','CLEANING','PEST_CONTROL',
     'AC_SERVICE','APPLIANCE_REPAIR','GARDENING','LAUNDRY','SECURITY','OTHER'
 );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TYPE hs_booking_type AS ENUM ('INSTANT','SCHEDULED');
-CREATE TYPE hs_booking_status AS ENUM (
+DO $$ BEGIN
+  CREATE TYPE hs_booking_type AS ENUM ('INSTANT','SCHEDULED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE hs_booking_status AS ENUM (
     'PENDING','ASSIGNED','WORKER_EN_ROUTE','IN_PROGRESS',
     'WORK_DONE','COMPLETED','CANCELLED','NO_SHOW'
 );
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE hs_worker (
+CREATE TABLE IF NOT EXISTS hs_worker (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     name            VARCHAR(255) NOT NULL,
@@ -23,7 +32,7 @@ CREATE TABLE hs_worker (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE hs_worker_skill (
+CREATE TABLE IF NOT EXISTS hs_worker_skill (
     id              BIGSERIAL PRIMARY KEY,
     worker_id       BIGINT NOT NULL REFERENCES hs_worker(id) ON DELETE CASCADE,
     category        hs_service_category NOT NULL,
@@ -32,7 +41,7 @@ CREATE TABLE hs_worker_skill (
     UNIQUE(worker_id, category)
 );
 
-CREATE TABLE hs_worker_availability (
+CREATE TABLE IF NOT EXISTS hs_worker_availability (
     id              BIGSERIAL PRIMARY KEY,
     worker_id       BIGINT NOT NULL REFERENCES hs_worker(id) ON DELETE CASCADE,
     community_id    BIGINT NOT NULL,
@@ -43,7 +52,7 @@ CREATE TABLE hs_worker_availability (
     UNIQUE(worker_id, available_date, slot_start)
 );
 
-CREATE TABLE hs_service_package (
+CREATE TABLE IF NOT EXISTS hs_service_package (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     name            VARCHAR(255) NOT NULL,
@@ -55,7 +64,7 @@ CREATE TABLE hs_service_package (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE hs_booking (
+CREATE TABLE IF NOT EXISTS hs_booking (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     user_id         BIGINT NOT NULL,
@@ -74,7 +83,7 @@ CREATE TABLE hs_booking (
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_hsb_community   ON hs_booking(community_id, status);
-CREATE INDEX idx_hsb_user        ON hs_booking(user_id, status);
-CREATE INDEX idx_hsb_worker      ON hs_booking(worker_id, status);
-CREATE INDEX idx_hswa_worker     ON hs_worker_availability(worker_id, available_date, is_booked);
+CREATE INDEX IF NOT EXISTS idx_hsb_community   ON hs_booking(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_hsb_user        ON hs_booking(user_id, status);
+CREATE INDEX IF NOT EXISTS idx_hsb_worker      ON hs_booking(worker_id, status);
+CREATE INDEX IF NOT EXISTS idx_hswa_worker     ON hs_worker_availability(worker_id, available_date, is_booked);

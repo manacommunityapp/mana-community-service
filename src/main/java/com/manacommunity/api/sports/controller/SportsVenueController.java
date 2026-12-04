@@ -14,6 +14,7 @@ import com.manacommunity.api.sports.service.SportsVenueService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -50,9 +51,13 @@ public class SportsVenueController {
     }
 
     @GetMapping("/{id}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<VenueResponse> getVenueById(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        SportsVenue existing = venueService.getVenueById(id);
+        assertVenueAccessible(existing, loggedInUser);
         return ResponseEntity.ok(venueService.getVenueResponseById(id));
     }
 
@@ -71,6 +76,7 @@ public class SportsVenueController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<VenueResponse> updateVenue(
             @PathVariable Long id,
             @Valid @RequestBody VenueRequest request,
@@ -78,6 +84,7 @@ public class SportsVenueController {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
 
         SportsVenue existing = venueService.getVenueById(id);
+        assertVenueAccessible(existing, loggedInUser);
         boolean timingChanged = !Objects.equals(existing.getOpeningTime(), request.getOpeningTime())
                 || !Objects.equals(existing.getClosingTime(), request.getClosingTime());
         if (timingChanged) {
@@ -93,7 +100,18 @@ public class SportsVenueController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        assertVenueAccessible(venueService.getVenueById(id), loggedInUser);
         venueService.deleteVenue(id);
         return ResponseEntity.noContent().build();
+    }
+
+    private void assertVenueAccessible(SportsVenue venue, AppUser user) {
+        if (user.hasRole(ROLE_SUPER_ADMIN) || venue.getCommunity() == null) {
+            return;
+        }
+        Long userCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if (userCommunityId == null || !userCommunityId.equals(venue.getCommunity().getId())) {
+            throw new AccessDeniedException("Venue does not belong to caller community");
+        }
     }
 }

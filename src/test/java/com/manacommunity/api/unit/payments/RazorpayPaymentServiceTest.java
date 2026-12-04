@@ -1,5 +1,6 @@
 package com.manacommunity.api.unit.payments;
 
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.payments.config.RazorpayProperties;
 import com.manacommunity.api.payments.dto.CreateOrderRequest;
@@ -169,9 +170,37 @@ class RazorpayPaymentServiceTest {
             req.setRazorpayPaymentId("pay_Dup");
             req.setRazorpaySignature("sig");
 
-            PaymentOrderResponse response = service.verifyPayment(req);
+            PaymentOrderResponse response = service.verifyPayment(req, 1L);
 
             assertThat(response.getStatus()).isEqualTo("PAID");
+            verify(orderRepository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("rejects verifyPayment from a different community before mutating order")
+        void crossCommunityRejected() {
+            RazorpayOrder existing = RazorpayOrder.builder()
+                    .id(7L)
+                    .razorpayOrderId("order_OtherComm")
+                    .status("CREATED")
+                    .amount(new BigDecimal("100.00"))
+                    .currency("INR")
+                    .user(user)
+                    .community(community)
+                    .createdAt(LocalDateTime.now())
+                    .version(0L)
+                    .build();
+
+            when(orderRepository.findByRazorpayOrderId("order_OtherComm"))
+                    .thenReturn(Optional.of(existing));
+
+            VerifyPaymentRequest req = new VerifyPaymentRequest();
+            req.setRazorpayOrderId("order_OtherComm");
+            req.setRazorpayPaymentId("pay_Other");
+            req.setRazorpaySignature("sig");
+
+            assertThatThrownBy(() -> service.verifyPayment(req, 999L))
+                    .isInstanceOf(ResourceNotFoundException.class);
             verify(orderRepository, never()).save(any());
         }
 
@@ -200,7 +229,7 @@ class RazorpayPaymentServiceTest {
             req.setRazorpayPaymentId("pay_Bad");
             req.setRazorpaySignature("tampered_signature");
 
-            assertThatThrownBy(() -> service.verifyPayment(req))
+            assertThatThrownBy(() -> service.verifyPayment(req, 1L))
                     .isInstanceOf(PaymentVerificationException.class);
 
             verify(orderRepository).save(argThat(o -> "FAILED".equals(o.getStatus())));

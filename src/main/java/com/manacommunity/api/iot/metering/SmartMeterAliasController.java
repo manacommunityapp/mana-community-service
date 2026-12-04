@@ -1,12 +1,13 @@
 package com.manacommunity.api.iot.metering;
 
 import com.manacommunity.api.model.SmartMeter;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.service.SmartMeterService;
-import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -15,8 +16,9 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 @RestController
-@RequestMapping({"/api/api/v1/iot/meters", "/iot/meters"})
+@RequestMapping({"/api/v1/iot/meters", "/iot/meters"})
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class SmartMeterAliasController {
 
     private final SmartMeterService smartMeterService;
@@ -26,8 +28,7 @@ public class SmartMeterAliasController {
     public ResponseEntity<?> getMetersForUnit(
             @PathVariable String unitId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity().getId();
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         List<SmartMeter> allMeters = smartMeterService.getMeters(communityId, unitId, null);
         return ResponseEntity.ok(allMeters);
     }
@@ -36,8 +37,7 @@ public class SmartMeterAliasController {
     public ResponseEntity<?> getConsumptionSummary(
             @PathVariable String unitId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity().getId();
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         List<SmartMeter> meters = smartMeterService.getMeters(communityId, unitId, null);
 
         Map<String, Object> summary = new LinkedHashMap<>();
@@ -64,12 +64,12 @@ public class SmartMeterAliasController {
     }
 
     @PostMapping("/{meterId}/pulse")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','STAFF')")
     public ResponseEntity<?> simulatePulse(
             @PathVariable Long meterId,
             @RequestBody(required = false) Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity().getId();
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
 
         SmartMeter meter = smartMeterService.getMeter(communityId, meterId);
 

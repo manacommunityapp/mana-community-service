@@ -2,9 +2,13 @@ package com.manacommunity.api.dailyhelp.controller;
 
 import com.manacommunity.api.dailyhelp.dto.DailyHelpDtos.*;
 import com.manacommunity.api.dailyhelp.service.DailyHelpAttendanceService;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
+import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -12,6 +16,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/daily-help")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
 @RequiredArgsConstructor
 public class DailyHelpAttendanceController {
 
@@ -19,47 +24,63 @@ public class DailyHelpAttendanceController {
 
     @PostMapping("/workers/affiliate")
     public ResponseEntity<CrossSocietyStaffProfileDto> registerMultiSocietyWorker(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody MultiSocietyAffiliationRequest request) {
+        request.setCommunityId(ErpTenantGuard.resolveScopedCommunityId(principal, request.getCommunityId()));
         return ResponseEntity.ok(attendanceService.registerMultiSocietyWorker(request));
     }
 
     @GetMapping("/workers/{staffUuid}/profile")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CrossSocietyStaffProfileDto> getCrossSocietyProfile(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable String staffUuid) {
+        ErpTenantGuard.requirePrincipal(principal);
         return ResponseEntity.ok(attendanceService.getPublicCrossSocietyProfile(staffUuid));
     }
 
     @PostMapping("/gate/entry")
     public ResponseEntity<StaffGateScanResultDto> recordGateEntry(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody StaffGateScanRequest request) {
+        request.setCommunityId(ErpTenantGuard.resolveScopedCommunityId(principal, request.getCommunityId()));
         return ResponseEntity.ok(attendanceService.recordGateEntry(request));
     }
 
     @PostMapping("/gate/exit")
     public ResponseEntity<StaffGateScanResultDto> recordGateExit(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody StaffGateScanRequest request) {
+        request.setCommunityId(ErpTenantGuard.resolveScopedCommunityId(principal, request.getCommunityId()));
         return ResponseEntity.ok(attendanceService.recordGateExit(request));
     }
 
     @PostMapping("/attendance/reconcile")
     public ResponseEntity<List<FlatAttendanceReconciliationDto>> reconcileGateDwell(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody GateDwellIntervalDto dwell) {
+        dwell.setCommunityId(ErpTenantGuard.resolveScopedCommunityId(principal, dwell.getCommunityId()));
         return ResponseEntity.ok(attendanceService.reconcileGateDwellSession(dwell));
     }
 
     @GetMapping("/attendance/history")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<FlatAttendanceReconciliationDto>> getFlatHistory(
-            @RequestParam Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
             @RequestParam Long flatId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
-        return ResponseEntity.ok(attendanceService.getFlatAttendanceHistory(communityId, flatId, startDate, endDate));
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(attendanceService.getFlatAttendanceHistory(scopedCommunityId, flatId, startDate, endDate));
     }
 
     @PostMapping("/salary/settle")
     public ResponseEntity<MonthlySalarySettlementDto> settleMonthlySalary(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam Long contractId,
             @RequestParam String billingMonth) {
+        ErpTenantGuard.requireSameCommunity(principal, attendanceService.resolveContractCommunityId(contractId));
         return ResponseEntity.ok(attendanceService.calculateMonthlySalarySettlement(contractId, billingMonth));
     }
 }

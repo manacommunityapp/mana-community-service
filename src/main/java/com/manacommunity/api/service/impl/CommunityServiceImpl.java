@@ -35,25 +35,40 @@ public class CommunityServiceImpl implements CommunityService {
 
     @Override
     public List<CommunityResponse> getAllCommunities() {
+        return getAllCommunities(false);
+    }
+
+    @Override
+    public List<CommunityResponse> getAllCommunities(boolean includeInviteCode) {
         return communityRepository.findByActiveTrueOrderByNameAsc()
                 .stream()
-                .map(this::toPublicResponse)
+                .map(c -> includeInviteCode ? toResponse(c) : toPublicResponse(c))
                 .collect(Collectors.toList());
     }
 
     @Override
     public List<CommunityResponse> getCommunitiesByType(String type) {
+        return getCommunitiesByType(type, false);
+    }
+
+    @Override
+    public List<CommunityResponse> getCommunitiesByType(String type, boolean includeInviteCode) {
         return communityRepository.findByActiveTrueAndTypeIgnoreCaseOrderByNameAsc(type)
                 .stream()
-                .map(this::toPublicResponse)
+                .map(c -> includeInviteCode ? toResponse(c) : toPublicResponse(c))
                 .collect(Collectors.toList());
     }
 
     @Override
     public CommunityResponse getCommunityById(Long id) {
+        return getCommunityById(id, false);
+    }
+
+    @Override
+    public CommunityResponse getCommunityById(Long id, boolean includeInviteCode) {
         Community c = communityRepository.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("Community", id));
-        return toResponse(c);
+        return includeInviteCode ? toResponse(c) : toPublicResponse(c);
     }
 
     @Override
@@ -168,7 +183,7 @@ public class CommunityServiceImpl implements CommunityService {
         resp.setState(c.getState());
         resp.setArea(c.getArea());
         resp.setSubtype(c.getSubtype());
-        resp.setInviteCode(c.getInviteCode());
+        resp.setInviteCode(null);
         resp.setActive(c.getActive());
         resp.setEnabledModules(modules);
         resp.setBlockConfigs(blocks);
@@ -186,7 +201,7 @@ public class CommunityServiceImpl implements CommunityService {
         resp.setState(c.getState());
         resp.setArea(c.getArea());
         resp.setSubtype(c.getSubtype());
-        resp.setInviteCode(c.getInviteCode());
+        resp.setInviteCode(null);
         resp.setActive(c.getActive());
         resp.setEnabledModules(modules);
         resp.setBlockConfigs(blocks);

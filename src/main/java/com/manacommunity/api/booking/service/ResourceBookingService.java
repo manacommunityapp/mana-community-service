@@ -409,6 +409,9 @@ public class ResourceBookingService {
 
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
+        if (actor != null && actor.getCommunity() != null) {
+            assertBookingCommunity(booking, actor.getCommunity().getId());
+        }
 
         if (booking.getStatus() == BookingStatus.CANCELLED) {
             throw new IllegalStateException("Booking is already cancelled");
@@ -440,6 +443,16 @@ public class ResourceBookingService {
 
     @Transactional(readOnly = true)
     public Page<BookingAuditLog> getAuditHistory(Long bookingId, Pageable pageable) {
+        return getAuditHistory(bookingId, null, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<BookingAuditLog> getAuditHistory(Long bookingId, Long communityId, Pageable pageable) {
+        if (communityId != null) {
+            ResourceBooking booking = bookingRepo.findById(bookingId)
+                    .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + bookingId));
+            assertBookingCommunity(booking, communityId);
+        }
         if (bookingAuditLogRepo == null) {
             return Page.empty(pageable);
         }
@@ -452,6 +465,9 @@ public class ResourceBookingService {
     public ResourceBookingResponse approveBooking(Long id, AppUser approver, String comments) {
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
+        if (approver != null && approver.getCommunity() != null) {
+            assertBookingCommunity(booking, approver.getCommunity().getId());
+        }
 
         if (booking.getApprovalStatus() != ApprovalStatus.PENDING) {
             throw new IllegalStateException("Booking is not pending approval. Current status: " + booking.getApprovalStatus());
@@ -481,6 +497,9 @@ public class ResourceBookingService {
     public ResourceBookingResponse rejectBooking(Long id, AppUser approver, String comments) {
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
+        if (approver != null && approver.getCommunity() != null) {
+            assertBookingCommunity(booking, approver.getCommunity().getId());
+        }
 
         if (booking.getApprovalStatus() != ApprovalStatus.PENDING) {
             throw new IllegalStateException("Booking is not pending approval. Current status: " + booking.getApprovalStatus());
@@ -510,8 +529,14 @@ public class ResourceBookingService {
 
     @Transactional
     public ResourceBookingResponse checkIn(Long id) {
+        return checkIn(id, null);
+    }
+
+    @Transactional
+    public ResourceBookingResponse checkIn(Long id, Long communityId) {
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
+        assertBookingCommunity(booking, communityId);
 
         if (booking.getStatus() != BookingStatus.CONFIRMED) {
             throw new IllegalStateException("Only confirmed bookings can be checked in. Current status: " + booking.getStatus());
@@ -524,8 +549,14 @@ public class ResourceBookingService {
 
     @Transactional
     public ResourceBookingResponse checkOut(Long id) {
+        return checkOut(id, null);
+    }
+
+    @Transactional
+    public ResourceBookingResponse checkOut(Long id, Long communityId) {
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
+        assertBookingCommunity(booking, communityId);
 
         if (booking.getStatus() != BookingStatus.CHECKED_IN) {
             throw new IllegalStateException("Only checked-in bookings can be checked out. Current status: " + booking.getStatus());
@@ -538,11 +569,27 @@ public class ResourceBookingService {
 
     @Transactional
     public ResourceBookingResponse noShowBooking(Long id) {
+        return noShowBooking(id, null);
+    }
+
+    @Transactional
+    public ResourceBookingResponse noShowBooking(Long id, Long communityId) {
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
+        assertBookingCommunity(booking, communityId);
         booking.setStatus(BookingStatus.CANCELLED);
         booking.setCancellationReason("NO_SHOW");
         return toResponse(bookingRepo.save(booking));
+    }
+
+    private void assertBookingCommunity(ResourceBooking booking, Long communityId) {
+        if (communityId == null) {
+            return;
+        }
+        Long ownerCommunityId = booking.getCommunity() != null ? booking.getCommunity().getId() : null;
+        if (!communityId.equals(ownerCommunityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Booking belongs to another community");
+        }
     }
 
     // ── Rating ─────────────────────────────────────────────────────
@@ -1174,8 +1221,15 @@ public class ResourceBookingService {
     @Deprecated
     @Transactional
     public ResourceBooking confirmBookingWithPayment(Long bookingId, BigDecimal fee, String paymentNote) {
+        return confirmBookingWithPayment(bookingId, fee, paymentNote, null);
+    }
+
+    @Deprecated
+    @Transactional
+    public ResourceBooking confirmBookingWithPayment(Long bookingId, BigDecimal fee, String paymentNote, Long communityId) {
         ResourceBooking booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new RuntimeException("Booking not found: " + bookingId));
+        assertBookingCommunity(booking, communityId);
         if (fee == null || fee.signum() <= 0) {
             throw new IllegalArgumentException("Collected payment amount must be positive.");
         }

@@ -106,28 +106,46 @@ public class JwtTokenProvider {
     /** Mints a signed, short-lived <b>access</b> token scoped to community, tower, flat, and persona roles. */
     public String generateTokenForContext(AppUser user, Long communityId, Long towerId, Long flatId,
                                           List<String> scopedRoles, List<String> permissions) {
-        return build(user, TYPE_ACCESS, expirationMs, permissions, communityId, towerId, flatId, scopedRoles);
+        return build(user, TYPE_ACCESS, expirationMs, permissions, communityId, towerId, flatId, scopedRoles, null);
+    }
+
+    /** Mints a signed, short-lived <b>access</b> token bound to a specific server session ID ({@code sid}). */
+    public String generateTokenForContext(AppUser user, Long communityId, Long towerId, Long flatId,
+                                          List<String> scopedRoles, List<String> permissions, String sessionId) {
+        return build(user, TYPE_ACCESS, expirationMs, permissions, communityId, towerId, flatId, scopedRoles, sessionId);
     }
 
     /** Mints a signed, long-lived <b>refresh</b> token (exchanged at {@code /api/auth/refresh}). */
     public String generateRefreshToken(AppUser user) {
         Long defaultCommunity = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        return build(user, TYPE_REFRESH, refreshExpirationMs, null, defaultCommunity, null, null, null);
+        return build(user, TYPE_REFRESH, refreshExpirationMs, null, defaultCommunity, null, null, null, null);
     }
 
     /** Mints a community-scoped refresh token. */
     public String generateRefreshTokenForCommunity(AppUser user, Long communityId, List<String> scopedRoles) {
-        return build(user, TYPE_REFRESH, refreshExpirationMs, null, communityId, null, null, scopedRoles);
+        return build(user, TYPE_REFRESH, refreshExpirationMs, null, communityId, null, null, scopedRoles, null);
     }
 
     /** Mints a unit-scoped refresh token carrying community, tower, and flat context. */
     public String generateRefreshTokenForContext(AppUser user, Long communityId, Long towerId, Long flatId,
                                                  List<String> scopedRoles) {
-        return build(user, TYPE_REFRESH, refreshExpirationMs, null, communityId, towerId, flatId, scopedRoles);
+        return build(user, TYPE_REFRESH, refreshExpirationMs, null, communityId, towerId, flatId, scopedRoles, null);
+    }
+
+    /** Mints a unit-scoped refresh token bound to a specific server session ID ({@code sid}). */
+    public String generateRefreshTokenForContext(AppUser user, Long communityId, Long towerId, Long flatId,
+                                                 List<String> scopedRoles, String sessionId) {
+        return build(user, TYPE_REFRESH, refreshExpirationMs, null, communityId, towerId, flatId, scopedRoles, sessionId);
     }
 
     private String build(AppUser user, String type, long ttlMs, List<String> permissions,
                          Long overrideCommunityId, Long towerId, Long flatId, List<String> overrideRoles) {
+        return build(user, type, ttlMs, permissions, overrideCommunityId, towerId, flatId, overrideRoles, null);
+    }
+
+    private String build(AppUser user, String type, long ttlMs, List<String> permissions,
+                         Long overrideCommunityId, Long towerId, Long flatId, List<String> overrideRoles,
+                         String sessionId) {
         Instant now = Instant.now();
 
         List<String> rolesList;
@@ -178,6 +196,9 @@ public class JwtTokenProvider {
 
         if (permissions != null && !permissions.isEmpty()) {
             builder.claim("permissions", permissions);
+        }
+        if (sessionId != null && !sessionId.isBlank()) {
+            builder.claim("sid", sessionId);
         }
 
         return builder.signWith(key) // HS256 — algorithm inferred from key size
@@ -300,6 +321,12 @@ public class JwtTokenProvider {
      */
     public String getJti(String token) {
         return parse(token).getPayload().getId();
+    }
+
+    /** Returns the opaque server session ID ({@code sid}) claim when present, or {@code null}. */
+    public String getSessionId(String token) {
+        Object sid = parse(token).getPayload().get("sid");
+        return sid == null ? null : sid.toString();
     }
 
     /**

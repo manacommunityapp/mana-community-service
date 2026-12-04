@@ -15,6 +15,8 @@ import java.util.UUID;
 @Repository
 public interface ProfileRepository extends JpaRepository<Profile, UUID> {
 
+    Optional<Profile> findByUserId(UUID userId);
+
     Optional<Profile> findByUserIdAndTenantId(UUID userId, UUID tenantId);
 
     @Query("SELECT DISTINCT p FROM Profile p JOIN p.skills s WHERE s.skillName = :skill AND p.tenantId = :tenantId")

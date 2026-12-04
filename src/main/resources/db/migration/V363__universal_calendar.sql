@@ -1,6 +1,6 @@
 -- Universal Calendar: personal events, reminders, family calendar, export tokens
 
-CREATE TABLE personal_calendar_event (
+CREATE TABLE IF NOT EXISTS personal_calendar_event (
     id              BIGSERIAL    PRIMARY KEY,
     community_id    BIGINT       NOT NULL,
     creator_user_id BIGINT       NOT NULL,
@@ -20,7 +20,7 @@ CREATE TABLE personal_calendar_event (
     updated_at      TIMESTAMP    NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE calendar_reminder (
+CREATE TABLE IF NOT EXISTS calendar_reminder (
     id                    BIGSERIAL    PRIMARY KEY,
     user_id               BIGINT       NOT NULL,
     event_source          VARCHAR(60)  NOT NULL,
@@ -32,7 +32,7 @@ CREATE TABLE calendar_reminder (
     UNIQUE(user_id, event_source, source_id, remind_minutes_before)
 );
 
-CREATE TABLE family_calendar_member (
+CREATE TABLE IF NOT EXISTS family_calendar_member (
     id          BIGSERIAL    PRIMARY KEY,
     family_id   VARCHAR(100) NOT NULL,
     user_id     BIGINT       NOT NULL,
@@ -41,7 +41,7 @@ CREATE TABLE family_calendar_member (
     UNIQUE(family_id, user_id)
 );
 
-CREATE TABLE calendar_export_token (
+CREATE TABLE IF NOT EXISTS calendar_export_token (
     id         BIGSERIAL   PRIMARY KEY,
     user_id    BIGINT      NOT NULL UNIQUE,
     token      VARCHAR(64) NOT NULL UNIQUE,
@@ -49,9 +49,9 @@ CREATE TABLE calendar_export_token (
     created_at TIMESTAMP   NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_pce_user   ON personal_calendar_event(creator_user_id, start_time);
-CREATE INDEX idx_pce_comm   ON personal_calendar_event(community_id, start_time);
-CREATE INDEX idx_cr_user    ON calendar_reminder(user_id, remind_at) WHERE NOT sent;
-CREATE INDEX idx_cr_pending ON calendar_reminder(remind_at) WHERE NOT sent;
-CREATE INDEX idx_fcm_user   ON family_calendar_member(user_id);
-CREATE INDEX idx_fcm_family ON family_calendar_member(family_id);
+CREATE INDEX IF NOT EXISTS idx_pce_user   ON personal_calendar_event(creator_user_id, start_time);
+CREATE INDEX IF NOT EXISTS idx_pce_comm   ON personal_calendar_event(community_id, start_time);
+CREATE INDEX IF NOT EXISTS idx_cr_user    ON calendar_reminder(user_id, remind_at) WHERE NOT sent;
+CREATE INDEX IF NOT EXISTS idx_cr_pending ON calendar_reminder(remind_at) WHERE NOT sent;
+CREATE INDEX IF NOT EXISTS idx_fcm_user   ON family_calendar_member(user_id);
+CREATE INDEX IF NOT EXISTS idx_fcm_family ON family_calendar_member(family_id);

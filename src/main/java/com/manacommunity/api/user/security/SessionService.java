@@ -1,9 +1,8 @@
 package com.manacommunity.api.user.security;
 
-import com.manacommunity.api.security.CorrelationIdFilter;
-
 import com.manacommunity.api.security.AuditLogService;
-
+import com.manacommunity.api.security.CorrelationIdFilter;
+import com.manacommunity.api.security.TokenBlacklistService;
 import com.manacommunity.api.user.model.UserSession;
 import com.manacommunity.api.user.repository.UserSessionRepository;
 import jakarta.servlet.http.HttpServletRequest;
@@ -11,6 +10,8 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -33,8 +34,20 @@ public class SessionService {
     private final UserSessionRepository sessionRepository;
     private final AuditLogService auditLog;
 
+    @Autowired(required = false)
+    private TokenBlacklistService tokenBlacklistService;
+
+    @Value("${app.security.jwt.refresh-expiration-ms:604800000}")
+    private long refreshExpirationMs = 604_800_000L;
+
     /** Open a session on successful login; flag MULTIPLE_DEVICE_LOGIN if one is already active. */
     public void startSession(Long userId, String email) {
+        startSessionAndReturnId(userId, email);
+    }
+
+    /** Opens a session on login/registration and returns the server-generated session ID ({@code sid}). */
+    public String startSessionAndReturnId(Long userId, String email) {
+        String sessionId = UUID.randomUUID().toString();
         try {
             List<UserSession> active = sessionRepository.findByUserIdAndStatus(userId, UserSession.ACTIVE);
             if (!active.isEmpty()) {
@@ -44,7 +57,7 @@ public class SessionService {
             String ua = req != null ? header(req, "User-Agent") : null;
             UserSession session = UserSession.builder()
                     .userId(userId)
-                    .sessionId(UUID.randomUUID().toString())
+                    .sessionId(sessionId)
                     .ipAddress(clientIp(req))
                     .userAgent(truncate(ua, 400))
                     .device(parseDevice(ua))
@@ -58,6 +71,7 @@ public class SessionService {
         } catch (Exception ex) {
             SECURITY.error("Failed to record login session for userId={}: {}", userId, ex.getMessage());
         }
+        return sessionId;
     }
 
     /** Close all active sessions for a user on logout. */
@@ -68,6 +82,7 @@ public class SessionService {
             for (UserSession s : active) {
                 s.setStatus(UserSession.LOGGED_OUT);
                 s.setLogoutAt(now);
+                blacklistSessionSilently(s.getSessionId());
             }
             sessionRepository.saveAll(active);
         } catch (Exception ex) {
@@ -89,6 +104,7 @@ public class SessionService {
                 s.setStatus(UserSession.LOGGED_OUT);
                 s.setLogoutAt(LocalDateTime.now());
                 sessionRepository.save(s);
+                blacklistSessionSilently(s.getSessionId());
                 auditLog.record(AuditLogService.Action.LOGOUT, userId, "Revoked session ID=" + sessionId);
                 return true;
             }
@@ -108,6 +124,7 @@ public class SessionService {
                 if (keepSessionId == null || !s.getId().equals(keepSessionId)) {
                     s.setStatus(UserSession.LOGGED_OUT);
                     s.setLogoutAt(now);
+                    blacklistSessionSilently(s.getSessionId());
                     toRevoke.add(s);
                 }
             }
@@ -119,6 +136,16 @@ public class SessionService {
         } catch (Exception ex) {
             SECURITY.error("Failed to revoke other sessions for userId={}: {}", userId, ex.getMessage());
             return 0;
+        }
+    }
+
+    private void blacklistSessionSilently(String sessionUuid) {
+        if (tokenBlacklistService != null && sessionUuid != null && !sessionUuid.isBlank()) {
+            try {
+                tokenBlacklistService.blacklistSession(sessionUuid, refreshExpirationMs);
+            } catch (Exception ex) {
+                SECURITY.warn("Failed to blacklist session sid={}: {}", sessionUuid, ex.getMessage());
+            }
         }
     }
 

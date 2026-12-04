@@ -19,7 +19,24 @@ EnvironmentFile=-/etc/mana-community/env
 
 # JASYPT_ENCRYPTOR_PASSWORD is read from /etc/mana-community/env
 # and used to decrypt ENC(...) values in config at startup.
-ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms256m -Xmx512m \
+#
+# Memory: this host is a 2GB instance shared with PostgreSQL and Redis
+# (see postgresql.service dependency above and deploy-backend.sh's Redis
+# provisioning). The actual failure this box hit wasn't heap space —
+# it was OutOfMemoryError: Metaspace, from CGLIB generating proxy classes
+# for the much larger bean count the ERP/Education modules add. 768m of
+# heap was already enough for the app's regular working set, so it's
+# kept here rather than pushed higher; the real fix is raising
+# -XX:MaxMetaspaceSize (256m -> 384m) to give class-metadata room to
+# grow. Keeping heap modest leaves more total headroom for Postgres,
+# Redis and the OS; if 384m of Metaspace still isn't enough, that's a
+# sign something is generating proxy classes unboundedly (a leak), not
+# a reason to raise this further without checking. SerialGC trades GC
+# pause time for a smaller memory/CPU footprint, which suits a small
+# heap on a constrained, low-traffic host better than G1.
+ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms384m -Xmx768m \
+  -XX:MaxMetaspaceSize=384m -XX:+UseSerialGC \
+  -Djava.security.egd=file:/dev/./urandom \
   -DLOG_DIR=/var/log/mana-community \
   -Djasypt.encryptor.password=${JASYPT_ENCRYPTOR_PASSWORD} \
   -Dspring.profiles.active=prod \

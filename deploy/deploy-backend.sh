@@ -24,7 +24,7 @@ else
   SERVICE_NAME="backend-dev"
   APP_DIR="/opt/mana-community/backend-dev"
   LOG_DIR="/var/log/mana-community-dev"
-  ENV_FILE="/etc/mana-community/env-dev"
+  ENV_FILE="/etc/mana-community/env"
   PORT=8081
 fi
 
@@ -54,7 +54,20 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "Ensure JASYPT_ENCRYPTOR_PASSWORD and required credentials are set."
 fi
 
-# 4. Backup existing working JAR
+# 4. Ensure Redis is running (required for distributed token blacklist)
+if ! command -v redis-server &>/dev/null; then
+  echo "⚠️  Redis not installed — installing redis-server..."
+  sudo apt-get install -y redis-server
+  sudo systemctl enable redis-server
+fi
+if ! sudo systemctl is-active --quiet redis-server; then
+  echo "🔄 Redis not running — starting redis-server..."
+  sudo systemctl start redis-server
+  sleep 2
+fi
+echo "✅ Redis is active."
+
+# 5. Backup existing working JAR
 if [ -f "$ACTIVE_JAR" ]; then
   echo "💾 Backing up active working JAR to $BACKUP_PREV..."
   sudo cp -p "$ACTIVE_JAR" "$BACKUP_PREV"
@@ -67,20 +80,28 @@ else
   echo "ℹ️ No existing active JAR found at $ACTIVE_JAR (first deployment)."
 fi
 
-# 5. Deploy new candidate JAR
+# 6. Deploy new candidate JAR
 echo "📥 Deploying candidate JAR to $ACTIVE_JAR..."
 sudo cp "$CANDIDATE_JAR" "$ACTIVE_JAR"
 sudo chmod 755 "$ACTIVE_JAR"
 
-# 6. Restart the service
+# 7. Restart the service
 echo "🔄 Reloading systemd and restarting $SERVICE_NAME..."
 sudo systemctl daemon-reload
 sudo systemctl restart "$SERVICE_NAME"
 
-# 7. Health Verification Loop
-# Checks systemd service state and Actuator health endpoint
-echo "⏳ Monitoring startup and health (timeout: 180s)..."
-MAX_ATTEMPTS=60
+# 8. Health Verification Loop
+# Checks systemd service state and Actuator health endpoint.
+# 180s, then 300s, both proved too tight: real runs showed the service
+# still alive and progressing (billing engine, notification router, gate
+# hardware, geofencing, KYC, S3, RSA keygen, then building the Spring
+# Security filter chain for dozens of modules) right up to each timeout,
+# with "Exposing 4 endpoints beneath base path '/actuator'" already
+# logged at the 300s cutoff — it needed only a little longer. Give it
+# real margin above the observed ~310-330s boot time instead of chasing
+# the exact boundary again.
+echo "⏳ Monitoring startup and health (timeout: 420s)..."
+MAX_ATTEMPTS=140
 SLEEP_INTERVAL=3
 IS_HEALTHY=false
 
@@ -112,7 +133,7 @@ for attempt in $(seq 1 $MAX_ATTEMPTS); do
   fi
 done
 
-# 8. Post-verification Evaluation & Auto-Rollback
+# 9. Post-verification Evaluation & Auto-Rollback
 if [ "$IS_HEALTHY" = true ]; then
   echo "=================================================================="
   echo "🎉 SUCCESS: Service [$SERVICE_NAME] is ACTIVE and HEALTHY!"

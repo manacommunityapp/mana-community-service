@@ -9,9 +9,12 @@ import com.manacommunity.api.staffpayroll.repository.*;
 import com.manacommunity.api.staffpayroll.service.AdvanceAmortizationService;
 import com.manacommunity.api.staffpayroll.service.ProRataWageEngine;
 import com.manacommunity.api.config.DemoEndpointGuard;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
+import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -23,6 +26,7 @@ import java.util.*;
 @RequestMapping("/api/staff-payroll")
 @RequiredArgsConstructor
 @CrossOrigin(origins = "*")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
 public class StaffPayrollController {
 
     private final ProRataWageEngine wageEngine;
@@ -36,60 +40,107 @@ public class StaffPayrollController {
     private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/dashboard")
-    public ResponseEntity<?> getDashboard() {
+    public ResponseEntity<?> getDashboard(@AuthenticationPrincipal UserPrincipal principal) {
+        ErpTenantGuard.requireStaff(principal);
         return ResponseEntity.ok(wageEngine.getDashboard());
     }
 
     @GetMapping("/advances/dashboard")
-    public ResponseEntity<?> getAdvanceDashboard() {
+    public ResponseEntity<?> getAdvanceDashboard(@AuthenticationPrincipal UserPrincipal principal) {
+        ErpTenantGuard.requireStaff(principal);
         return ResponseEntity.ok(advanceService.getAdvanceDashboard());
     }
 
     @PostMapping("/payroll/calculate")
-    public ResponseEntity<?> calculatePayroll(@RequestParam Long staffId, @RequestParam String month) {
+    public ResponseEntity<?> calculatePayroll(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam Long staffId,
+            @RequestParam String month) {
+        verifyStaffCommunity(principal, staffId);
         return ResponseEntity.ok(wageEngine.calculateMonthlyPayroll(staffId, month));
     }
 
     @PostMapping("/advances/disburse")
-    public ResponseEntity<?> disburseAdvance(@RequestParam Long staffId, @RequestParam String staffName,
-                                               @RequestParam Long contractId, @RequestParam double amount,
-                                               @RequestParam int installments, @RequestParam String method,
-                                               @RequestParam(required = false) String upiTxnId,
-                                               @RequestParam(required = false) String purpose) {
+    public ResponseEntity<?> disburseAdvance(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam Long staffId, @RequestParam String staffName,
+            @RequestParam Long contractId, @RequestParam double amount,
+            @RequestParam int installments, @RequestParam String method,
+            @RequestParam(required = false) String upiTxnId,
+            @RequestParam(required = false) String purpose) {
+        verifyStaffCommunity(principal, staffId);
+        EmployerContract contract = contractRepo.findById(contractId)
+                .orElseThrow(() -> new IllegalArgumentException("Contract not found: " + contractId));
+        ErpTenantGuard.requireSameCommunity(principal, contract.getCommunityId());
         return ResponseEntity.ok(advanceService.disburseAdvance(staffId, staffName, contractId, amount, installments,
                 PaymentMethod.valueOf(method), upiTxnId, purpose));
     }
 
     @PostMapping("/advances/{advanceId}/deduct/{installmentNumber}")
-    public ResponseEntity<?> deductInstallment(@PathVariable Long advanceId, @PathVariable int installmentNumber) {
+    public ResponseEntity<?> deductInstallment(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long advanceId,
+            @PathVariable int installmentNumber) {
+        verifyAdvanceCommunity(principal, advanceId);
         return ResponseEntity.ok(advanceService.deductInstallment(advanceId, installmentNumber));
     }
 
     @PostMapping("/advances/{advanceId}/terminate")
-    public ResponseEntity<?> terminateAdvance(@PathVariable Long advanceId) {
+    public ResponseEntity<?> terminateAdvance(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long advanceId) {
+        verifyAdvanceCommunity(principal, advanceId);
         return ResponseEntity.ok(advanceService.handleMidMonthTermination(advanceId));
     }
 
     @GetMapping("/advances/{advanceId}/schedule")
-    public ResponseEntity<?> getAmortizationSchedule(@PathVariable Long advanceId) {
+    public ResponseEntity<?> getAmortizationSchedule(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long advanceId) {
+        verifyAdvanceCommunity(principal, advanceId);
         return ResponseEntity.ok(advanceService.getAmortizationSchedule(advanceId));
     }
 
     @GetMapping("/staff")
-    public ResponseEntity<?> getAllStaff() {
-        return ResponseEntity.ok(staffRepo.findAll());
+    public ResponseEntity<?> getAllStaff(@AuthenticationPrincipal UserPrincipal principal) {
+        if (ErpTenantGuard.isSuperAdmin(principal)) {
+            return ResponseEntity.ok(staffRepo.findAll());
+        }
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.ok(staffRepo.findAll().stream()
+                .filter(s -> communityId.equals(s.getCommunityId()))
+                .toList());
     }
 
     @GetMapping("/attendance/{staffId}")
-    public ResponseEntity<?> getAttendance(@PathVariable Long staffId,
-                                             @RequestParam String from, @RequestParam String to) {
+    public ResponseEntity<?> getAttendance(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long staffId,
+            @RequestParam String from, @RequestParam String to) {
+        verifyStaffCommunity(principal, staffId);
         return ResponseEntity.ok(punchRepo.findByStaffIdAndPunchDateBetween(staffId,
                 LocalDate.parse(from), LocalDate.parse(to)));
     }
 
     @GetMapping("/payroll/{staffId}")
-    public ResponseEntity<?> getPayroll(@PathVariable Long staffId, @RequestParam String month) {
+    public ResponseEntity<?> getPayroll(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long staffId,
+            @RequestParam String month) {
+        verifyStaffCommunity(principal, staffId);
         return ResponseEntity.ok(payrollRepo.findByStaffIdAndPayrollMonth(staffId, month));
+    }
+
+    private void verifyStaffCommunity(UserPrincipal principal, Long staffId) {
+        DomesticStaffProfile staff = staffRepo.findById(staffId)
+                .orElseThrow(() -> new IllegalArgumentException("Staff not found: " + staffId));
+        ErpTenantGuard.requireSameCommunity(principal, staff.getCommunityId());
+    }
+
+    private void verifyAdvanceCommunity(UserPrincipal principal, Long advanceId) {
+        SalaryAdvance adv = advanceRepo.findById(advanceId)
+                .orElseThrow(() -> new IllegalArgumentException("Advance not found: " + advanceId));
+        ErpTenantGuard.requireSameCommunity(principal, adv.getCommunityId());
     }
 
     @PostMapping("/seed-demo")

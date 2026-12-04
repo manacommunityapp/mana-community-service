@@ -30,6 +30,9 @@ public class ExotelTelephonyService {
     @Autowired(required = false)
     private GatewayFailoverRouter failoverRouter;
 
+    @Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
+
     @Value("${app.exotel.enabled:false}")
     private boolean exotelEnabled;
 
@@ -49,7 +52,8 @@ public class ExotelTelephonyService {
 
     public boolean verifyWebhookToken(String providedToken) {
         if (webhookToken == null || webhookToken.isBlank()) {
-            return true; // Open in dev/sandbox when token is unset
+            // Allow unset token only in direct non-Spring unit tests or local/test profiles
+            return isDevOrTestEnvironment();
         }
         if (providedToken == null || providedToken.isBlank()) {
             return false;
@@ -57,6 +61,14 @@ public class ExotelTelephonyService {
         return MessageDigest.isEqual(
                 webhookToken.trim().getBytes(StandardCharsets.UTF_8),
                 providedToken.trim().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private boolean isDevOrTestEnvironment() {
+        if (environment == null) {
+            return true;
+        }
+        return java.util.Arrays.stream(environment.getActiveProfiles())
+                .anyMatch(p -> "local".equalsIgnoreCase(p) || "test".equalsIgnoreCase(p));
     }
 
     @Transactional

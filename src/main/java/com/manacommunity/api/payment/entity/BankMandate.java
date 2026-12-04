@@ -3,6 +3,7 @@ package com.manacommunity.api.payment.entity;
 import com.manacommunity.api.model.common.BaseAuditEntity;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.security.EncryptedStringConverter;
 import lombok.*;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
@@ -29,6 +30,9 @@ public class BankMandate extends BaseAuditEntity {
     private Community community;
 
     private String bankName;
+    /** Stored encrypted at rest; response DTOs expose only the final four digits. */
+    @Convert(converter = EncryptedStringConverter.class)
+    @Column(name = "account_number", length = 512)
     private String accountNumber;
     private String ifsc;
     private String accountHolderName;

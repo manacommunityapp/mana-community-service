@@ -1,4 +1,4 @@
-CREATE TABLE search_index (
+CREATE TABLE IF NOT EXISTS search_index (
     id              BIGSERIAL    PRIMARY KEY,
     community_id    BIGINT       NOT NULL,
     module          VARCHAR(60)  NOT NULL,
@@ -33,11 +33,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS trg_search_index_vector ON search_index;
 CREATE TRIGGER trg_search_index_vector
 BEFORE INSERT OR UPDATE OF title, subtitle, description, tags ON search_index
 FOR EACH ROW EXECUTE FUNCTION search_index_update_vector();
 
-CREATE INDEX idx_search_fts       ON search_index USING GIN(search_vector);
-CREATE INDEX idx_search_community ON search_index(community_id, is_active);
-CREATE INDEX idx_search_module    ON search_index(community_id, module, is_active);
-CREATE INDEX idx_search_owner     ON search_index(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_search_fts       ON search_index USING GIN(search_vector);
+CREATE INDEX IF NOT EXISTS idx_search_community ON search_index(community_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_search_module    ON search_index(community_id, module, is_active);
+CREATE INDEX IF NOT EXISTS idx_search_owner     ON search_index(owner_user_id);

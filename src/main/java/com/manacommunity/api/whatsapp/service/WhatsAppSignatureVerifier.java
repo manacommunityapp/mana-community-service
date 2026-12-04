@@ -23,18 +23,25 @@ public class WhatsAppSignatureVerifier {
     private final String appSecret;
     private final String verifyToken;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public WhatsAppSignatureVerifier(
-            @Value("${whatsapp.cloud.app-secret:default-secret-test-key-32bytes}") String appSecret,
-            @Value("${whatsapp.cloud.verify-token:mana-mygate-webhook-token}") String verifyToken) {
-        this.appSecret = appSecret;
-        this.verifyToken = verifyToken;
+            @Value("${whatsapp.cloud.app-secret:}") String appSecret,
+            @Value("${whatsapp.cloud.verify-token:}") String verifyToken) {
+        this.appSecret = appSecret == null ? "" : appSecret.trim();
+        this.verifyToken = verifyToken == null ? "" : verifyToken.trim();
     }
 
     /**
      * Verifies the initial GET challenge request from Meta.
      */
     public boolean verifyChallenge(String mode, String token) {
-        return "subscribe".equals(mode) && verifyToken.equals(token);
+        if (!"subscribe".equals(mode) || verifyToken.isBlank() || token == null || token.isBlank()) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                verifyToken.getBytes(StandardCharsets.UTF_8),
+                token.getBytes(StandardCharsets.UTF_8)
+        );
     }
 
     /**
@@ -42,7 +49,11 @@ public class WhatsAppSignatureVerifier {
      * Uses constant-time comparison to prevent timing side-channel attacks.
      */
     public boolean verifySignature(String rawPayload, String signatureHeader) {
-        if (signatureHeader == null || !signatureHeader.startsWith(SIGNATURE_PREFIX)) {
+        if (appSecret.isBlank()) {
+            log.error("WhatsApp app-secret is not configured; failing closed");
+            return false;
+        }
+        if (rawPayload == null || signatureHeader == null || !signatureHeader.startsWith(SIGNATURE_PREFIX)) {
             log.warn("Missing or invalid X-Hub-Signature-256 header: {}", signatureHeader);
             return false;
         }

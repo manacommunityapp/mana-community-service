@@ -1,5 +1,5 @@
 -- Cross-community federation: Mana-enabled communities can federate to share verified identity
-CREATE TABLE community_federation_links (
+CREATE TABLE IF NOT EXISTS community_federation_links (
   id               BIGSERIAL PRIMARY KEY,
   community_id_a   BIGINT NOT NULL,
   community_id_b   BIGINT NOT NULL,
@@ -15,7 +15,7 @@ CREATE TABLE community_federation_links (
 );
 
 -- Resident profile export bundle for portability (token shared only with the resident)
-CREATE TABLE resident_portability_tokens (
+CREATE TABLE IF NOT EXISTS resident_portability_tokens (
   id                   BIGSERIAL PRIMARY KEY,
   resident_id          BIGINT NOT NULL,
   source_community_id  BIGINT NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE resident_portability_tokens (
 );
 
 -- Resident reputation: computed from participation, payments, community role
-CREATE TABLE resident_reputation_scores (
+CREATE TABLE IF NOT EXISTS resident_reputation_scores (
   id               BIGSERIAL PRIMARY KEY,
   resident_id      BIGINT NOT NULL,
   community_id     BIGINT NOT NULL,
@@ -43,7 +43,7 @@ CREATE TABLE resident_reputation_scores (
   UNIQUE(resident_id, community_id)
 );
 
-CREATE INDEX idx_portability_resident ON resident_portability_tokens(resident_id, expires_at);
-CREATE INDEX idx_reputation_community ON resident_reputation_scores(community_id, score DESC);
-CREATE INDEX idx_federation_community ON community_federation_links(community_id_a, status);
-CREATE INDEX idx_federation_community_b ON community_federation_links(community_id_b, status);
+CREATE INDEX IF NOT EXISTS idx_portability_resident ON resident_portability_tokens(resident_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_reputation_community ON resident_reputation_scores(community_id, score DESC);
+CREATE INDEX IF NOT EXISTS idx_federation_community ON community_federation_links(community_id_a, status);
+CREATE INDEX IF NOT EXISTS idx_federation_community_b ON community_federation_links(community_id_b, status);

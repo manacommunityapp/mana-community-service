@@ -6,6 +6,9 @@ import com.manacommunity.api.privacy.dto.DataRetentionPolicyDto;
 import com.manacommunity.api.security.AuditAction;
 import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.AuditService;
+import com.manacommunity.api.config.tenant.TenantContext;
+import com.manacommunity.api.model.Community;
+import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.visitor.entity.VisitorPass;
 import com.manacommunity.api.visitor.repository.VisitorPassRepository;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +43,9 @@ public class DataRetentionService {
 
     @Autowired(required = false)
     private PlatformTransactionManager transactionManager;
+
+    @Autowired(required = false)
+    private CommunityRepository communityRepository;
 
     @Transactional(readOnly = true)
     public List<DataRetentionPolicyDto> getPolicies(Long communityId) {
@@ -82,17 +88,46 @@ public class DataRetentionService {
         List<DataRetentionPolicy> activePolicies = policyRepo.findByIsActiveTrue();
 
         for (DataRetentionPolicy policy : activePolicies) {
-            try {
-                switch (policy.getDataCategory().toUpperCase()) {
-                    case "VISITOR_LOGS"       -> enforceVisitorLogRetention(policy);
-                    case "MARKETPLACE_ORDERS" -> enforceMarketplaceOrderRetention(policy);
-                    default -> log.debug("No enforcer for retention category: {}", policy.getDataCategory());
-                }
-            } catch (Exception e) {
-                log.error("Error executing retention policy {}: {}", policy.getId(), e.getMessage());
+            if (policy.getCommunityId() != null) {
+                executePolicyForCommunity(policy, policy.getCommunityId());
+                continue;
+            }
+            if (communityRepository == null) {
+                log.error("Skipping global retention policy {}: community repository unavailable.", policy.getId());
+                continue;
+            }
+            for (Community community : communityRepository.findAll()) {
+                if (community.getId() != null) executePolicyForCommunity(policy, community.getId());
             }
         }
         log.info("Completed automated data retention enforcement.");
+    }
+
+    private void executePolicyForCommunity(DataRetentionPolicy policy, Long communityId) {
+        TenantContext previous = TenantContext.getRawContext();
+        TenantContext.setTenant(TenantContext.DEFAULT_ORG_ID, communityId);
+        DataRetentionPolicy scopedPolicy = DataRetentionPolicy.builder()
+                .id(policy.getId())
+                .communityId(communityId)
+                .dataCategory(policy.getDataCategory())
+                .retentionPeriodDays(policy.getRetentionPeriodDays())
+                .actionOnExpiry(policy.getActionOnExpiry())
+                .isActive(policy.getIsActive())
+                .description(policy.getDescription())
+                .createdAt(policy.getCreatedAt())
+                .updatedAt(policy.getUpdatedAt())
+                .build();
+        try {
+            switch (policy.getDataCategory().toUpperCase()) {
+                case "VISITOR_LOGS" -> enforceVisitorLogRetention(scopedPolicy);
+                case "MARKETPLACE_ORDERS" -> enforceMarketplaceOrderRetention(scopedPolicy);
+                default -> log.debug("No enforcer for retention category: {}", policy.getDataCategory());
+            }
+        } catch (Exception e) {
+            log.error("Error executing retention policy {} for community {}: {}", policy.getId(), communityId, e.getMessage());
+        } finally {
+            TenantContext.setContext(previous);
+        }
     }
 
     // ── Visitor Logs (Keyset-Chunked & Lock-Free Batches) ───────────────────────

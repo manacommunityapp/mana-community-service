@@ -17,5 +17,5 @@ CREATE TABLE IF NOT EXISTS fresh_commission_structure (
     CONSTRAINT chk_fcs_dates          CHECK  (contract_end IS NULL OR contract_end >= contract_start)
 );
 
-CREATE INDEX idx_fcs_vendor   ON fresh_commission_structure (vms_vendor_id);
-CREATE INDEX idx_fcs_category ON fresh_commission_structure (category_tag);
+CREATE INDEX IF NOT EXISTS idx_fcs_vendor   ON fresh_commission_structure (vms_vendor_id);
+CREATE INDEX IF NOT EXISTS idx_fcs_category ON fresh_commission_structure (category_tag);

@@ -5,12 +5,14 @@ import com.manacommunity.api.sportsops.entity.OpenPlaySession;
 import com.manacommunity.api.sportsops.service.OpenPlayService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/sports-ops/open-play")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class OpenPlayController {
     private final OpenPlayService service;
@@ -21,6 +23,7 @@ public class OpenPlayController {
     }
 
     @GetMapping("/all")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
     public List<OpenPlaySession> listAll(@AuthenticationPrincipal UserPrincipal principal) {
         return service.listAll(principal.getCommunityId());
     }
@@ -40,13 +43,15 @@ public class OpenPlayController {
     }
 
     @PutMapping("/{sessionId}/close")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
     public OpenPlaySession close(@AuthenticationPrincipal UserPrincipal principal,
                                   @PathVariable Long sessionId) {
         return service.close(principal.getCommunityId(), sessionId);
     }
 
     @GetMapping("/{sessionId}/participants")
-    public List<OpenPlayParticipant> participants(@PathVariable Long sessionId) {
-        return service.participants(sessionId);
+    public List<OpenPlayParticipant> participants(@AuthenticationPrincipal UserPrincipal principal,
+                                                   @PathVariable Long sessionId) {
+        return service.participants(principal.getCommunityId(), sessionId);
     }
 }

@@ -3,12 +3,14 @@ package com.manacommunity.api.emergency.controller;
 import com.manacommunity.api.emergency.dto.*;
 import com.manacommunity.api.emergency.entity.GateLockdownLog;
 import com.manacommunity.api.emergency.service.SosIncidentService;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,6 +19,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping({"/api/emergency", "/api/v1/emergency"})
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class SosIncidentController {
 
@@ -27,16 +30,16 @@ public class SosIncidentController {
     private com.manacommunity.api.emergency.service.CompactSosAndEvacuationService compactEvacService;
 
     @PostMapping("/broadcast")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<?> broadcast(
             @RequestBody java.util.Map<String, Object> req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user != null && user.getCommunity() != null
-                ? user.getCommunity().getId()
-                : (req.containsKey("communityId") && req.get("communityId") != null ? Long.valueOf(req.get("communityId").toString()) : null);
+        Long requestedCommunityId = req.containsKey("communityId") && req.get("communityId") != null
+                ? Long.valueOf(req.get("communityId").toString()) : null;
+        Long communityId = ErpTenantGuard.resolveScopedCommunityId(principal, requestedCommunityId);
         return ResponseEntity.ok(java.util.Map.of(
                 "status", "BROADCAST_SENT",
-                "communityId", communityId != null ? communityId : 0L,
+                "communityId", communityId,
                 "message", req.getOrDefault("message", ""),
                 "severity", req.getOrDefault("severity", "HIGH")
         ));
@@ -52,6 +55,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/acknowledge")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<SosIncidentResponse> acknowledgeSos(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id
@@ -61,6 +65,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/dispatch")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<SosIncidentResponse> dispatchGuard(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -71,6 +76,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/arrived")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<SosIncidentResponse> recordArrival(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -81,6 +87,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/resolve")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<SosIncidentResponse> resolveSos(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -91,6 +98,7 @@ public class SosIncidentController {
     }
 
     @GetMapping({"/sos/active", "/active"})
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<List<SosIncidentResponse>> getActiveIncidents(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
@@ -107,6 +115,7 @@ public class SosIncidentController {
     }
 
     @GetMapping("/sos/history")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<Page<SosIncidentResponse>> getIncidentHistory(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(defaultValue = "0") int page,
@@ -125,29 +134,32 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/escalate")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<Map<String, Object>> escalateSos(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, Object> body
     ) {
-        loggedInUserService.resolve(principal);
+        ErpTenantGuard.requireCommunityId(principal);
         return ResponseEntity.ok(Map.of("id", id, "status", "ESCALATED",
                 "escalatedAt", java.time.LocalDateTime.now().toString()));
     }
 
     @PostMapping("/sos/{id}/eta")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<Map<String, Object>> updateEta(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, Object> body
     ) {
-        loggedInUserService.resolve(principal);
+        ErpTenantGuard.requireCommunityId(principal);
         Object eta = body != null ? body.get("eta") : null;
         return ResponseEntity.ok(Map.of("id", id, "eta", eta != null ? eta : 0,
                 "updatedAt", java.time.LocalDateTime.now().toString()));
     }
 
     @PostMapping("/sos/{id}/on-scene")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<SosIncidentResponse> recordOnScene(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -158,6 +170,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/lockdown")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY')")
     public ResponseEntity<GateLockdownLog> executeGateLockdown(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody GateLockdownRequest request
@@ -183,34 +196,41 @@ public class SosIncidentController {
     }
 
     @PostMapping("/evacuation/broadcast")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<com.manacommunity.api.emergency.service.CompactSosAndEvacuationService.EvacuationDispatchResult> triggerTowerEvacuation(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body
     ) {
         if (compactEvacService == null) return ResponseEntity.notFound().build();
-        AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity() != null
-                ? user.getCommunity().getId()
-                : Long.valueOf(body.get("communityId").toString());
+        Long requestedCommunityId = body.containsKey("communityId") && body.get("communityId") != null
+                ? Long.valueOf(body.get("communityId").toString()) : null;
+        Long communityId = ErpTenantGuard.resolveScopedCommunityId(principal, requestedCommunityId);
         String towerBlock = body.get("towerBlock").toString();
         String emergencyType = body.getOrDefault("emergencyType", "GAS_LEAK").toString();
         String message = body.get("message").toString();
         String assemblyPoint = body.getOrDefault("assemblyPoint", "Main Assembly Lawn").toString();
         return ResponseEntity.ok(compactEvacService.triggerTowerEvacuationBroadcast(
-                communityId, towerBlock, emergencyType, message, assemblyPoint, user.getId()));
+                communityId, towerBlock, emergencyType, message, assemblyPoint, ErpTenantGuard.requireUserId(principal)));
     }
 
     @GetMapping("/evacuation/{broadcastId}/muster")
-    public ResponseEntity<Map<String, Object>> getEvacuationMuster(@PathVariable Long broadcastId) {
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    public ResponseEntity<Map<String, Object>> getEvacuationMuster(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long broadcastId) {
         if (compactEvacService == null) return ResponseEntity.notFound().build();
+        ErpTenantGuard.requireSameCommunity(principal, compactEvacService.resolveBroadcastCommunityId(broadcastId));
         return ResponseEntity.ok(compactEvacService.getMusterSummary(broadcastId));
     }
 
     @PostMapping("/evacuation/muster/{entryId}/safe")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<com.manacommunity.api.emergency.entity.EvacuationMusterRoster> markSafe(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long entryId
     ) {
         if (compactEvacService == null) return ResponseEntity.notFound().build();
+        ErpTenantGuard.requireSameCommunity(principal, compactEvacService.resolveMusterCommunityId(entryId));
         return ResponseEntity.ok(compactEvacService.markSafeAtAssembly(entryId));
     }
 }

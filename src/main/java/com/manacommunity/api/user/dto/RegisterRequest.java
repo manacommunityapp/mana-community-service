@@ -33,6 +33,8 @@ public class RegisterRequest {
     @JsonAlias({"communityCode"})
     String inviteCode;
 
+    Long communityId;
+
     @NotBlank
     String password;
 

@@ -13,6 +13,8 @@ public interface ConsentRecordRepository extends JpaRepository<ConsentRecord, Lo
 
     List<ConsentRecord> findByUserId(Long userId);
 
+    Optional<ConsentRecord> findFirstByUserIdAndConsentPurposeOrderByCreatedAtDesc(Long userId, String consentPurpose);
+
     /** Latest record for a given user+purpose — the authoritative consent state. */
     @Query("SELECT c FROM ConsentRecord c WHERE c.userId = :userId AND c.consentPurpose = :purpose ORDER BY c.createdAt DESC LIMIT 1")
     Optional<ConsentRecord> findLatestByUserIdAndPurpose(

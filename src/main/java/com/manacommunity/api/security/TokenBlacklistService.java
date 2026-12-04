@@ -108,6 +108,18 @@ public class TokenBlacklistService {
         return true;
     }
 
+    /** Revokes all access/refresh JWTs belonging to a specific session ID ({@code sid}). */
+    public void blacklistSession(String sessionId, long ttlMs) {
+        if (sessionId == null || sessionId.isBlank()) return;
+        blacklist("session:" + sessionId, System.currentTimeMillis() + Math.max(1000L, ttlMs));
+    }
+
+    /** Returns {@code true} when the session ID ({@code sid}) has been explicitly revoked. */
+    public boolean isSessionRevoked(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) return false;
+        return isBlacklisted("session:" + sessionId);
+    }
+
     /**
      * Scheduled cleanup — removes expired in-memory fallback entries.
      * Redis entries self-expire via TTL; this only cleans the fallback map.

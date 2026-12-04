@@ -1,6 +1,9 @@
-CREATE TYPE slot_status AS ENUM ('OPEN', 'FULL', 'CUTOFF_PASSED', 'CANCELLED');
+DO $$ BEGIN
+  CREATE TYPE slot_status AS ENUM ('OPEN', 'FULL', 'CUTOFF_PASSED', 'CANCELLED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE delivery_slot_template (
+CREATE TABLE IF NOT EXISTS delivery_slot_template (
     id              BIGSERIAL PRIMARY KEY,
     vendor_id       BIGINT NOT NULL,
     community_id    BIGINT NOT NULL,
@@ -13,7 +16,7 @@ CREATE TABLE delivery_slot_template (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE delivery_slot (
+CREATE TABLE IF NOT EXISTS delivery_slot (
     id              BIGSERIAL PRIMARY KEY,
     template_id     BIGINT REFERENCES delivery_slot_template(id),
     vendor_id       BIGINT NOT NULL,
@@ -29,4 +32,4 @@ CREATE TABLE delivery_slot (
     UNIQUE(vendor_id, community_id, slot_date, slot_start)
 );
 
-CREATE INDEX idx_ds_vendor_date ON delivery_slot(vendor_id, community_id, slot_date, status);
+CREATE INDEX IF NOT EXISTS idx_ds_vendor_date ON delivery_slot(vendor_id, community_id, slot_date, status);

@@ -60,8 +60,12 @@ public class SchoolBusController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long busId) {
         AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = resolveCommunityId(user);
         SchoolBus bus = busRepo.findById(busId)
                 .orElseThrow(() -> new ResourceNotFoundException("SchoolBus", busId));
+        if (bus.getCommunity() == null || !communityId.equals(bus.getCommunity().getId())) {
+            throw new UnauthorizedActionException("You cannot view a bus in another community.");
+        }
         return ResponseEntity.ok(toBusResponse(bus));
     }
 
@@ -70,8 +74,13 @@ public class SchoolBusController {
     public ResponseEntity<Map<String, Object>> getBusLocation(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long busId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = resolveCommunityId(user);
         SchoolBus bus = busRepo.findById(busId)
                 .orElseThrow(() -> new ResourceNotFoundException("SchoolBus", busId));
+        if (bus.getCommunity() == null || !communityId.equals(bus.getCommunity().getId())) {
+            throw new UnauthorizedActionException("You cannot view a bus in another community.");
+        }
         if (bus.getCurrentLat() == null || bus.getCurrentLng() == null) {
             return ResponseEntity.notFound().build();
         }

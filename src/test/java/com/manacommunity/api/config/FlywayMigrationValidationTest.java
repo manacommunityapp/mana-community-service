@@ -26,7 +26,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * 2. Absence of dangerous destructive statements (e.g. DROP DATABASE).
  * 3. Configuration discipline across application YAML profiles:
  *    - application-prod.yaml MUST use ddl-auto: validate (NEVER update or create).
- *    - application-prod.yaml MUST set clean-disabled: true, out-of-order: false, validate-on-migrate: true.
+ *    - application-prod.yaml MUST set clean-disabled: true, out-of-order: true (required because seed data
+ *      is at V999 — all feature migrations are numerically lower), validate-on-migrate: true.
  *    - application.yaml base config MUST set ddl-auto: validate.
  */
 class FlywayMigrationValidationTest {
@@ -130,8 +131,10 @@ class FlywayMigrationValidationTest {
                 "spring.flyway.enabled must be true in production");
         assertEquals(Boolean.TRUE, flyway.get("clean-disabled"),
                 "spring.flyway.clean-disabled must be true in production");
-        assertEquals(Boolean.FALSE, flyway.get("out-of-order"),
-                "spring.flyway.out-of-order must be false in production to ensure sequential execution");
+        assertEquals(Boolean.TRUE, flyway.get("out-of-order"),
+                "spring.flyway.out-of-order must be true in production: seed data was recorded at V999, so all " +
+                "feature migrations (V631+) are numerically lower and require out-of-order execution to apply. " +
+                "See FlywayConfig.effectiveOutOfOrder for details.");
         assertEquals(Boolean.TRUE, flyway.get("validate-on-migrate"),
                 "spring.flyway.validate-on-migrate must be true in production");
     }

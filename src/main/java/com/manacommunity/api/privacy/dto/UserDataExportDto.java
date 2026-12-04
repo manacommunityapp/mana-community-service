@@ -4,6 +4,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import com.manacommunity.api.privacy.ConsentRecord;
+import com.manacommunity.api.privacy.DataRightsRequest;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -31,6 +33,10 @@ public class UserDataExportDto {
     private List<FamilyMemberExportItem> familyMembers;
     private List<VisitorPassExportItem> visitorPasses;
     private List<MarketplaceOrderExportItem> marketplaceOrders;
+    private List<HomeServiceBookingExportItem> homeServiceBookings;
+    private List<ConsentRecord> consentHistory;
+    private List<DataRightsRequest> dataRightsRequests;
+    private List<DataDeletionRequestDto> deletionRequests;
 
     @Data
     @Builder
@@ -75,6 +81,20 @@ public class UserDataExportDto {
         private String role; // BUYER or SELLER
         private String status;
         private java.math.BigDecimal totalAmount;
+        private LocalDateTime createdAt;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class HomeServiceBookingExportItem {
+        private String source;
+        private String bookingId;
+        private String status;
+        private String category;
+        private String scheduledAt;
+        private java.math.BigDecimal amount;
         private LocalDateTime createdAt;
     }
 }

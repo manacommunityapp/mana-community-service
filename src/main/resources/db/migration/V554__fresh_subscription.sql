@@ -19,10 +19,10 @@ CREATE TABLE IF NOT EXISTS fresh_subscription (
     CONSTRAINT chk_fsub_dates  CHECK (end_date IS NULL OR end_date >= start_date)
 );
 
-CREATE INDEX idx_fsub_resident  ON fresh_subscription (resident_id);
-CREATE INDEX idx_fsub_community ON fresh_subscription (community_id);
-CREATE INDEX idx_fsub_vendor    ON fresh_subscription (vendor_id);
-CREATE INDEX idx_fsub_status    ON fresh_subscription (status);
+CREATE INDEX IF NOT EXISTS idx_fsub_resident  ON fresh_subscription (resident_id);
+CREATE INDEX IF NOT EXISTS idx_fsub_community ON fresh_subscription (community_id);
+CREATE INDEX IF NOT EXISTS idx_fsub_vendor    ON fresh_subscription (vendor_id);
+CREATE INDEX IF NOT EXISTS idx_fsub_status    ON fresh_subscription (status);
 
 -- ---- items ----
 CREATE TABLE IF NOT EXISTS fresh_subscription_item (
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS fresh_subscription_item (
     CONSTRAINT chk_fsubi_qty CHECK (quantity > 0)
 );
 
-CREATE INDEX idx_fsubi_sub ON fresh_subscription_item (subscription_id);
+CREATE INDEX IF NOT EXISTS idx_fsubi_sub ON fresh_subscription_item (subscription_id);
 
 -- ---- vacation pauses ----
 CREATE TABLE IF NOT EXISTS fresh_subscription_pause (
@@ -50,5 +50,5 @@ CREATE TABLE IF NOT EXISTS fresh_subscription_pause (
     CONSTRAINT chk_fsubp_dates CHECK (pause_to >= pause_from)
 );
 
-CREATE INDEX idx_fsub_pause_sub    ON fresh_subscription_pause (subscription_id);
-CREATE INDEX idx_fsub_pause_dates  ON fresh_subscription_pause (pause_from, pause_to);
+CREATE INDEX IF NOT EXISTS idx_fsub_pause_sub    ON fresh_subscription_pause (subscription_id);
+CREATE INDEX IF NOT EXISTS idx_fsub_pause_dates  ON fresh_subscription_pause (pause_from, pause_to);

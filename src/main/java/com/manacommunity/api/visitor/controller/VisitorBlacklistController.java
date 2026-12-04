@@ -1,5 +1,6 @@
 package com.manacommunity.api.visitor.controller;
 
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -9,6 +10,7 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -17,6 +19,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/visitors/blacklist")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','VISITORS_ADMIN','GUARD','SECURITY','STAFF')")
 @RequiredArgsConstructor
 public class VisitorBlacklistController {
 
@@ -25,29 +28,34 @@ public class VisitorBlacklistController {
 
     @GetMapping
     public ResponseEntity<List<VisitorBlacklist>> getBlacklist(
-            @RequestParam Long communityId) {
-        return ResponseEntity.ok(repo.findByCommunityIdAndIsActiveTrueOrderByCreatedAtDesc(communityId));
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(repo.findByCommunityIdAndIsActiveTrueOrderByCreatedAtDesc(scopedCommunityId));
     }
 
     @PostMapping
     public ResponseEntity<VisitorBlacklist> addToBlacklist(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody BlacklistRequest request) {
-        AppUser caller = loggedInUserService.resolve(principal);
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         VisitorBlacklist entry = repo.save(VisitorBlacklist.builder()
-                .communityId(caller.getCommunity().getId())
+                .communityId(communityId)
                 .name(request.getName())
                 .phone(request.getPhone())
                 .aadhaarLast4(request.getAadhaarLast4())
                 .reason(request.getReason())
-                .blacklistedByUserId(caller.getId())
+                .blacklistedByUserId(ErpTenantGuard.requireUserId(principal))
                 .build());
         return ResponseEntity.status(HttpStatus.CREATED).body(entry);
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> removeFromBlacklist(@PathVariable Long id) {
+    public ResponseEntity<Void> removeFromBlacklist(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
         repo.findById(id).ifPresent(e -> {
+            ErpTenantGuard.requireSameCommunity(principal, e.getCommunityId());
             e.setIsActive(false);
             repo.save(e);
         });
@@ -56,10 +64,12 @@ public class VisitorBlacklistController {
 
     @PostMapping("/check")
     public ResponseEntity<Map<String, Object>> checkBlacklist(
-            @RequestParam Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
             @RequestBody Map<String, String> body) {
+        Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
         String phone = body.get("phone");
-        boolean blacklisted = phone != null && repo.existsByCommunityIdAndPhoneAndIsActiveTrue(communityId, phone);
+        boolean blacklisted = phone != null && repo.existsByCommunityIdAndPhoneAndIsActiveTrue(scopedCommunityId, phone);
         return ResponseEntity.ok(Map.of("blacklisted", blacklisted, "phone", phone != null ? phone : ""));
     }
 

@@ -11,8 +11,11 @@ import java.util.List;
 @Repository("homeServiceBookingRepository")
 public interface HomeServiceBookingRepository extends JpaRepository<HomeServiceBookingEntity, String> {
     List<HomeServiceBookingEntity> findByResidentUserIdOrderByCreatedAtDesc(String residentUserId);
+    List<HomeServiceBookingEntity> findByResidentUserIdAndCommunityIdOrderByCreatedAtDesc(String residentUserId, String communityId);
     List<HomeServiceBookingEntity> findByWorkerIdOrderByCreatedAtDesc(String workerId);
+    List<HomeServiceBookingEntity> findByWorkerIdAndCommunityIdOrderByCreatedAtDesc(String workerId, String communityId);
     List<HomeServiceBookingEntity> findByCommunityIdOrderByCreatedAtDesc(String communityId);
+    long countByCommunityIdAndStatusIn(String communityId, List<com.manacommunity.api.homeservice.model.enums.HomeServiceBookingStatus> statuses);
 
     @Query("SELECT b FROM HomeServiceBookingEntity b WHERE b.workerId = :workerId " +
            "AND b.status IN ('REQUESTED', 'CONFIRMED', 'IN_PROGRESS') " +

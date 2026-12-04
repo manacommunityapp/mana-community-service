@@ -72,8 +72,19 @@ public class ParcelService {
 
     @Transactional
     public ParcelLog acknowledge(Long parcelId, Long residentUserId, String otp) {
+        return acknowledge(parcelId, residentUserId, otp, null, false);
+    }
+
+    @Transactional
+    public ParcelLog acknowledge(Long parcelId, Long residentUserId, String otp, Long expectedCommunityId, boolean isStaff) {
         ParcelLog parcel = repo.findById(parcelId)
             .orElseThrow(() -> new IllegalArgumentException("Parcel not found"));
+        if (expectedCommunityId != null && !expectedCommunityId.equals(parcel.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community parcel acknowledgement denied.");
+        }
+        if (!isStaff && parcel.getResidentUserId() != null && !residentUserId.equals(parcel.getResidentUserId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Not authorized to acknowledge another resident's parcel.");
+        }
         if (!otp.equals(parcel.getPickupOtp())) throw new IllegalArgumentException("Invalid OTP");
         if (parcel.getStatus() == ParcelStatus.PICKED_UP) throw new IllegalStateException("Already picked up");
         parcel.setStatus(ParcelStatus.PICKED_UP);

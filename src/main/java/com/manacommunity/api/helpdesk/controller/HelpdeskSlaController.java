@@ -14,6 +14,8 @@ import com.manacommunity.api.helpdesk.service.TechnicianDispatchService;
 import com.manacommunity.api.rbac.service.CrossSocietyTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/helpdesk-sla")
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class HelpdeskSlaController {
 
@@ -44,6 +47,7 @@ public class HelpdeskSlaController {
     }
 
     @GetMapping("/tickets")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     public ResponseEntity<List<HelpdeskTicket>> getTickets(@RequestParam Long communityId) {
         tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(ticketRepository.findByCommunityId(communityId));
@@ -60,19 +64,22 @@ public class HelpdeskSlaController {
     }
 
     @PostMapping("/tickets/{id}/resolve")
-    public ResponseEntity<HelpdeskTicket> resolveTicket(
-            @PathVariable Long id, @RequestBody Map<String, String> body) {
-        return ResponseEntity.ok(slaService.resolveTicket(id, body.getOrDefault("resolutionNotes", "")));
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF')")
+    public ResponseEntity<Map<String, String>> resolveTicket(@PathVariable Long id) {
+        return ResponseEntity.status(HttpStatus.GONE).body(Map.of(
+                "message", "Legacy SLA tickets cannot be resolved here. Use the Helpdesk queue to submit proof and resident handoff code."));
     }
 
     // === SLA Escalation ===
 
     @PostMapping("/escalation/sweep")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<SlaEscalationService.EscalationSweepResult> runEscalationSweep() {
         return ResponseEntity.ok(slaService.runEscalationSweep());
     }
 
     @PostMapping("/escalation/pause-check")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<Map<String, String>> pauseOffHoursCheck() {
         slaService.pauseOffHoursTickets();
         return ResponseEntity.ok(Map.of("status", "Off-hours pause check completed"));
@@ -81,55 +88,72 @@ public class HelpdeskSlaController {
     // === Duplicate Clustering ===
 
     @PostMapping("/clustering/detect")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     public ResponseEntity<DuplicateClusteringService.ClusterResult> detectDuplicates(
             @RequestBody HelpdeskTicket ticket) {
+        tenantGuard.assertMatchesActiveTenant(ticket.getCommunityId());
         return ResponseEntity.ok(clusteringService.detectAndCluster(ticket));
     }
 
     @GetMapping("/tickets/{id}/children")
     public ResponseEntity<List<HelpdeskTicket>> getChildTickets(@PathVariable Long id) {
+        ticketRepository.findById(id).ifPresent(t -> tenantGuard.assertMatchesActiveTenant(t.getCommunityId()));
         return ResponseEntity.ok(ticketRepository.findByParentIncidentId(id));
     }
 
     // === Technician Dispatch ===
 
     @PostMapping("/tickets/{id}/assign")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     public ResponseEntity<TechnicianDispatchService.DispatchResult> assignTechnician(@PathVariable Long id) {
+        ticketRepository.findById(id).ifPresent(t -> tenantGuard.assertMatchesActiveTenant(t.getCommunityId()));
         return ResponseEntity.ok(dispatchService.assignTechnician(id));
     }
 
     @PostMapping("/tickets/{ticketId}/emergency-override/{technicianId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     public ResponseEntity<TechnicianDispatchService.DispatchResult> emergencyOverride(
             @PathVariable Long ticketId, @PathVariable Long technicianId) {
+        ticketRepository.findById(ticketId).ifPresent(t -> tenantGuard.assertMatchesActiveTenant(t.getCommunityId()));
         return ResponseEntity.ok(dispatchService.emergencyOverride(ticketId, technicianId));
     }
 
     @GetMapping("/technicians")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF')")
     public ResponseEntity<List<Technician>> getTechnicians(@RequestParam Long communityId) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(dispatchService.getTechnicians(communityId));
     }
 
     // === Configuration ===
 
     @PostMapping("/escalation-rules")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<EscalationRule> createEscalationRule(@RequestBody EscalationRule rule) {
+        tenantGuard.assertMatchesActiveTenant(rule.getCommunityId());
         return ResponseEntity.ok(ruleRepository.save(rule));
     }
 
     @GetMapping("/escalation-rules")
+    @PreAuthorize("hasAuthority('Manage Tickets') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER')")
     public ResponseEntity<List<EscalationRule>> getEscalationRules(
             @RequestParam Long communityId, @RequestParam String category) {
+        tenantGuard.assertMatchesActiveTenant(communityId);
         return ResponseEntity.ok(ruleRepository
                 .findByCommunityIdAndCategoryAndActiveTrueOrderByEscalationLevelAsc(communityId, category));
     }
 
     @PostMapping("/technicians")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<Technician> createTechnician(@RequestBody Technician technician) {
+        tenantGuard.assertMatchesActiveTenant(technician.getCommunityId());
         return ResponseEntity.ok(technicianRepository.save(technician));
     }
 
     @PostMapping("/tower-distances")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<TowerDistance> createTowerDistance(@RequestBody TowerDistance distance) {
+        tenantGuard.assertMatchesActiveTenant(distance.getCommunityId());
         return ResponseEntity.ok(distanceRepository.save(distance));
     }
 }

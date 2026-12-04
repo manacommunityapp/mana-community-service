@@ -6,11 +6,19 @@ import java.util.List;
 
 public interface CommunityService {
 
-    /** Returns all active communities for the signup dropdown. */
+    /** Returns all active communities for the signup dropdown (public view omits inviteCode). */
     List<CommunityResponse> getAllCommunities();
+
+    default List<CommunityResponse> getAllCommunities(boolean includeInviteCode) {
+        return getAllCommunities();
+    }
 
     /** Returns communities filtered by type (APARTMENT, COLLEGE, etc.). */
     List<CommunityResponse> getCommunitiesByType(String type);
+
+    default List<CommunityResponse> getCommunitiesByType(String type, boolean includeInviteCode) {
+        return getCommunitiesByType(type);
+    }
 
     /** Creates a new community. */
     CommunityResponse createCommunity(CommunityResponse request);
@@ -26,6 +34,10 @@ public interface CommunityService {
 
     /** Returns a community by ID with modules and block config. */
     CommunityResponse getCommunityById(Long id);
+
+    default CommunityResponse getCommunityById(Long id, boolean includeInviteCode) {
+        return getCommunityById(id);
+    }
 
     /** Checks if a block and flat number is already registered in a community. */
     boolean checkUnitExists(Long communityId, String inviteCode, String block, String flatNo);

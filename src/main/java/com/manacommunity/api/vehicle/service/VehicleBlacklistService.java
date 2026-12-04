@@ -31,8 +31,16 @@ public class VehicleBlacklistService {
 
     @Transactional
     public void removeFromBlacklist(Long id) {
+        removeFromBlacklist(id, null);
+    }
+
+    @Transactional
+    public void removeFromBlacklist(Long id, Long expectedCommunityId) {
         VehicleBlacklist entry = repo.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("VehicleBlacklist", id));
+        if (expectedCommunityId != null && !expectedCommunityId.equals(entry.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community vehicle blacklist modification denied.");
+        }
         entry.setIsActive(false);
         repo.save(entry);
     }

@@ -1,0 +1,39 @@
+services:
+  cpn-service:
+    build: .
+    image: mana/cpn-service:${CPN_IMAGE_TAG:-local}
+    ports:
+      - "127.0.0.1:${CPN_PUBLISH_PORT:-8080}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      CPN_DB_URL: ${CPN_DB_URL:?Set CPN_DB_URL to the managed PostgreSQL JDBC URL with TLS}
+      CPN_DB_USERNAME: ${CPN_DB_USERNAME:?Set CPN_DB_USERNAME}
+      CPN_DB_PASSWORD: ${CPN_DB_PASSWORD:?Set CPN_DB_PASSWORD}
+      CPN_DB_SSLMODE: ${CPN_DB_SSLMODE:-verify-full}
+      CPN_DB_SSLROOTCERT: /run/secrets/postgres-ca.crt
+      CPN_JWT_SECRET: ${CPN_JWT_SECRET:?Set CPN_JWT_SECRET to a base64-encoded random 32-byte key}
+      CPN_CORS_ORIGINS: ${CPN_CORS_ORIGINS:?Set CPN_CORS_ORIGINS}
+      CPN_SERVER_PORT: 8080
+      CPN_MAIL_USERNAME: ${CPN_MAIL_USERNAME:?Set CPN_MAIL_USERNAME}
+      CPN_MAIL_PASSWORD: ${CPN_MAIL_PASSWORD:?Set CPN_MAIL_PASSWORD}
+      CPN_FILE_UPLOAD_DIR: /data/uploads
+    read_only: true
+    volumes:
+      - cpn_uploads:/data/uploads
+      - ${CPN_DB_SSLROOTCERT_FILE:?Set CPN_DB_SSLROOTCERT_FILE}:/run/secrets/postgres-ca.crt:ro
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 3s
+      start_period: 40s
+      retries: 3
+
+volumes:
+  cpn_uploads:

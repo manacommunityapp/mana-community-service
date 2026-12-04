@@ -103,6 +103,15 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
     }
 
     @Override
+    public List<TrainerSlotResponse> listCommunityOpenSlots(Long communityId, String sport, java.time.LocalDate slotDate) {
+        return slotRepo.findByCommunityIdAndStatusOrderBySlotDateAscStartTimeAsc(communityId, "OPEN").stream()
+                .filter(s -> sport == null || sport.isBlank() || sport.equalsIgnoreCase(s.getSport()))
+                .filter(s -> slotDate == null || slotDate.equals(s.getSlotDate()))
+                .map(this::toSlotResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
     @Transactional
     public TrainerSlotResponse createSlot(Long communityId, TrainerSlotRequest req) {
         SportsTrainer trainer = trainerRepo.findById(req.getTrainerId())

@@ -5,6 +5,7 @@ import com.manacommunity.api.finance.dto.FinancePurchaseOrderDto;
 import com.manacommunity.api.finance.entity.FinancePurchaseOrder;
 import com.manacommunity.api.finance.entity.FinanceLineItem;
 import com.manacommunity.api.finance.repository.FinancePurchaseOrderRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,20 +26,39 @@ public class FinancePurchaseOrderService {
 
     @Transactional(readOnly = true)
     public List<FinancePurchaseOrderDto> getAll(String status) {
+        return getAll(status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinancePurchaseOrderDto> getAll(String status, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         List<FinancePurchaseOrder> docs = (status != null && !status.isBlank())
-                ? repo.findByStatusOrderByDocDateDesc(status)
-                : repo.findAllByOrderByDocDateDesc();
+                ? repo.findByCommunityIdAndStatusOrderByDocDateDesc(communityId, status)
+                : repo.findByCommunityIdOrderByDocDateDesc(communityId);
         return docs.stream().map(this::toDto).toList();
     }
 
     @Transactional(readOnly = true)
     public FinancePurchaseOrderDto get(Long id) {
-        return toDto(require(id));
+        return get(id, null);
+    }
+
+    @Transactional(readOnly = true)
+    public FinancePurchaseOrderDto get(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        return toDto(require(id, communityId));
     }
 
     @Transactional
     public FinancePurchaseOrderDto create(FinancePurchaseOrderDto dto) {
+        return create(dto, null);
+    }
+
+    @Transactional
+    public FinancePurchaseOrderDto create(FinancePurchaseOrderDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         FinancePurchaseOrder doc = FinancePurchaseOrder.builder()
+                .communityId(communityId)
                 .code(dto.getCode())
                 .status(dto.getStatus())
                 .vendorId(dto.getVendorId())
@@ -68,7 +88,13 @@ public class FinancePurchaseOrderService {
 
     @Transactional
     public FinancePurchaseOrderDto update(Long id, FinancePurchaseOrderDto dto) {
-        FinancePurchaseOrder doc = require(id);
+        return update(id, dto, null);
+    }
+
+    @Transactional
+    public FinancePurchaseOrderDto update(Long id, FinancePurchaseOrderDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        FinancePurchaseOrder doc = require(id, communityId);
         doc.setStatus(dto.getStatus());
         doc.setVendorId(dto.getVendorId());
         doc.setVendorName(dto.getVendorName());
@@ -91,14 +117,21 @@ public class FinancePurchaseOrderService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("FinancePurchaseOrder", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("FinancePurchaseOrder", id);
         repo.deleteById(id);
     }
 
     // ── Mapping ──────────────────────────────────────────────────────────────
 
-    private FinancePurchaseOrder require(Long id) {
-        return repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("FinancePurchaseOrder", id));
+    private FinancePurchaseOrder require(Long id, Long communityId) {
+        return repo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("FinancePurchaseOrder", id));
     }
 
     private void applyLines(FinancePurchaseOrder doc, FinancePurchaseOrderDto dto) {

@@ -1,19 +1,26 @@
 package com.manacommunity.api.controller;
 
 import com.manacommunity.api.dto.admin.*;
-import com.manacommunity.api.user.model.AppUser;
-import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.platform.dpdp.DataRightsRequest;
+import com.manacommunity.api.platform.dpdp.DataRightsRequestRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.service.AdminService;
+import com.manacommunity.api.user.dto.AdminCreateUserRequest;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.AdminUserService;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
-import java.util.Map;
+import java.time.Instant;
+import java.util.*;
 
 /**
  * Admin-only REST controller.
@@ -30,6 +37,79 @@ public class AdminController {
 
     private final LoggedInUserService loggedInUserService;
     private final AdminService        adminService;
+
+    @Autowired(required = false)
+    private AdminUserService adminUserService;
+
+    @Autowired(required = false)
+    private DataRightsRequestRepository dataRightsRequestRepository;
+
+    @Autowired(required = false)
+    private AppUserRepository appUserRepository;
+
+    /**
+     * POST /api/admin/members/bulk-upload
+     * Transactional batch resident + flat + membership onboarding without static default passwords.
+     */
+    @PostMapping("/members/bulk-upload")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
+    public ResponseEntity<Map<String, Object>> bulkUploadMembers(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        if (adminUserService == null) {
+            throw new IllegalStateException("AdminUserService is required for bulk upload.");
+        }
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> records = body != null && body.get("records") instanceof List<?> rawList
+                ? (List<Map<String, Object>>) rawList
+                : List.of();
+        int validRows = 0;
+        int invalidRows = 0;
+        List<Map<String, Object>> errors = new ArrayList<>();
+
+        for (int i = 0; i < records.size(); i++) {
+            Map<String, Object> row = records.get(i);
+            try {
+                String fullName = Objects.toString(row.get("fullName"), "").trim();
+                String[] parts = fullName.split("\\s+", 2);
+                String firstName = parts.length > 0 && !parts[0].isBlank() ? parts[0] : "Resident";
+                String lastName = parts.length > 1 ? parts[1] : "Member";
+
+                AdminCreateUserRequest req = new AdminCreateUserRequest();
+                req.setFirstName(firstName);
+                req.setLastName(lastName);
+                req.setEmail(Objects.toString(row.get("email"), "").trim());
+                req.setPhone(Objects.toString(row.get("phone"), "").trim());
+                req.setTower(Objects.toString(row.get("tower"), "MAIN").trim());
+                req.setFlatNo(Objects.toString(row.get("flatNumber"), "").trim());
+                req.setOccupancyStatus(Objects.toString(row.get("occupancyStatus"), "OWNER").trim());
+                req.setRole(Objects.toString(row.get("role"), "RESIDENT").trim());
+                req.setCommunityId(communityId);
+                req.setIsActive(true);
+                adminUserService.createUser(req);
+                validRows++;
+            } catch (Exception ex) {
+                invalidRows++;
+                errors.add(Map.of(
+                        "row", i + 1,
+                        "email", Objects.toString(row.get("email"), ""),
+                        "error", ex.getMessage() != null ? ex.getMessage() : "Invalid row"));
+            }
+        }
+
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("id", "BULK-" + System.currentTimeMillis());
+        job.put("filename", Objects.toString(body != null ? body.get("filename") : null, "bulk-onboarding.csv"));
+        job.put("totalRows", records.size());
+        job.put("validRows", validRows);
+        job.put("invalidRows", invalidRows);
+        job.put("status", invalidRows == records.size() && !records.isEmpty() ? "FAILED" : "COMPLETED");
+        job.put("dispatchedInvites", validRows);
+        job.put("uploadedAt", Instant.now().toString());
+        job.put("errors", errors);
+        return ResponseEntity.ok(job);
+    }
 
     // ── Helper ────────────────────────────────────────────────────────
 
@@ -307,31 +387,89 @@ public class AdminController {
         return ResponseEntity.ok(adminService.regenerateInviteCode(resolveAdmin(principal)));
     }
 
-    // ── Privacy / GDPR data requests ─────────────────────────────────────────
+    // ── Privacy / GDPR / DPDP data requests ──────────────────────────────────
 
     @GetMapping("/privacy/requests")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<List<Map<String, Object>>> getPrivacyRequests(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String status) {
-        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
-                "Privacy request storage and workflow are not configured");
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        if (dataRightsRequestRepository == null) {
+            return ResponseEntity.ok(List.of());
+        }
+        String normalized = status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)
+                ? ("PENDING_APPROVAL".equalsIgnoreCase(status) ? "PENDING" : status.trim().toUpperCase())
+                : null;
+        List<DataRightsRequest> list = normalized != null
+                ? dataRightsRequestRepository.findByCommunityIdAndStatus(communityId, normalized)
+                : dataRightsRequestRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
+        return ResponseEntity.ok(list.stream().map(this::toPrivacyRequestMap).toList());
     }
 
     @PostMapping("/privacy/requests/{requestId}/approve")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Map<String, Object>> approvePrivacyRequest(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long requestId,
             @RequestBody(required = false) Map<String, Object> body) {
-        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
-                "Privacy request storage and approval workflow are not configured");
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        DataRightsRequest req = requireCommunityPrivacyRequest(requestId, communityId);
+        req.setStatus("COMPLETED");
+        req.setResolvedAt(Instant.now());
+        req.setResolvedBy(ErpTenantGuard.requireUserId(principal));
+        if (body != null && body.get("notes") != null) {
+            req.setResolutionNotes(body.get("notes").toString());
+        }
+        return ResponseEntity.ok(toPrivacyRequestMap(dataRightsRequestRepository.save(req)));
     }
 
     @PostMapping("/privacy/requests/{requestId}/reject")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Map<String, Object>> rejectPrivacyRequest(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long requestId,
             @RequestBody(required = false) Map<String, Object> body) {
-        throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
-                "Privacy request storage and approval workflow are not configured");
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        DataRightsRequest req = requireCommunityPrivacyRequest(requestId, communityId);
+        req.setStatus("REJECTED");
+        req.setResolvedAt(Instant.now());
+        req.setResolvedBy(ErpTenantGuard.requireUserId(principal));
+        req.setResolutionNotes(body != null && body.get("reason") != null
+                ? body.get("reason").toString() : "Rejected by community admin");
+        return ResponseEntity.ok(toPrivacyRequestMap(dataRightsRequestRepository.save(req)));
+    }
+
+    private DataRightsRequest requireCommunityPrivacyRequest(Long requestId, Long communityId) {
+        if (dataRightsRequestRepository == null) {
+            throw new IllegalStateException("DataRightsRequestRepository not available");
+        }
+        DataRightsRequest req = dataRightsRequestRepository.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("Privacy request not found: " + requestId));
+        if (!communityId.equals(req.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community privacy request access denied.");
+        }
+        return req;
+    }
+
+    private Map<String, Object> toPrivacyRequestMap(DataRightsRequest req) {
+        AppUser user = (appUserRepository != null && req.getResidentId() != null)
+                ? appUserRepository.findById(req.getResidentId()).orElse(null) : null;
+        String mappedStatus = "PENDING".equalsIgnoreCase(req.getStatus()) ? "PENDING_APPROVAL" : req.getStatus();
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", String.valueOf(req.getId()));
+        map.put("userId", req.getResidentId() != null ? req.getResidentId() : 0L);
+        map.put("userName", user != null && user.getFullName() != null ? user.getFullName() : "Resident");
+        map.put("userEmail", user != null && user.getEmail() != null ? user.getEmail() : "");
+        map.put("userFlat", user != null && user.getFlatNo() != null ? user.getFlatNo() : "");
+        map.put("requestType", req.getRequestType() != null ? req.getRequestType() : "DATA_EXPORT_PORTABILITY");
+        map.put("framework", "DPDP_ACT_2023");
+        map.put("status", mappedStatus);
+        map.put("requestedAt", req.getRequestedAt() != null ? req.getRequestedAt().toString() : Instant.now().toString());
+        map.put("dueBy", (req.getRequestedAt() != null ? req.getRequestedAt() : Instant.now()).plusSeconds(30L * 86400).toString());
+        map.put("reason", req.getReason());
+        map.put("dualAdminSignoffs", req.getResolvedBy() != null ? List.of(String.valueOf(req.getResolvedBy())) : List.of());
+        map.put("completedAt", req.getResolvedAt() != null ? req.getResolvedAt().toString() : null);
+        return map;
     }
 }

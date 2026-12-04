@@ -13,7 +13,7 @@
 --    (community_id, reference_type, reference_id, account_code) makes a repeat pair
 --    impossible at the database level, independent of the application-level check.
 --
---    Pre-existing duplicate rows would make CREATE UNIQUE INDEX fail and therefore
+--    Pre-existing duplicate rows would make CREATE UNIQUE INDEX IF NOT EXISTS fail and therefore
 --    break startup, so the statement is attempted inside an exception handler: if
 --    legacy duplicates exist the migration falls back to a plain (non-unique) index
 --    and RAISEs a WARNING naming the follow-up. The application-level check in

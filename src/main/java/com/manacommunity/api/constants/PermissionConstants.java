@@ -38,6 +38,12 @@ public final class PermissionConstants {
     public static final String ROLE_STAFF                = "STAFF";
     public static final String ROLE_ACCOUNTANT           = "ACCOUNTANT";
     public static final String ROLE_READONLY_ADMIN       = "READONLY_ADMIN";
+    public static final String ROLE_TREASURER            = "TREASURER";
+    public static final String ROLE_SECRETARY            = "SECRETARY";
+    public static final String ROLE_PRESIDENT            = "PRESIDENT";
+    public static final String ROLE_ESTATE_MANAGER       = "ESTATE_MANAGER";
+    public static final String ROLE_FACILITY_ADMIN       = "FACILITY_ADMIN";
+    public static final String ROLE_FACILITY_MANAGER     = "FACILITY_MANAGER";
 
 
     // ──── PERMISSION GROUPS (delegates) ─────────────────────────────
@@ -416,9 +422,14 @@ public final class PermissionConstants {
     public static final List<String> FINANCE_MGMT_ADMIN_PERMISSIONS = Collections.unmodifiableList(
             Stream.of(
                     ServicePlatformPermissions.ALL,
+                    VendorPermissions.ALL,
                     COMMON_MODULE_ADMIN_BASE_PERMISSIONS,
                     SportsPermissions.VIEW_ALL,
-                    List.of(EventPermissions.VIEW_EVENTS)
+                    List.of(AdminPermissions.VIEW_ADMIN,
+                            AdminPermissions.VIEW_ADMIN_DASHBOARD,
+                            AdminPermissions.VIEW_USER_DASHBOARD,
+                            EventPermissions.VIEW_EVENTS,
+                            EventPermissions.VIEW_EVENT_REPORTS)
             ).flatMap(List::stream).distinct().toList()
     );
 
@@ -458,7 +469,7 @@ public final class PermissionConstants {
                     List.of(VisitorPermissions.VIEW_VISITORS, VisitorPermissions.CREATE_VISITOR_PASS),
                     List.of(AmenityPermissions.VIEW_AMENITIES, AmenityPermissions.VIEW_RESOURCE_BOOKING),
                     List.of(NoticeBoardPermissions.VIEW_NOTICES),
-                    List.of(HelpdeskPermissions.VIEW_TICKETS),
+                    List.of(HelpdeskPermissions.VIEW_TICKETS, HelpdeskPermissions.CREATE_TICKET),
                     List.of(PollingPermissions.VIEW_POLLS,
                             PollingPermissions.VOTE_POLL),
                     List.of(JobsPermissions.VIEW_JOBS),
@@ -475,8 +486,7 @@ public final class PermissionConstants {
                             ServicePlatformPermissions.VIEW_WORK_ORDERS),
                     List.of(VendorPermissions.VIEW_VENDOR_MANAGEMENT),
                     List.of(AdminPermissions.VIEW_USER_DASHBOARD)
-            ).flatMap(List::stream).toList()
-    );
+            ).flatMap(List::stream).toList());
 
     public static final List<String> VENDOR_PERMISSIONS = Collections.unmodifiableList(
             Stream.of(
@@ -566,11 +576,22 @@ public final class PermissionConstants {
             Stream.of(
                     COMMON_MODULE_ADMIN_BASE_PERMISSIONS,
                     List.of(AdminPermissions.VIEW_ADMIN,
-                            AdminPermissions.VIEW_USER_DASHBOARD),
-                    List.of(ServicePlatformPermissions.VIEW_SERVICE_REQUESTS,
-                            ServicePlatformPermissions.VIEW_WORK_ORDERS,
-                            ServicePlatformPermissions.VIEW_SERVICE_CATALOG,
-                            ServicePlatformPermissions.VIEW_SERVICE_PROVIDERS)
+                            AdminPermissions.VIEW_USER_DASHBOARD,
+                            VendorPermissions.VIEW_VENDOR_MANAGEMENT,
+                            EventPermissions.VIEW_EVENT_REPORTS),
+                    ServicePlatformPermissions.ALL
+            ).flatMap(List::stream).distinct().toList()
+    );
+
+    public static final List<String> FACILITY_MANAGER_PERMISSIONS = Collections.unmodifiableList(
+            Stream.of(
+                    COMMON_MODULE_ADMIN_BASE_PERMISSIONS,
+                    AmenityPermissions.ALL,
+                    HelpdeskPermissions.ALL,
+                    ServicePlatformPermissions.ALL,
+                    VendorPermissions.ALL,
+                    List.of(AdminPermissions.VIEW_ADMIN,
+                            AdminPermissions.EDIT_VENUE_TIMING)
             ).flatMap(List::stream).distinct().toList()
     );
 
@@ -646,7 +667,13 @@ public final class PermissionConstants {
             Map.entry(ROLE_CASHIER,                  CASHIER_PERMISSIONS),
             Map.entry(ROLE_STAFF,                    STAFF_PERMISSIONS),
             Map.entry(ROLE_ACCOUNTANT,               ACCOUNTANT_PERMISSIONS),
-            Map.entry(ROLE_READONLY_ADMIN,           READONLY_ADMIN_PERMISSIONS)
+            Map.entry(ROLE_READONLY_ADMIN,           READONLY_ADMIN_PERMISSIONS),
+            Map.entry(ROLE_TREASURER,                FINANCE_MGMT_ADMIN_PERMISSIONS),
+            Map.entry(ROLE_SECRETARY,                ADMIN_PERMISSIONS),
+            Map.entry(ROLE_PRESIDENT,                ADMIN_PERMISSIONS),
+            Map.entry(ROLE_ESTATE_MANAGER,           ADMIN_PERMISSIONS),
+            Map.entry(ROLE_FACILITY_ADMIN,           FACILITY_MANAGER_PERMISSIONS),
+            Map.entry(ROLE_FACILITY_MANAGER,         FACILITY_MANAGER_PERMISSIONS)
     );
 
     public static List<String> getPermissionsForRole(String roleName) {

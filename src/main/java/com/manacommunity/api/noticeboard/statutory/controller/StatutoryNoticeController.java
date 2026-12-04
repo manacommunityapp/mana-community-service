@@ -11,9 +11,12 @@ import com.manacommunity.api.noticeboard.statutory.repository.*;
 import com.manacommunity.api.noticeboard.statutory.service.AudienceSegmentationEngine;
 import com.manacommunity.api.noticeboard.statutory.service.DeliveryTrackingService;
 import com.manacommunity.api.config.DemoEndpointGuard;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
+import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -24,6 +27,7 @@ import java.util.*;
 @RequestMapping("/api/statutory-notices")
 @RequiredArgsConstructor
 @CrossOrigin(origins = "*")
+@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','SECRETARY','PRESIDENT','ESTATE_MANAGER','MANAGER')")
 public class StatutoryNoticeController {
 
     private final DeliveryTrackingService deliveryService;
@@ -37,43 +41,85 @@ public class StatutoryNoticeController {
     private final DemoEndpointGuard demoEndpointGuard;
 
     @GetMapping("/delivery/{noticeId}")
-    public ResponseEntity<?> getDeliveryDashboard(@PathVariable Long noticeId) {
+    public ResponseEntity<?> getDeliveryDashboard(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long noticeId) {
+        noticeRepo.findById(noticeId).ifPresent(n -> verifyStringCommunity(principal, n.getCommunityId()));
         return ResponseEntity.ok(deliveryService.getDeliveryDashboard(noticeId));
     }
 
     @GetMapping("/audience/dashboard")
-    public ResponseEntity<?> getAudienceDashboard() {
+    public ResponseEntity<?> getAudienceDashboard(@AuthenticationPrincipal UserPrincipal principal) {
+        ErpTenantGuard.requireStaff(principal);
         return ResponseEntity.ok(audienceEngine.getDashboard());
     }
 
     @GetMapping("/notices")
-    public ResponseEntity<?> getAllNotices() {
-        return ResponseEntity.ok(noticeRepo.findAll());
+    public ResponseEntity<?> getAllNotices(@AuthenticationPrincipal UserPrincipal principal) {
+        if (ErpTenantGuard.isSuperAdmin(principal)) {
+            return ResponseEntity.ok(noticeRepo.findAll());
+        }
+        String cidStr = String.valueOf(ErpTenantGuard.requireCommunityId(principal));
+        return ResponseEntity.ok(noticeRepo.findAll().stream()
+                .filter(n -> cidStr.equals(n.getCommunityId()))
+                .toList());
     }
 
     @GetMapping("/notices/{id}")
-    public ResponseEntity<?> getNotice(@PathVariable Long id) {
-        return ResponseEntity.ok(noticeRepo.findById(id));
+    public ResponseEntity<?> getNotice(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        StatutoryNotice notice = noticeRepo.findById(id).orElse(null);
+        if (notice == null) {
+            return ResponseEntity.notFound().build();
+        }
+        verifyStringCommunity(principal, notice.getCommunityId());
+        return ResponseEntity.ok(Optional.of(notice));
     }
 
     @GetMapping("/receipts/{noticeId}")
-    public ResponseEntity<?> getReceipts(@PathVariable Long noticeId) {
+    public ResponseEntity<?> getReceipts(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long noticeId) {
+        noticeRepo.findById(noticeId).ifPresent(n -> verifyStringCommunity(principal, n.getCommunityId()));
         return ResponseEntity.ok(receiptRepo.findByNoticeId(noticeId));
     }
 
     @GetMapping("/audience/groups")
-    public ResponseEntity<?> getAudienceGroups() {
-        return ResponseEntity.ok(groupRepo.findAll());
+    public ResponseEntity<?> getAudienceGroups(@AuthenticationPrincipal UserPrincipal principal) {
+        if (ErpTenantGuard.isSuperAdmin(principal)) {
+            return ResponseEntity.ok(groupRepo.findAll());
+        }
+        String cidStr = String.valueOf(ErpTenantGuard.requireCommunityId(principal));
+        return ResponseEntity.ok(groupRepo.findAll().stream()
+                .filter(g -> cidStr.equals(g.getCommunityId()))
+                .toList());
     }
 
     @GetMapping("/audience/{groupId}/members")
-    public ResponseEntity<?> getGroupMembers(@PathVariable Long groupId) {
+    public ResponseEntity<?> getGroupMembers(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long groupId) {
+        groupRepo.findById(groupId).ifPresent(g -> verifyStringCommunity(principal, g.getCommunityId()));
         return ResponseEntity.ok(memberRepo.findByAudienceGroupId(groupId));
     }
 
     @GetMapping("/audience/{groupId}/rules")
-    public ResponseEntity<?> getGroupRules(@PathVariable Long groupId) {
+    public ResponseEntity<?> getGroupRules(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long groupId) {
+        groupRepo.findById(groupId).ifPresent(g -> verifyStringCommunity(principal, g.getCommunityId()));
         return ResponseEntity.ok(ruleRepo.findByAudienceGroupIdOrderByRuleOrder(groupId));
+    }
+
+    private void verifyStringCommunity(UserPrincipal principal, String rawCommunityId) {
+        if (ErpTenantGuard.isSuperAdmin(principal)) {
+            return;
+        }
+        Long callerCid = ErpTenantGuard.requireCommunityId(principal);
+        if (rawCommunityId == null || !String.valueOf(callerCid).equals(rawCommunityId.trim())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community statutory notice access denied.");
+        }
     }
 
     @PostMapping("/seed-demo")

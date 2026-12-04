@@ -6,14 +6,21 @@ import com.manacommunity.api.cfbos.treasury.enums.ReconciliationStatus;
 import com.manacommunity.api.cfbos.treasury.parser.Camt053BankStatementParser;
 import com.manacommunity.api.cfbos.treasury.parser.Mt940BankStatementParser;
 import com.manacommunity.api.cfbos.treasury.repository.BankStatementTransactionRepository;
+import com.manacommunity.api.finance.entity.ChequePaymentRecord;
+import com.manacommunity.api.finance.repository.ChequePaymentRecordRepository;
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.model.Invoice;
+import com.manacommunity.api.repository.InvoiceRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -23,6 +30,12 @@ public class BankStatementReconciliationService {
     private final Camt053BankStatementParser camt053Parser;
     private final BankStatementTransactionRepository transactionRepository;
 
+    @Autowired(required = false)
+    private InvoiceRepository invoiceRepository;
+
+    @Autowired(required = false)
+    private ChequePaymentRecordRepository chequeRepository;
+
     @Transactional
     public BankStatementUploadResponse processStatement(String content, String filename, Community community) {
         List<BankStatementTransaction> parsed;
@@ -31,6 +44,14 @@ public class BankStatementReconciliationService {
         } else {
             parsed = mt940Parser.parse(content, community);
         }
+
+        List<Invoice> communityInvoices = (invoiceRepository != null && community != null && community.getId() != null)
+                ? invoiceRepository.findByCommunityIdAndStatusOrderByGeneratedAtDesc(
+                        community.getId(), "PAID", PageRequest.of(0, 1000)).getContent()
+                : List.of();
+        List<ChequePaymentRecord> communityCheques = (chequeRepository != null && community != null && community.getId() != null)
+                ? chequeRepository.findByCommunityIdAndStatusOrderByCreatedAtDesc(community.getId(), "CLEARED")
+                : List.of();
 
         BigDecimal totalCr = BigDecimal.ZERO;
         BigDecimal totalDr = BigDecimal.ZERO;
@@ -43,11 +64,37 @@ public class BankStatementReconciliationService {
                 totalDr = totalDr.add(tx.getAmount());
             }
 
-            if (tx.getDetectedFlatNumber() != null && !tx.getDetectedFlatNumber().isBlank()) {
-                tx.setStatus(ReconciliationStatus.MATCHED_AUTO);
-                tx.setConfidenceScore(0.95);
-                autoMatched++;
+            if ("CR".equalsIgnoreCase(tx.getEntryType()) && tx.getAmount() != null) {
+                Optional<ChequePaymentRecord> chequeMatch = communityCheques.stream()
+                        .filter(c -> c.getAmount() != null && c.getAmount().compareTo(tx.getAmount()) == 0)
+                        .filter(c -> tx.getReferenceNumber() != null && c.getChequeNumber() != null
+                                && tx.getReferenceNumber().contains(c.getChequeNumber()))
+                        .findFirst();
+                if (chequeMatch.isPresent()) {
+                    tx.setMatchedPaymentId(chequeMatch.get().getId());
+                    tx.setMatchedInvoiceId(chequeMatch.get().getInvoiceId());
+                    tx.setStatus(ReconciliationStatus.MATCHED_AUTO);
+                    tx.setConfidenceScore(0.98);
+                    autoMatched++;
+                    continue;
+                }
+
+                Optional<Invoice> invoiceMatch = communityInvoices.stream()
+                        .filter(inv -> inv.getTotalAmount() != null && inv.getTotalAmount().compareTo(tx.getAmount()) == 0)
+                        .filter(inv -> (tx.getDetectedFlatNumber() != null && inv.getResident() != null
+                                && tx.getDetectedFlatNumber().equalsIgnoreCase(inv.getResident().getFlatNo()))
+                                || (tx.getReferenceNumber() != null && inv.getInvoiceNumber() != null
+                                && tx.getReferenceNumber().contains(inv.getInvoiceNumber())))
+                        .findFirst();
+                if (invoiceMatch.isPresent()) {
+                    tx.setMatchedInvoiceId(invoiceMatch.get().getId());
+                    tx.setStatus(ReconciliationStatus.MATCHED_AUTO);
+                    tx.setConfidenceScore(0.95);
+                    autoMatched++;
+                    continue;
+                }
             }
+            tx.setStatus(ReconciliationStatus.UNMATCHED);
         }
 
         transactionRepository.saveAll(parsed);

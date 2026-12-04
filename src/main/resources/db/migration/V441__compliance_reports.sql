@@ -1,4 +1,4 @@
-CREATE TABLE compliance_report_configs (
+CREATE TABLE IF NOT EXISTS compliance_report_configs (
   id           BIGSERIAL PRIMARY KEY,
   community_id BIGINT NOT NULL,
   report_type  VARCHAR(50) NOT NULL,
@@ -10,7 +10,7 @@ CREATE TABLE compliance_report_configs (
   UNIQUE(community_id, report_type)
 );
 
-CREATE TABLE generated_reports (
+CREATE TABLE IF NOT EXISTS generated_reports (
   id           BIGSERIAL PRIMARY KEY,
   community_id BIGINT NOT NULL,
   report_type  VARCHAR(50) NOT NULL,
@@ -24,4 +24,4 @@ CREATE TABLE generated_reports (
   metadata     JSONB
 );
 
-CREATE INDEX idx_reports_community ON generated_reports(community_id, report_type, generated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reports_community ON generated_reports(community_id, report_type, generated_at DESC);

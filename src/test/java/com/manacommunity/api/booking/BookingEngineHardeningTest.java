@@ -112,7 +112,7 @@ class BookingEngineHardeningTest {
 
         maintenanceService = new MaintenanceService(maintenanceRepo, resourceRepo);
         amenityController = new AmenityBookingController(
-                facilityRepo, slotBookingService, waitlistPromotionService, tenantGuard);
+                facilityRepo, slotBookingService, waitlistPromotionService, tenantGuard, slotRepo);
 
         community = Community.builder().id(101L).name("Palm Meadows").organizationId(1L).build();
         resident = AppUser.builder().id(42L).fullName("Ananya").email("a@test.com").role("USER").flatNo("A-101").community(community).build();

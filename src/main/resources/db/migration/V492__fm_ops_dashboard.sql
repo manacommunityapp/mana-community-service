@@ -1,7 +1,7 @@
 -- FM / Committee Operations Dashboard support tables
 
 -- FM-level alert thresholds per community
-CREATE TABLE fm_ops_alert_configs (
+CREATE TABLE IF NOT EXISTS fm_ops_alert_configs (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT      NOT NULL,
     metric_key      VARCHAR(80) NOT NULL,
@@ -24,11 +24,11 @@ FROM (VALUES
 ON CONFLICT DO NOTHING;
 
 -- Daily FM ops snapshot (richer than community_manager_snapshots)
-CREATE TABLE fm_ops_snapshots (
+CREATE TABLE IF NOT EXISTS fm_ops_snapshots (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT      NOT NULL,
     snapshot_json   TEXT        NOT NULL,
     captured_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX uq_fm_ops_snapshot_community
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fm_ops_snapshot_community
     ON fm_ops_snapshots (community_id);

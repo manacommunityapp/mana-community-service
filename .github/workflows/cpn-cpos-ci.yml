@@ -1,0 +1,84 @@
+name: CPN and CPOS Services CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - "services/cpn-service/**"
+      - "services/cpos-service/**"
+      - ".github/workflows/cpn-cpos-ci.yml"
+  push:
+    branches: [main, develop]
+    paths:
+      - "services/cpn-service/**"
+      - "services/cpos-service/**"
+      - ".github/workflows/cpn-cpos-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cpn-cpos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  maven-verify:
+    name: Verify ${{ matrix.service }} independently
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [cpn-service, cpos-service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: services/${{ matrix.service }}/pom.xml
+      - name: Maven verify
+        run: mvn --batch-mode --no-transfer-progress -f services/${{ matrix.service }}/pom.xml verify
+
+  container-security:
+    name: Build and scan ${{ matrix.service }} container
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [cpn-service, cpos-service]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan service source and configuration
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          scan-type: fs
+          scan-ref: services/${{ matrix.service }}
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Build image
+        run: docker build --pull --tag mana/${{ matrix.service }}:${{ github.sha }} services/${{ matrix.service }}
+      - uses: aquasecurity/trivy-action@0.36.0
+        with:
+          scan-type: image
+          image-ref: mana/${{ matrix.service }}:${{ github.sha }}
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    name: Review service dependency changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

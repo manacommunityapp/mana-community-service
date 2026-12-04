@@ -33,114 +33,219 @@ class ScorecardController {
     /** GET /api/sports/matches/{matchId}/scorecard */
     @GetMapping("/scorecard")
     public ResponseEntity<Map<String, Object>> getScorecard(@PathVariable Long matchId) {
-        try {
-            Object sc = em.createQuery("SELECT s FROM CricketScorecard s WHERE s.matchId=:id")
-                .setParameter("id", matchId).getSingleResult();
-            return ResponseEntity.ok(buildScorecardDto(sc, matchId));
-        } catch (NoResultException e) {
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = em.createNativeQuery(
+            "SELECT id, result, mom_player_id, mom_player_name, mom_contribution " +
+            "FROM cricket_scorecard WHERE match_id = :id LIMIT 1")
+            .setParameter("id", matchId)
+            .getResultList();
+        if (rows.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
+        return ResponseEntity.ok(buildScorecardDto(rows.get(0), matchId));
     }
 
     /** PUT /api/sports/matches/{matchId}/scorecard — admin/scorer only */
     @PutMapping("/scorecard")
     @Transactional
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','MODERATOR')")
     public ResponseEntity<Map<String, Object>> saveScorecard(
             @PathVariable Long matchId,
             @RequestBody Map<String, Object> body) {
-        try {
-            Object sc = em.createQuery("SELECT s FROM CricketScorecard s WHERE s.matchId=:id")
-                .setParameter("id", matchId).getSingleResult();
-            updateScorecard(sc, body);
-            em.merge(sc);
-        } catch (NoResultException e) {
-            // Create new
-            createScorecard(matchId, body);
+        String result = body.get("result") != null ? body.get("result").toString() : null;
+        @SuppressWarnings("unchecked")
+        Map<String, Object> mom = body.get("manOfMatch") instanceof Map<?, ?> m
+            ? (Map<String, Object>) m : null;
+        Long momPlayerId = mom != null && mom.get("playerId") != null
+            ? Long.parseLong(mom.get("playerId").toString()) : null;
+        String momPlayerName = mom != null && mom.get("playerName") != null
+            ? mom.get("playerName").toString() : (mom != null && mom.get("name") != null ? mom.get("name").toString() : null);
+        String momContribution = mom != null && mom.get("contribution") != null
+            ? mom.get("contribution").toString() : (mom != null && mom.get("performance") != null ? mom.get("performance").toString() : null);
+
+        @SuppressWarnings("unchecked")
+        List<Number> existingIds = em.createNativeQuery(
+            "SELECT id FROM cricket_scorecard WHERE match_id = :id LIMIT 1")
+            .setParameter("id", matchId)
+            .getResultList();
+
+        Long scorecardId;
+        if (existingIds.isEmpty()) {
+            Object insertedId = em.createNativeQuery(
+                "INSERT INTO cricket_scorecard (match_id, result, mom_player_id, mom_player_name, mom_contribution) " +
+                "VALUES (:m, :res, :mpid, :mname, :mcontrib) RETURNING id")
+                .setParameter("m", matchId)
+                .setParameter("res", result)
+                .setParameter("mpid", momPlayerId)
+                .setParameter("mname", momPlayerName)
+                .setParameter("mcontrib", momContribution)
+                .getSingleResult();
+            scorecardId = ((Number) insertedId).longValue();
+        } else {
+            scorecardId = existingIds.get(0).longValue();
+            em.createNativeQuery(
+                "UPDATE cricket_scorecard SET result = :res, mom_player_id = :mpid, " +
+                "mom_player_name = :mname, mom_contribution = :mcontrib WHERE id = :id")
+                .setParameter("res", result)
+                .setParameter("mpid", momPlayerId)
+                .setParameter("mname", momPlayerName)
+                .setParameter("mcontrib", momContribution)
+                .setParameter("id", scorecardId)
+                .executeUpdate();
         }
+
+        upsertInningsIfPresent(scorecardId, 1, body.get("firstInnings"));
+        upsertInningsIfPresent(scorecardId, 2, body.get("secondInnings"));
         return getScorecard(matchId);
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> buildScorecardDto(Object sc, Long matchId) {
-        var cls = sc.getClass();
+    private void upsertInningsIfPresent(Long scorecardId, int inningsNo, Object inningsObj) {
+        if (!(inningsObj instanceof Map<?, ?> rawInnings)) return;
+        Map<String, Object> inn = (Map<String, Object>) rawInnings;
+        em.createNativeQuery("DELETE FROM batting_entry WHERE scorecard_id = :sc AND innings_no = :n")
+            .setParameter("sc", scorecardId).setParameter("n", inningsNo).executeUpdate();
+        em.createNativeQuery("DELETE FROM bowling_entry WHERE scorecard_id = :sc AND innings_no = :n")
+            .setParameter("sc", scorecardId).setParameter("n", inningsNo).executeUpdate();
+
+        String teamName = inn.get("battingTeamName") != null ? inn.get("battingTeamName").toString() : null;
+        int totalRuns = toInt(inn.get("totalRuns"));
+        int wickets = toInt(inn.get("wickets"));
+        String overs = inn.get("overs") != null ? inn.get("overs").toString() : "0.0";
+        int extras = toInt(inn.get("extras"));
+
+        if (inn.get("batting") instanceof List<?> battingList) {
+            int pos = 1;
+            for (Object item : battingList) {
+                if (!(item instanceof Map<?, ?> b)) continue;
+                int runs = toInt(b.get("runs"));
+                int balls = toInt(b.get("balls"));
+                double sr = balls > 0 ? Math.round((runs * 10000.0) / balls) / 100.0 : 0.0;
+                em.createNativeQuery(
+                    "INSERT INTO batting_entry (scorecard_id, innings_no, batting_team_name, total_runs, wickets, overs, extras, " +
+                    "player_name, runs, balls, fours, sixes, strike_rate, dismissal, is_not_out, position) " +
+                    "VALUES (:sc, :n, :team, :tr, :wk, :ov, :ex, :pname, :r, :b, :f, :s, :sr, :dis, :no, :pos)")
+                    .setParameter("sc", scorecardId).setParameter("n", inningsNo)
+                    .setParameter("team", teamName).setParameter("tr", totalRuns)
+                    .setParameter("wk", wickets).setParameter("ov", overs).setParameter("ex", extras)
+                    .setParameter("pname", b.get("playerName") != null ? b.get("playerName").toString() : "Batter")
+                    .setParameter("r", runs).setParameter("b", balls)
+                    .setParameter("f", toInt(b.get("fours"))).setParameter("s", toInt(b.get("sixes")))
+                    .setParameter("sr", BigDecimal.valueOf(sr))
+                    .setParameter("dis", b.get("dismissal") != null ? b.get("dismissal").toString() : null)
+                    .setParameter("no", Boolean.TRUE.equals(b.get("isNotOut")))
+                    .setParameter("pos", b.get("position") != null ? toInt(b.get("position")) : pos)
+                    .executeUpdate();
+                pos++;
+            }
+        }
+
+        if (inn.get("bowling") instanceof List<?> bowlingList) {
+            for (Object item : bowlingList) {
+                if (!(item instanceof Map<?, ?> bw)) continue;
+                double ovVal = bw.get("overs") instanceof Number n ? n.doubleValue() : 0.0;
+                int bwRuns = toInt(bw.get("runs"));
+                double econ = ovVal > 0 ? Math.round((bwRuns * 100.0) / ovVal) / 100.0 : 0.0;
+                em.createNativeQuery(
+                    "INSERT INTO bowling_entry (scorecard_id, innings_no, player_name, overs, maidens, runs, wickets, wides, no_balls, economy) " +
+                    "VALUES (:sc, :n, :pname, :ov, :md, :r, :wk, :wd, :nb, :ec)")
+                    .setParameter("sc", scorecardId).setParameter("n", inningsNo)
+                    .setParameter("pname", bw.get("playerName") != null ? bw.get("playerName").toString() : "Bowler")
+                    .setParameter("ov", BigDecimal.valueOf(ovVal))
+                    .setParameter("md", toInt(bw.get("maidens")))
+                    .setParameter("r", bwRuns).setParameter("wk", toInt(bw.get("wickets")))
+                    .setParameter("wd", toInt(bw.get("wides"))).setParameter("nb", toInt(bw.get("noBalls")))
+                    .setParameter("ec", BigDecimal.valueOf(econ))
+                    .executeUpdate();
+            }
+        }
+    }
+
+    private Map<String, Object> buildScorecardDto(Object[] sc, Long matchId) {
+        Long scId = ((Number) sc[0]).longValue();
         Map<String, Object> dto = new LinkedHashMap<>();
         dto.put("matchId", matchId);
-        dto.put("result",  getF(sc, cls, "result"));
-        dto.put("manOfMatch", buildMom(sc, cls));
+        dto.put("result", sc[1]);
+        dto.put("manOfMatch", buildMom(sc[2], sc[3], sc[4]));
 
-        // Get innings from batting/bowling entries
-        dto.put("firstInnings",  buildInnings(sc, 1));
-        dto.put("secondInnings", buildInnings(sc, 2));
+        Map<String, Object> first = buildInnings(scId, 1);
+        Map<String, Object> second = buildInnings(scId, 2);
+        dto.put("firstInnings", first);
+        dto.put("secondInnings", second);
+        List<Map<String, Object>> innings = new ArrayList<>();
+        if (first != null) innings.add(first);
+        if (second != null) innings.add(second);
+        dto.put("innings", innings);
         return dto;
     }
 
-    private Map<String, Object> buildMom(Object sc, Class<?> cls) {
-        Object pid  = getF(sc, cls, "momPlayerId");
-        Object name = getF(sc, cls, "momPlayerName");
-        Object contrib = getF(sc, cls, "momContribution");
+    private Map<String, Object> buildMom(Object pid, Object name, Object contrib) {
         if (pid == null && name == null) return null;
-        return Map.of("playerId", pid, "playerName", name != null ? name : "",
-                      "contribution", contrib != null ? contrib : "");
+        Map<String, Object> mom = new LinkedHashMap<>();
+        mom.put("playerId", pid);
+        mom.put("playerName", name != null ? name : "");
+        mom.put("contribution", contrib != null ? contrib : "");
+        return mom;
     }
 
     @SuppressWarnings("unchecked")
-    private Map<String, Object> buildInnings(Object sc, int inningsNum) {
-        var scId = getF(sc, sc.getClass(), "id");
-        List<Object> batting = em.createQuery(
-            "SELECT b FROM BattingEntry b WHERE b.scorecard.id=:id AND b.inningsNumber=:n ORDER BY b.position")
+    private Map<String, Object> buildInnings(Long scId, int inningsNum) {
+        List<Object[]> batting = em.createNativeQuery(
+            "SELECT id, batting_team_name, total_runs, wickets, overs, extras, player_name, runs, balls, fours, sixes, strike_rate, dismissal, is_not_out, position " +
+            "FROM batting_entry WHERE scorecard_id = :id AND innings_no = :n ORDER BY position ASC")
             .setParameter("id", scId).setParameter("n", inningsNum).getResultList();
-        List<Object> bowling = em.createQuery(
-            "SELECT b FROM BowlingEntry b WHERE b.scorecard.id=:id AND b.inningsNumber=:n")
+        List<Object[]> bowling = em.createNativeQuery(
+            "SELECT id, player_name, overs, maidens, runs, wickets, economy, wides, no_balls " +
+            "FROM bowling_entry WHERE scorecard_id = :id AND innings_no = :n ORDER BY id ASC")
             .setParameter("id", scId).setParameter("n", inningsNum).getResultList();
         if (batting.isEmpty() && bowling.isEmpty()) return null;
 
-        String teamName = batting.isEmpty() ? "" : (String) getF(batting.get(0), batting.get(0).getClass(), "battingTeamName");
-        Object runs     = batting.isEmpty() ? 0  : getF(batting.get(0), batting.get(0).getClass(), "totalRuns");
-        Object wickets  = batting.isEmpty() ? 0  : getF(batting.get(0), batting.get(0).getClass(), "wickets");
-        Object overs    = batting.isEmpty() ? "" : getF(batting.get(0), batting.get(0).getClass(), "overs");
+        String teamName = batting.isEmpty() || batting.get(0)[1] == null ? "" : batting.get(0)[1].toString();
+        int runs = batting.isEmpty() ? 0 : toInt(batting.get(0)[2]);
+        int wickets = batting.isEmpty() ? 0 : toInt(batting.get(0)[3]);
+        String overs = batting.isEmpty() || batting.get(0)[4] == null ? "" : batting.get(0)[4].toString();
 
         return Map.of(
-            "inningsNumber",   inningsNum,
-            "battingTeamName", teamName != null ? teamName : "",
-            "totalRuns",       runs     != null ? runs     : 0,
-            "wickets",         wickets  != null ? wickets  : 0,
-            "overs",           overs    != null ? overs    : "",
-            "batting",  batting.stream().map(this::toBattingDto).collect(Collectors.toList()),
-            "bowling",  bowling.stream().map(this::toBowlingDto).collect(Collectors.toList())
+            "inningsNumber", inningsNum,
+            "battingTeamName", teamName,
+            "totalRuns", runs,
+            "wickets", wickets,
+            "overs", overs,
+            "batting", batting.stream().map(this::toBattingDto).collect(Collectors.toList()),
+            "bowling", bowling.stream().map(this::toBowlingDto).collect(Collectors.toList())
         );
     }
 
-    private Map<String, Object> toBattingDto(Object b) {
-        var c = b.getClass();
-        return mapOf("id", getF(b,c,"id"), "playerName", getF(b,c,"playerName"),
-            "runs", getF(b,c,"runs"), "balls", getF(b,c,"balls"),
-            "fours", getF(b,c,"fours"), "sixes", getF(b,c,"sixes"),
-            "strikeRate", getF(b,c,"strikeRate"), "dismissal", getF(b,c,"dismissal"),
-            "isNotOut", getF(b,c,"isNotOut"), "position", getF(b,c,"position"));
+    private Map<String, Object> toBattingDto(Object[] b) {
+        return mapOf(
+            "id", b[0], "playerName", b[6],
+            "runs", toInt(b[7]), "balls", toInt(b[8]),
+            "fours", toInt(b[9]), "sixes", toInt(b[10]),
+            "strikeRate", b[11] != null ? ((Number) b[11]).doubleValue() : 0.0,
+            "dismissal", b[12], "isNotOut", Boolean.TRUE.equals(b[13]),
+            "position", toInt(b[14])
+        );
     }
 
-    private Map<String, Object> toBowlingDto(Object b) {
-        var c = b.getClass();
-        return mapOf("id", getF(b,c,"id"), "playerName", getF(b,c,"playerName"),
-            "overs", getF(b,c,"overs"), "maidens", getF(b,c,"maidens"),
-            "runs", getF(b,c,"runs"), "wickets", getF(b,c,"wickets"),
-            "economy", getF(b,c,"economy"), "wides", getF(b,c,"wides"),
-            "noBalls", getF(b,c,"noBalls"));
+    private Map<String, Object> toBowlingDto(Object[] b) {
+        return mapOf(
+            "id", b[0], "playerName", b[1],
+            "overs", b[2] != null ? ((Number) b[2]).doubleValue() : 0.0,
+            "maidens", toInt(b[3]),
+            "runs", toInt(b[4]), "wickets", toInt(b[5]),
+            "economy", b[6] != null ? ((Number) b[6]).doubleValue() : 0.0,
+            "wides", toInt(b[7]), "noBalls", toInt(b[8])
+        );
     }
 
-    private void updateScorecard(Object sc, Map<String, Object> body) { /* merge fields */ }
-    private void createScorecard(Long matchId, Map<String, Object> body) { /* persist new entity */ }
-
-    private Object getF(Object o, Class<?> c, String f) {
-        try { var field = c.getDeclaredField(f); field.setAccessible(true); return field.get(o); }
-        catch (Exception e) { return null; }
+    private static int toInt(Object o) {
+        return o instanceof Number n ? n.intValue() : 0;
     }
 
     @SafeVarargs
     private static Map<String, Object> mapOf(Object... kv) {
         Map<String, Object> m = new LinkedHashMap<>();
-        for (int i = 0; i < kv.length - 1; i += 2) m.put((String)kv[i], kv[i+1]);
+        for (int i = 0; i < kv.length - 1; i += 2) m.put((String) kv[i], kv[i + 1]);
         return m;
     }
 }
@@ -162,16 +267,30 @@ class MatchPhotoController {
     @GetMapping
     public ResponseEntity<List<Map<String, Object>>> getPhotos(@PathVariable Long matchId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
+        Long currentUserId = principal != null ? loggedInUserService.resolve(principal).getId() : -1L;
         @SuppressWarnings("unchecked")
-        List<Object> photos = em.createQuery(
-            "SELECT p FROM MatchPhoto p WHERE p.matchId=:id ORDER BY p.createdAt DESC")
-            .setParameter("id", matchId).getResultList();
-        return ResponseEntity.ok(photos.stream().map(p -> toDto(p, user.getId())).collect(Collectors.toList()));
+        List<Object[]> photos = em.createNativeQuery(
+            "SELECT mp.id, mp.image_url, mp.caption, mp.like_count, mp.uploaded_by_id, " +
+            "COALESCE(u.full_name, 'Resident') AS uploader_name, mp.created_at, " +
+            "EXISTS(SELECT 1 FROM match_photo_like mpl WHERE mpl.photo_id = mp.id AND mpl.user_id = :uid) AS is_liked " +
+            "FROM match_photo mp " +
+            "LEFT JOIN app_user u ON u.id = mp.uploaded_by_id " +
+            "WHERE mp.match_id = :matchId " +
+            "ORDER BY mp.created_at DESC")
+            .setParameter("uid", currentUserId)
+            .setParameter("matchId", matchId)
+            .getResultList();
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object[] row : photos) {
+            result.add(toDto(row, matchId));
+        }
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Transactional
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Map<String, Object>> uploadPhoto(
             @PathVariable Long matchId,
             @RequestParam("file") MultipartFile file,
@@ -198,17 +317,22 @@ class MatchPhotoController {
             file.transferTo(dir.resolve(filename).toFile());
             String url = baseUrl + "/uploads/sports/photos/" + filename;
 
-            // Persist entity via JPQL (entity class in sports.model package)
-            em.createNativeQuery(
-                "INSERT INTO match_photo (match_id, uploaded_by_id, image_url, caption, like_count, created_at)" +
-                " VALUES (?,?,?,?,0,NOW())")
-                .setParameter(1, matchId).setParameter(2, user.getId())
-                .setParameter(3, url).setParameter(4, caption)
-                .executeUpdate();
+            Object[] saved = (Object[]) em.createNativeQuery(
+                "INSERT INTO match_photo (match_id, uploaded_by_id, image_url, caption, like_count, created_at) " +
+                "VALUES (:m, :uid, :url, :cap, 0, NOW()) " +
+                "RETURNING id, image_url, caption, like_count, uploaded_by_id, created_at")
+                .setParameter("m", matchId)
+                .setParameter("uid", user.getId())
+                .setParameter("url", url)
+                .setParameter("cap", caption)
+                .getSingleResult();
 
-            Object saved = em.createQuery("SELECT p FROM MatchPhoto p WHERE p.imageUrl=:u")
-                .setParameter("u", url).getSingleResult();
-            return ResponseEntity.status(201).body(toDto(saved, user.getId()));
+            Object[] dtoRow = new Object[] {
+                saved[0], saved[1], saved[2], saved[3], saved[4],
+                user.getFullName() != null ? user.getFullName() : "Resident",
+                saved[5], Boolean.FALSE
+            };
+            return ResponseEntity.status(201).body(toDto(dtoRow, matchId));
         } catch (Exception e) {
             log.error("Photo upload failed", e);
             return ResponseEntity.status(500).build();
@@ -217,58 +341,63 @@ class MatchPhotoController {
 
     @PostMapping("/{photoId}/like")
     @Transactional
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> toggleLike(@PathVariable Long matchId,
             @PathVariable Long photoId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Long count = (Long) em.createQuery(
-            "SELECT COUNT(l) FROM MatchPhotoLike l WHERE l.photoId=:p AND l.user.id=:u")
+        Number count = (Number) em.createNativeQuery(
+            "SELECT COUNT(*) FROM match_photo_like WHERE photo_id = :p AND user_id = :u")
             .setParameter("p", photoId).setParameter("u", user.getId()).getSingleResult();
-        if (count > 0) {
-            em.createQuery("DELETE FROM MatchPhotoLike l WHERE l.photoId=:p AND l.user.id=:u")
+        if (count != null && count.longValue() > 0) {
+            em.createNativeQuery("DELETE FROM match_photo_like WHERE photo_id = :p AND user_id = :u")
                 .setParameter("p", photoId).setParameter("u", user.getId()).executeUpdate();
-            em.createQuery("UPDATE MatchPhoto p SET p.likeCount=GREATEST(p.likeCount-1,0) WHERE p.id=:id")
-                .setParameter("id", photoId).executeUpdate();
+            em.createNativeQuery("UPDATE match_photo SET like_count = GREATEST(like_count - 1, 0) WHERE id = :id AND match_id = :m")
+                .setParameter("id", photoId).setParameter("m", matchId).executeUpdate();
         } else {
-            em.createNativeQuery("INSERT INTO match_photo_like (photo_id, user_id) VALUES (?,?)")
-                .setParameter(1, photoId).setParameter(2, user.getId()).executeUpdate();
-            em.createQuery("UPDATE MatchPhoto p SET p.likeCount=p.likeCount+1 WHERE p.id=:id")
-                .setParameter("id", photoId).executeUpdate();
+            em.createNativeQuery("INSERT INTO match_photo_like (photo_id, user_id) VALUES (:p, :u) ON CONFLICT DO NOTHING")
+                .setParameter("p", photoId).setParameter("u", user.getId()).executeUpdate();
+            em.createNativeQuery("UPDATE match_photo SET like_count = like_count + 1 WHERE id = :id AND match_id = :m")
+                .setParameter("id", photoId).setParameter("m", matchId).executeUpdate();
         }
         return ResponseEntity.ok().build();
     }
 
     @DeleteMapping("/{photoId}")
     @Transactional
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> deletePhoto(@PathVariable Long matchId,
             @PathVariable Long photoId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        int deleted = em.createQuery(
-            "DELETE FROM MatchPhoto p WHERE p.id=:id AND p.uploadedBy.id=:uid")
-            .setParameter("id", photoId).setParameter("uid", user.getId()).executeUpdate();
+        int deleted = em.createNativeQuery(
+            "DELETE FROM match_photo WHERE id = :id AND match_id = :m AND uploaded_by_id = :uid")
+            .setParameter("id", photoId).setParameter("m", matchId).setParameter("uid", user.getId()).executeUpdate();
         return deleted > 0 ? ResponseEntity.noContent().build() : ResponseEntity.status(403).build();
     }
 
-    private Map<String, Object> toDto(Object p, Long currentUserId) {
-        var c = p.getClass();
-        Long pid = (Long) getF(p, c, "id");
-        Long uploaderId = null;
-        try { uploaderId = (Long) p.getClass().getDeclaredMethod("getUploadedBy")
-            .invoke(p).getClass().getDeclaredMethod("getId").invoke(
-                p.getClass().getDeclaredMethod("getUploadedBy").invoke(p)); } catch (Exception ignored) {}
-        boolean liked = em.createQuery(
-            "SELECT COUNT(l) FROM MatchPhotoLike l WHERE l.photoId=:p AND l.user.id=:u", Long.class)
-            .setParameter("p", pid).setParameter("u", currentUserId).getSingleResult() > 0;
-        return Map.of("id", pid, "imageUrl", getF(p,c,"imageUrl"), "caption", Optional.ofNullable(getF(p,c,"caption")).orElse(""),
-            "likeCount", getF(p,c,"likeCount"), "isLiked", liked,
-            "uploaderName", "Resident", "uploadedById", uploaderId != null ? uploaderId : 0,
-            "createdAt", getF(p,c,"createdAt"));
-    }
+    private Map<String, Object> toDto(Object[] row, Long matchId) {
+        Long pid = ((Number) row[0]).longValue();
+        String imageUrl = row[1] != null ? row[1].toString() : "";
+        String caption = row[2] != null ? row[2].toString() : "";
+        int likeCount = row[3] instanceof Number n ? n.intValue() : 0;
+        long uploadedById = row[4] instanceof Number n ? n.longValue() : 0L;
+        String uploaderName = row[5] != null ? row[5].toString() : "Resident";
+        Object createdAt = row[6];
+        boolean isLiked = Boolean.TRUE.equals(row[7]);
 
-    private Object getF(Object o, Class<?> c, String f) {
-        try { var field = c.getDeclaredField(f); field.setAccessible(true); return field.get(o); }
-        catch (Exception e) { return null; }
+        Map<String, Object> dto = new LinkedHashMap<>();
+        dto.put("id", pid);
+        dto.put("matchId", matchId);
+        dto.put("imageUrl", imageUrl);
+        dto.put("url", imageUrl);
+        dto.put("caption", caption);
+        dto.put("likeCount", likeCount);
+        dto.put("isLiked", isLiked);
+        dto.put("uploaderName", uploaderName);
+        dto.put("uploadedById", uploadedById);
+        dto.put("createdAt", createdAt);
+        return dto;
     }
 }
 
@@ -284,59 +413,108 @@ class MatchRatingController {
     @GetMapping
     public ResponseEntity<Map<String, Object>> getRatings(@PathVariable Long matchId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        boolean hasRated = ((Long) em.createQuery(
-            "SELECT COUNT(r) FROM MatchPlayerRating r WHERE r.matchId=:m AND r.rater.id=:u", Long.class)
-            .setParameter("m", matchId).setParameter("u", user.getId()).getSingleResult()) > 0;
+        Long currentUserId = principal != null ? loggedInUserService.resolve(principal).getId() : null;
+        boolean hasRated = false;
+        if (currentUserId != null) {
+            Number ratedCount = (Number) em.createNativeQuery(
+                "SELECT COUNT(*) FROM match_player_rating WHERE match_id = :m AND rater_id = :u")
+                .setParameter("m", matchId).setParameter("u", currentUserId).getSingleResult();
+            hasRated = ratedCount != null && ratedCount.longValue() > 0;
+        }
 
-        // Check if user participated
-        boolean canRate = !hasRated && ((Long) em.createQuery(
-            "SELECT COUNT(tm) FROM TeamMember tm WHERE tm.team.match.id=:m AND tm.user.id=:u", Long.class)
-            .setParameter("m", matchId).setParameter("u", user.getId()).getSingleResult()) > 0;
-
-        // Get all players in this match
+        // Resolve match roster players via the tournament match's assigned teams
         @SuppressWarnings("unchecked")
-        List<Object> players = em.createQuery(
-            "SELECT DISTINCT tm.user FROM TeamMember tm WHERE tm.team.match.id=:m")
-            .setParameter("m", matchId).getResultList();
+        List<Object[]> playerRows = em.createNativeQuery(
+            "SELECT DISTINCT u.id, COALESCE(u.full_name, p.player_name, 'Player') AS player_name " +
+            "FROM sports_tournament_match stm " +
+            "JOIN sports_auction_player p ON p.assigned_team_id IN (stm.team_a_id, stm.team_b_id) " +
+            "JOIN app_user u ON u.id = p.user_id " +
+            "WHERE stm.id = :m " +
+            "ORDER BY player_name ASC")
+            .setParameter("m", matchId)
+            .getResultList();
 
-        List<Map<String, Object>> playerDtos = players.stream().map(p -> {
-            var pc = p.getClass();
-            Long pid = (Long) getF(p, pc, "id");
-            Double avgRating = em.createQuery(
-                "SELECT AVG(r.stars) FROM MatchPlayerRating r WHERE r.matchId=:m AND r.ratedPlayer.id=:p", Double.class)
-                .setParameter("m", matchId).setParameter("p", pid).getSingleResult();
-            Long ratingCount = em.createQuery(
-                "SELECT COUNT(r) FROM MatchPlayerRating r WHERE r.matchId=:m AND r.ratedPlayer.id=:p", Long.class)
-                .setParameter("m", matchId).setParameter("p", pid).getSingleResult();
-            boolean isMom = ((Long) em.createQuery(
-                "SELECT COUNT(r) FROM MatchPlayerRating r WHERE r.matchId=:m AND r.ratedPlayer.id=:p AND r.isManOfMatch=true", Long.class)
-                .setParameter("m", matchId).setParameter("p", pid).getSingleResult()) > 0;
-            return Map.of("playerId", pid,
-                "playerName", Optional.ofNullable(getF(p, pc, "fullName")).orElse("Player"),
-                "averageRating", avgRating != null ? avgRating : 0.0,
-                "ratingCount", ratingCount,
-                "isManOfMatch", isMom);
-        }).collect(Collectors.toList());
-
-        // Man of match
+        // Aggregate ratings for this match in one query
         @SuppressWarnings("unchecked")
-        List<Object[]> momVotes = em.createQuery(
-            "SELECT r.ratedPlayer.id, r.ratedPlayer.fullName, COUNT(r) FROM MatchPlayerRating r" +
-            " WHERE r.matchId=:m AND r.isManOfMatch=true GROUP BY r.ratedPlayer.id, r.ratedPlayer.fullName ORDER BY COUNT(r) DESC")
-            .setParameter("m", matchId).setMaxResults(1).getResultList();
+        List<Object[]> aggRows = em.createNativeQuery(
+            "SELECT rated_player_id, AVG(stars), COUNT(*), COALESCE(BOOL_OR(is_man_of_match), false) " +
+            "FROM match_player_rating WHERE match_id = :m GROUP BY rated_player_id")
+            .setParameter("m", matchId)
+            .getResultList();
 
-        Map<String, Object> mom = momVotes.isEmpty() ? null :
-            Map.of("playerId", momVotes.get(0)[0], "playerName", momVotes.get(0)[1], "voteCount", momVotes.get(0)[2]);
+        Map<Long, Object[]> aggByPlayer = new HashMap<>();
+        long totalVotes = 0L;
+        for (Object[] agg : aggRows) {
+            if (agg[0] instanceof Number pidNum) {
+                aggByPlayer.put(pidNum.longValue(), agg);
+                if (agg[2] instanceof Number cnt) {
+                    totalVotes += cnt.longValue();
+                }
+            }
+        }
 
-        return ResponseEntity.ok(Map.of(
-            "matchId", matchId, "canRate", canRate, "hasRated", hasRated,
-            "players", playerDtos, "manOfMatch", mom != null ? mom : Map.of()
-        ));
+        boolean userIsParticipant = false;
+        List<Map<String, Object>> playerDtos = new ArrayList<>();
+        for (Object[] row : playerRows) {
+            Long pid = ((Number) row[0]).longValue();
+            if (currentUserId != null && pid.equals(currentUserId)) {
+                userIsParticipant = true;
+            }
+            Object[] agg = aggByPlayer.get(pid);
+            double avgRating = (agg != null && agg[1] instanceof Number n) ? n.doubleValue() : 0.0;
+            long ratingCount = (agg != null && agg[2] instanceof Number n) ? n.longValue() : 0L;
+            boolean isMom = agg != null && Boolean.TRUE.equals(agg[3]);
+
+            Map<String, Object> pd = new LinkedHashMap<>();
+            pd.put("playerId", pid);
+            pd.put("userId", pid);
+            pd.put("playerName", row[1] != null ? row[1].toString() : "Player");
+            pd.put("averageRating", avgRating);
+            pd.put("ratingCount", ratingCount);
+            pd.put("isManOfMatch", isMom);
+            playerDtos.add(pd);
+        }
+
+        boolean canRate = currentUserId != null && !hasRated && userIsParticipant;
+
+        // Man of the Match (most votes)
+        @SuppressWarnings("unchecked")
+        List<Object[]> momVotes = em.createNativeQuery(
+            "SELECT r.rated_player_id, COALESCE(u.full_name, 'Player'), COUNT(*) AS vote_cnt " +
+            "FROM match_player_rating r " +
+            "LEFT JOIN app_user u ON u.id = r.rated_player_id " +
+            "WHERE r.match_id = :m AND r.is_man_of_match = true " +
+            "GROUP BY r.rated_player_id, u.full_name " +
+            "ORDER BY vote_cnt DESC LIMIT 1")
+            .setParameter("m", matchId)
+            .getResultList();
+
+        Map<String, Object> mom = null;
+        if (!momVotes.isEmpty()) {
+            Object[] top = momVotes.get(0);
+            mom = new LinkedHashMap<>();
+            mom.put("playerId", ((Number) top[0]).longValue());
+            mom.put("playerName", top[1] != null ? top[1].toString() : "Player");
+            mom.put("voteCount", ((Number) top[2]).longValue());
+        }
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("matchId", matchId);
+        response.put("totalVotes", totalVotes);
+        response.put("canRate", canRate);
+        response.put("hasRated", hasRated);
+        response.put("players", playerDtos);
+        response.put("manOfMatch", mom != null ? mom : Map.of());
+        if (mom != null) {
+            response.put("mvpUserId", mom.get("playerId"));
+            response.put("mvpName", mom.get("playerName"));
+        }
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping
     @Transactional
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> submitRatings(@PathVariable Long matchId,
             @RequestBody Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -346,24 +524,29 @@ class MatchRatingController {
         if (ratings == null || ratings.isEmpty()) return ResponseEntity.badRequest().build();
 
         for (var r : ratings) {
-            Long playerId = Long.parseLong(r.get("playerId").toString());
-            int stars = Integer.parseInt(r.get("stars").toString());
+            Object rawPlayerId = r.get("playerId") != null ? r.get("playerId") : r.get("userId");
+            Object rawStars = r.get("stars") != null ? r.get("stars") : r.get("rating");
+            if (rawPlayerId == null || rawStars == null) return ResponseEntity.badRequest().build();
+
+            long playerId = Long.parseLong(rawPlayerId.toString());
+            int stars = Integer.parseInt(rawStars.toString());
+            if (stars < 1 || stars > 5) return ResponseEntity.badRequest().build();
+
             String reaction = r.get("reaction") != null ? r.get("reaction").toString() : null;
-            boolean isMom = Boolean.parseBoolean(r.getOrDefault("isManOfMatch","false").toString());
+            boolean isMom = Boolean.parseBoolean(String.valueOf(r.getOrDefault("isManOfMatch", false)));
 
             em.createNativeQuery(
-                "INSERT INTO match_player_rating (match_id, rater_id, rated_player_id, stars, reaction, is_man_of_match, created_at)" +
-                " VALUES (?,?,?,?,?,?,NOW()) ON CONFLICT DO NOTHING")
-                .setParameter(1, matchId).setParameter(2, user.getId()).setParameter(3, playerId)
-                .setParameter(4, stars).setParameter(5, reaction).setParameter(6, isMom)
+                "INSERT INTO match_player_rating (match_id, rater_id, rated_player_id, stars, reaction, is_man_of_match, created_at) " +
+                "VALUES (:m, :rater, :rated, :stars, :reaction, :mom, NOW()) ON CONFLICT DO NOTHING")
+                .setParameter("m", matchId)
+                .setParameter("rater", user.getId())
+                .setParameter("rated", playerId)
+                .setParameter("stars", stars)
+                .setParameter("reaction", reaction)
+                .setParameter("mom", isMom)
                 .executeUpdate();
         }
         return ResponseEntity.ok().build();
-    }
-
-    private Object getF(Object o, Class<?> c, String f) {
-        try { var field = c.getDeclaredField(f); field.setAccessible(true); return field.get(o); }
-        catch (Exception e) { return null; }
     }
 }
 
@@ -384,69 +567,90 @@ class PlayerProfileController {
     @GetMapping("/{userId}")
     public ResponseEntity<Map<String, Object>> getProfile(@PathVariable Long userId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Object user;
-        try {
-            user = em.createQuery("SELECT u FROM AppUser u WHERE u.id=:id").setParameter("id", userId).getSingleResult();
-        } catch (NoResultException e) { return ResponseEntity.notFound().build(); }
+        @SuppressWarnings("unchecked")
+        List<Object[]> users = em.createNativeQuery(
+            "SELECT full_name, flat_no FROM app_user WHERE id = :id LIMIT 1")
+            .setParameter("id", userId)
+            .getResultList();
+        if (users.isEmpty()) return ResponseEntity.notFound().build();
 
         @SuppressWarnings("unchecked")
-        List<Object> stats = em.createQuery("SELECT s FROM PlayerSportStat s WHERE s.user.id=:id").setParameter("id", userId).getResultList();
+        List<Object[]> stats = em.createNativeQuery(
+            "SELECT sport, matches_played, wins, losses, draws, tournaments, trophies, total_runs, total_wickets, goals " +
+            "FROM player_sport_stat WHERE user_id = :id")
+            .setParameter("id", userId)
+            .getResultList();
 
         @SuppressWarnings("unchecked")
-        List<Object> badges = em.createQuery("SELECT pb FROM PlayerBadge pb WHERE pb.user.id=:id").setParameter("id", userId).getResultList();
+        List<Object[]> badges = em.createNativeQuery(
+            "SELECT badge_id, earned_at FROM player_badge WHERE user_id = :id ORDER BY earned_at DESC")
+            .setParameter("id", userId)
+            .getResultList();
 
-        Double avgRating = em.createQuery("SELECT AVG(r.stars) FROM MatchPlayerRating r WHERE r.ratedPlayer.id=:id", Double.class)
-            .setParameter("id", userId).getSingleResult();
-        Long ratingCount = em.createQuery("SELECT COUNT(r) FROM MatchPlayerRating r WHERE r.ratedPlayer.id=:id", Long.class)
-            .setParameter("id", userId).getSingleResult();
+        Object[] ratingAgg = (Object[]) em.createNativeQuery(
+            "SELECT AVG(stars), COUNT(*) FROM match_player_rating WHERE rated_player_id = :id")
+            .setParameter("id", userId)
+            .getSingleResult();
 
-        var uc = user.getClass();
-        return ResponseEntity.ok(Map.of(
-            "userId",          userId,
-            "name",            getF(user, uc, "fullName"),
-            "flatNo",          getF(user, uc, "flatNo"),
-            "sportStats",      stats.stream().map(this::toStatDto).collect(Collectors.toList()),
-            "badges",          badges.stream().map(this::toBadgeDto).collect(Collectors.toList()),
-            "communityRating", avgRating  != null ? avgRating  : 0.0,
-            "ratingCount",     ratingCount != null ? ratingCount : 0L,
-            "totalMatches",    0, "totalTrophies", 0,
-            "recentMatches",   List.of()
-        ));
+        Double avgRating = ratingAgg[0] instanceof Number n ? n.doubleValue() : 0.0;
+        Long ratingCount = ratingAgg[1] instanceof Number n ? n.longValue() : 0L;
+
+        Object[] uRow = users.get(0);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("userId", userId);
+        body.put("name", uRow[0] != null ? uRow[0].toString() : "Player");
+        body.put("flatNo", uRow[1] != null ? uRow[1].toString() : "");
+        body.put("sportStats", stats.stream().map(this::toStatDto).collect(Collectors.toList()));
+        body.put("badges", badges.stream().map(this::toBadgeDto).collect(Collectors.toList()));
+        body.put("communityRating", avgRating);
+        body.put("ratingCount", ratingCount);
+        body.put("totalMatches", stats.stream().mapToInt(s -> s[1] instanceof Number n ? n.intValue() : 0).sum());
+        body.put("totalTrophies", stats.stream().mapToInt(s -> s[6] instanceof Number n ? n.intValue() : 0).sum());
+        body.put("recentMatches", List.of());
+        return ResponseEntity.ok(body);
     }
 
     @GetMapping("/{userId}/badges")
     public ResponseEntity<List<Map<String, Object>>> getBadges(@PathVariable Long userId) {
         @SuppressWarnings("unchecked")
-        List<Object> badges = em.createQuery("SELECT pb FROM PlayerBadge pb WHERE pb.user.id=:id").setParameter("id", userId).getResultList();
+        List<Object[]> badges = em.createNativeQuery(
+            "SELECT badge_id, earned_at FROM player_badge WHERE user_id = :id ORDER BY earned_at DESC")
+            .setParameter("id", userId)
+            .getResultList();
         return ResponseEntity.ok(badges.stream().map(this::toBadgeDto).collect(Collectors.toList()));
     }
 
-    private Map<String, Object> toStatDto(Object s) {
-        var c = s.getClass();
+    private Map<String, Object> toStatDto(Object[] s) {
         return Map.ofEntries(
-            Map.entry("sport", getF(s,c,"sport")), Map.entry("matchesPlayed", getF(s,c,"matchesPlayed")),
-            Map.entry("wins", getF(s,c,"wins")), Map.entry("losses", getF(s,c,"losses")),
-            Map.entry("draws", getF(s,c,"draws")),
-            Map.entry("winRate", safeDiv(getF(s,c,"wins"), getF(s,c,"matchesPlayed"))),
-            Map.entry("tournaments", getF(s,c,"tournaments")), Map.entry("trophies", getF(s,c,"trophies")),
-            Map.entry("totalRuns", getF(s,c,"totalRuns")), Map.entry("totalWickets", getF(s,c,"totalWickets")),
-            Map.entry("goals", getF(s,c,"goals")));
+            Map.entry("sport", s[0]),
+            Map.entry("matchesPlayed", toInt(s[1])),
+            Map.entry("wins", toInt(s[2])),
+            Map.entry("losses", toInt(s[3])),
+            Map.entry("draws", toInt(s[4])),
+            Map.entry("winRate", safeDiv(s[2], s[1])),
+            Map.entry("tournaments", toInt(s[5])),
+            Map.entry("trophies", toInt(s[6])),
+            Map.entry("totalRuns", toInt(s[7])),
+            Map.entry("totalWickets", toInt(s[8])),
+            Map.entry("goals", toInt(s[9]))
+        );
     }
 
-    private Map<String, Object> toBadgeDto(Object b) {
-        var c = b.getClass();
-        return Map.of("id", getF(b,c,"badgeId"), "earnedAt", getF(b,c,"earnedAt"), "isEarned", true);
+    private Map<String, Object> toBadgeDto(Object[] b) {
+        return Map.of("id", b[0], "earnedAt", b[1], "isEarned", true);
+    }
+
+    private static int toInt(Object o) {
+        return o instanceof Number n ? n.intValue() : 0;
     }
 
     private double safeDiv(Object wins, Object played) {
-        try { return played != null && ((Number)played).doubleValue() > 0
-            ? ((Number)wins).doubleValue() / ((Number)played).doubleValue() : 0.0; }
-        catch (Exception e) { return 0.0; }
-    }
-
-    private Object getF(Object o, Class<?> c, String f) {
-        try { var field = c.getDeclaredField(f); field.setAccessible(true); return field.get(o); }
-        catch (Exception e) { return null; }
+        try {
+            return played != null && ((Number) played).doubleValue() > 0
+                ? ((Number) wins).doubleValue() / ((Number) played).doubleValue() : 0.0;
+        } catch (Exception e) {
+            return 0.0;
+        }
     }
 }
 
@@ -470,62 +674,51 @@ class SportsLeaderboardMobileController {
         Long cid = user.getCommunity() != null ? user.getCommunity().getId() : null;
         Long currentUserId = user.getId();
 
-        String orderField = switch (category) {
-            case "RUNS"    -> "s.totalRuns";
-            case "WICKETS" -> "s.totalWickets";
-            case "GOALS"   -> "s.goals";
-            case "MATCHES_PLAYED" -> "s.matchesPlayed";
+        String valueCol = switch (category) {
+            case "RUNS" -> "s.total_runs";
+            case "WICKETS" -> "s.total_wickets";
+            case "GOALS" -> "s.goals";
+            case "MATCHES_PLAYED" -> "s.matches_played";
             case "TROPHIES" -> "s.trophies";
-            default         -> "s.wins";
+            default -> "s.wins";
         };
 
         StringBuilder q = new StringBuilder(
-            "SELECT s FROM PlayerSportStat s WHERE s.user.community.id=:cid");
-        if (sport != null && !sport.isBlank()) q.append(" AND s.sport=:sport");
-        q.append(" ORDER BY ").append(orderField).append(" DESC");
+            "SELECT u.id, COALESCE(u.full_name, 'Athlete'), COALESCE(u.flat_no, ''), " + valueCol + " AS metric_val " +
+            "FROM player_sport_stat s " +
+            "JOIN app_user u ON u.id = s.user_id " +
+            "WHERE u.community_id = :cid ");
+        if (sport != null && !sport.isBlank()) {
+            q.append("AND s.sport = :sport ");
+        }
+        q.append("ORDER BY ").append(valueCol).append(" DESC LIMIT 50");
 
-        var query = em.createQuery(q.toString()).setParameter("cid", cid).setMaxResults(50);
-        if (sport != null && !sport.isBlank()) query.setParameter("sport", sport);
+        var query = em.createNativeQuery(q.toString()).setParameter("cid", cid);
+        if (sport != null && !sport.isBlank()) {
+            query.setParameter("sport", sport);
+        }
 
         @SuppressWarnings("unchecked")
-        List<Object> stats = query.getResultList();
+        List<Object[]> stats = query.getResultList();
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (int i = 0; i < stats.size(); i++) {
-            Object s = stats.get(i);
-            var sc = s.getClass();
-            Object userObj = getF(s, sc, "user");
-            var uc = userObj.getClass();
-            Long uid = (Long) getF(userObj, uc, "id");
-
-            String cat = category;
-            Object value = switch (cat) {
-                case "RUNS"    -> getF(s, sc, "totalRuns");
-                case "WICKETS" -> getF(s, sc, "totalWickets");
-                case "GOALS"   -> getF(s, sc, "goals");
-                case "MATCHES_PLAYED" -> getF(s, sc, "matchesPlayed");
-                case "TROPHIES" -> getF(s, sc, "trophies");
-                default        -> getF(s, sc, "wins");
-            };
-            long v = value instanceof Number ? ((Number)value).longValue() : 0L;
-            String display = v + " " + cat.toLowerCase().replace("_"," ");
+            Object[] row = stats.get(i);
+            Long uid = ((Number) row[0]).longValue();
+            long v = row[3] instanceof Number n ? n.longValue() : 0L;
+            String display = v + " " + category.toLowerCase().replace("_", " ");
 
             result.add(Map.of(
                 "rank", i + 1,
                 "userId", uid,
-                "name",   getF(userObj, uc, "fullName"),
-                "flatNo", Optional.ofNullable(getF(userObj, uc, "flatNo")).orElse(""),
-                "value",  v,
+                "name", row[1] != null ? row[1].toString() : "Athlete",
+                "flatNo", row[2] != null ? row[2].toString() : "",
+                "value", v,
                 "displayValue", display,
                 "isCurrentUser", uid.equals(currentUserId)
             ));
         }
         return ResponseEntity.ok(result);
-    }
-
-    private Object getF(Object o, Class<?> c, String f) {
-        try { var field = c.getDeclaredField(f); field.setAccessible(true); return field.get(o); }
-        catch (Exception e) { return null; }
     }
 }
 

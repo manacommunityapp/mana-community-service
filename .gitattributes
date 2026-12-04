@@ -1,2 +1,10 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+
+# Flyway's SQL statement splitter can mis-detect $$ ... $$ dollar-quoted PL/pgSQL
+# blocks when a migration file has CRLF line endings, sending a malformed
+# fragment (e.g. starting mid-block at "BEGIN") straight to Postgres. On
+# Windows, core.autocrlf silently converts these to CRLF on checkout unless
+# forced to LF here — force it, so every checkout matches the LF content
+# actually committed and migrations parse identically on every OS.
+*.sql text eol=lf

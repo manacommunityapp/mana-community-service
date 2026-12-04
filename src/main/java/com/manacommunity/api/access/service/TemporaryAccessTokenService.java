@@ -41,8 +41,16 @@ public class TemporaryAccessTokenService {
 
     @Transactional
     public TemporaryAccessToken verifyPass(String tokenCode) {
+        return verifyPass(tokenCode, null);
+    }
+
+    @Transactional
+    public TemporaryAccessToken verifyPass(String tokenCode, Long expectedCommunityId) {
         TemporaryAccessToken token = repo.findByTokenCode(tokenCode)
                 .orElseThrow(() -> new ResourceNotFoundException("TemporaryAccessToken", "code", tokenCode));
+        if (expectedCommunityId != null && !expectedCommunityId.equals(token.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community temp pass verification denied.");
+        }
         if (!"ACTIVE".equals(token.getStatus())) {
             throw new InvalidInputException("Pass is not active");
         }
@@ -67,5 +75,21 @@ public class TemporaryAccessTokenService {
             t.setStatus("REVOKED");
             repo.save(t);
         });
+    }
+
+    @Transactional
+    public void revokePass(Long id, Long actorUserId, Long callerCommunityId, boolean isStaff, boolean isSuperAdmin) {
+        TemporaryAccessToken t = repo.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("TemporaryAccessToken", id));
+        if (!isSuperAdmin) {
+            if (callerCommunityId == null || !callerCommunityId.equals(t.getCommunityId())) {
+                throw new org.springframework.security.access.AccessDeniedException("Cross-community temp pass revocation denied.");
+            }
+            if (!isStaff && !actorUserId.equals(t.getCreatedByUserId())) {
+                throw new org.springframework.security.access.AccessDeniedException("Only the creator or community staff may revoke this pass.");
+            }
+        }
+        t.setStatus("REVOKED");
+        repo.save(t);
     }
 }

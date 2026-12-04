@@ -17,6 +17,31 @@ public class InvoiceController {
 
     private final InvoiceService invoiceService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.cfbos.invoice.repository.CfbosInvoiceRepository cfbosInvoiceRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.ErpPdfGeneratorService pdfGeneratorService;
+
+    @GetMapping(value = "/{id}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    public ResponseEntity<byte[]> downloadPdf(@PathVariable Long id) {
+        var inv = cfbosInvoiceRepository != null
+                ? cfbosInvoiceRepository.findById(id)
+                        .orElseThrow(() -> new IllegalArgumentException("CFBOS invoice not found: " + id))
+                : null;
+        if (inv == null) {
+            return ResponseEntity.notFound().build();
+        }
+        var generator = pdfGeneratorService != null
+                ? pdfGeneratorService : new com.manacommunity.api.finance.service.ErpPdfGeneratorService();
+        byte[] pdf = generator.generateCfbosInvoicePdf(inv);
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"cfbos-invoice-" + inv.getId() + ".pdf\"")
+                .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
+                .body(pdf);
+    }
+
     @PostMapping("/generate/run/{billingRunId}")
     public ResponseEntity<List<InvoiceResponse>> generateFromRun(@PathVariable Long billingRunId) {
         return ResponseEntity.ok(invoiceService.generateInvoicesFromRun(billingRunId));

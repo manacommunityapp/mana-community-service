@@ -1,8 +1,17 @@
-CREATE TYPE attendance_status AS ENUM ('PRESENT','ABSENT','HALF_DAY','ON_LEAVE');
-CREATE TYPE leave_status AS ENUM ('PENDING','APPROVED','REJECTED','CANCELLED');
-CREATE TYPE leave_type AS ENUM ('SICK','CASUAL','EARNED','UNPAID');
+DO $$ BEGIN
+  CREATE TYPE attendance_status AS ENUM ('PRESENT','ABSENT','HALF_DAY','ON_LEAVE');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE leave_status AS ENUM ('PENDING','APPROVED','REJECTED','CANCELLED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE leave_type AS ENUM ('SICK','CASUAL','EARNED','UNPAID');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE staff_shift (
+CREATE TABLE IF NOT EXISTS staff_shift (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     staff_user_id   BIGINT NOT NULL,
@@ -18,7 +27,7 @@ CREATE TABLE staff_shift (
     UNIQUE(community_id, staff_user_id, shift_date)
 );
 
-CREATE TABLE staff_leave_request (
+CREATE TABLE IF NOT EXISTS staff_leave_request (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     staff_user_id   BIGINT NOT NULL,
@@ -33,6 +42,6 @@ CREATE TABLE staff_leave_request (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_staff_shift_comm ON staff_shift(community_id, shift_date);
-CREATE INDEX idx_staff_shift_user ON staff_shift(staff_user_id, shift_date);
-CREATE INDEX idx_leave_comm       ON staff_leave_request(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_staff_shift_comm ON staff_shift(community_id, shift_date);
+CREATE INDEX IF NOT EXISTS idx_staff_shift_user ON staff_shift(staff_user_id, shift_date);
+CREATE INDEX IF NOT EXISTS idx_leave_comm       ON staff_leave_request(community_id, status);

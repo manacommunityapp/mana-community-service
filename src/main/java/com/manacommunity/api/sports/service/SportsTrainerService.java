@@ -21,6 +21,9 @@ public interface SportsTrainerService {
     /** List open slots for a trainer */
     List<TrainerSlotResponse> listSlots(Long trainerId);
 
+    /** List all open trainer slots in a community (optionally filtered by sport/date) */
+    List<TrainerSlotResponse> listCommunityOpenSlots(Long communityId, String sport, java.time.LocalDate slotDate);
+
     /** Trainer/admin creates a slot */
     TrainerSlotResponse createSlot(Long communityId, TrainerSlotRequest request);
 

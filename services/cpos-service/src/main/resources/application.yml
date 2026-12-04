@@ -3,13 +3,13 @@ spring:
     name: cpos-service
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/cpos_db
-    username: ${DB_USERNAME:cpos_user}
-    password: ${DB_PASSWORD:cpos_pass}
+    url: ${CPOS_DB_URL}
+    username: ${CPOS_DB_USERNAME}
+    password: ${CPOS_DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: 20
-      minimum-idle: 5
+      maximum-pool-size: ${CPOS_DB_POOL_MAX:20}
+      minimum-idle: ${CPOS_DB_POOL_MIN:5}
       connection-timeout: 30000
 
   jpa:
@@ -18,7 +18,6 @@ spring:
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
-        format_sql: true
         default_schema: public
     show-sql: false
 
@@ -27,26 +26,17 @@ spring:
     locations: classpath:db/migration
     baseline-on-migrate: true
 
-  # Unused for now — no Redis/Elasticsearch instance provisioned locally, and
-  # the matching starter dependencies are commented out in pom.xml. Re-enable
-  # together when caching/search are actually wired up.
-  # data:
-  #   redis:
-  #     host: ${REDIS_HOST:localhost}
-  #     port: ${REDIS_PORT:6379}
-  #     password: ${REDIS_PASSWORD:cpos_redis_pass}
-  #     timeout: 2000ms
-  #     lettuce:
-  #       pool:
-  #         max-active: 10
-  #
-  # elasticsearch:
-  #   uris: ${ES_URI:http://localhost:9200}
+  security:
+    user:
+      name: ${CPOS_API_USER}
+      password: ${CPOS_API_PASSWORD}
 
 server:
-  port: 8090
+  port: ${CPOS_SERVER_PORT:8090}
   servlet:
     context-path: /
+  error:
+    include-message: never
 
 springdoc:
   api-docs:
@@ -56,31 +46,22 @@ springdoc:
     operationsSorter: method
 
 cpos:
-  jwt:
-    secret: ${JWT_SECRET:cpos-super-secret-key-2026-enterprise-property-os}
-    expiration: 86400000  # 24 hours
-    refresh-expiration: 604800000  # 7 days
   app:
     name: CPOS
     version: 1.0.0
-    cors-origins: "http://localhost:5174,http://localhost:3000"
+    cors-origins: ${CPOS_CORS_ORIGINS}
 
 logging:
   level:
-    com.cpos: DEBUG
-    org.springframework.security: INFO
-    org.hibernate.SQL: DEBUG
+    com.cpos: INFO
+    org.springframework.security: WARN
+    org.hibernate.SQL: WARN
 
----
-spring:
-  config:
-    activate:
-      on-profile: docker
-  datasource:
-    url: jdbc:postgresql://postgres:5432/cpos_db
-  # Unused for now — see the commented default-profile block above.
-  # data:
-  #   redis:
-  #     host: redis
-  # elasticsearch:
-  #   uris: http://elasticsearch:9200
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

@@ -55,6 +55,14 @@ public class DailyHelpAttendanceServiceImpl implements DailyHelpAttendanceServic
     private CommunityRepository communityRepo;
 
     @Override
+    @Transactional(readOnly = true)
+    public Long resolveContractCommunityId(Long contractId) {
+        return contractRepo.findById(contractId)
+                .map(c -> c.getCommunity() != null ? c.getCommunity().getId() : null)
+                .orElseThrow(() -> new ResourceNotFoundException("FlatStaffContract", contractId));
+    }
+
+    @Override
     @Transactional
     public List<FlatAttendanceReconciliationDto> reconcileGateDwellSession(GateDwellIntervalDto dwell) {
         log.info("Reconciling gate dwell for staff {} in community {} on {}",

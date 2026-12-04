@@ -9,6 +9,8 @@ import com.manacommunity.api.homeservices.service.HomeServiceMarketplaceService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
+import com.manacommunity.api.privacy.ConsentRecordRepository;
+import com.manacommunity.api.config.tenant.TenantContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -25,6 +27,7 @@ public class HomeServiceMarketplaceController {
 
     private final HomeServiceMarketplaceService service;
     private final LoggedInUserService loggedInUserService;
+    private final ConsentRecordRepository consentRecordRepository;
 
     @GetMapping("/categories")
     public ResponseEntity<List<HomeServiceCategory>> getCategories() {
@@ -40,7 +43,7 @@ public class HomeServiceMarketplaceController {
 
     @GetMapping("/providers/{id}")
     public ResponseEntity<HomeServiceProvider> getProvider(@PathVariable Long id) {
-        return ResponseEntity.ok(service.getProviderById(id));
+        return ResponseEntity.ok(service.getProviderById(id, TenantContext.requireCommunityId()));
     }
 
     @PostMapping("/bookings")
@@ -50,10 +53,14 @@ public class HomeServiceMarketplaceController {
             @RequestParam Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        boolean sharingGranted = consentRecordRepository
+                .findFirstByUserIdAndConsentPurposeOrderByCreatedAtDesc(user.getId(), "THIRD_PARTY_SHARING")
+                .map(record -> Boolean.TRUE.equals(record.getGranted()))
+                .orElse(false);
+        if (!sharingGranted) throw new org.springframework.security.access.AccessDeniedException("Third-party sharing consent is required before sharing a booking with a provider.");
         HomeServiceBooking booking = service.bookService(
-                communityId, user.getId(), req.getProviderId(),
-                req.getScheduledDate(), req.getScheduledTime(),
-                req.getDescription(), req.getFlatNo() != null ? req.getFlatNo() : user.getFlatNo());
+                TenantContext.requireCommunityId(), user.getId(), req.getProviderId(),
+                req.getScheduledDate(), req.getScheduledTime(), req.getDescription(), user.getFlatNo());
         return ResponseEntity.ok(booking);
     }
 
@@ -61,8 +68,11 @@ public class HomeServiceMarketplaceController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<HomeServiceBooking>> getAllBookings(
             @RequestParam Long communityId,
-            @RequestParam(required = false) String status) {
-        return ResponseEntity.ok(service.getAllBookings(communityId, status));
+            @RequestParam(required = false) String status,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser actor = loggedInUserService.resolve(principal);
+        requireAdministrator(actor);
+        return ResponseEntity.ok(service.getAllBookings(TenantContext.requireCommunityId(), status));
     }
 
     @GetMapping("/bookings/my")
@@ -71,15 +81,18 @@ public class HomeServiceMarketplaceController {
             @RequestParam Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.getResidentBookings(communityId, user.getId()));
+        return ResponseEntity.ok(service.getResidentBookings(TenantContext.requireCommunityId(), user.getId()));
     }
 
     @PutMapping("/bookings/{id}/status")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<HomeServiceBooking> updateStatus(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
-        return ResponseEntity.ok(service.updateBookingStatus(id, body.get("status")));
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser actor = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(service.updateBookingStatus(id, body.get("status"), actor.getId(),
+                TenantContext.requireCommunityId(), isAdministrator(actor)));
     }
 
     @PostMapping("/bookings/{id}/complete")
@@ -89,15 +102,29 @@ public class HomeServiceMarketplaceController {
             @RequestBody CompleteBookingRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.completeBookingWithRating(
-                id, user.getId(), req.getRating(), req.getReview(), req.getAmount()));
+        return ResponseEntity.ok(service.completeBookingWithRating(id, user.getId(), TenantContext.requireCommunityId(),
+                req.getRating(), req.getReview()));
     }
 
     @PutMapping("/bookings/{id}/cancel")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<HomeServiceBooking> cancelBooking(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
-        return ResponseEntity.ok(service.cancelBooking(id, body.get("reason")));
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser actor = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(service.cancelBooking(id, body.get("reason"), userId(actor),
+                TenantContext.requireCommunityId()));
     }
+
+    private void requireAdministrator(AppUser user) {
+        if (!isAdministrator(user)) throw new org.springframework.security.access.AccessDeniedException("Administrator access is required.");
+    }
+
+    private boolean isAdministrator(AppUser user) {
+        String role = user.getRole() == null ? "" : user.getRole().replace("ROLE_", "").toUpperCase();
+        return role.equals("ADMIN") || role.equals("COMMUNITY_ADMIN") || role.equals("SUPER_ADMIN");
+    }
+
+    private Long userId(AppUser user) { return user.getId(); }
 }

@@ -60,8 +60,16 @@ public class ParcelService {
 
     @Transactional
     public ParcelRecord generateCollectionOtp(Long parcelId) {
+        return generateCollectionOtp(parcelId, null);
+    }
+
+    @Transactional
+    public ParcelRecord generateCollectionOtp(Long parcelId, Long expectedCommunityId) {
         ParcelRecord parcel = repo.findById(parcelId)
                 .orElseThrow(() -> new ResourceNotFoundException("ParcelRecord", parcelId));
+        if (expectedCommunityId != null && !expectedCommunityId.equals(parcel.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community parcel OTP access denied.");
+        }
         String otp = String.format("%06d", random.nextInt(1_000_000));
         parcel.setCollectionOtp(otp);
         parcel.setOtpExpiresAt(LocalDateTime.now().plusHours(24));
@@ -70,8 +78,16 @@ public class ParcelService {
 
     @Transactional
     public ParcelRecord collectParcel(Long parcelId, String otp) {
+        return collectParcel(parcelId, otp, null);
+    }
+
+    @Transactional
+    public ParcelRecord collectParcel(Long parcelId, String otp, Long expectedCommunityId) {
         ParcelRecord parcel = repo.findById(parcelId)
                 .orElseThrow(() -> new ResourceNotFoundException("ParcelRecord", parcelId));
+        if (expectedCommunityId != null && !expectedCommunityId.equals(parcel.getCommunityId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Cross-community parcel collection denied.");
+        }
         if (parcel.getCollectionOtp() == null || !parcel.getCollectionOtp().equals(otp)) {
             throw new InvalidInputException("Invalid OTP");
         }

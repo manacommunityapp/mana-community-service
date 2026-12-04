@@ -105,6 +105,7 @@ public class MediaKeyGenerator {
             case ANNOUNCEMENT-> "announcements/" + communityId + "/" + moduleId + "/" + slugSegment + ctx + "/original";
             case DOCUMENT    -> "documents/"     + communityId + "/" + moduleId + "/" + slugSegment + ctx + "/original";
             case INTERIORS   -> "interiors/"     + communityId + "/" + moduleId + "/" + slugSegment + ctx + "/original";
+            case EDUCATION   -> "education/"     + communityId + "/" + moduleId + "/" + slugSegment + ctx + "/original";
         };
     }
 

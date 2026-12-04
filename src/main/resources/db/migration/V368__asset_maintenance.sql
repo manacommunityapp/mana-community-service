@@ -1,9 +1,21 @@
-CREATE TYPE asset_category AS ENUM ('LIFT','GENERATOR','PUMP','CCTV','FIRE_SAFETY','ELECTRICAL','PLUMBING','HVAC','GATE','OTHER');
-CREATE TYPE asset_status AS ENUM ('OPERATIONAL','UNDER_MAINTENANCE','OUT_OF_ORDER','DECOMMISSIONED');
-CREATE TYPE maintenance_frequency AS ENUM ('WEEKLY','MONTHLY','QUARTERLY','HALF_YEARLY','YEARLY');
-CREATE TYPE maintenance_log_status AS ENUM ('SCHEDULED','IN_PROGRESS','COMPLETED','SKIPPED','OVERDUE');
+DO $$ BEGIN
+  CREATE TYPE asset_category AS ENUM ('LIFT','GENERATOR','PUMP','CCTV','FIRE_SAFETY','ELECTRICAL','PLUMBING','HVAC','GATE','OTHER');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE asset_status AS ENUM ('OPERATIONAL','UNDER_MAINTENANCE','OUT_OF_ORDER','DECOMMISSIONED');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE maintenance_frequency AS ENUM ('WEEKLY','MONTHLY','QUARTERLY','HALF_YEARLY','YEARLY');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+DO $$ BEGIN
+  CREATE TYPE maintenance_log_status AS ENUM ('SCHEDULED','IN_PROGRESS','COMPLETED','SKIPPED','OVERDUE');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
-CREATE TABLE community_asset (
+CREATE TABLE IF NOT EXISTS community_asset (
     id              BIGSERIAL PRIMARY KEY,
     community_id    BIGINT NOT NULL,
     name            VARCHAR(255) NOT NULL,
@@ -21,7 +33,7 @@ CREATE TABLE community_asset (
     updated_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE asset_maintenance_schedule (
+CREATE TABLE IF NOT EXISTS asset_maintenance_schedule (
     id              BIGSERIAL PRIMARY KEY,
     asset_id        BIGINT NOT NULL REFERENCES community_asset(id),
     task_name       VARCHAR(255) NOT NULL,
@@ -34,7 +46,7 @@ CREATE TABLE asset_maintenance_schedule (
     created_at      TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE TABLE asset_maintenance_log (
+CREATE TABLE IF NOT EXISTS asset_maintenance_log (
     id               BIGSERIAL PRIMARY KEY,
     asset_id         BIGINT NOT NULL REFERENCES community_asset(id),
     schedule_id      BIGINT REFERENCES asset_maintenance_schedule(id),
@@ -49,6 +61,6 @@ CREATE TABLE asset_maintenance_log (
     created_at       TIMESTAMP NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_asset_comm ON community_asset(community_id, status);
-CREATE INDEX idx_ams_asset  ON asset_maintenance_schedule(asset_id, next_due);
-CREATE INDEX idx_aml_asset  ON asset_maintenance_log(asset_id, scheduled_date);
+CREATE INDEX IF NOT EXISTS idx_asset_comm ON community_asset(community_id, status);
+CREATE INDEX IF NOT EXISTS idx_ams_asset  ON asset_maintenance_schedule(asset_id, next_due);
+CREATE INDEX IF NOT EXISTS idx_aml_asset  ON asset_maintenance_log(asset_id, scheduled_date);

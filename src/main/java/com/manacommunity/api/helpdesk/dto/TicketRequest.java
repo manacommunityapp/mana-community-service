@@ -18,10 +18,19 @@ public class TicketRequest {
     @Size(max = 10000)
     private String description;
 
-    @Pattern(regexp = "(?i)GENERAL|PLUMBING|ELECTRICAL|SECURITY|PARKING|NOISE|CLEANLINESS|ELEVATOR|OTHER")
+    @Pattern(regexp = "(?i)GENERAL|PLUMBING|ELECTRICAL|CARPENTRY|SECURITY|PARKING|NOISE|CLEANLINESS|ELEVATOR|OTHER")
     private String category;
     @Pattern(regexp = "(?i)LOW|MEDIUM|HIGH|CRITICAL")
     private String priority;
     @Size(max = 4000)
     private String attachments;
+
+    @Size(max = 120)
+    private String preferredTimeSlot;
+
+    @Size(max = 120)
+    private String locationArea;
+
+    @Size(max = 80)
+    private String subCategory;
 }

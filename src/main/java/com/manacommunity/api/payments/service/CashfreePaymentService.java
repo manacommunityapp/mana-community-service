@@ -368,8 +368,8 @@ public class CashfreePaymentService {
         String eventType     = event.optString("type", "");
         // Cashfree uses the event's cf_payment_id or order_id as a deduplication key.
         String eventId       = event.optString("event_time", "") + "_" + eventType
-                             + "_" + event.optJSONObject("data") != null
-                               ? extractEventDedupeKey(event) : eventType;
+                             + "_" + (event.optJSONObject("data") != null
+                               ? extractEventDedupeKey(event) : eventType);
 
         if (!eventId.isBlank() && orderRepository.existsByWebhookEventId(eventId)) {
             log.info("Skipping duplicate Cashfree webhook eventId={}", eventId);
@@ -379,9 +379,9 @@ public class CashfreePaymentService {
         log.info("Processing Cashfree webhook: type={}", eventType);
 
         switch (eventType) {
-            case "PAYMENT_SUCCESS" -> handlePaymentSuccess(event, eventId);
-            case "PAYMENT_FAILED"  -> handlePaymentFailed(event, eventId);
-            case "PAYMENT_USER_DROPPED" -> handlePaymentDropped(event, eventId);
+            case "PAYMENT_SUCCESS", "PAYMENT_SUCCESS_WEBHOOK" -> handlePaymentSuccess(event, eventId);
+            case "PAYMENT_FAILED", "PAYMENT_FAILED_WEBHOOK" -> handlePaymentFailed(event, eventId);
+            case "PAYMENT_USER_DROPPED", "PAYMENT_USER_DROPPED_WEBHOOK" -> handlePaymentDropped(event, eventId);
             case "REFUND_STATUS_WEBHOOK" -> handleRefund(event, eventId);
             default -> log.debug("Unhandled Cashfree webhook type: {}", eventType);
         }
@@ -398,7 +398,19 @@ public class CashfreePaymentService {
         String cfPaymentId  = payObj.optString("cf_payment_id", payObj.optString("bank_reference", ""));
         String paymentMethod = payObj.optString("payment_group", "");
 
+        BigDecimal webhookAmount = payObj.optBigDecimal("payment_amount",
+                orderObj.optBigDecimal("order_amount", null));
+
         orderRepository.findByManaOrderId(manaOrderId).ifPresentOrElse(order -> {
+            if (webhookAmount != null && order.getAmount() != null
+                    && webhookAmount.compareTo(order.getAmount()) != 0) {
+                log.error("Cashfree webhook amount mismatch for {}: expected={}, got={}",
+                        manaOrderId, order.getAmount(), webhookAmount);
+                auditService.record(AuditAction.PAYMENT_WEBHOOK_PROCESSED, AuditModule.PAYMENT,
+                        "CashfreeOrder", String.valueOf(order.getId()),
+                        order.getStatus(), "AMOUNT_MISMATCH:" + webhookAmount);
+                return;
+            }
             if (!"PAID".equals(order.getStatus())) {
                 String prev = order.getStatus();
                 order.setCfPaymentId(cfPaymentId);

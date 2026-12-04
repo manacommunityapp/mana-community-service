@@ -377,6 +377,20 @@ public class CompactSosAndEvacuationService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public Long resolveBroadcastCommunityId(Long broadcastId) {
+        return evacuationRepo.findById(broadcastId)
+                .map(EvacuationBroadcast::getCommunityId)
+                .orElseThrow(() -> new IllegalArgumentException("Evacuation broadcast not found: " + broadcastId));
+    }
+
+    @Transactional(readOnly = true)
+    public Long resolveMusterCommunityId(Long musterEntryId) {
+        return rosterRepo.findById(musterEntryId)
+                .map(EvacuationMusterRoster::getCommunityId)
+                .orElseThrow(() -> new IllegalArgumentException("Muster entry not found: " + musterEntryId));
+    }
+
     @Transactional
     public EvacuationMusterRoster markSafeAtAssembly(Long musterEntryId) {
         EvacuationMusterRoster entry = rosterRepo.findById(musterEntryId)

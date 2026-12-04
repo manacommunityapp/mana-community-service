@@ -5,6 +5,7 @@ import com.manacommunity.api.finance.dto.FinanceEstimateDto;
 import com.manacommunity.api.finance.entity.FinanceEstimate;
 import com.manacommunity.api.finance.entity.FinanceLineItem;
 import com.manacommunity.api.finance.repository.FinanceEstimateRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,20 +26,39 @@ public class FinanceEstimateService {
 
     @Transactional(readOnly = true)
     public List<FinanceEstimateDto> getAll(String status) {
+        return getAll(status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FinanceEstimateDto> getAll(String status, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         List<FinanceEstimate> docs = (status != null && !status.isBlank())
-                ? repo.findByStatusOrderByDocDateDesc(status)
-                : repo.findAllByOrderByDocDateDesc();
+                ? repo.findByCommunityIdAndStatusOrderByDocDateDesc(communityId, status)
+                : repo.findByCommunityIdOrderByDocDateDesc(communityId);
         return docs.stream().map(this::toDto).toList();
     }
 
     @Transactional(readOnly = true)
     public FinanceEstimateDto get(Long id) {
-        return toDto(require(id));
+        return get(id, null);
+    }
+
+    @Transactional(readOnly = true)
+    public FinanceEstimateDto get(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        return toDto(require(id, communityId));
     }
 
     @Transactional
     public FinanceEstimateDto create(FinanceEstimateDto dto) {
+        return create(dto, null);
+    }
+
+    @Transactional
+    public FinanceEstimateDto create(FinanceEstimateDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
         FinanceEstimate doc = FinanceEstimate.builder()
+                .communityId(communityId)
                 .code(dto.getCode())
                 .status(dto.getStatus())
                 .customerId(dto.getCustomerId())
@@ -68,7 +88,13 @@ public class FinanceEstimateService {
 
     @Transactional
     public FinanceEstimateDto update(Long id, FinanceEstimateDto dto) {
-        FinanceEstimate doc = require(id);
+        return update(id, dto, null);
+    }
+
+    @Transactional
+    public FinanceEstimateDto update(Long id, FinanceEstimateDto dto, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        FinanceEstimate doc = require(id, communityId);
         doc.setStatus(dto.getStatus());
         doc.setCustomerId(dto.getCustomerId());
         doc.setCustomerName(dto.getCustomerName());
@@ -91,14 +117,21 @@ public class FinanceEstimateService {
 
     @Transactional
     public void delete(Long id) {
-        if (!repo.existsById(id)) throw new ResourceNotFoundException("FinanceEstimate", id);
+        delete(id, null);
+    }
+
+    @Transactional
+    public void delete(Long id, Long explicitCommunityId) {
+        Long communityId = ErpTenantGuard.resolveActiveCommunityId(explicitCommunityId);
+        if (!repo.existsByIdAndCommunityId(id, communityId)) throw new ResourceNotFoundException("FinanceEstimate", id);
         repo.deleteById(id);
     }
 
     // ── Mapping ──────────────────────────────────────────────────────────────
 
-    private FinanceEstimate require(Long id) {
-        return repo.findById(id).orElseThrow(() -> new ResourceNotFoundException("FinanceEstimate", id));
+    private FinanceEstimate require(Long id, Long communityId) {
+        return repo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("FinanceEstimate", id));
     }
 
     private void applyLines(FinanceEstimate doc, FinanceEstimateDto dto) {
