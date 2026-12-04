@@ -33,6 +33,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS trg_search_index_vector ON search_index;
 CREATE TRIGGER trg_search_index_vector
 BEFORE INSERT OR UPDATE OF title, subtitle, description, tags ON search_index
 FOR EACH ROW EXECUTE FUNCTION search_index_update_vector();

@@ -37,11 +37,21 @@ CREATE INDEX IF NOT EXISTS idx_education_timetable_teacher ON manacommunity.educ
     (institution_id,community_id,teacher_user_id,day_of_week,starts_at) WHERE active=true;
 
 ALTER TABLE manacommunity.education_attendance_records
-    DROP CONSTRAINT uq_education_attendance_student_day,
-    ADD COLUMN timetable_entry_id BIGINT;
+    DROP CONSTRAINT IF EXISTS uq_education_attendance_student_day;
 ALTER TABLE manacommunity.education_attendance_records
-    ADD CONSTRAINT fk_education_attendance_timetable FOREIGN KEY (timetable_entry_id,institution_id,community_id)
-        REFERENCES manacommunity.education_timetable_entries(id,institution_id,community_id);
+    ADD COLUMN IF NOT EXISTS timetable_entry_id BIGINT;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'fk_education_attendance_timetable'
+          AND conrelid = 'manacommunity.education_attendance_records'::regclass
+    ) THEN
+        ALTER TABLE manacommunity.education_attendance_records
+            ADD CONSTRAINT fk_education_attendance_timetable FOREIGN KEY (timetable_entry_id,institution_id,community_id)
+                REFERENCES manacommunity.education_timetable_entries(id,institution_id,community_id);
+    END IF;
+END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_education_daily_attendance
     ON manacommunity.education_attendance_records(student_id,attendance_date)
     WHERE timetable_entry_id IS NULL;
@@ -343,6 +353,7 @@ BEGIN
     ] LOOP
         EXECUTE format('ALTER TABLE manacommunity.%I ENABLE ROW LEVEL SECURITY', tbl);
         EXECUTE format('ALTER TABLE manacommunity.%I FORCE ROW LEVEL SECURITY', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_community_isolation_policy ON manacommunity.%I', tbl);
         EXECUTE format('CREATE POLICY tenant_community_isolation_policy ON manacommunity.%I USING '
                        '(community_id = manacommunity.current_tenant_community_id()) WITH CHECK '
                        '(community_id = manacommunity.current_tenant_community_id())', tbl);

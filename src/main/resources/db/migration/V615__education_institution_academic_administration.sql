@@ -373,6 +373,7 @@ BEGIN
     ] LOOP
         EXECUTE format('ALTER TABLE manacommunity.%I ENABLE ROW LEVEL SECURITY', tbl);
         EXECUTE format('ALTER TABLE manacommunity.%I FORCE ROW LEVEL SECURITY', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_community_isolation_policy ON manacommunity.%I', tbl);
         EXECUTE format('CREATE POLICY tenant_community_isolation_policy ON manacommunity.%I USING '
                        '(community_id = manacommunity.current_tenant_community_id()) WITH CHECK '
                        '(community_id = manacommunity.current_tenant_community_id())', tbl);
