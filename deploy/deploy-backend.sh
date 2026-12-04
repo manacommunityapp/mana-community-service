@@ -92,14 +92,16 @@ sudo systemctl restart "$SERVICE_NAME"
 
 # 8. Health Verification Loop
 # Checks systemd service state and Actuator health endpoint.
-# 180s (60 attempts) was enough before the ERP/Education modules landed;
-# prod now boots dozens more feature modules (billing engine, notification
-# router, gate hardware, geofencing, KYC, S3...) than dev does, and a real
-# run observed the service still alive and progressing — not crashed —
-# when the old 180s window ran out. Give it more room rather than racing
-# a boot time that will likely keep growing with the codebase.
-echo "⏳ Monitoring startup and health (timeout: 300s)..."
-MAX_ATTEMPTS=100
+# 180s, then 300s, both proved too tight: real runs showed the service
+# still alive and progressing (billing engine, notification router, gate
+# hardware, geofencing, KYC, S3, RSA keygen, then building the Spring
+# Security filter chain for dozens of modules) right up to each timeout,
+# with "Exposing 4 endpoints beneath base path '/actuator'" already
+# logged at the 300s cutoff — it needed only a little longer. Give it
+# real margin above the observed ~310-330s boot time instead of chasing
+# the exact boundary again.
+echo "⏳ Monitoring startup and health (timeout: 420s)..."
+MAX_ATTEMPTS=140
 SLEEP_INTERVAL=3
 IS_HEALTHY=false
 
