@@ -19,7 +19,23 @@ EnvironmentFile=-/etc/mana-community/env
 
 # JASYPT_ENCRYPTOR_PASSWORD is read from /etc/mana-community/env
 # and used to decrypt ENC(...) values in config at startup.
-ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms256m -Xmx512m \
+#
+# Memory: this host is a 2GB instance shared with PostgreSQL and Redis
+# (see postgresql.service dependency above and deploy-backend.sh's Redis
+# provisioning). 512m of heap was not enough to get this app — hundreds of
+# beans, Hibernate + Envers metadata for dozens of entities — through
+# startup without throwing OutOfMemoryError: Java heap space. Raise the
+# heap modestly rather than aggressively: this box has little headroom
+# left once Postgres, Redis and the OS take their share, so going much
+# higher risks the kernel OOM-killer taking out a process instead of a
+# clean JVM OOM. -XX:MaxMetaspaceSize bounds class-metadata growth so a
+# leak there fails loudly instead of silently eating the box's RAM, and
+# SerialGC trades GC pause time for a smaller memory/CPU footprint, which
+# suits a small heap on a constrained, low-traffic host better than G1.
+# If this still isn't enough headroom, the host needs more RAM (or a
+# swap file as a stopgap) — this cannot be tuned away indefinitely on 2GB.
+ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms384m -Xmx768m \
+  -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC \
   -Djava.security.egd=file:/dev/./urandom \
   -DLOG_DIR=/var/log/mana-community \
   -Djasypt.encryptor.password=${JASYPT_ENCRYPTOR_PASSWORD} \
