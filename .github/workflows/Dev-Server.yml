@@ -99,15 +99,20 @@ jobs:
               echo "Create it with at minimum: JASYPT_ENCRYPTOR_PASSWORD=<your-master-key>"
             fi
 
-            # --- TEMP DIAGNOSTIC: dump the live nginx proxy blocks (remove once resolved) ---
+            # --- TEMP DIAGNOSTIC: nginx structure + direct backend probe (remove once resolved) ---
             echo "=================================================================="
-            echo "DIAG: nginx /api/ location block"
+            echo "DIAG: nginx server blocks structure (listen/server_name/location only)"
             echo "=================================================================="
-            sudo grep -B1 -A8 'location /api/' /etc/nginx/sites-enabled/default || echo "(no /api/ block found)"
+            sudo grep -n "listen \|server_name \|location " /etc/nginx/sites-enabled/default
             echo "=================================================================="
-            echo "DIAG: nginx /dev-api/ location block"
+            echo "DIAG: nginx sites-enabled directory listing"
             echo "=================================================================="
-            sudo grep -B1 -A8 'location /dev-api/' /etc/nginx/sites-enabled/default || echo "(no /dev-api/ block found)"
+            sudo ls -la /etc/nginx/sites-enabled/
+            echo "=================================================================="
+            echo "DIAG: direct curl to backend on localhost:8081 (bypassing nginx)"
+            echo "=================================================================="
+            curl -s -i --max-time 3 "http://localhost:8081/api/auth/csrf" || echo "(curl failed)"
+            echo ""
             echo "=================================================================="
 
             # Make deploy script executable and execute safe deployment with auto-rollback
