@@ -357,7 +357,14 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .anyRequest().authenticated()
             );
         if (requireHttps) {
-            http.requiresChannel(channel -> channel.anyRequest().requiresSecure());
+            // Mirror the actuator health/info exemption from authorizeHttpRequests above:
+            // the EC2/Lightsail deploy script and any load balancer probe these paths
+            // directly over plain HTTP (TLS termination happens at Nginx, in front of
+            // this process), so requiring HTTPS here would 302-redirect every health
+            // check forever and the app would never be seen as healthy.
+            http.requiresChannel(channel -> channel
+                    .requestMatchers("/actuator/health/**", "/actuator/info").requiresInsecure()
+                    .anyRequest().requiresSecure());
         }
 
         return http.build();
