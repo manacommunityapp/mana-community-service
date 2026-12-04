@@ -65,9 +65,18 @@ BEGIN
     END IF;
 END $$;
 
-ALTER TABLE manacommunity.education_recurring_billing_plans
-    ADD CONSTRAINT chk_edu_rbp_charge_type
-    CHECK (charge_type IN ('HOSTEL', 'MESS', 'TRANSPORT', 'CANTEEN'));
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'chk_edu_rbp_charge_type'
+          AND conrelid = 'manacommunity.education_recurring_billing_plans'::regclass
+    ) THEN
+        ALTER TABLE manacommunity.education_recurring_billing_plans
+            ADD CONSTRAINT chk_edu_rbp_charge_type
+            CHECK (charge_type IN ('HOSTEL', 'MESS', 'TRANSPORT', 'CANTEEN'));
+    END IF;
+END $$;
 
 -- 4. Horizontal Mana Commerce & Mana SchoolBus Bridges
 ALTER TABLE manacommunity.education_marketplace_listings

@@ -1,12 +1,9 @@
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'audit_category') THEN
-        DO $$ BEGIN
-  CREATE TYPE audit_category AS ENUM (
+        CREATE TYPE audit_category AS ENUM (
             'BUSINESS', 'SECURITY', 'PRIVACY', 'FINANCIAL', 'OPERATIONAL'
         );
-EXCEPTION WHEN duplicate_object THEN NULL;
-END $$;
     END IF;
 END $$;
 
