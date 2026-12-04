@@ -94,8 +94,8 @@ jobs:
             fi
 
             # Create env file if it doesn't exist
-            if [ ! -f /etc/mana-community/env-dev ]; then
-              echo "WARNING: /etc/mana-community/env-dev not found!"
+            if [ ! -f /etc/mana-community/env ]; then
+              echo "WARNING: /etc/mana-community/env not found!"
               echo "Create it with at minimum: JASYPT_ENCRYPTOR_PASSWORD=<your-master-key>"
             fi
 

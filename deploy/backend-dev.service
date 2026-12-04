@@ -12,7 +12,7 @@ WorkingDirectory=/opt/mana-community/backend-dev
 Environment=LOG_DIR=/var/log/mana-community-dev
 Environment=SPRING_PROFILES_ACTIVE=dev
 
-EnvironmentFile=-/etc/mana-community/env-dev
+EnvironmentFile=-/etc/mana-community/env
 
 ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms256m -Xmx512m \
   -Djava.security.egd=file:/dev/./urandom \

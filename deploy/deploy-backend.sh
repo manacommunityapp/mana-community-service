@@ -24,7 +24,7 @@ else
   SERVICE_NAME="backend-dev"
   APP_DIR="/opt/mana-community/backend-dev"
   LOG_DIR="/var/log/mana-community-dev"
-  ENV_FILE="/etc/mana-community/env-dev"
+  ENV_FILE="/etc/mana-community/env"
   PORT=8081
 fi
 
