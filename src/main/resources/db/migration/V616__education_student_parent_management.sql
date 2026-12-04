@@ -1,16 +1,16 @@
 -- Student profiles, guardian consent, identity cards, records and family communication.
 ALTER TABLE manacommunity.education_students
-    ADD COLUMN student_code VARCHAR(60),
-    ADD COLUMN preferred_name VARCHAR(100),
-    ADD COLUMN email VARCHAR(160),
-    ADD COLUMN phone VARCHAR(30),
-    ADD COLUMN address TEXT,
-    ADD COLUMN nationality VARCHAR(80),
-    ADD COLUMN blood_group VARCHAR(8),
-    ADD COLUMN photo_media_id UUID,
-    ADD COLUMN emergency_contact_name VARCHAR(160),
-    ADD COLUMN emergency_contact_phone VARCHAR(30),
-    ADD COLUMN profile_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+    ADD COLUMN IF NOT EXISTS student_code VARCHAR(60),
+    ADD COLUMN IF NOT EXISTS preferred_name VARCHAR(100),
+    ADD COLUMN IF NOT EXISTS email VARCHAR(160),
+    ADD COLUMN IF NOT EXISTS phone VARCHAR(30),
+    ADD COLUMN IF NOT EXISTS address TEXT,
+    ADD COLUMN IF NOT EXISTS nationality VARCHAR(80),
+    ADD COLUMN IF NOT EXISTS blood_group VARCHAR(8),
+    ADD COLUMN IF NOT EXISTS photo_media_id UUID,
+    ADD COLUMN IF NOT EXISTS emergency_contact_name VARCHAR(160),
+    ADD COLUMN IF NOT EXISTS emergency_contact_phone VARCHAR(30),
+    ADD COLUMN IF NOT EXISTS profile_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 UPDATE manacommunity.education_students
 SET student_code = 'STU-' || institution_id || '-' || id
@@ -20,18 +20,27 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_education_student_code
     ON manacommunity.education_students (institution_id, student_code);
 
 ALTER TABLE manacommunity.education_student_guardians
-    ADD COLUMN is_primary_contact BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN pickup_authorized BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN portal_access BOOLEAN NOT NULL DEFAULT TRUE,
-    ADD COLUMN updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+    ADD COLUMN IF NOT EXISTS is_primary_contact BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS pickup_authorized BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS portal_access BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS idx_education_guardians_user_status
     ON manacommunity.education_student_guardians (community_id, guardian_user_id, status, student_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_education_student_primary_guardian
     ON manacommunity.education_student_guardians (student_id) WHERE is_primary_contact=true;
 
-ALTER TABLE manacommunity.education_student_enrollments
-    ADD CONSTRAINT uq_education_enrollment_scope UNIQUE (id, institution_id, community_id);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'uq_education_enrollment_scope'
+          AND conrelid = 'manacommunity.education_student_enrollments'::regclass
+    ) THEN
+        ALTER TABLE manacommunity.education_student_enrollments
+            ADD CONSTRAINT uq_education_enrollment_scope UNIQUE (id, institution_id, community_id);
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS manacommunity.education_student_id_cards (
     id BIGSERIAL PRIMARY KEY,
@@ -185,6 +194,7 @@ BEGIN
     ] LOOP
         EXECUTE format('ALTER TABLE manacommunity.%I ENABLE ROW LEVEL SECURITY', tbl);
         EXECUTE format('ALTER TABLE manacommunity.%I FORCE ROW LEVEL SECURITY', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS tenant_community_isolation_policy ON manacommunity.%I', tbl);
         EXECUTE format('CREATE POLICY tenant_community_isolation_policy ON manacommunity.%I USING '
                        '(community_id = manacommunity.current_tenant_community_id()) WITH CHECK '
                        '(community_id = manacommunity.current_tenant_community_id())', tbl);
