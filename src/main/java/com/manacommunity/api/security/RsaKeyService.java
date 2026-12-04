@@ -92,10 +92,26 @@ public class RsaKeyService {
 
     private void generateKeyPair() throws NoSuchAlgorithmException {
         KeyPairGenerator generator = KeyPairGenerator.getInstance(ALGORITHM);
-        generator.initialize(KEY_SIZE, new SecureRandom());
+        generator.initialize(KEY_SIZE, nonBlockingSecureRandom());
         this.keyPair = generator.generateKeyPair();
         this.keyId = "key-" + System.currentTimeMillis();
         this.publicKeyPem = buildPublicKeyPem(keyPair.getPublic());
+    }
+
+    /**
+     * {@code new SecureRandom()} resolves to a blocking source ({@code NativePRNGBlocking} /
+     * {@code /dev/random}) on some Linux hosts, where RSA-2048 key generation can stall for
+     * minutes right after boot while the kernel entropy pool is still filling — this bean's
+     * startup hang previously made the whole application fail its health check and get
+     * rolled back. Request the non-blocking native source explicitly; fall back to the JDK
+     * default on platforms (e.g. Windows) that don't register it.
+     */
+    private static SecureRandom nonBlockingSecureRandom() {
+        try {
+            return SecureRandom.getInstance("NativePRNGNonBlocking");
+        } catch (NoSuchAlgorithmException e) {
+            return new SecureRandom();
+        }
     }
 
     // ── persistence ───────────────────────────────────────────────────────────
