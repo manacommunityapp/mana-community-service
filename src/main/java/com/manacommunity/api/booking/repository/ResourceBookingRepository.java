@@ -42,6 +42,17 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
             @Param("startTime") LocalTime startTime,
             @Param("endTime") LocalTime endTime);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT b FROM ResourceBooking b WHERE b.resource.id IN :resourceIds " +
+           "AND b.bookingDate = :date " +
+           "AND b.status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN') " +
+           "AND b.startTime < :endTime AND b.endTime > :startTime")
+    List<ResourceBooking> findConflictingForResources(
+            @Param("resourceIds") List<Long> resourceIds,
+            @Param("date") LocalDate date,
+            @Param("startTime") LocalTime startTime,
+            @Param("endTime") LocalTime endTime);
+
     @Query("SELECT b FROM ResourceBooking b WHERE b.status IN ('PENDING', 'CONFIRMED') " +
            "AND b.paymentStatus IN ('PENDING', 'INITIATED') " +
            "AND b.holdExpiresAt IS NOT NULL AND b.holdExpiresAt < :now")

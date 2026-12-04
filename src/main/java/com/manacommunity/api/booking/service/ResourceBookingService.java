@@ -80,13 +80,13 @@ public class ResourceBookingService {
             List<ResourceBookingResponse> series = createRecurringBookings(req, user, community);
             return series.get(0);
         }
-        Resource resource = lockResource(req.getResourceId());
+        Resource resource = lockResourceForBooking(req.getResourceId());
         return createSingleOccurrence(resource, req, user, community, false, null, null);
     }
 
     @Transactional
     public List<ResourceBookingResponse> createRecurringBookings(ResourceBookingRequest req, AppUser user, Community community) {
-        Resource resource = lockResource(req.getResourceId());
+        Resource resource = lockResourceForBooking(req.getResourceId());
         if (!resource.isRecurringBookingAllowed()) {
             throw new IllegalStateException("Recurring bookings are not enabled for resource: " + resource.getName());
         }
@@ -167,10 +167,14 @@ public class ResourceBookingService {
         int cleaningMinutes = resource.getCleaningTimeMinutes() != null && resource.getCleaningTimeMinutes() > 0
                 ? resource.getCleaningTimeMinutes() : 0;
         LocalTime conflictCheckEnd = addMinutesClampedToDayEnd(endTime, cleaningMinutes);
-        List<ResourceBooking> conflicts = bookingRepo.findConflicting(
-                resource.getId(), bookingDate, startTime, conflictCheckEnd);
+        List<Resource> bookingGroup = findBookingGroup(resource);
+        List<ResourceBooking> conflicts = bookingGroup.size() > 1
+                ? bookingRepo.findConflictingForResources(bookingGroup.stream().map(Resource::getId).toList(),
+                        bookingDate, startTime, conflictCheckEnd)
+                : bookingRepo.findConflicting(resource.getId(), bookingDate, startTime, conflictCheckEnd);
         int maxConcurrentSlots = (resource.getMaxCapacity() != null && resource.getMaxCapacity() > 1)
                 ? resource.getMaxCapacity() : 1;
+        if (bookingGroup.size() > 1) maxConcurrentSlots = 1;
         if (conflicts.size() >= maxConcurrentSlots) {
             throw new IllegalStateException("The requested time slot conflicts with an existing booking (capacity full)");
         }
@@ -884,6 +888,24 @@ public class ResourceBookingService {
         return resourceRepo.findByIdWithPessimisticLock(resourceId)
                 .or(() -> resourceRepo.findById(resourceId))
                 .orElseThrow(() -> new IllegalArgumentException("Resource not found: " + resourceId));
+    }
+
+    private Resource lockResourceForBooking(Long resourceId) {
+        Resource candidate = resourceRepo.findById(resourceId)
+                .orElseThrow(() -> new IllegalArgumentException("Resource not found: " + resourceId));
+        List<Resource> group = findBookingGroup(candidate);
+        if (group.size() <= 1) return lockResource(resourceId);
+        return group.stream().filter(resource -> resource.getId().equals(resourceId)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Resource is no longer available for booking"));
+    }
+
+    private List<Resource> findBookingGroup(Resource resource) {
+        if (resource.getBookingGroupKey() == null || resource.getBookingGroupKey().isBlank()) {
+            return List.of(resource);
+        }
+        List<Resource> group = resourceRepo.findByCommunityIdAndBookingGroupKeyAndDeletedFalseOrderByIdAsc(
+                resource.getCommunity().getId(), resource.getBookingGroupKey());
+        return group.isEmpty() ? List.of(resource) : group;
     }
 
     private LocalTime addMinutesClampedToDayEnd(LocalTime time, int minutes) {

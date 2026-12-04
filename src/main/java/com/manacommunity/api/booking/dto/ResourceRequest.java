@@ -19,6 +19,7 @@ public class ResourceRequest {
     private Integer capacity;
     private String location;
     private String building;
+    private String bookingGroupKey;
     private String floor;
     private BigDecimal latitude;
     private BigDecimal longitude;
