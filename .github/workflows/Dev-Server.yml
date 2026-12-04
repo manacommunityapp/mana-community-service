@@ -99,6 +99,17 @@ jobs:
               echo "Create it with at minimum: JASYPT_ENCRYPTOR_PASSWORD=<your-master-key>"
             fi
 
+            # --- TEMP DIAGNOSTIC: dump the live nginx proxy blocks (remove once resolved) ---
+            echo "=================================================================="
+            echo "DIAG: nginx /api/ location block"
+            echo "=================================================================="
+            sudo grep -B1 -A8 'location /api/' /etc/nginx/sites-enabled/default || echo "(no /api/ block found)"
+            echo "=================================================================="
+            echo "DIAG: nginx /dev-api/ location block"
+            echo "=================================================================="
+            sudo grep -B1 -A8 'location /dev-api/' /etc/nginx/sites-enabled/default || echo "(no /dev-api/ block found)"
+            echo "=================================================================="
+
             # Make deploy script executable and execute safe deployment with auto-rollback
             chmod +x /tmp/dev/deploy/deploy-backend.sh
             sudo /tmp/dev/deploy/deploy-backend.sh dev "/tmp/dev/target/*.jar"
