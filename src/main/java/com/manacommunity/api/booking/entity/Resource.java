@@ -46,6 +46,9 @@ public class Resource extends BaseAuditEntity {
     @Column(length = 100)
     private String building;
 
+    @Column(name = "booking_group_key", length = 100)
+    private String bookingGroupKey;
+
     @Column(length = 50)
     private String floor;
 

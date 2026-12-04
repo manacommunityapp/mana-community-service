@@ -62,6 +62,7 @@ public class ResourceService {
                 .capacity(req.getCapacity())
                 .location(req.getLocation())
                 .building(req.getBuilding())
+                .bookingGroupKey(normalizeBookingGroupKey(req.getBookingGroupKey()))
                 .floor(req.getFloor())
                 .bookingDurationMinutes(req.getBookingDurationMinutes())
                 .minimumDurationMinutes(req.getMinimumDurationMinutes())
@@ -118,6 +119,7 @@ public class ResourceService {
         if (req.getCapacity() != null) resource.setCapacity(req.getCapacity());
         if (req.getLocation() != null) resource.setLocation(req.getLocation());
         if (req.getBuilding() != null) resource.setBuilding(req.getBuilding());
+        if (req.getBookingGroupKey() != null) resource.setBookingGroupKey(normalizeBookingGroupKey(req.getBookingGroupKey()));
         if (req.getFloor() != null) resource.setFloor(req.getFloor());
         if (req.getLatitude() != null) resource.setLatitude(req.getLatitude().doubleValue());
         if (req.getLongitude() != null) resource.setLongitude(req.getLongitude().doubleValue());
@@ -190,6 +192,7 @@ public class ResourceService {
                 .capacity(r.getCapacity())
                 .location(r.getLocation())
                 .building(r.getBuilding())
+                .bookingGroupKey(r.getBookingGroupKey())
                 .floor(r.getFloor())
                 .latitude(r.getLatitude() != null ? java.math.BigDecimal.valueOf(r.getLatitude()) : null)
                 .longitude(r.getLongitude() != null ? java.math.BigDecimal.valueOf(r.getLongitude()) : null)
@@ -230,5 +233,14 @@ public class ResourceService {
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid value '" + value + "' for " + enumClass.getSimpleName());
         }
+    }
+
+    private String normalizeBookingGroupKey(String value) {
+        if (value == null || value.isBlank()) return null;
+        String normalized = value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalized.length() > 100) {
+            throw new IllegalArgumentException("Booking group key must be 100 characters or fewer");
+        }
+        return normalized;
     }
 }

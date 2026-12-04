@@ -18,6 +18,9 @@ public interface ResourceRepository extends JpaRepository<Resource, Long>, JpaSp
     @Query("SELECT r FROM Resource r WHERE r.id = :id")
     Optional<Resource> findByIdWithPessimisticLock(@Param("id") Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Resource> findByCommunityIdAndBookingGroupKeyAndDeletedFalseOrderByIdAsc(Long communityId, String bookingGroupKey);
+
     List<Resource> findByCommunityIdAndStatusAndDeletedFalseOrderByNameAsc(Long communityId, ResourceStatus status);
 
     List<Resource> findByCommunityIdAndDeletedFalseOrderByNameAsc(Long communityId);
