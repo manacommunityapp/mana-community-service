@@ -14,7 +14,11 @@ Environment=SPRING_PROFILES_ACTIVE=dev
 
 EnvironmentFile=-/etc/mana-community/env
 
-ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms256m -Xmx512m \
+# Same 2GB-host memory constraints as backend.service — see that file's
+# comment for the full reasoning (MaxMetaspaceSize cap + SerialGC to
+# bound RAM a small heap can't be tuned past indefinitely).
+ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms512m -Xmx1024m \
+  -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC \
   -Djava.security.egd=file:/dev/./urandom \
   -DLOG_DIR=/var/log/mana-community-dev \
   -Djasypt.encryptor.password=${JASYPT_ENCRYPTOR_PASSWORD} \

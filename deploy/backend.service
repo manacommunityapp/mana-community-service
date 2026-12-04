@@ -22,19 +22,17 @@ EnvironmentFile=-/etc/mana-community/env
 #
 # Memory: this host is a 2GB instance shared with PostgreSQL and Redis
 # (see postgresql.service dependency above and deploy-backend.sh's Redis
-# provisioning). 512m of heap was not enough to get this app — hundreds of
-# beans, Hibernate + Envers metadata for dozens of entities — through
-# startup without throwing OutOfMemoryError: Java heap space. Raise the
-# heap modestly rather than aggressively: this box has little headroom
-# left once Postgres, Redis and the OS take their share, so going much
-# higher risks the kernel OOM-killer taking out a process instead of a
-# clean JVM OOM. -XX:MaxMetaspaceSize bounds class-metadata growth so a
-# leak there fails loudly instead of silently eating the box's RAM, and
+# provisioning). 512m of heap was not enough to get this app through
+# startup without OutOfMemoryError: Java heap space, and the codebase has
+# grown further since (ERP/Education modules add many more beans and
+# migrations) — raised again here to 1024m. This host has little headroom
+# left once Postgres, Redis and the OS take their share; if this still
+# isn't enough, the fix is more RAM (or a swap file as a stopgap), not
+# another heap bump. -XX:MaxMetaspaceSize bounds class-metadata growth so
+# a leak there fails loudly instead of silently eating the box's RAM, and
 # SerialGC trades GC pause time for a smaller memory/CPU footprint, which
 # suits a small heap on a constrained, low-traffic host better than G1.
-# If this still isn't enough headroom, the host needs more RAM (or a
-# swap file as a stopgap) — this cannot be tuned away indefinitely on 2GB.
-ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms384m -Xmx768m \
+ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms512m -Xmx1024m \
   -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC \
   -Djava.security.egd=file:/dev/./urandom \
   -DLOG_DIR=/var/log/mana-community \
