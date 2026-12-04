@@ -248,6 +248,76 @@ public class MaintenanceDuesController {
         return ResponseEntity.ok(paid);
     }
 
+    /**
+     * Downloads a resident-scoped maintenance statement. The filters are applied
+     * to the invoice issue date and cannot be used to read another resident's bills.
+     */
+    @GetMapping(value = "/bills/statement", produces = "text/csv")
+    @Transactional(readOnly = true)
+    public ResponseEntity<byte[]> downloadStatement(
+            @RequestParam(required = false) LocalDate fromDate,
+            @RequestParam(required = false) LocalDate toDate,
+            @RequestParam(required = false) String status,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null) {
+            throw new AccessDeniedException("Authentication required.");
+        }
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new IllegalArgumentException("fromDate must be on or before toDate.");
+        }
+        String normalizedStatus = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
+        if (normalizedStatus != null
+                && !Set.of("PAID", "UNPAID", "PENDING", "OVERDUE", "PARTIAL").contains(normalizedStatus)) {
+            throw new IllegalArgumentException("Unsupported invoice status filter.");
+        }
+
+        StringBuilder csv = new StringBuilder("Invoice Number,Issue Date,Due Date,Status,Charges,CGST,SGST,Total,Community\r\n");
+        invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(principal.getId()).stream()
+                .filter(invoice -> {
+                    LocalDate issueDate = invoice.getGeneratedAt() == null
+                            ? null : invoice.getGeneratedAt().toLocalDate();
+                    return issueDate != null
+                            && (fromDate == null || !issueDate.isBefore(fromDate))
+                            && (toDate == null || !issueDate.isAfter(toDate))
+                            && (normalizedStatus == null || normalizedStatus.equalsIgnoreCase(invoice.getStatus()));
+                })
+                .forEach(invoice -> {
+                    csv.append(csvText(invoice.getInvoiceNumber()))
+                            .append(',').append(csvDate(invoice.getGeneratedAt() == null ? null : invoice.getGeneratedAt().toLocalDate()))
+                            .append(',').append(csvDate(invoice.getDueDate()))
+                            .append(',').append(csvText(invoice.getStatus()))
+                            .append(',').append(csvAmount(invoice.getTaxableAmount()))
+                            .append(',').append(csvAmount(invoice.getCgst()))
+                            .append(',').append(csvAmount(invoice.getSgst()))
+                            .append(',').append(csvAmount(invoice.getTotalAmount()))
+                            .append(',').append(csvText(invoice.getCommunity() == null ? null : invoice.getCommunity().getName()))
+                            .append("\r\n");
+                });
+
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=maintenance-statement.csv")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv;charset=UTF-8"))
+                .body(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    private static String csvAmount(BigDecimal amount) {
+        return amount == null ? "0.00" : amount.toPlainString();
+    }
+
+    private static String csvDate(LocalDate date) {
+        return date == null ? "" : date.toString();
+    }
+
+    private static String csvText(String value) {
+        if (value == null) return "\"\"";
+        String safe = value.stripLeading();
+        if (!safe.isEmpty() && "=+-@".indexOf(safe.charAt(0)) >= 0) {
+            value = "'" + value;
+        }
+        return "\"" + value.replace("\"", "\"\"") + "\"";
+    }
+
     @PostMapping("/pay/{billId}")
     @Transactional(readOnly = true)
     public ResponseEntity<PaymentInitiationResponse> initiatePayment(

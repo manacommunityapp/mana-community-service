@@ -82,7 +82,7 @@ app:
   ai:
     enabled: ${AI_ENABLED:false}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://dev.manacommunityhub.com,http://localhost:5173,http://localhost:3000}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://dev.manacommunityhub.com,https://prod.manacommunityhub.com,http://localhost:5173,http://localhost:3000}
   security:
     rate-limit:
       trust-forwarded-header: ${RATE_LIMIT_TRUST_XFF:true}
