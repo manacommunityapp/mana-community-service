@@ -99,18 +99,6 @@ jobs:
               echo "Create it with at minimum: JASYPT_ENCRYPTOR_PASSWORD=<your-master-key>"
             fi
 
-            # --- TEMP DIAGNOSTIC: tail of the live port-80 block only (remove once resolved) ---
-            echo "=================================================================="
-            echo "DIAG: last 30 lines of nginx config (the active listen-80 block)"
-            echo "=================================================================="
-            sudo tail -n 30 /etc/nginx/sites-enabled/default
-            echo "=================================================================="
-            echo "DIAG: direct curl to backend on localhost:8081 (post-deploy, bypassing nginx)"
-            echo "=================================================================="
-            curl -s -i --max-time 3 "http://localhost:8081/api/auth/csrf" || echo "(curl failed)"
-            echo ""
-            echo "=================================================================="
-
             # Make deploy script executable and execute safe deployment with auto-rollback
             chmod +x /tmp/dev/deploy/deploy-backend.sh
             sudo /tmp/dev/deploy/deploy-backend.sh dev "/tmp/dev/target/*.jar"
