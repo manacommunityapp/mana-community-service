@@ -219,6 +219,7 @@ class BookingEngineHardeningTest {
                 .capacity(100).maxCapacity(1).cleaningTimeMinutes(30)
                 .recurringBookingAllowed(true).paymentRequired(true).community(community).build();
 
+        when(resourceRepo.findById(77L)).thenReturn(Optional.of(court));
         when(resourceRepo.findByIdWithPessimisticLock(77L)).thenReturn(Optional.of(court));
         when(ruleRepo.findByResourceIdAndIsActiveTrue(77L)).thenReturn(List.of());
         when(bookingRepoConflictingStub()).thenReturn(List.of());
