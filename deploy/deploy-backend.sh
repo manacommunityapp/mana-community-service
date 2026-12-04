@@ -25,7 +25,9 @@ else
   APP_DIR="/opt/mana-community/backend-dev"
   LOG_DIR="/var/log/mana-community-dev"
   ENV_FILE="/etc/mana-community/env"
-  PORT=8081
+  # Deliberately distinct from prod's 8081: if a stray backend.service ever
+  # ends up on this box again, it can't silently steal backend-dev's port.
+  PORT=8082
 fi
 
 ACTIVE_JAR="$APP_DIR/manacommunity.jar"
