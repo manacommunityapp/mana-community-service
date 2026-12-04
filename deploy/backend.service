@@ -22,18 +22,20 @@ EnvironmentFile=-/etc/mana-community/env
 #
 # Memory: this host is a 2GB instance shared with PostgreSQL and Redis
 # (see postgresql.service dependency above and deploy-backend.sh's Redis
-# provisioning). 512m of heap was not enough to get this app through
-# startup without OutOfMemoryError: Java heap space, and the codebase has
-# grown further since (ERP/Education modules add many more beans and
-# migrations) — raised again here to 1024m. This host has little headroom
-# left once Postgres, Redis and the OS take their share; if this still
-# isn't enough, the fix is more RAM (or a swap file as a stopgap), not
-# another heap bump. -XX:MaxMetaspaceSize bounds class-metadata growth so
-# a leak there fails loudly instead of silently eating the box's RAM, and
-# SerialGC trades GC pause time for a smaller memory/CPU footprint, which
-# suits a small heap on a constrained, low-traffic host better than G1.
-ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms512m -Xmx1024m \
-  -XX:MaxMetaspaceSize=256m -XX:+UseSerialGC \
+# provisioning). The actual failure this box hit wasn't heap space —
+# it was OutOfMemoryError: Metaspace, from CGLIB generating proxy classes
+# for the much larger bean count the ERP/Education modules add. 768m of
+# heap was already enough for the app's regular working set, so it's
+# kept here rather than pushed higher; the real fix is raising
+# -XX:MaxMetaspaceSize (256m -> 384m) to give class-metadata room to
+# grow. Keeping heap modest leaves more total headroom for Postgres,
+# Redis and the OS; if 384m of Metaspace still isn't enough, that's a
+# sign something is generating proxy classes unboundedly (a leak), not
+# a reason to raise this further without checking. SerialGC trades GC
+# pause time for a smaller memory/CPU footprint, which suits a small
+# heap on a constrained, low-traffic host better than G1.
+ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms384m -Xmx768m \
+  -XX:MaxMetaspaceSize=384m -XX:+UseSerialGC \
   -Djava.security.egd=file:/dev/./urandom \
   -DLOG_DIR=/var/log/mana-community \
   -Djasypt.encryptor.password=${JASYPT_ENCRYPTOR_PASSWORD} \
