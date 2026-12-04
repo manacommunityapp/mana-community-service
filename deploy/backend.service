@@ -20,6 +20,7 @@ EnvironmentFile=-/etc/mana-community/env
 # JASYPT_ENCRYPTOR_PASSWORD is read from /etc/mana-community/env
 # and used to decrypt ENC(...) values in config at startup.
 ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms256m -Xmx512m \
+  -Djava.security.egd=file:/dev/./urandom \
   -DLOG_DIR=/var/log/mana-community \
   -Djasypt.encryptor.password=${JASYPT_ENCRYPTOR_PASSWORD} \
   -Dspring.profiles.active=prod \
