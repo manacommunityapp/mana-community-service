@@ -15,6 +15,12 @@ public interface BrsLineRepository extends JpaRepository<BrsLine, Long> {
 
     long countBySessionIdAndMatchStatus(Long sessionId, String matchStatus);
 
+    /** Records of a type already claimed by any statement line of the community. */
+    @Query("SELECT l.matchedEntityId FROM BrsLine l WHERE l.session.communityId = :communityId "
+            + "AND l.matchedEntityType = :type AND l.matchedEntityId IS NOT NULL")
+    List<Long> findMatchedEntityIds(@org.springframework.data.repository.query.Param("communityId") Long communityId,
+                                    @org.springframework.data.repository.query.Param("type") String type);
+
     @Query("SELECT COALESCE(SUM(l.creditAmount), 0) FROM BrsLine l WHERE l.session.id = :sessionId AND l.creditAmount IS NOT NULL")
     BigDecimal sumCreditsBySessionId(Long sessionId);
 

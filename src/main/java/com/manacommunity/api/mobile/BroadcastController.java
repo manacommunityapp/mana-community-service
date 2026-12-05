@@ -34,6 +34,7 @@ import java.util.stream.Collectors;
 public class BroadcastController {
 
     private final AnnouncementRepository announcementRepo;
+    private final org.springframework.context.ApplicationEventPublisher events;
     private final LoggedInUserService loggedInUserService;
 
     @GetMapping
@@ -71,6 +72,10 @@ public class BroadcastController {
                 .build();
 
         ann = announcementRepo.save(ann);
+        // Pushes the announcement to the community's devices.
+        events.publishEvent(new com.manacommunity.api.event.AnnouncementCreatedEvent(
+                this, ann.getId(), ann.getTitle(), ann.getContent(), priority,
+                community.getId(), user.getId()));
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(ann));
     }
 

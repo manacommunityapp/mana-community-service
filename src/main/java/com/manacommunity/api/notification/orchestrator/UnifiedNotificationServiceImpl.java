@@ -161,14 +161,14 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
             ChannelDeliveryReport report = dispatchToChannel(user, request, channel);
             reports.add(report);
 
-            if (report.getStatus() == DeliveryStatus.DELIVERED) {
+            if (isAccepted(report)) {
                 anyDelivered = true;
             }
 
             saveAuditLog(notificationId, user, request, channel, report.getStatus(), report.getMessage(), report.getProviderMessageId());
 
             // If fallback cascade is active and this primary channel succeeded, stop cascade
-            if (request.getStrategy() == DeliveryStrategy.FALLBACK_CASCADE && report.getStatus() == DeliveryStatus.DELIVERED) {
+            if (request.getStrategy() == DeliveryStrategy.FALLBACK_CASCADE && isAccepted(report)) {
                 break;
             }
         }
@@ -219,7 +219,7 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                             "actionUrl", request.getActionUrl() != null ? request.getActionUrl() : ""
                     );
                     messagingTemplate.convertAndSend(dest, (Object) payload);
-                    return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.DELIVERED).message("Sent via WebSocket STOMP").build();
+                    return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("Sent via WebSocket STOMP").build();
                 }
                 case PUSH -> {
                     if (asyncCapable) {
@@ -230,10 +230,10 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                                 "UNIFIED_PUSH_DISPATCH",
                                 pushPayload,
                                 () -> pushService.sendToUser(user.getId(), request.getTitle(), request.getBody(), request.getData(), "default"));
-                        return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.DELIVERED).message("Queued for Expo Push via SQS").build();
+                        return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("Queued for Expo Push via SQS").build();
                     }
                     pushService.sendToUser(user.getId(), request.getTitle(), request.getBody(), request.getData(), "default");
-                    return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.DELIVERED).message("Dispatched to Expo Push").build();
+                    return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("Dispatched to Expo Push").build();
                 }
                 case EMAIL -> {
                     if (user.getEmail() != null && !user.getEmail().isBlank()) {
@@ -251,10 +251,10 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                                     "GENERIC_EMAIL",
                                     emailPayload,
                                     () -> emailService.send(emailMsg));
-                            return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.DELIVERED).message("Email queued via SQS for " + user.getEmail()).build();
+                            return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("Email queued via SQS for " + user.getEmail()).build();
                         }
                         emailService.send(emailMsg);
-                        return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.DELIVERED).message("Email queued for " + user.getEmail()).build();
+                        return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("Email queued for " + user.getEmail()).build();
                     }
                     return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.FAILED).message("No email registered").build();
                 }
@@ -269,7 +269,10 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                                 .language(SmsLanguage.EN)
                                 .userId(user.getId())
                                 .build());
-                        return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.DELIVERED).providerMessageId(String.valueOf(smsId)).message("SMS submitted").build();
+                        if (smsId == null) {
+                            return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.FAILED).message("SMS not sent: SMS is disabled or the user opted out").build();
+                        }
+                        return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).providerMessageId(String.valueOf(smsId)).message("SMS submitted").build();
                     }
                     return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.FAILED).message("No phone number registered").build();
                 }
@@ -288,14 +291,14 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                                             .templateName("community_alert")
                                             .parameters(params)
                                             .build()));
-                            return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.DELIVERED).message("WhatsApp message queued via SQS").build();
+                            return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("WhatsApp message queued via SQS").build();
                         }
                         var res = whatsAppProvider.sendTemplateMessage(WhatsAppTemplateRequest.builder()
                                 .recipientPhone(user.getPhone())
                                 .templateName("community_alert")
                                 .parameters(params)
                                 .build());
-                        return ChannelDeliveryReport.builder().channel(channel).status(res.isSuccess() ? DeliveryStatus.DELIVERED : DeliveryStatus.FAILED).providerMessageId(res.getProviderMessageId()).message("WhatsApp message dispatched").build();
+                        return ChannelDeliveryReport.builder().channel(channel).status(res.isSuccess() ? DeliveryStatus.QUEUED : DeliveryStatus.FAILED).providerMessageId(res.getProviderMessageId()).message(res.isSuccess() ? "Accepted by WhatsApp provider" : "WhatsApp not sent: " + res.getStatus()).build();
                     }
                     return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.FAILED).message("No phone registered").build();
                 }
@@ -307,6 +310,11 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
             log.error("Failed dispatch to channel {} for user {}: {}", channel, user.getId(), e.getMessage());
             return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.FAILED).message(e.getMessage()).build();
         }
+    }
+
+    /** Handed to a channel successfully. Only a provider callback can later confirm delivery. */
+    private static boolean isAccepted(ChannelDeliveryReport report) {
+        return report.getStatus() == DeliveryStatus.QUEUED || report.getStatus() == DeliveryStatus.DELIVERED;
     }
 
     private void saveAuditLog(String notifId, AppUser user, UnifiedNotificationRequest req, NotificationChannel chan, DeliveryStatus status, String reason, String providerMsgId) {

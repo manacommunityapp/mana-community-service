@@ -8,6 +8,12 @@ import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Comparator;
@@ -54,6 +60,97 @@ public class CanonicalBillingHelper {
                 .filter(sqft -> sqft != null && sqft.compareTo(BigDecimal.ZERO) > 0)
                 .findFirst()
                 .orElse(DEFAULT_AREA_SQFT);
+    }
+
+    /** One flat to be billed, and the account that receives its invoice. */
+    public record BillableUnit(AppUser billedTo, String flatLabel, BigDecimal areaSqft) {
+    }
+
+    /**
+     * Turns the accounts of a community into the flats to bill: one unit per flat, never one per
+     * account. Registered flats are billed to the primary owner (then any owner, then the primary
+     * resident). Accounts that only carry a flat number are grouped by block and number. Accounts
+     * linked to no flat, such as staff and administrators, are not billed.
+     */
+    public List<BillableUnit> resolveBillableUnits(Long communityId, List<AppUser> activeUsers) {
+        Map<Long, AppUser> active = new LinkedHashMap<>();
+        activeUsers.stream()
+                .filter(u -> u.getId() != null)
+                .sorted(Comparator.comparing(AppUser::getId))
+                .forEach(u -> active.put(u.getId(), u));
+
+        List<FlatMembership> memberships = flatMembershipRepository == null
+                ? List.of() : flatMembershipRepository.findByCommunityIdWithFlatAndUser(communityId);
+
+        Map<Long, List<FlatMembership>> byFlat = new TreeMap<>();
+        Set<Long> membersOfAFlat = new HashSet<>();
+        for (FlatMembership m : memberships) {
+            if (m.getFlat() == null || m.getUser() == null || "REVOKED".equalsIgnoreCase(m.getAppAccessStatus())) {
+                continue;
+            }
+            membersOfAFlat.add(m.getUser().getId());
+            if (active.containsKey(m.getUser().getId())) {
+                byFlat.computeIfAbsent(m.getFlat().getId(), id -> new ArrayList<>()).add(m);
+            }
+        }
+
+        List<BillableUnit> units = new ArrayList<>();
+        Set<String> billedKeys = new HashSet<>();
+        Set<String> billedNumbers = new HashSet<>();
+        for (List<FlatMembership> members : byFlat.values()) {
+            FlatMembership payer = members.stream()
+                    .min(Comparator.comparingInt(CanonicalBillingHelper::payerRank)
+                            .thenComparing(m -> m.getUser().getId()))
+                    .orElseThrow();
+            CommunityFlat flat = payer.getFlat();
+            BigDecimal area = flat.getUdsSqft() != null && flat.getUdsSqft().signum() > 0
+                    ? flat.getUdsSqft() : DEFAULT_AREA_SQFT;
+            units.add(new BillableUnit(active.get(payer.getUser().getId()),
+                    label(flat.getTowerBlock(), flat.getFlatNumber()), area));
+            billedKeys.add(key(flat.getTowerBlock(), flat.getFlatNumber()));
+            billedNumbers.add(key(null, flat.getFlatNumber()));
+        }
+
+        for (AppUser user : active.values()) {
+            if (membersOfAFlat.contains(user.getId()) || user.getFlatNo() == null || user.getFlatNo().isBlank()) {
+                continue;
+            }
+            String block = user.getBlock() != null && !user.getBlock().isBlank() ? user.getBlock() : user.getTower();
+            boolean alreadyBilled = block == null || block.isBlank()
+                    ? billedNumbers.contains(key(null, user.getFlatNo()))
+                    : billedKeys.contains(key(block, user.getFlatNo()));
+            if (alreadyBilled) {
+                continue;
+            }
+            units.add(new BillableUnit(user, label(block, user.getFlatNo()), DEFAULT_AREA_SQFT));
+            billedKeys.add(key(block, user.getFlatNo()));
+            billedNumbers.add(key(null, user.getFlatNo()));
+        }
+        return units;
+    }
+
+    private static int payerRank(FlatMembership m) {
+        boolean owner = "OWNER".equalsIgnoreCase(m.getResidentType());
+        boolean primary = Boolean.TRUE.equals(m.getIsPrimaryResident());
+        if (owner && primary) return 0;
+        if (owner) return 1;
+        if (primary) return 2;
+        return "TENANT".equalsIgnoreCase(m.getResidentType()) ? 3 : 4;
+    }
+
+    /** "A-204", cut to the 20 characters billing_run_line_item.flat_no holds. */
+    private static String label(String block, String number) {
+        String flat = number == null ? "" : number.trim();
+        String b = block == null ? "" : block.trim();
+        String label = b.isEmpty() || flat.toUpperCase().startsWith(b.toUpperCase() + "-") ? flat : b + "-" + flat;
+        return label.length() > 20 ? label.substring(label.length() - 20) : label;
+    }
+
+    private static String key(String block, String number) {
+        String flat = number == null ? "" : number.replaceAll("[^A-Za-z0-9]", "").toUpperCase();
+        String b = block == null ? "" : block.replaceAll("[^A-Za-z0-9]", "").toUpperCase();
+        return b + "|" + (!b.isEmpty() && flat.startsWith(b) && flat.length() > b.length()
+                ? flat.substring(b.length()) : flat);
     }
 
     /**

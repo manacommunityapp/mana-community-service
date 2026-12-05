@@ -38,6 +38,9 @@ public class BillingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsProperties sqsProperties;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
+
     public BillingService(ExpenseRepository expenseRepository,
                           InvoiceRepository invoiceRepository,
                           AppUserRepository appUserRepository) {
@@ -95,7 +98,12 @@ public class BillingService {
 
         Community community = expense.getCommunity();
 
-        List<AppUser> residents = appUserRepository.findByCommunityIdAndIsActiveTrue(community.getId());
+        List<AppUser> accounts = appUserRepository.findByCommunityIdAndIsActiveTrue(community.getId());
+        // One share per flat: an owner of two flats pays two shares, a family in one flat pays one.
+        List<AppUser> residents = canonicalBillingHelper == null ? accounts
+                : canonicalBillingHelper.resolveBillableUnits(community.getId(), accounts).stream()
+                        .map(com.manacommunity.api.finance.service.CanonicalBillingHelper.BillableUnit::billedTo)
+                        .toList();
         if (residents.isEmpty()) {
             log.warn("No active residents found for community {} — skipping invoice generation", community.getId());
             return 0;

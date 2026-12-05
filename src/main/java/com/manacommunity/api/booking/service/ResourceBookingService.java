@@ -38,6 +38,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ResourceBookingService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     private static final int DEFAULT_PAYMENT_HOLD_MINUTES = 15;
     private static final int MAX_RECURRENCE_OCCURRENCES = 52;
 
@@ -494,6 +497,7 @@ public class ResourceBookingService {
             }
         }
 
+        announceDecision(booking, "approved", comments);
         return toResponse(bookingRepo.save(booking));
     }
 
@@ -526,6 +530,7 @@ public class ResourceBookingService {
             }
         }
 
+        announceDecision(booking, "rejected", comments);
         return toResponse(bookingRepo.save(booking));
     }
 
@@ -833,6 +838,19 @@ public class ResourceBookingService {
         }
 
         return discount;
+    }
+
+    private void announceDecision(ResourceBooking booking, String outcome, String comments) {
+        if (events == null || booking.getBookedBy() == null || booking.getResource() == null) {
+            return;
+        }
+        events.publishEvent(new com.manacommunity.api.notification.resident.ResidentNoticeRequested(
+                booking.getBookedBy().getId(),
+                booking.getCommunity() != null ? booking.getCommunity().getId() : null,
+                "Booking " + outcome,
+                "Your booking of " + booking.getResource().getName() + " on " + booking.getBookingDate()
+                        + " was " + outcome + (comments == null || comments.isBlank() ? "." : ": " + comments),
+                "/bookings"));
     }
 
     private void validateBusinessRules(Resource resource, AppUser user, int requestedOccurrences) {

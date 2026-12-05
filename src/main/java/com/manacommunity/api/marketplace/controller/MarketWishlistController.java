@@ -38,6 +38,31 @@ public class MarketWishlistController {
         return ResponseEntity.ok(Map.of("wishlisted", wishlistService.isWishlisted(user.getId(), listingId)));
     }
 
+    /** Adds a listing; repeating the request leaves it saved. */
+    @PostMapping("/{listingId}")
+    @PreAuthorize("hasAuthority('View Marketplace')")
+    public ResponseEntity<Void> addToWishlist(
+            @PathVariable Long listingId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        if (!wishlistService.isWishlisted(user.getId(), listingId)) {
+            wishlistService.toggleWishlist(listingId, user);
+        }
+        return ResponseEntity.ok().build();
+    }
+
+    @DeleteMapping("/{listingId}")
+    @PreAuthorize("hasAuthority('View Marketplace')")
+    public ResponseEntity<Void> removeFromWishlist(
+            @PathVariable Long listingId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        if (wishlistService.isWishlisted(user.getId(), listingId)) {
+            wishlistService.toggleWishlist(listingId, user);
+        }
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/toggle/{listingId}")
     @PreAuthorize("hasAuthority('View Marketplace')")
     public ResponseEntity<Void> toggleWishlist(

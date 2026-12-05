@@ -1,5 +1,10 @@
 package com.manacommunity.api.childsecurity.controller;
 
+import com.manacommunity.api.exception.UnauthorizedActionException;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
+import com.manacommunity.api.user.model.AppUser;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import com.manacommunity.api.childsecurity.entity.*;
 import com.manacommunity.api.childsecurity.entity.BusBoardingLog.*;
 import com.manacommunity.api.childsecurity.entity.BusGateEvent.GateEventType;
@@ -38,6 +43,7 @@ public class ChildSecurityController {
     private final BusBoardingLogRepository boardingRepo;
     private final BusGateEventRepository gateEventRepo;
     private final DemoEndpointGuard demoEndpointGuard;
+    private final LoggedInUserService loggedInUserService;
 
     @GetMapping("/exit/dashboard")
     @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
@@ -65,8 +71,33 @@ public class ChildSecurityController {
     @PostMapping("/exit/{requestId}/respond")
     @PreAuthorize("hasAnyRole('RESIDENT','PARENT','GUARDIAN','ADMIN','SOCIETY_ADMIN','SUPER_ADMIN')")
     public ResponseEntity<?> guardianRespond(@PathVariable Long requestId,
-                                               @RequestParam Long guardianId, @RequestParam boolean approved) {
+                                               @RequestParam Long guardianId, @RequestParam boolean approved,
+                                               @AuthenticationPrincipal UserPrincipal principal) {
+        assertMayAnswerAs(guardianId, principal);
         return ResponseEntity.ok(escalationService.guardianRespond(requestId, guardianId, approved));
+    }
+
+    /** Residents may only answer as themselves; society admins may record an answer taken by phone. */
+    private void assertMayAnswerAs(Long guardianId, UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        if (caller.hasRole("ADMIN") || caller.hasRole("SOCIETY_ADMIN") || caller.hasRole("SUPER_ADMIN")
+                || caller.hasRole("COMMUNITY_ADMIN")) {
+            return;
+        }
+        GuardianAuthorization guardian = guardianRepo.findById(guardianId)
+                .orElseThrow(() -> new UnauthorizedActionException("Unknown guardian"));
+        boolean samePhone = lastTenDigits(guardian.getGuardianPhone()).length() == 10
+                && lastTenDigits(guardian.getGuardianPhone()).equals(lastTenDigits(caller.getPhone()));
+        boolean sameEmail = guardian.getGuardianEmail() != null && !guardian.getGuardianEmail().isBlank()
+                && guardian.getGuardianEmail().equalsIgnoreCase(caller.getEmail());
+        if (!samePhone && !sameEmail) {
+            throw new UnauthorizedActionException("You can only answer as yourself");
+        }
+    }
+
+    private static String lastTenDigits(String phone) {
+        String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+        return digits.length() > 10 ? digits.substring(digits.length() - 10) : digits;
     }
 
     @PostMapping("/exit/{requestId}/timeout")

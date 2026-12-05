@@ -20,6 +20,10 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
+/*
+ * Disabled by default: invoices and receipts live only in memory and are lost on restart.
+ * Resident billing runs through IdempotentBillingService (/api/society-erp/billing/run).
+ */
 /**
  * Core Society ERP billing and collection lifecycle engine:
  * 1. Maintenance invoice generation with area/fixed/utility heads.
@@ -29,6 +33,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * 5. Dynamic NPCI UPI Intent URI generation.
  * 6. Payment callback reconciliation and cryptographic PDF receipt generation.
  */
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        name = "app.legacy.in-memory-society-billing", havingValue = "true")
 @Service
 @Slf4j
 public class SocietyBillingEngine {
@@ -351,7 +357,7 @@ public class SocietyBillingEngine {
                 .utr(utr)
                 .paymentTimestamp(now)
                 .digitalVerificationHash(digitalHash)
-                .downloadUrl("https://cdn.mygate.com/receipts/" + receiptNumber + ".pdf")
+                .downloadUrl("/api/v1/society-erp/receipts/" + receiptNumber + "/pdf")
                 .build();
     }
 

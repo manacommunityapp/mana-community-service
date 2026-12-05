@@ -14,7 +14,17 @@ public interface BillingRunLineItemRepository extends JpaRepository<BillingRunLi
 
     Optional<BillingRunLineItem> findByBillingRunIdAndResidentId(Long billingRunId, Long residentId);
 
+    Optional<BillingRunLineItem> findByBillingRunIdAndResidentIdAndFlatNo(Long billingRunId, Long residentId, String flatNo);
+
     long countByBillingRunIdAndStatus(Long billingRunId, String status);
 
     List<BillingRunLineItem> findByBillingRunIdAndStatus(Long billingRunId, String status);
+
+    /** Unpaid invoices raised against any of the given flat labels. */
+    @org.springframework.data.jpa.repository.Query("SELECT l.invoice FROM BillingRunLineItem l "
+            + "WHERE l.invoice.community.id = :communityId AND UPPER(l.flatNo) IN :flatLabels "
+            + "AND UPPER(l.invoice.status) NOT IN ('PAID', 'CANCELLED')")
+    List<com.manacommunity.api.model.Invoice> findUnpaidInvoicesForFlats(
+            @org.springframework.data.repository.query.Param("communityId") Long communityId,
+            @org.springframework.data.repository.query.Param("flatLabels") java.util.Collection<String> flatLabels);
 }

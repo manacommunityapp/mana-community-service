@@ -41,6 +41,9 @@ class ParkingSlotServiceTest {
     @Mock
     private ResidentVehicleRepository vehicleRepository;
 
+    @Mock
+    private com.manacommunity.api.user.repository.AppUserRepository userRepository;
+
     @InjectMocks
     private ParkingSlotService parkingSlotService;
 
@@ -106,10 +109,25 @@ class ParkingSlotServiceTest {
         when(slotRepository.findById(100L)).thenReturn(Optional.of(testSlot));
         when(slotRepository.save(any(ParkingSlot.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        ParkingSlotResponse res = parkingSlotService.assignSlot(100L, 5L, testUser);
+        AppUser resident = AppUser.builder().id(9L).fullName("Meena").community(testCommunity).build();
+        when(userRepository.findById(9L)).thenReturn(Optional.of(resident));
+
+        ParkingSlotResponse res = parkingSlotService.assignSlot(100L, 9L, testUser);
         assertNotNull(res);
         assertEquals("OCCUPIED", res.status());
-        assertEquals(5L, res.assignedToId());
+        assertEquals(9L, res.assignedToId());
+    }
+
+    @Test
+    @DisplayName("Should not assign a slot to someone from another community")
+    void shouldRejectOutsideResident() {
+        when(slotRepository.findById(100L)).thenReturn(Optional.of(testSlot));
+        AppUser outsider = AppUser.builder().id(9L).community(Community.builder().id(2L).build()).build();
+        when(userRepository.findById(9L)).thenReturn(Optional.of(outsider));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.manacommunity.api.exception.ResourceNotFoundException.class,
+                () -> parkingSlotService.assignSlot(100L, 9L, testUser));
     }
 
     @Test

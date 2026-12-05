@@ -9,6 +9,7 @@ import com.manacommunity.api.childsecurity.repository.*;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,6 +27,7 @@ public class ExitEscalationStateMachine {
     private final EscalationLogRepository escalationRepo;
     private final GuardianAuthorizationRepository guardianRepo;
     private final ChildProfileRepository childRepo;
+    private final ApplicationEventPublisher events;
 
     private static final int PRIMARY_TIMEOUT_SECONDS = 60;
     private static final int BACKUP_TIMEOUT_SECONDS = 60;
@@ -136,6 +138,13 @@ public class ExitEscalationStateMachine {
         GuardianAuthorization guardian = guardianRepo.findById(guardianId)
                 .orElseThrow(() -> new RuntimeException("Guardian not found"));
 
+        if (!Objects.equals(guardian.getChildId(), request.getChildId())) {
+            throw new UnauthorizedActionException("This guardian is not registered for this child");
+        }
+        if (request.getStatus() != ExitRequestStatus.PENDING) {
+            throw new UnauthorizedActionException("This exit request is already " + request.getStatus());
+        }
+
         if (approved) {
             if (guardian.getAuthLevel() == AuthorizationLevel.VIEW_ONLY) {
                 throw new UnauthorizedActionException("VIEW_ONLY guardian cannot approve child exit");
@@ -178,7 +187,7 @@ public class ExitEscalationStateMachine {
 
     private void notifyGuardian(ChildExitRequest request, GuardianAuthorization guardian,
                                   EscalationMethod method, int attempt) {
-        escalationRepo.save(EscalationLog.builder()
+        EscalationLog entry = escalationRepo.save(EscalationLog.builder()
                 .exitRequestId(request.getId())
                 .guardianId(guardian.getId())
                 .guardianName(guardian.getGuardianName())
@@ -188,23 +197,15 @@ public class ExitEscalationStateMachine {
                 .attemptNumber(attempt).build());
 
         request.setTotalEscalationAttempts(attempt);
+        if (entry != null) {
+            events.publishEvent(new GuardianAlertRequested(entry.getId()));
+        }
     }
 
     private void triggerIvr(ChildExitRequest request, GuardianAuthorization guardian) {
         request.setIvrTriggeredAt(LocalDateTime.now());
-        String callSid = "IVR-" + UUID.randomUUID().toString().substring(0, 8);
-
-        escalationRepo.save(EscalationLog.builder()
-                .exitRequestId(request.getId())
-                .guardianId(guardian.getId())
-                .guardianName(guardian.getGuardianName())
-                .guardianPhone(guardian.getGuardianPhone())
-                .method(EscalationMethod.IVR_CALL).outcome(EscalationOutcome.PENDING)
-                .initiatedAt(LocalDateTime.now())
-                .attemptNumber(request.getTotalEscalationAttempts() + 1)
-                .ivrCallSid(callSid).build());
-
-        request.setTotalEscalationAttempts(request.getTotalEscalationAttempts() + 1);
+        // The call SID is filled in by GuardianAlertSender only if the provider places the call.
+        notifyGuardian(request, guardian, EscalationMethod.IVR_CALL, request.getTotalEscalationAttempts() + 1);
     }
 
     private ChildExitRequest createAutoApproved(ChildProfile child, String guard, String gate, ExitType type) {

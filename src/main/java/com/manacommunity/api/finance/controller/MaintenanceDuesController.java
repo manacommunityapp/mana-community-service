@@ -70,6 +70,9 @@ public class MaintenanceDuesController {
     private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.service.IdempotentBillingService billingRunService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.notification.orchestrator.UnifiedNotificationService notificationService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -663,49 +666,42 @@ public class MaintenanceDuesController {
         }
         boolean applyGst = body == null || body.get("applyGst") == null || Boolean.parseBoolean(body.get("applyGst").toString());
         int dueDays = body != null && body.get("dueDays") != null ? Integer.parseInt(body.get("dueDays").toString()) : 15;
+        java.time.YearMonth period = parsePeriod(body);
+        String reference = body != null && body.get("additionalChargeReference") != null
+                ? body.get("additionalChargeReference").toString() : null;
 
-        Community community = principal.getUser() != null ? principal.getUser().getCommunity() : null;
-        List<AppUser> residents = appUserRepository.findByCommunityIdAndIsActiveTrue(commId);
-        int generated = 0;
-        long seqBase = invoiceRepository.countByCommunityId(commId);
-        String datePrefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
-        for (AppUser res : residents) {
-            BigDecimal sqft = canonicalBillingHelper != null
-                    ? canonicalBillingHelper.resolveResidentFlatSqft(res, commId)
-                    : new BigDecimal("1000.00");
-            BigDecimal baseMaint = flatRate.add(ratePerSqft.multiply(sqft).setScale(2, java.math.RoundingMode.HALF_UP));
-            BigDecimal gstSubject = baseMaint.add(sinkingFund).add(parkingCharges);
-            BigDecimal taxable = gstSubject.add(waterCharges);
-            BigDecimal cgst = BigDecimal.ZERO;
-            BigDecimal sgst = BigDecimal.ZERO;
-            if (applyGst) {
-                if (canonicalBillingHelper != null) {
-                    var split = canonicalBillingHelper.computeRwaMaintenanceGst(
-                            gstSubject, waterCharges, canonicalBillingHelper.isCommunityGstRegistered(community));
-                    cgst = split.cgst();
-                    sgst = split.sgst();
-                } else if (gstSubject.compareTo(com.manacommunity.api.finance.service.CanonicalBillingHelper.RWA_GST_CLIFF_LIMIT) > 0) {
-                    cgst = gstSubject.multiply(new BigDecimal("0.09")).setScale(2, java.math.RoundingMode.HALF_UP);
-                    sgst = gstSubject.multiply(new BigDecimal("0.09")).setScale(2, java.math.RoundingMode.HALF_UP);
-                }
-            }
-            BigDecimal total = taxable.add(cgst).add(sgst);
-            Invoice inv = Invoice.builder()
-                    .invoiceNumber(String.format("INV-%s-%04d", datePrefix, seqBase + generated + 1))
-                    .resident(res)
-                    .community(res.getCommunity() != null ? res.getCommunity() : community)
-                    .taxableAmount(taxable)
-                    .cgst(cgst)
-                    .sgst(sgst)
-                    .totalAmount(total)
-                    .dueDate(LocalDate.now().plusDays(dueDays))
-                    .status("UNPAID")
-                    .generatedAt(LocalDateTime.now())
-                    .build();
-            invoiceRepository.save(inv);
-            generated++;
+        if (billingRunService == null) {
+            throw new IllegalStateException("Billing run service is unavailable.");
         }
-        return ResponseEntity.ok(Map.of("generated", generated, "status", "SUCCESS"));
+        boolean alreadyBilled = billingRunService
+                .findRun(commId, period.getMonthValue(), period.getYear(), reference)
+                .map(run -> "COMPLETED".equals(run.getStatus()))
+                .orElse(false);
+        if (alreadyBilled) {
+            return ResponseEntity.ok(Map.of("generated", 0, "status", "ALREADY_GENERATED",
+                    "message", "Dues for " + period + " were already generated. Send additionalChargeReference "
+                            + "to raise a separate levy."));
+        }
+
+        com.manacommunity.api.model.BillingRun run = billingRunService.startOrResumeBillingRun(
+                commId, period.getMonthValue(), period.getYear(), reference,
+                new com.manacommunity.api.service.IdempotentBillingService.Charges(
+                        ratePerSqft, flatRate, sinkingFund, waterCharges, parkingCharges, applyGst, false, dueDays));
+        return ResponseEntity.ok(Map.of("generated", run.getProcessedFlats(), "failed", run.getFailedFlats(),
+                "runId", run.getId(), "status", run.getFailedFlats() > 0 ? "PARTIAL" : "SUCCESS"));
+    }
+
+    private static java.time.YearMonth parsePeriod(Map<String, Object> body) {
+        Object month = body != null ? body.get("month") : null;
+        if (month == null || month.toString().isBlank()) {
+            return java.time.YearMonth.now();
+        }
+        String value = month.toString().trim();
+        if (value.contains("-")) {
+            return java.time.YearMonth.parse(value);
+        }
+        int year = body.get("year") != null ? Integer.parseInt(body.get("year").toString()) : LocalDate.now().getYear();
+        return java.time.YearMonth.of(year, Integer.parseInt(value));
     }
 
     private static BigDecimal parsePositiveOrZero(Object raw) {

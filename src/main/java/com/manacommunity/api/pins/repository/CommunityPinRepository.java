@@ -19,10 +19,10 @@ public interface CommunityPinRepository extends JpaRepository<CommunityPin, Long
             Long communityId, String category, Instant now);
 
     @Modifying
-    @Query("UPDATE CommunityPin p SET p.likesCount = p.likesCount + 1, p.updatedAt = CURRENT_TIMESTAMP WHERE p.id = :id")
+    @Query("UPDATE CommunityPin p SET p.likesCount = p.likesCount + 1, p.updatedAt = instant WHERE p.id = :id")
     int incrementLikes(@Param("id") Long id);
 
     @Modifying
-    @Query("UPDATE CommunityPin p SET p.isClosed = true, p.closedAt = CURRENT_TIMESTAMP, p.updatedAt = CURRENT_TIMESTAMP WHERE p.id = :id")
+    @Query("UPDATE CommunityPin p SET p.isClosed = true, p.closedAt = instant, p.updatedAt = instant WHERE p.id = :id")
     int closePin(@Param("id") Long id);
 }

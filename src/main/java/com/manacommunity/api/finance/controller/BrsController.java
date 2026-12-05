@@ -1,5 +1,6 @@
 package com.manacommunity.api.finance.controller;
 
+import com.manacommunity.api.finance.service.BankLineMatcher;
 import com.manacommunity.api.finance.entity.BrsLine;
 import com.manacommunity.api.finance.entity.BrsSession;
 import com.manacommunity.api.finance.repository.BrsLineRepository;
@@ -110,25 +111,27 @@ public class BrsController {
         List<com.manacommunity.api.finance.entity.ChequePaymentRecord> clearedCheques =
                 chequeRepo.findByCommunityIdAndStatusOrderByCreatedAtDesc(session.getCommunityId(), "CLEARED");
 
+        java.util.Set<Long> usedCheques = new java.util.HashSet<>(
+                lineRepo.findMatchedEntityIds(session.getCommunityId(), "CHEQUE"));
+        java.util.Set<Long> usedInvoices = new java.util.HashSet<>(
+                lineRepo.findMatchedEntityIds(session.getCommunityId(), "INVOICE"));
+
         int matched = 0;
         for (BrsLine line : unmatchedLines) {
             if (line.getCreditAmount() == null) {
                 continue;
             }
             String utr = line.getUtrReference() != null ? line.getUtrReference().trim() : "";
-            String desc = line.getDescription() != null ? line.getDescription().toUpperCase() : "";
 
-            // 1. Prefer cleared cheque match by cheque number or exact amount
+            // 1. A cleared cheque quoted by number
             var matchedCheque = clearedCheques.stream()
-                    .filter(c -> c.getAmount() != null && c.getAmount().compareTo(line.getCreditAmount()) == 0)
-                    .filter(c -> (!utr.isBlank() && c.getChequeNumber() != null && utr.equalsIgnoreCase(c.getChequeNumber()))
-                            || (c.getChequeNumber() != null && desc.contains(c.getChequeNumber().toUpperCase())))
-                    .findFirst()
-                    .or(() -> clearedCheques.stream()
-                            .filter(c -> c.getAmount() != null && c.getAmount().compareTo(line.getCreditAmount()) == 0)
-                            .findFirst());
+                    .filter(c -> !usedCheques.contains(c.getId()))
+                    .filter(c -> BankLineMatcher.matches(line.getCreditAmount(), utr, line.getDescription(),
+                            c.getAmount(), c.getChequeNumber()))
+                    .findFirst();
             if (matchedCheque.isPresent()) {
                 var c = matchedCheque.get();
+                usedCheques.add(c.getId());
                 line.setMatchStatus("MATCHED_PAYMENT");
                 line.setMatchedEntityId(c.getId());
                 line.setMatchedEntityType("CHEQUE");
@@ -138,17 +141,15 @@ public class BrsController {
                 continue;
             }
 
-            // 2. Match paid invoice by invoice number / UTR or exact credit amount
+            // 2. A paid invoice quoted by number. Anything else stays unmatched for a person to decide.
             var matchedInv = paidInvoices.stream()
-                    .filter(inv -> inv.getTotalAmount() != null && inv.getTotalAmount().compareTo(line.getCreditAmount()) == 0)
-                    .filter(inv -> (!utr.isBlank() && inv.getInvoiceNumber() != null && utr.equalsIgnoreCase(inv.getInvoiceNumber()))
-                            || (inv.getInvoiceNumber() != null && desc.contains(inv.getInvoiceNumber().toUpperCase())))
-                    .findFirst()
-                    .or(() -> paidInvoices.stream()
-                            .filter(inv -> inv.getTotalAmount() != null && inv.getTotalAmount().compareTo(line.getCreditAmount()) == 0)
-                            .findFirst());
+                    .filter(inv -> !usedInvoices.contains(inv.getId()))
+                    .filter(inv -> BankLineMatcher.matches(line.getCreditAmount(), utr, line.getDescription(),
+                            inv.getTotalAmount(), inv.getInvoiceNumber()))
+                    .findFirst();
             if (matchedInv.isPresent()) {
                 Invoice inv = matchedInv.get();
+                usedInvoices.add(inv.getId());
                 line.setMatchStatus("MATCHED_INVOICE");
                 line.setMatchedEntityId(inv.getId());
                 line.setMatchedEntityType("INVOICE");

@@ -44,6 +44,7 @@ class ChildExitGuardrailTest {
     @Mock EscalationLogRepository escalationRepo;
     @Mock GuardianAuthorizationRepository guardianRepo;
     @Mock ChildProfileRepository childRepo;
+    @Mock org.springframework.context.ApplicationEventPublisher events;
 
     @InjectMocks ExitEscalationStateMachine stateMachine;
 
@@ -271,5 +272,17 @@ class ChildExitGuardrailTest {
         assertThat(result.getRemarks()).contains("Priya Kumar");
         // childRepo.findById should never be called — the lock check is only on approved=true
         verify(childRepo, never()).findById(any());
+    }
+
+    @Test
+    @DisplayName("a guardian of another child cannot answer this request")
+    void guardianOfAnotherChild_isRejected() {
+        secondaryGuardian.setChildId(999L);
+        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findById(SECONDARY_ID)).thenReturn(Optional.of(secondaryGuardian));
+
+        assertThatThrownBy(() -> stateMachine.guardianRespond(REQUEST_ID, SECONDARY_ID, true))
+                .isInstanceOf(UnauthorizedActionException.class)
+                .hasMessageContaining("not registered for this child");
     }
 }

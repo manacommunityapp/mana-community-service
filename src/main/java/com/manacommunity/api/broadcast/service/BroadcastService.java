@@ -5,6 +5,9 @@ import com.manacommunity.api.broadcast.entity.Broadcast;
 import com.manacommunity.api.broadcast.repository.BroadcastRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -14,11 +17,13 @@ import java.util.List;
 public class BroadcastService {
 
     private final BroadcastRepository broadcastRepository;
+    private final ApplicationEventPublisher events;
 
     public List<Broadcast> getBroadcasts(AppUser user) {
         return broadcastRepository.findByCommunityIdOrderByCreatedAtDesc(user.getCommunity().getId());
     }
 
+    @Transactional
     public Broadcast send(SendBroadcastRequest req, AppUser user) {
         Broadcast broadcast = Broadcast.builder()
                 .community(user.getCommunity())
@@ -31,7 +36,28 @@ public class BroadcastService {
                 .status(req.getScheduledAt() != null ? "SCHEDULED" : "SENT")
                 .scheduledAt(req.getScheduledAt() != null ? LocalDateTime.parse(req.getScheduledAt()) : null)
                 .build();
-        return broadcastRepository.save(broadcast);
+        Broadcast saved = broadcastRepository.save(broadcast);
+        if ("SENT".equals(saved.getStatus())) {
+            publish(saved);
+        }
+        return saved;
+    }
+
+    /** Sends broadcasts whose scheduled time has arrived. */
+    @Scheduled(fixedDelayString = "${app.broadcast.schedule-sweep-ms:60000}")
+    @Transactional
+    public void sendDueBroadcasts() {
+        for (Broadcast broadcast : broadcastRepository
+                .findByStatusAndScheduledAtLessThanEqual("SCHEDULED", LocalDateTime.now())) {
+            broadcast.setStatus("SENT");
+            publish(broadcastRepository.save(broadcast));
+        }
+    }
+
+    private void publish(Broadcast broadcast) {
+        events.publishEvent(new BroadcastPublished(broadcast.getId(), broadcast.getCommunity().getId(),
+                broadcast.getCreatedByUser() != null ? broadcast.getCreatedByUser().getId() : null,
+                broadcast.getTarget(), broadcast.getTitle(), broadcast.getMessage()));
     }
 
     public void delete(Long id, AppUser user) {
