@@ -38,6 +38,7 @@ public final class ModuleConstants {
     public static final String MODULE_INSURANCE          = "INSURANCE";
     public static final String MODULE_COMMERCE           = "COMMERCE";
     public static final String MODULE_ACADEMY            = "ACADEMY";
+    public static final String MODULE_JEWELLERY          = "JEWELLERY";
     public static final String MODULE_SAFETY             = "SAFETY";
     public static final String MODULE_PAYMENTS           = "PAYMENTS";
     public static final String MODULE_CPOS               = "CPOS";
@@ -67,7 +68,8 @@ public final class ModuleConstants {
         new ModuleDef(MODULE_MAINTENANCE,       "Maintenance",            22),
         new ModuleDef(MODULE_INSURANCE,         "Insurance Hub",          23),
         new ModuleDef(MODULE_COMMERCE,          "Commerce",               24),
-        new ModuleDef(MODULE_ACADEMY,           "Academy Hub",            25)
+        new ModuleDef(MODULE_ACADEMY,           "Academy Hub",            25),
+        new ModuleDef(MODULE_JEWELLERY,         "Jewellery & Try-On",     26)
     );
 
     public static final Map<String, String> PERMISSION_TO_MODULE;
