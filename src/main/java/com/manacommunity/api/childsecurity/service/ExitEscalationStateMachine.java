@@ -6,6 +6,7 @@ import com.manacommunity.api.childsecurity.entity.EscalationLog.*;
 import com.manacommunity.api.childsecurity.entity.GuardianAuthorization.AuthorizationLevel;
 import com.manacommunity.api.childsecurity.entity.GuardianAuthorization.GuardianRole;
 import com.manacommunity.api.childsecurity.repository.*;
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,11 +35,11 @@ public class ExitEscalationStateMachine {
     private static final int MAX_ESCALATION_ATTEMPTS = 4;
 
     @Transactional
-    public ChildExitRequest initiateExitRequest(Long childId, String guardOnDuty, String gateId,
+    public ChildExitRequest initiateExitRequest(String communityId, Long childId, String guardOnDuty, String gateId,
                                                   ExitType exitType, String companionName,
                                                   String companionPhone, String companionRelation) {
-        ChildProfile child = childRepo.findById(childId)
-                .orElseThrow(() -> new RuntimeException("Child not found"));
+        ChildProfile child = childRepo.findByIdAndCommunityId(childId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Child", childId));
 
         if (!child.isExitLockEnabled() && exitType != ExitType.UNACCOMPANIED) {
             return createAutoApproved(child, guardOnDuty, gateId, exitType);
@@ -73,6 +74,14 @@ public class ExitEscalationStateMachine {
         return exitRepo.save(request);
     }
 
+    /** Timeout forced by a user: limited to requests of that user's community. */
+    @Transactional
+    public ChildExitRequest processTimeout(String communityId, Long requestId) {
+        requireRequest(communityId, requestId);
+        return processTimeout(requestId);
+    }
+
+    /** Timeout applied by the system sweep, which covers every community. Not for request handling. */
     @Transactional
     public ChildExitRequest processTimeout(Long requestId) {
         ChildExitRequest request = exitRepo.findById(requestId)
@@ -131,16 +140,13 @@ public class ExitEscalationStateMachine {
     }
 
     @Transactional
-    public ChildExitRequest guardianRespond(Long requestId, Long guardianId, boolean approved) {
-        ChildExitRequest request = exitRepo.findById(requestId)
-                .orElseThrow(() -> new RuntimeException("Request not found"));
+    public ChildExitRequest guardianRespond(String communityId, Long requestId, Long guardianId, boolean approved) {
+        ChildExitRequest request = requireRequest(communityId, requestId);
 
+        // A missing guardian and another child's guardian get the same answer.
         GuardianAuthorization guardian = guardianRepo.findById(guardianId)
-                .orElseThrow(() -> new RuntimeException("Guardian not found"));
-
-        if (!Objects.equals(guardian.getChildId(), request.getChildId())) {
-            throw new UnauthorizedActionException("This guardian is not registered for this child");
-        }
+                .filter(g -> Objects.equals(g.getChildId(), request.getChildId()))
+                .orElseThrow(() -> new UnauthorizedActionException("This guardian is not registered for this child"));
         if (request.getStatus() != ExitRequestStatus.PENDING) {
             throw new UnauthorizedActionException("This exit request is already " + request.getStatus());
         }
@@ -185,6 +191,11 @@ public class ExitEscalationStateMachine {
         return exitRepo.save(request);
     }
 
+    private ChildExitRequest requireRequest(String communityId, Long requestId) {
+        return exitRepo.findByIdAndCommunityId(requestId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Exit request", requestId));
+    }
+
     private void notifyGuardian(ChildExitRequest request, GuardianAuthorization guardian,
                                   EscalationMethod method, int attempt) {
         EscalationLog entry = escalationRepo.save(EscalationLog.builder()
@@ -222,11 +233,14 @@ public class ExitEscalationStateMachine {
                 .build());
     }
 
-    public ExitSecurityDashboard getDashboard() {
-        List<ChildProfile> children = childRepo.findAll();
-        List<ChildExitRequest> requests = exitRepo.findAll();
-        List<EscalationLog> logs = escalationRepo.findAll();
-        List<GuardianAuthorization> guardians = guardianRepo.findAll();
+    public ExitSecurityDashboard getDashboard(String communityId) {
+        List<ChildProfile> children = childRepo.findByCommunityId(communityId);
+        List<ChildExitRequest> requests = exitRepo.findByCommunityId(communityId);
+        // Escalation logs and guardians are scoped through the records that own them.
+        List<EscalationLog> logs = escalationRepo.findByExitRequestIdIn(
+                requests.stream().map(ChildExitRequest::getId).toList());
+        List<GuardianAuthorization> guardians = guardianRepo.findByChildIdIn(
+                children.stream().map(ChildProfile::getId).toList());
 
         long exitLocked = children.stream().filter(ChildProfile::isExitLockEnabled).count();
         long pendingRequests = requests.stream().filter(r -> r.getStatus() == ExitRequestStatus.PENDING).count();
