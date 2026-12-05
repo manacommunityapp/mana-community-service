@@ -9,7 +9,8 @@ import java.util.Optional;
 
 @Repository
 public interface SchoolBusRouteRepository extends JpaRepository<SchoolBusRoute, Long> {
-    Optional<SchoolBusRoute> findByRfidTagId(String rfidTagId);
+    List<SchoolBusRoute> findByCommunityId(String communityId);
+    Optional<SchoolBusRoute> findByRfidTagIdAndCommunityId(String rfidTagId, String communityId);
     List<SchoolBusRoute> findByIsActiveTrue();
     Optional<SchoolBusRoute> findByRouteCode(String routeCode);
 }

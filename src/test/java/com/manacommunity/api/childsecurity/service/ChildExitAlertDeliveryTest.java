@@ -131,6 +131,6 @@ class ChildExitAlertDeliveryTest {
 
         verify(stateMachine).processTimeout(10L);
         verify(stateMachine, never()).processTimeout(11L);
-        verify(stateMachine, never()).guardianRespond(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(stateMachine, never()).guardianRespond(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 }
