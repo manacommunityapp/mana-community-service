@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -273,6 +275,24 @@ class ChildExitGuardrailTest {
         assertThat(result.getRemarks()).contains("Priya Kumar");
         // childRepo.findById should never be called — the lock check is only on approved=true
         verify(childRepo, never()).findById(any());
+    }
+
+    @ParameterizedTest(name = "approved={0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("a deactivated guardian can neither approve nor deny")
+    void deactivatedGuardian_cannotAnswer(boolean approved) {
+        primaryGuardian.setActive(false);
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findById(PRIMARY_ID)).thenReturn(Optional.of(primaryGuardian));
+
+        assertThatThrownBy(() -> stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, PRIMARY_ID, approved))
+                .isInstanceOf(UnauthorizedActionException.class)
+                .hasMessageContaining("no longer active");
+
+        assertThat(pendingRequest.getStatus()).isEqualTo(ExitRequestStatus.PENDING);
+        assertThat(pendingRequest.getEscalationState()).isEqualTo(EscalationState.AWAITING_PRIMARY);
+        verify(exitRepo, never()).save(any());
+        verifyNoInteractions(escalationRepo);
     }
 
     @Test

@@ -147,6 +147,9 @@ public class ExitEscalationStateMachine {
         GuardianAuthorization guardian = guardianRepo.findById(guardianId)
                 .filter(g -> Objects.equals(g.getChildId(), request.getChildId()))
                 .orElseThrow(() -> new UnauthorizedActionException("This guardian is not registered for this child"));
+        if (!guardian.isActive()) {
+            throw new UnauthorizedActionException("This guardian authorization is no longer active");
+        }
         if (request.getStatus() != ExitRequestStatus.PENDING) {
             throw new UnauthorizedActionException("This exit request is already " + request.getStatus());
         }
