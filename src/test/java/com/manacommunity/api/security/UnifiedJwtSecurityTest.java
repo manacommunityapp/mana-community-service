@@ -31,7 +31,7 @@ class UnifiedJwtSecurityTest {
     }
 
     @Test
-    @DisplayName("Should generate token with unified claims (uid, sub, role, roles, permissions, communityId)")
+    @DisplayName("Should generate token with unified claims (uid, sub, role, roles, communityId)")
     void testTokenGenerationWithUnifiedClaims() {
         Community community = Community.builder().name("Palm Grove").build();
         community.setId(42L);
@@ -55,7 +55,10 @@ class UnifiedJwtSecurityTest {
         assertThat(jwtTokenProvider.getEmail(token)).isEqualTo("resident@example.com");
         assertThat(jwtTokenProvider.getCommunityId(token)).isEqualTo(42L);
         assertThat(jwtTokenProvider.getRoles(token)).containsExactlyInAnyOrder("RESIDENT", "ADMIN");
-        assertThat(jwtTokenProvider.getPermissions(token)).containsExactlyInAnyOrder("VIEW_VISITORS", "CREATE_PASS", "BOOK_AMENITY");
+        // permissions are deliberately NOT embedded in the token -- see JwtTokenProvider#build.
+        // A user with many permissions could otherwise push the access_token cookie past the
+        // ~4096-byte limit browsers enforce, causing it to be silently dropped after login.
+        assertThat(jwtTokenProvider.getPermissions(token)).isEmpty();
     }
 
     @Test
