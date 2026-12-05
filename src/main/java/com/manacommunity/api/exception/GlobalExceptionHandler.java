@@ -23,6 +23,7 @@ import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
@@ -584,6 +585,16 @@ public class GlobalExceptionHandler {
     }
 
     // ─── 4. Generic Fallback ─────────────────────────────────────────────────
+
+    // The client (browser) disconnected or reset the connection while we were still
+    // writing the response — e.g. it aborted the fetch, navigated away, or a flaky
+    // network dropped the socket. This is routine, not a server bug, and there's no
+    // connection left to write an error body to: log it quietly and don't try.
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncRequestNotUsable(AsyncRequestNotUsableException ex, HttpServletRequest request) {
+        log.debug("Client disconnected before response could be written at {}: {}",
+                request.getRequestURI(), ex.getMessage());
+    }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleAll(Exception ex, HttpServletRequest request) {
