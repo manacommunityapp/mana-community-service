@@ -194,9 +194,14 @@ public class JwtTokenProvider {
             builder.claim("flatId", flatId);
         }
 
-        if (permissions != null && !permissions.isEmpty()) {
-            builder.claim("permissions", permissions);
-        }
+        // Deliberately NOT embedding the permissions list as a claim: nothing ever reads
+        // it back (JwtAuthenticationFilter recomputes effective permissions fresh from the
+        // DB/role tables on every request via RolePermissionService, and the frontend gets
+        // permissions from /users/me, never by decoding the JWT). A user with many granular
+        // permissions (e.g. a full ADMIN role) could push the serialized access_token cookie
+        // past the ~4096-byte per-cookie limit browsers enforce, causing it to be silently
+        // dropped after a successful login -- so login always "succeeds" but every request
+        // right after comes back unauthenticated. See JwtAuthenticationFilter#setAuthentication.
         if (sessionId != null && !sessionId.isBlank()) {
             builder.claim("sid", sessionId);
         }
