@@ -64,6 +64,9 @@ public class CompactSosAndEvacuationService {
     /** Real-time O(1) tower presence index backed by Redis-style partition keys: "communityId:TOWER" */
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, TowerOccupant>> liveTowerPresence = new ConcurrentHashMap<>();
 
+    @Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     @Builder
     public record CompactSosFrame(
             Long communityId,
@@ -195,6 +198,14 @@ public class CompactSosAndEvacuationService {
                     .initiatedBy(resident)
                     .createdAt(LocalDateTime.now())
                     .build());
+        }
+
+        if (events != null && resident != null) {
+            String location = java.util.stream.Stream.of(frame.towerBlock(), frame.locationCode())
+                    .filter(part -> part != null && !part.isBlank())
+                    .collect(java.util.stream.Collectors.joining(", "));
+            events.publishEvent(new SosAlertRequested(incident.getId(), community.getId(), resident.getId(),
+                    resident.getFullName(), location, frame.emergencyType().name(), false));
         }
 
         // Critical Guard Tablet Audible Siren Override fanout

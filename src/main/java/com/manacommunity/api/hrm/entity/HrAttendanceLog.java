@@ -45,6 +45,9 @@ public class HrAttendanceLog {
     @Column(name = "device_id", length = 150)
     private String deviceId;
 
+    @jakarta.persistence.Column(name = "selfie_media_id", length = 64)
+    private String selfieMediaId;
+
     @Column(name = "ip_address", length = 45)
     private String ipAddress;
 

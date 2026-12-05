@@ -39,6 +39,18 @@ public class VehicleSticker extends BaseAuditEntity {
     @Column(nullable = false)
     private Boolean active = true;
 
+    @Column(length = 20)
+    private String status = "ACTIVE"; // ACTIVE, EXPIRED, LOST, SURRENDERED
+
+    @Column(length = 40)
+    private String color;
+
+    @Column(name = "issued_date")
+    private java.time.LocalDate issuedDate;
+
+    @Column(name = "expiry_date")
+    private java.time.LocalDate expiryDate;
+
     @Column(name = "owner_phone_hash")
     private String ownerPhoneHash; // hashed for privacy-preserving lookups
 }

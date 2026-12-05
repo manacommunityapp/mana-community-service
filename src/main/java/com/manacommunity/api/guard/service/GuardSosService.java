@@ -14,16 +14,20 @@ import java.util.List;
 public class GuardSosService {
 
     private final GuardSosRepository repo;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     @Transactional
     public GuardSos triggerSos(Long communityId, Long guardUserId, Double lat, Double lng, String message) {
-        return repo.save(GuardSos.builder()
+        GuardSos sos = repo.save(GuardSos.builder()
                 .communityId(communityId)
                 .guardUserId(guardUserId)
                 .latitude(lat)
                 .longitude(lng)
                 .message(message)
                 .build());
+        events.publishEvent(new com.manacommunity.api.emergency.service.GuardSosRaised(
+                sos.getId(), communityId, guardUserId, message));
+        return sos;
     }
 
     @Transactional

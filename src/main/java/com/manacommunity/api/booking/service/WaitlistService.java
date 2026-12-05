@@ -22,6 +22,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class WaitlistService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     private final BookingWaitlistRepository waitlistRepo;
     private final ResourceRepository resourceRepo;
 
@@ -83,6 +86,15 @@ public class WaitlistService {
             next.setNotifiedAt(LocalDateTime.now());
             next.setExpiresAt(LocalDateTime.now().plusHours(2));
             waitlistRepo.save(next);
+            if (events != null) {
+                events.publishEvent(new com.manacommunity.api.notification.resident.ResidentNoticeRequested(
+                        next.getUser().getId(),
+                        next.getResource().getCommunity() != null ? next.getResource().getCommunity().getId() : null,
+                        "A slot has opened up",
+                        next.getResource().getName() + " is free again on " + next.getRequestedDate()
+                                + ". Book within 2 hours to claim it.",
+                        "/bookings"));
+            }
         }
     }
 

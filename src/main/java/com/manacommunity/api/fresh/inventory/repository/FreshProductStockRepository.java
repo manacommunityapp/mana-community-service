@@ -24,15 +24,15 @@ public interface FreshProductStockRepository extends JpaRepository<FreshProductS
     List<FreshProductStock> findAvailableStockForSku(@Param("skuId") String skuId, @Param("qty") BigDecimal qty);
 
     @Modifying
-    @Query("UPDATE FreshProductStock s SET s.availableQty = s.availableQty - :qty, s.reservedQty = s.reservedQty + :qty, s.updatedAt = CURRENT_TIMESTAMP WHERE s.skuId = :skuId AND s.location.id = :locationId AND s.availableQty >= :qty")
+    @Query("UPDATE FreshProductStock s SET s.availableQty = s.availableQty - :qty, s.reservedQty = s.reservedQty + :qty, s.updatedAt = instant WHERE s.skuId = :skuId AND s.location.id = :locationId AND s.availableQty >= :qty")
     int reserveStockAtomic(@Param("skuId") String skuId, @Param("locationId") Long locationId, @Param("qty") BigDecimal qty);
 
     @Modifying
-    @Query("UPDATE FreshProductStock s SET s.reservedQty = s.reservedQty - :qty, s.availableQty = s.availableQty + :qty, s.updatedAt = CURRENT_TIMESTAMP WHERE s.skuId = :skuId AND s.location.id = :locationId AND s.reservedQty >= :qty")
+    @Query("UPDATE FreshProductStock s SET s.reservedQty = s.reservedQty - :qty, s.availableQty = s.availableQty + :qty, s.updatedAt = instant WHERE s.skuId = :skuId AND s.location.id = :locationId AND s.reservedQty >= :qty")
     int releaseReservedAtomic(@Param("skuId") String skuId, @Param("locationId") Long locationId, @Param("qty") BigDecimal qty);
 
     @Modifying
-    @Query("UPDATE FreshProductStock s SET s.reservedQty = s.reservedQty - :qty, s.updatedAt = CURRENT_TIMESTAMP WHERE s.skuId = :skuId AND s.location.id = :locationId AND s.reservedQty >= :qty")
+    @Query("UPDATE FreshProductStock s SET s.reservedQty = s.reservedQty - :qty, s.updatedAt = instant WHERE s.skuId = :skuId AND s.location.id = :locationId AND s.reservedQty >= :qty")
     int commitReservedAtomic(@Param("skuId") String skuId, @Param("locationId") Long locationId, @Param("qty") BigDecimal qty);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

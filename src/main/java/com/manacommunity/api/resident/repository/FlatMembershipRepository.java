@@ -16,6 +16,10 @@ public interface FlatMembershipRepository extends JpaRepository<FlatMembership, 
 
     List<FlatMembership> findByUserId(Long userId);
 
+    /** Every membership of every flat in a community, with flat and user loaded. */
+    @Query("SELECT fm FROM FlatMembership fm JOIN FETCH fm.flat f JOIN FETCH fm.user u WHERE f.community.id = :communityId")
+    List<FlatMembership> findByCommunityIdWithFlatAndUser(@Param("communityId") Long communityId);
+
     @Query("SELECT fm FROM FlatMembership fm JOIN FETCH fm.flat f JOIN FETCH f.community WHERE fm.user.id = :userId")
     List<FlatMembership> findByUserIdWithFlatAndCommunity(@Param("userId") Long userId);
 

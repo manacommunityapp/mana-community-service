@@ -33,6 +33,7 @@ public class HrAttendanceService {
 
     @Transactional
     public AttendanceResponse checkIn(HrEmployee employee, CheckInRequest request) {
+        requireSelfie(request.getSource(), request.getSelfieMediaId());
         // P0: pessimistic lock on employee to prevent race conditions
         employeeRepository.findByIdAndOrganizationIdWithLock(employee.getId(), employee.getOrganization().getId())
                 .orElseThrow(() -> new IllegalStateException("Employee not found"));
@@ -54,6 +55,7 @@ public class HrAttendanceService {
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
                 .deviceId(request.getDeviceId())
+                .selfieMediaId(request.getSelfieMediaId())
                 .build();
         attendanceLogRepository.save(log);
 
@@ -93,6 +95,7 @@ public class HrAttendanceService {
 
     @Transactional
     public AttendanceResponse checkOut(HrEmployee employee, CheckOutRequest request) {
+        requireSelfie(request.getSource(), request.getSelfieMediaId());
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
 
@@ -108,6 +111,7 @@ public class HrAttendanceService {
                 .latitude(request.getLatitude())
                 .longitude(request.getLongitude())
                 .deviceId(request.getDeviceId())
+                .selfieMediaId(request.getSelfieMediaId())
                 .build();
         attendanceLogRepository.save(log);
 
@@ -314,5 +318,11 @@ public class HrAttendanceService {
                 .overtimeApproved(att.getOvertimeApproved())
                 .remarks(att.getRemarks())
                 .build();
+    }
+
+    private static void requireSelfie(String source, String selfieMediaId) {
+        if ("SELFIE".equalsIgnoreCase(source) && (selfieMediaId == null || selfieMediaId.isBlank())) {
+            throw new IllegalStateException("A selfie is required for this attendance punch");
+        }
     }
 }

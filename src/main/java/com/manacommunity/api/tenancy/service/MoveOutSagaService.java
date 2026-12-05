@@ -40,6 +40,9 @@ public class MoveOutSagaService {
     private final TenantRecordRepository tenantRepository;
 
     @Autowired(required = false)
+    private TenantDuesCalculator duesCalculator;
+
+    @Autowired(required = false)
     private VisitorPassRepository visitorPassRepository;
 
     @Autowired(required = false)
@@ -188,6 +191,16 @@ public class MoveOutSagaService {
     private void executeDuesVerification(MoveOutSaga saga) {
         saga.setDuesVerification(StepStatus.IN_PROGRESS);
         saga.setDuesCheckedAt(LocalDateTime.now());
+
+        // Dues are read from the invoices at the moment of checking, not from a figure stored earlier.
+        if (duesCalculator != null) {
+            TenantRecord tenant = tenantRepository.findById(saga.getTenantRecordId())
+                    .orElseThrow(() -> new IllegalStateException("Tenant record not found: " + saga.getTenantRecordId()));
+            double owed = duesCalculator.outstanding(tenant).doubleValue();
+            saga.setPendingAmount(owed);
+            tenant.setPendingDues(owed);
+            tenantRepository.save(tenant);
+        }
 
         if (saga.getPendingAmount() > 0) {
             saga.setDuesVerification(StepStatus.FAILED);

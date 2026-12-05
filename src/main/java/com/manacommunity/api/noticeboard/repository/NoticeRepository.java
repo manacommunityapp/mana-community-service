@@ -10,6 +10,9 @@ import java.util.List;
 
 public interface NoticeRepository extends JpaRepository<Notice, Long> {
 
+    List<Notice> findByStatusAndScheduledPublishAtLessThanEqual(Notice.NoticeStatus status,
+                                                               java.time.LocalDateTime time);
+
     @Query("SELECT n FROM Notice n WHERE n.community.id = :communityId " +
            "AND (n.expiresOn IS NULL OR n.expiresOn >= :today) " +
            "ORDER BY n.pinned DESC, n.createdAt DESC")

@@ -33,6 +33,9 @@ public class ExotelTelephonyService {
     @Autowired(required = false)
     private org.springframework.core.env.Environment environment;
 
+    @Autowired(required = false)
+    private ExotelClient exotelClient;
+
     @Value("${app.exotel.enabled:false}")
     private boolean exotelEnabled;
 
@@ -41,6 +44,10 @@ public class ExotelTelephonyService {
 
     @Value("${app.exotel.webhook-token:}")
     private String webhookToken;
+
+    public void setExotelClient(ExotelClient exotelClient) {
+        this.exotelClient = exotelClient;
+    }
 
     public void setFailoverRouter(GatewayFailoverRouter failoverRouter) {
         this.failoverRouter = failoverRouter;
@@ -78,18 +85,35 @@ public class ExotelTelephonyService {
             String fromNumber,
             String toNumber,
             String virtualNumber) {
-        String callSid = "exo-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         String callerId = (virtualNumber != null && !virtualNumber.isBlank()) ? virtualNumber : defaultVirtualNumber;
+        // Local reference used until (and unless) Exotel assigns a real call SID.
+        String localSid = "exo-" + UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        String callSid = localSid;
         String routingMode = "IVR_PRIMARY";
-        String initialStatus = exotelEnabled ? "RINGING" : "SANDBOX_SIMULATED";
+        String initialStatus = "SANDBOX_SIMULATED";
 
         if (failoverRouter != null) {
             GatewayFailoverRouter.GatewayResult<String> result = failoverRouter.executeIvrWithFailover(
-                    () -> callSid,
-                    () -> "sip-backup-" + callSid);
+                    () -> localSid,
+                    () -> "sip-backup-" + localSid);
             routingMode = result.getProviderUsed();
             if (result.isDegradedMode()) {
                 initialStatus = "DEGRADED_PUSH_SMS_FALLBACK";
+            }
+        }
+
+        // With Exotel enabled the status comes from Exotel itself: no SID, no "ringing".
+        if (exotelEnabled) {
+            ExotelClient.CallResult call = exotelClient != null
+                    ? exotelClient.bridge(fromNumber, toNumber, callerId, "flat:" + flatId)
+                    : null;
+            if (call != null && call.placed()) {
+                callSid = call.callSid();
+                initialStatus = call.status();
+            } else {
+                initialStatus = call != null ? call.status() : ExotelClient.NOT_CONFIGURED;
+                log.warn("Masked bridge call for flat {} was not placed: {}", flatId,
+                        call != null ? call.error() : "no Exotel client available");
             }
         }
 

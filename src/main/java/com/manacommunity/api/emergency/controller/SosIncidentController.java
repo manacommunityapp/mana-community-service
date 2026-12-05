@@ -141,6 +141,7 @@ public class SosIncidentController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         ErpTenantGuard.requireCommunityId(principal);
+        sosService.escalateSos(loggedInUserService.resolve(principal), id);
         return ResponseEntity.ok(Map.of("id", id, "status", "ESCALATED",
                 "escalatedAt", java.time.LocalDateTime.now().toString()));
     }

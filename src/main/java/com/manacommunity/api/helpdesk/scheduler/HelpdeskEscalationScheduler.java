@@ -25,6 +25,11 @@ import java.util.List;
 @Slf4j
 public class HelpdeskEscalationScheduler {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.user.repository.AppUserRepository userRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     private final TicketRepository ticketRepository;
     private final TicketSlaRuleRepository slaRuleRepository;
     private final TicketCommentRepository commentRepository;
@@ -83,11 +88,41 @@ public class HelpdeskEscalationScheduler {
             commentRepository.save(escalationComment);
             log.warn("Ticket {} auto-escalated to Level {}", ticket.getTicketNumber(), targetLevel);
             notifyResident(ticket, targetLevel);
+            notifyEscalationOwners(ticket, targetLevel);
         }
 
         if (changed) {
             ticketRepository.save(ticket);
         }
+    }
+
+    /** Level 1 goes to the assignee and facility managers; level 2 also reaches society admins. */
+    private void notifyEscalationOwners(Ticket ticket, int escalationLevel) {
+        if (ticket.getCommunity() == null || userRepository == null || events == null) {
+            return;
+        }
+        Long communityId = ticket.getCommunity().getId();
+        java.util.Set<Long> owners = new java.util.LinkedHashSet<>();
+        if (ticket.getAssignedTo() != null) {
+            owners.add(ticket.getAssignedTo().getId());
+        }
+        java.util.List<String> roles = new java.util.ArrayList<>(java.util.List.of("ESTATE_MANAGER", "FACILITY_MANAGER"));
+        if (escalationLevel >= 2) {
+            roles.add("COMMUNITY_ADMIN");
+            roles.add("ADMIN");
+        }
+        roles.forEach(role -> userRepository.findByCommunityIdAndUserRoleName(communityId, role)
+                .forEach(user -> owners.add(user.getId())));
+        if (owners.isEmpty()) {
+            log.warn("Ticket {} escalated to level {} but there is nobody to tell",
+                    ticket.getTicketNumber(), escalationLevel);
+            return;
+        }
+        owners.forEach(userId -> events.publishEvent(new com.manacommunity.api.notification.resident.ResidentNoticeRequested(
+                userId, communityId,
+                "Escalation level " + escalationLevel + ": " + ticket.getTicketNumber(),
+                "\"" + ticket.getSubject() + "\" has passed its SLA and needs your attention.",
+                "/helpdesk")));
     }
 
     private void notifyResident(Ticket ticket, int escalationLevel) {

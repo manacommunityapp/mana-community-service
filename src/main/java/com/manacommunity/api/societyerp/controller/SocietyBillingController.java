@@ -21,12 +21,18 @@ import org.springframework.web.bind.annotation.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+/*
+ * Disabled by default: invoices and receipts live only in memory and are lost on restart.
+ * Resident billing runs through IdempotentBillingService (/api/society-erp/billing/run).
+ */
 /**
  * Legacy Society ERP Billing & Payments REST Controller (in-memory prototype).
  * @deprecated Superseded by {@link com.manacommunity.api.finance.controller.MaintenanceDuesController},
  * {@link com.manacommunity.api.controller.BillingController}, and {@link com.manacommunity.api.cfbos.invoice.engine.InvoiceEngine}.
  */
 @Deprecated(forRemoval = false)
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        name = "app.legacy.in-memory-society-billing", havingValue = "true")
 @RestController
 @RequestMapping("/api/v1/society-erp")
 @RequiredArgsConstructor
