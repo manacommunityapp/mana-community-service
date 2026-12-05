@@ -12,6 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -253,6 +254,25 @@ class ChildExitGuardrailTest {
         assertThat(result.getStatus()).isEqualTo(ExitRequestStatus.AUTO_LOCKED);
         assertThat(result.getEscalationState()).isEqualTo(EscalationState.ALL_ESCALATIONS_EXHAUSTED);
         assertThat(result.getRemarks()).contains("exhausted");
+    }
+
+    @ParameterizedTest(name = "state={0}")
+    @EnumSource(value = EscalationState.class,
+            names = {"AWAITING_PRIMARY", "PRIMARY_TIMEOUT_ESCALATE_BACKUP"})
+    @DisplayName("processTimeout with no active guardian → AUTO_LOCKED, nobody alerted")
+    void timeout_noActiveGuardian_autoLocks(EscalationState state) {
+        stubSavePassThrough();
+        pendingRequest.setEscalationState(state);
+        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findByChildIdOrderByEscalation(CHILD_ID)).thenReturn(List.of());
+
+        ChildExitRequest result = stateMachine.processTimeout(REQUEST_ID);
+
+        assertThat(result.getStatus()).isEqualTo(ExitRequestStatus.AUTO_LOCKED);
+        assertThat(result.getEscalationState()).isEqualTo(EscalationState.ALL_ESCALATIONS_EXHAUSTED);
+        assertThat(result.getRemarks()).isEqualTo("No active guardian for this child. Child held at gate.");
+        assertThat(result.getTotalEscalationAttempts()).isEqualTo(1);
+        verifyNoInteractions(escalationRepo, events);
     }
 
     // ────────────────────────────────────────────────────────────────────────

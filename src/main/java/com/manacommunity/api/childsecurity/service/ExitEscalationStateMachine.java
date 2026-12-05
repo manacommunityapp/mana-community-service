@@ -91,6 +91,13 @@ public class ExitEscalationStateMachine {
 
         List<GuardianAuthorization> guardians = guardianRepo.findByChildIdOrderByEscalation(request.getChildId());
 
+        if (guardians.isEmpty()) {
+            request.setEscalationState(EscalationState.ALL_ESCALATIONS_EXHAUSTED);
+            request.setStatus(ExitRequestStatus.AUTO_LOCKED);
+            request.setRemarks("No active guardian for this child. Child held at gate.");
+            return exitRepo.save(request);
+        }
+
         switch (request.getEscalationState()) {
             case AWAITING_PRIMARY -> {
                 request.setEscalationState(EscalationState.PRIMARY_TIMEOUT_ESCALATE_BACKUP);

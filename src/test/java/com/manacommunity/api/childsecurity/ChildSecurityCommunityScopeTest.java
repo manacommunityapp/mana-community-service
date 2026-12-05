@@ -217,6 +217,21 @@ class ChildSecurityCommunityScopeTest extends BaseRepositoryTest {
     }
 
     @Test
+    @DisplayName("a timeout with every guardian deactivated locks the request and takes it off the sweep")
+    void timeoutWithoutActiveGuardianLocksRequest() {
+        ours.guardian().setActive(false);
+        guardianRepo.saveAndFlush(ours.guardian());
+
+        controller.processTimeout(ours.request().getId(), user(OURS, "GUARD"));
+
+        assertThat(exitRepo.findById(ours.request().getId()).orElseThrow().getStatus())
+                .isEqualTo(ExitRequestStatus.AUTO_LOCKED);
+        assertThat(exitRepo.findPendingRequests()).extracting(ChildExitRequest::getId)
+                .containsExactly(theirs.request().getId());
+        assertThat(escalationRepo.count()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("a timeout cannot be forced on another community's exit request")
     void cannotTimeOutForeignRequest() {
         assertThatThrownBy(() -> controller.processTimeout(theirs.request().getId(), user(OURS, "GUARD")))
