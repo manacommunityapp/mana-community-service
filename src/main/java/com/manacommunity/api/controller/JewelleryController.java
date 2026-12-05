@@ -6,6 +6,8 @@ import com.manacommunity.api.media.dto.PresignedUrlResponse;
 import com.manacommunity.api.media.entity.MediaModule;
 import com.manacommunity.api.media.entity.MediaType;
 import com.manacommunity.api.media.service.MediaService;
+import com.manacommunity.api.module.ModuleRequired;
+import com.manacommunity.api.constants.ModuleConstants;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.service.JewelleryService;
 import com.manacommunity.api.user.model.AppUser;
@@ -35,6 +37,7 @@ public class JewelleryController {
     // ── Vendors ───────────────────────────────────────────────────
 
     @GetMapping("/vendors/nearby")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<List<JewelleryDto.VendorResponse>> getNearbyVendors(
             @RequestParam(required = false) String area) {
         return ResponseEntity.ok(jewelleryService.getNearbyVendors(area));
@@ -42,6 +45,7 @@ public class JewelleryController {
 
     @GetMapping("/vendors/me")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.VendorResponse> getMyVendorProfile(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -50,6 +54,7 @@ public class JewelleryController {
 
     @PostMapping("/vendors/register")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.VendorResponse> registerVendor(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody JewelleryDto.RegisterVendorRequest req) {
@@ -59,6 +64,7 @@ public class JewelleryController {
 
     /** Public storefront — used by the buyer vendor/[vendorId] screen. */
     @GetMapping("/vendors/{id}")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.VendorResponse> getVendorById(
             @PathVariable Long id) {
         return ResponseEntity.ok(jewelleryService.getVendorById(id));
@@ -66,6 +72,7 @@ public class JewelleryController {
 
     /** Query available consultation slots for a vendor on a specific date. */
     @GetMapping("/vendors/{id}/available-slots")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<List<String>> getAvailableSlots(
             @PathVariable Long id,
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate date) {
@@ -76,6 +83,7 @@ public class JewelleryController {
     /** Merchant-facing: fetch appointments booked for the logged-in vendor. */
     @GetMapping("/vendor/appointments")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<List<JewelleryDto.AppointmentResponse>> getVendorAppointments(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -85,6 +93,7 @@ public class JewelleryController {
     /** Merchant-facing: accept, confirm or mark complete an appointment. */
     @PatchMapping("/vendor/appointments/{id}/status")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Void> updateAppointmentStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -97,6 +106,7 @@ public class JewelleryController {
     /** Admin-facing: verify and activate a jewellery vendor profile. */
     @PatchMapping("/vendors/{id}/verify")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MARKETPLACE_ADMIN', 'VENDOR_MANAGEMENT_ADMIN')")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.VendorResponse> verifyVendor(
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, Boolean> body) {
@@ -107,6 +117,7 @@ public class JewelleryController {
     // ── Products ──────────────────────────────────────────────────
 
     @GetMapping("/products")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Page<JewelleryDto.ProductResponse>> getProducts(
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String material,
@@ -125,6 +136,7 @@ public class JewelleryController {
     }
 
     @GetMapping("/products/featured")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<List<JewelleryDto.ProductResponse>> getFeaturedProducts(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = principal != null ? loggedInUserService.resolve(principal) : null;
@@ -132,6 +144,7 @@ public class JewelleryController {
     }
 
     @GetMapping("/products/{id}")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.ProductResponse> getProduct(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -140,6 +153,7 @@ public class JewelleryController {
     }
 
     @GetMapping("/vendors/{vendorId}/products")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Page<JewelleryDto.ProductResponse>> getVendorProducts(
             @PathVariable Long vendorId,
             @PageableDefault(size = 20) Pageable pageable,
@@ -150,6 +164,7 @@ public class JewelleryController {
 
     @PostMapping("/products")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.ProductResponse> createProduct(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody JewelleryDto.CreateProductRequest req) {
@@ -159,6 +174,7 @@ public class JewelleryController {
 
     @PatchMapping("/products/{id}/status")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.ProductResponse> updateProductStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -179,6 +195,7 @@ public class JewelleryController {
      */
     @PostMapping("/try-on/uploads")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<PresignedUrlResponse> requestPhotoUploadUrl(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -198,6 +215,7 @@ public class JewelleryController {
 
     @PostMapping("/try-on/sessions")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.TryOnSessionResponse> startTryOnSession(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody JewelleryDto.StartTryOnRequest req) {
@@ -207,6 +225,7 @@ public class JewelleryController {
 
     @PostMapping("/try-on/sessions/{sessionId}/photo-jobs")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.PhotoJobResponse> submitPhotoJob(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long sessionId,
@@ -217,6 +236,7 @@ public class JewelleryController {
 
     @GetMapping("/try-on/photo-jobs/{jobId}")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.PhotoJobResponse> getPhotoJobStatus(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long jobId) {
@@ -226,6 +246,7 @@ public class JewelleryController {
 
     @DeleteMapping("/try-on/photo-jobs/{jobId}")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Void> deletePhoto(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long jobId) {
@@ -238,6 +259,7 @@ public class JewelleryController {
 
     @GetMapping("/wishlist")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<List<JewelleryDto.WishlistItemResponse>> getWishlist(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -246,6 +268,7 @@ public class JewelleryController {
 
     @PostMapping("/wishlist")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.WishlistItemResponse> addToWishlist(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody JewelleryDto.AddToWishlistRequest req) {
@@ -255,6 +278,7 @@ public class JewelleryController {
 
     @DeleteMapping("/wishlist/{productId}")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Void> removeFromWishlist(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long productId) {
@@ -267,6 +291,7 @@ public class JewelleryController {
 
     @GetMapping("/appointments")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<List<JewelleryDto.AppointmentResponse>> getMyAppointments(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -275,6 +300,7 @@ public class JewelleryController {
 
     @PostMapping("/appointments")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<JewelleryDto.AppointmentResponse> bookAppointment(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody JewelleryDto.CreateAppointmentRequest req) {
@@ -284,6 +310,7 @@ public class JewelleryController {
 
     @PatchMapping("/appointments/{id}/cancel")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Void> cancelAppointment(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
