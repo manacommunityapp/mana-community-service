@@ -40,6 +40,10 @@ public class BillingEngine {
 
     @Transactional
     public BillingRun executeBillingRun(BillingRunRequest request, List<PropertyContext> properties) {
+        if (request.getBillingPeriodStart() == null || request.getBillingPeriodEnd() == null) {
+            throw new CfbosException("billingPeriodStart and billingPeriodEnd are required",
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "CFBOS_MISSING_PERIOD");
+        }
         BillingSchedule schedule = null;
         if (request.getBillingScheduleId() != null) {
             schedule = billingScheduleRepository.findById(request.getBillingScheduleId())

@@ -55,6 +55,17 @@ public class MarketHandoverSecurityService {
                 .build();
     }
 
+    /** Same checks as a gate scan, for a handover confirmed against the order instead of the QR code. */
+    @Transactional
+    public MarketHandoverPassDto verifyPinForOrder(Long orderId, String pin, AppUser verifier) {
+        MarketHandoverPass pass = passRepository.findByOrderId(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("No handover pass for order: " + orderId));
+        MarketHandoverPassDto.VerifyRequest request = new MarketHandoverPassDto.VerifyRequest();
+        request.setPassQrCode(pass.getPassQrCode());
+        request.setPin(pin);
+        return verifyPassAtGate(request, verifier);
+    }
+
     @Transactional
     public MarketHandoverPassDto verifyPassAtGate(MarketHandoverPassDto.VerifyRequest req, AppUser guard) {
         MarketHandoverPass pass = passRepository.findByPassQrCode(req.getPassQrCode())

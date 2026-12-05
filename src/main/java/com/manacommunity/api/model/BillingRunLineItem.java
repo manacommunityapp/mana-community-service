@@ -10,8 +10,8 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "billing_run_line_item", uniqueConstraints = {
-    @UniqueConstraint(name = "uq_billing_run_flat",
-                      columnNames = {"billing_run_id", "resident_id"})
+    @UniqueConstraint(name = "uq_billing_run_resident_flat",
+                      columnNames = {"billing_run_id", "resident_id", "flat_no"})
 })
 @Data
 @Builder

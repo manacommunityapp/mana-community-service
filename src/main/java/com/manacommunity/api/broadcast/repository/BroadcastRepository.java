@@ -6,4 +6,6 @@ import java.util.List;
 
 public interface BroadcastRepository extends JpaRepository<Broadcast, Long> {
     List<Broadcast> findByCommunityIdOrderByCreatedAtDesc(Long communityId);
+
+    List<Broadcast> findByStatusAndScheduledAtLessThanEqual(String status, java.time.LocalDateTime time);
 }

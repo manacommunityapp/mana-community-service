@@ -99,6 +99,23 @@ public class MarketOrderController {
         }
     }
 
+    /** The seller confirms handover by entering the PIN the buyer was given. */
+    @PostMapping("/{id}/verify-otp")
+    @PreAuthorize("hasAuthority('View Marketplace')")
+    public ResponseEntity<MarketOrderResponse> verifyHandoverPin(
+            @PathVariable Long id,
+            @RequestParam String otp,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        MarketOrderResponse existing = orderService.getById(id);
+        assertOrderAccess(caller, existing, true);
+        if (caller.getId() == null || !caller.getId().equals(existing.getSellerId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the seller can confirm handover");
+        }
+        handoverSecurityService.verifyPinForOrder(id, otp, caller);
+        return ResponseEntity.ok(orderService.getById(id));
+    }
+
     @PostMapping("/verify-gate-pass")
     @PreAuthorize("hasAuthority('View Marketplace')")
     public ResponseEntity<MarketHandoverPassDto> verifyGatePass(

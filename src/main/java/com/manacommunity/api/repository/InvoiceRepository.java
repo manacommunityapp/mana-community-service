@@ -27,6 +27,10 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
     long countByResidentIdAndStatus(Long residentId, String status);
 
+    @Query("SELECT i FROM Invoice i WHERE i.community.id = :communityId AND i.resident.id = :residentId "
+            + "AND UPPER(i.status) NOT IN ('PAID', 'CANCELLED')")
+    List<Invoice> findUnpaidByResident(@Param("communityId") Long communityId, @Param("residentId") Long residentId);
+
     java.util.Optional<Invoice> findByIdAndCommunityId(Long id, Long communityId);
 
     List<Invoice> findByCommunityId(Long communityId);

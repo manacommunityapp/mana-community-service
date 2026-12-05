@@ -22,6 +22,9 @@ import java.util.Optional;
 @Slf4j
 public class WaitlistPromotionService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+
     private final BookingWaitlistRepository waitlistRepository;
     private final FacilitySlotRepository slotRepository;
     private final SlotBookingService bookingService;
@@ -80,6 +83,12 @@ public class WaitlistPromotionService {
         Instant now = Instant.now();
         next.setStatus("OFFERED");
         next.setOfferedAt(now);
+        if (events != null) {
+            events.publishEvent(new com.manacommunity.api.notification.resident.ResidentNoticeRequested(
+                    next.getResidentId(), null, "A slot is being held for you",
+                    "A place opened on the slot you were waiting for. Accept it in Bookings before the offer expires.",
+                    "/amenity/booking"));
+        }
         next.setOfferExpiresAt(now.plus(OFFER_WINDOW));
         waitlistRepository.save(next);
 

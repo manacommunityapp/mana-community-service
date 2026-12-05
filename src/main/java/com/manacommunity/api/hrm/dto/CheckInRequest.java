@@ -8,4 +8,7 @@ public class CheckInRequest {
     private Double longitude;
     private String deviceId;
     private String source;
+
+    /** Media id of the selfie taken for this punch. Required when source is SELFIE. */
+    private String selfieMediaId;
 }

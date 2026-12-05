@@ -1,5 +1,8 @@
 package com.manacommunity.api.noticeboard.service;
 
+import org.springframework.scheduling.annotation.Scheduled;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
 import com.manacommunity.api.event.AnnouncementCreatedEvent;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
@@ -35,6 +38,8 @@ public class NoticeService {
     private final NoticeReadReceiptRepository receiptRepo;
     private final ApplicationEventPublisher eventPublisher;
     private final NoticeEngine noticeEngine;
+    private final NoticeAudienceResolver audienceResolver;
+    private final AppUserRepository userRepository;
 
     @Transactional(readOnly = true)
     public List<NoticeResponse> getActiveNotices(Long communityId, String category, AppUser currentUser) {
@@ -51,7 +56,7 @@ public class NoticeService {
         }
 
         return notices.stream()
-                .filter(n -> noticeEngine.isUserEligibleForNotice(n, currentUser, null, true))
+                .filter(n -> isAuthor(n, currentUser) || audienceResolver.isVisible(n, currentUser))
                 .map(n -> toResponse(n, currentUser))
                 .toList();
     }
@@ -112,21 +117,55 @@ public class NoticeService {
 
         Notice saved = repo.save(notice);
 
-        try {
-            eventPublisher.publishEvent(new AnnouncementCreatedEvent(
-                    this,
-                    saved.getId(),
-                    saved.getTitle(),
-                    saved.getBody(),
-                    saved.getPriority() != null ? saved.getPriority().name() : "NORMAL",
-                    community != null ? community.getId() : null,
-                    author != null ? author.getId() : null
-            ));
-        } catch (Exception e) {
-            log.warn("Failed to publish AnnouncementCreatedEvent", e);
+        if (saved.getStatus() == Notice.NoticeStatus.PUBLISHED) {
+            announce(saved);
         }
-
         return toResponse(saved, author);
+    }
+
+    /** Publishes and announces notices whose scheduled time has arrived. */
+    @Scheduled(fixedDelayString = "${app.notice.schedule-sweep-ms:60000}")
+    @Transactional
+    public void publishDueNotices() {
+        for (Notice notice : repo.findByStatusAndScheduledPublishAtLessThanEqual(
+                Notice.NoticeStatus.SCHEDULED, LocalDateTime.now())) {
+            notice.setStatus(Notice.NoticeStatus.PUBLISHED);
+            announce(repo.save(notice));
+        }
+    }
+
+    /** A notice for everyone is pushed to the community; a targeted one only to its audience. */
+    private void announce(Notice notice) {
+        Long communityId = notice.getCommunity() != null ? notice.getCommunity().getId() : null;
+        Long authorId = notice.getAuthor() != null ? notice.getAuthor().getId() : null;
+        try {
+            if (notice.getTargetAudience() == null || notice.getTargetAudience() == Notice.TargetAudience.ALL) {
+                eventPublisher.publishEvent(new AnnouncementCreatedEvent(
+                        this,
+                        notice.getId(),
+                        notice.getTitle(),
+                        notice.getBody(),
+                        notice.getPriority() != null ? notice.getPriority().name() : "NORMAL",
+                        communityId,
+                        authorId));
+                return;
+            }
+            if (communityId == null) {
+                return;
+            }
+            audienceResolver.recipients(notice, communityId, userRepository.findByCommunityIdAndIsActiveTrue(communityId))
+                    .stream()
+                    .filter(user -> !user.getId().equals(authorId))
+                    .forEach(user -> eventPublisher.publishEvent(new ResidentNoticeRequested(
+                            user.getId(), communityId, notice.getTitle(),
+                            "A new notice has been posted for you.", "/notices")));
+        } catch (Exception e) {
+            log.warn("Could not announce notice {}", notice.getId(), e);
+        }
+    }
+
+    private static boolean isAuthor(Notice notice, AppUser user) {
+        return user != null && notice.getAuthor() != null && notice.getAuthor().getId().equals(user.getId());
     }
 
     @Transactional

@@ -1,5 +1,6 @@
 package com.manacommunity.api.helpdesk.service;
 
+import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
 import com.manacommunity.api.helpdesk.entity.Asset;
 import com.manacommunity.api.helpdesk.entity.AssetAmc;
 import com.manacommunity.api.helpdesk.repository.AssetAmcRepository;
@@ -10,6 +11,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -17,6 +20,14 @@ import java.util.List;
 @RequiredArgsConstructor
 @Slf4j
 public class AssetService {
+
+    private static final List<String> AMC_REMINDER_ROLES =
+            List.of("COMMUNITY_ADMIN", "ADMIN", "ESTATE_MANAGER", "FACILITY_MANAGER");
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.user.repository.AppUserRepository userRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
 
     private final AssetRepository assetRepository;
     private final AssetAmcRepository amcRepository;
@@ -82,10 +93,34 @@ public class AssetService {
                     && !amc.getContractEnd().isBefore(today)) {
                 long daysLeft = java.time.temporal.ChronoUnit.DAYS.between(today, amc.getContractEnd());
                 if (daysLeft <= amc.getRenewalReminderDays()) {
-                    log.info("AMC renewal reminder: asset '{}' contract expires in {} days ({})",
-                            amc.getAsset().getAssetTag(), daysLeft, amc.getContractEnd());
+                    sendRenewalReminder(amc, daysLeft, today);
                 }
             }
         }
+    }
+
+    private void sendRenewalReminder(AssetAmc amc, long daysLeft, LocalDate today) {
+        if (amc.getLastReminderSentOn() != null && amc.getLastReminderSentOn().isAfter(today.minusDays(7))) {
+            return;
+        }
+        Long communityId = amc.getAsset().getCommunityId();
+        Set<Long> recipients = new LinkedHashSet<>();
+        if (userRepository != null && communityId != null) {
+            for (String role : AMC_REMINDER_ROLES) {
+                userRepository.findByCommunityIdAndUserRoleName(communityId, role)
+                        .forEach(user -> recipients.add(user.getId()));
+            }
+        }
+        if (recipients.isEmpty() || events == null) {
+            log.warn("AMC for asset '{}' expires in {} days but nobody could be reminded",
+                    amc.getAsset().getAssetTag(), daysLeft);
+            return;
+        }
+        String body = "The maintenance contract for " + amc.getAsset().getName() + " with " + amc.getVendorName()
+                + " ends on " + amc.getContractEnd() + " (" + daysLeft + " days left).";
+        recipients.forEach(userId -> events.publishEvent(new ResidentNoticeRequested(
+                userId, communityId, "AMC renewal due", body, "/inventory/assets")));
+        amc.setLastReminderSentOn(today);
+        amcRepository.save(amc);
     }
 }
