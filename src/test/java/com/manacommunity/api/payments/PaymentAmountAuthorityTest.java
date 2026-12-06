@@ -53,9 +53,17 @@ class PaymentAmountAuthorityTest {
             mock(CommerceOrderRepository.class), mock(TripBookingRepository.class), mock(TripRepository.class), ledger);
     private final UnifiedPaymentOrderService orderService = mock(UnifiedPaymentOrderService.class);
     @SuppressWarnings("unchecked")
+    private final org.springframework.beans.factory.ObjectProvider<com.manacommunity.api.payments.service.CashfreePaymentService> cashfreeProvider =
+            mock(org.springframework.beans.factory.ObjectProvider.class);
+    @SuppressWarnings("unchecked")
+    private final org.springframework.beans.factory.ObjectProvider<com.manacommunity.api.payments.service.RazorpayPaymentService> razorpayProvider =
+            mock(org.springframework.beans.factory.ObjectProvider.class);
+    private final com.manacommunity.api.payments.service.CashfreePaymentService cashfree =
+            mock(com.manacommunity.api.payments.service.CashfreePaymentService.class);
+    private final com.manacommunity.api.user.repository.AppUserRepository users =
+            mock(com.manacommunity.api.user.repository.AppUserRepository.class);
     private final UnifiedPaymentOrderController controller = new UnifiedPaymentOrderController(
-            orderService, ledger, mock(org.springframework.beans.factory.ObjectProvider.class),
-            mock(org.springframework.beans.factory.ObjectProvider.class), pricing);
+            orderService, ledger, cashfreeProvider, razorpayProvider, pricing, users);
 
     @BeforeEach
     void foodOrderOfMemberTen() {
@@ -150,5 +158,69 @@ class PaymentAmountAuthorityTest {
     private static GatewayPaymentCapturedEvent event(String gatewayOrderId) {
         return new GatewayPaymentCapturedEvent(GatewayPaymentCapturedEvent.Gateway.CASHFREE,
                 gatewayOrderId, "pay", BigDecimal.ONE, "INR", "n", 3L);
+    }
+
+    private PaymentOrder cardOrder(PaymentOrderStatus status, String gatewayOrderId) {
+        return PaymentOrder.builder().id(3L).communityId(1L).payerUserId(10L).referenceId(7L)
+                .referenceType(PaymentReferenceType.FOOD_ORDER).gateway(PaymentGateway.CASHFREE)
+                .idempotencyKey("u10-k").amount(new BigDecimal("500.00")).grossAmount(new BigDecimal("500.00"))
+                .refundedAmount(BigDecimal.ZERO).status(status).gatewayOrderId(gatewayOrderId).build();
+    }
+
+    @Test
+    @DisplayName("a card order is raised at Cashfree and the app gets the session to open checkout with")
+    void cardOrderIsOpenedAtTheGateway() {
+        AppUser payer = mock(AppUser.class);
+        Community community = mock(Community.class);
+        when(payer.getCommunity()).thenReturn(community);
+        when(users.findById(10L)).thenReturn(Optional.of(payer));
+        when(cashfreeProvider.getIfAvailable()).thenReturn(cashfree);
+        PaymentOrder fresh = cardOrder(PaymentOrderStatus.INITIATED, null);
+        PaymentOrder bound = cardOrder(PaymentOrderStatus.PENDING, "MANA-P3-1");
+        when(orderService.createOrder(any())).thenReturn(fresh);
+        when(orderService.initiateWithFailover(any(), any())).thenAnswer(inv ->
+                ((java.util.function.Function<PaymentOrder, PaymentOrder>) inv.getArgument(1)).apply(inv.getArgument(0)));
+        com.manacommunity.api.payments.dto.CashfreeOrderResponse created =
+                com.manacommunity.api.payments.dto.CashfreeOrderResponse.builder()
+                        .manaOrderId("MANA-P3-1").paymentSessionId("session_abc").appId("app-1").build();
+        when(cashfree.createForLedgerOrder(fresh, payer, community, null)).thenReturn(created);
+        when(orderService.bindGatewayOrder(3L, PaymentGateway.CASHFREE, "MANA-P3-1")).thenReturn(bound);
+
+        CreatePaymentOrderRequest req = request(PaymentReferenceType.FOOD_ORDER, "1.00");
+        req.setGateway(PaymentGateway.CASHFREE);
+        var body = controller.createOrder(req, member(10)).getBody();
+
+        assertThat(body.getGatewayOrderId()).isEqualTo("MANA-P3-1");
+        assertThat(body.getPaymentSessionId()).isEqualTo("session_abc");
+        assertThat(body.getGatewayAppId()).isEqualTo("app-1");
+        assertThat(body.getStatus()).isEqualTo(PaymentOrderStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("sending the same card order again reopens the gateway order instead of raising another")
+    void repeatedRequestReopensTheSameGatewayOrder() {
+        AppUser payer = mock(AppUser.class);
+        when(users.findById(10L)).thenReturn(Optional.of(payer));
+        when(cashfreeProvider.getIfAvailable()).thenReturn(cashfree);
+        when(orderService.createOrder(any())).thenReturn(cardOrder(PaymentOrderStatus.PENDING, "MANA-P3-1"));
+        when(cashfree.getUserOrder("MANA-P3-1", payer)).thenReturn(
+                com.manacommunity.api.payments.dto.CashfreeOrderResponse.builder()
+                        .paymentSessionId("session_abc").appId("app-1").build());
+
+        CreatePaymentOrderRequest req = request(PaymentReferenceType.FOOD_ORDER, "1.00");
+        req.setGateway(PaymentGateway.CASHFREE);
+        var body = controller.createOrder(req, member(10)).getBody();
+
+        assertThat(body.getPaymentSessionId()).isEqualTo("session_abc");
+        verify(cashfree, never()).createForLedgerOrder(any(), any(), any(), any());
+        verify(orderService, never()).initiateWithFailover(any(), any());
+    }
+
+    @Test
+    @DisplayName("a wallet order is not sent to any gateway")
+    void walletOrderIsLeftAlone() {
+        when(orderService.createOrder(any())).thenReturn(paid("500.00", PaymentOrderStatus.INITIATED));
+        controller.createOrder(request(PaymentReferenceType.FOOD_ORDER, "500.00"), member(10));
+        verify(orderService, never()).initiateWithFailover(any(), any());
     }
 }

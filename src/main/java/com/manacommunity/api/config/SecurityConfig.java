@@ -251,6 +251,8 @@ public class SecurityConfig { // BUG FIX: was package-private
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterAfter(tenantFilter, JwtAuthenticationFilter.class)
+            // View-only admins and auditors may look but not change or (mostly) download, on every endpoint.
+            .addFilterAfter(new com.manacommunity.api.rbac.presets.ReadOnlyRoleFilter(), JwtAuthenticationFilter.class)
             // Render filter-level auth failures (missing/invalid token, forbidden)
             // in the same ErrorResponse envelope as @RestControllerAdvice, instead
             // of Spring's default BasicErrorController body (no errorCode/message/

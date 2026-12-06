@@ -98,6 +98,17 @@ public class ResourceBooking extends BaseAuditEntity {
     @Column(name = "hold_expires_at")
     private LocalDateTime holdExpiresAt;
 
+    /** True when the resident chose to pay later; the hold above is then the payment deadline. */
+    @Column(name = "pay_later", nullable = false)
+    private boolean payLater;
+
+    @Column(name = "terms_accepted_at")
+    private LocalDateTime termsAcceptedAt;
+
+    /** True when the resident cancelled it themselves, as opposed to the office or an expired hold. */
+    @Column(name = "cancelled_by_resident", nullable = false)
+    private boolean cancelledByResident;
+
     @Column(name = "cancellation_fee", precision = 12, scale = 2)
     private BigDecimal cancellationFee;
 

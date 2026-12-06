@@ -67,6 +67,11 @@ public class RazorpayPaymentService {
     private final DomainEventPublisher    domainEventPublisher;
     private final PaymentAmountResolver   amountResolver;
 
+    /** The ledger order a checkout was raised from, when there is one. */
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private UnifiedPaymentOrderService unifiedOrders;
+
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsMessagePublisher sqsMessagePublisher;
 
@@ -159,6 +164,63 @@ public class RazorpayPaymentService {
         }
     }
 
+    /**
+     * Opens a Razorpay order for a ledger order that has already been priced by the server. What is
+     * charged is the ledger order's gross amount; the caller never supplies it.
+     */
+    @Transactional
+    public PaymentOrderResponse createForLedgerOrder(
+            com.manacommunity.api.payments.entity.PaymentOrder ledger, AppUser user, Community community) {
+        BigDecimal payable = ledger.getGrossAmount() != null ? ledger.getGrossAmount() : ledger.getAmount();
+        long amountInPaise = payable.multiply(BigDecimal.valueOf(100)).longValueExact();
+
+        JSONObject orderRequest = new JSONObject();
+        orderRequest.put("amount", amountInPaise);
+        orderRequest.put("currency", properties.getCurrency());
+        orderRequest.put("receipt", "mana_p" + ledger.getId() + "_" + System.currentTimeMillis());
+        orderRequest.put("payment_capture", 1);
+        JSONObject notes = new JSONObject();
+        notes.put("userId", user.getId());
+        notes.put("communityId", community.getId());
+        notes.put("referenceType", ledger.getReferenceType().name());
+        notes.put("referenceId", ledger.getReferenceId());
+        orderRequest.put("notes", notes);
+
+        try {
+            Order razorpayOrder = razorpayClient.orders.create(orderRequest);
+            String razorpayOrderId = razorpayOrder.get("id");
+            RazorpayOrder saved = orderRepository.save(RazorpayOrder.builder()
+                    .razorpayOrderId(razorpayOrderId)
+                    .amount(payable)
+                    .currency(properties.getCurrency())
+                    .status("CREATED")
+                    .referenceType(ledger.getReferenceType().name())
+                    .referenceId(ledger.getReferenceId())
+                    .description(ledger.getReferenceType() + " #" + ledger.getReferenceId())
+                    .notes(notes.toString())
+                    .user(user)
+                    .community(community)
+                    .build());
+            auditService.record(AuditAction.PAYMENT_ORDER_CREATED, AuditModule.PAYMENT,
+                    "RazorpayOrder", String.valueOf(saved.getId()));
+            log.info("Razorpay order created for ledger order {}: razorpayOrderId={} amount=₹{}",
+                    ledger.getId(), razorpayOrderId, payable);
+            return toResponse(saved, true);
+        } catch (RazorpayException e) {
+            log.error("Failed to create Razorpay order for ledger order {}: {}", ledger.getId(), e.getMessage(), e);
+            throw new PaymentGatewayException("Payment gateway error. Please try again.", e);
+        }
+    }
+
+    /** The checkout details of one of the caller's own Razorpay orders. */
+    @Transactional(readOnly = true)
+    public PaymentOrderResponse checkoutFor(String razorpayOrderId, Long userId) {
+        return orderRepository.findByRazorpayOrderId(razorpayOrderId)
+                .filter(o -> o.getUser() != null && o.getUser().getId().equals(userId))
+                .map(o -> toResponse(o, true))
+                .orElseThrow(() -> new ResourceNotFoundException("Payment order", "razorpayOrderId", razorpayOrderId));
+    }
+
     // ─── Payment Verification ────────────────────────────────────────────────
 
     /**
@@ -220,6 +282,10 @@ public class RazorpayPaymentService {
             mobilityPaymentCallbackService.confirmPayment(
                     saved.getReferenceType(), saved.getReferenceId(),
                     saved.getRazorpayOrderId(), saved.getRazorpayPaymentId(), "RAZORPAY");
+        }
+        if (unifiedOrders != null) {
+            unifiedOrders.settleFromGateway(com.manacommunity.api.payments.model.PaymentGateway.RAZORPAY,
+                    saved.getRazorpayOrderId(), saved.getRazorpayPaymentId());
         }
 
         auditService.record(
@@ -320,13 +386,18 @@ public class RazorpayPaymentService {
                         "RazorpayOrder", String.valueOf(order.getId()), prev, "PAID");
                 log.info("Webhook payment.captured: order {} PAID via paymentId={}", razorpayOrderId, razorpayPaymentId);
 
-                GatewayPaymentCapturedEvent razorpayCaptured = new GatewayPaymentCapturedEvent(
-                        GatewayPaymentCapturedEvent.Gateway.RAZORPAY,
-                        razorpayOrderId, razorpayPaymentId, order.getAmount(), "INR",
-                        "Razorpay payment captured: " + razorpayOrderId, order.getId());
-                eventPublisher.publishEvent(razorpayCaptured);
-                domainEventPublisher.publish("PAYMENT_ORDER", String.valueOf(order.getId()),
-                        "GatewayPaymentCaptured", razorpayCaptured, order.getCommunity() != null ? order.getCommunity().getId() : null);
+                // A checkout raised from a ledger order is reported through that order, once.
+                boolean ledgerSettled = unifiedOrders != null && unifiedOrders.settleFromGateway(
+                        com.manacommunity.api.payments.model.PaymentGateway.RAZORPAY, razorpayOrderId, razorpayPaymentId);
+                if (!ledgerSettled) {
+                    GatewayPaymentCapturedEvent razorpayCaptured = new GatewayPaymentCapturedEvent(
+                            GatewayPaymentCapturedEvent.Gateway.RAZORPAY,
+                            razorpayOrderId, razorpayPaymentId, order.getAmount(), "INR",
+                            "Razorpay payment captured: " + razorpayOrderId, order.getId());
+                    eventPublisher.publishEvent(razorpayCaptured);
+                    domainEventPublisher.publish("PAYMENT_ORDER", String.valueOf(order.getId()),
+                            "GatewayPaymentCaptured", razorpayCaptured, order.getCommunity() != null ? order.getCommunity().getId() : null);
+                }
 
                 enqueuePaymentNotification(order, true);
             }

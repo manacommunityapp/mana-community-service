@@ -38,6 +38,13 @@ public class GuestEntryPass {
     private String passCode;
     @Column(nullable = false, length = 20)
     private String status;
+
+    /** A recurring invite is entered with a code that changes every day, not with its pass code. */
+    @Column(nullable = false)
+    private boolean recurring;
+
+    @Column(name = "daily_seed", length = 64)
+    private String dailySeed;
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
     @Version

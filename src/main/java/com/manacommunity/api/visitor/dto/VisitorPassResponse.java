@@ -42,6 +42,8 @@ public class VisitorPassResponse {
     private String gateOut;
     private String guardIn;
     private String guardOut;
+    private String towerArrivedAt;
+    private String towerGuard;
     private String visitorPhoto;
     private Long parcelRecordId;
     private String parcelCollectionOtp;
