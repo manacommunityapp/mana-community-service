@@ -191,7 +191,9 @@ class ErpP1CanonicalSpineTest {
         CommunityWalletService walletService = mock(CommunityWalletService.class);
         RazorpayProperties rzpProps = new RazorpayProperties();
         MaintenanceDuesController controller = new MaintenanceDuesController(
-                invRepo, userRepo, glRepo, walletService, rzpProps);
+                invRepo, userRepo, glRepo, walletService, rzpProps,
+                new com.manacommunity.api.finance.service.InvoiceSettlementService(invRepo,
+                        mock(com.manacommunity.api.payments.repository.PaymentOrderRepository.class)));
 
         UserPrincipal principal = adminPrincipal(1L, 10L);
         assertThatThrownBy(() -> controller.generateBulkDues(Map.of(), principal))

@@ -6,4 +6,6 @@ import java.util.Optional;
 
 public interface CommunityResidentWalletRepository extends JpaRepository<CommunityResidentWallet, Long> {
     Optional<CommunityResidentWallet> findByResidentIdAndCommunityId(Long residentId, Long communityId);
+    java.util.List<CommunityResidentWallet> findByCommunityIdAndBalanceGreaterThanOrderByBalanceDesc(
+            Long communityId, java.math.BigDecimal balance);
 }

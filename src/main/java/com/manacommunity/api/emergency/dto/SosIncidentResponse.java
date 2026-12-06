@@ -25,7 +25,9 @@ public record SosIncidentResponse(
         LocalDateTime acknowledgedAt,
         LocalDateTime arrivedAt,
         LocalDateTime resolvedAt,
-        String resolutionNotes
+        String resolutionNotes,
+        Integer etaMinutes,
+        String responderName
 ) {
     public static SosIncidentResponse from(SosIncident i) {
         return new SosIncidentResponse(
@@ -49,7 +51,17 @@ public record SosIncidentResponse(
                 i.getAcknowledgedAt(),
                 i.getArrivedAt(),
                 i.getResolvedAt(),
-                i.getResolutionNotes()
+                i.getResolutionNotes(),
+                i.getEtaMinutes(),
+                latestResponder(i)
         );
+    }
+
+    private static String latestResponder(SosIncident i) {
+        if (i.getDispatches() == null || i.getDispatches().isEmpty()) {
+            return null;
+        }
+        var guard = i.getDispatches().get(i.getDispatches().size() - 1).getGuard();
+        return guard == null ? null : guard.getFullName();
     }
 }

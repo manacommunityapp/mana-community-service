@@ -42,7 +42,10 @@ public class ModuleRequiredAspect {
         }
 
         AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity().getId();
+        if (user.hasRole("SUPER_ADMIN")) {
+            return;
+        }
+        Long communityId = principal.getCommunityId();
 
         log.debug("Module guard: checking '{}' for community {}", moduleKey, communityId);
         moduleService.assertEnabled(communityId, moduleKey);

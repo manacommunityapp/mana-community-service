@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface BusGateEventRepository extends JpaRepository<BusGateEvent, Long> {
     List<BusGateEvent> findByBusRouteIdOrderByScannedAtDesc(Long routeId);
+    List<BusGateEvent> findByCommunityId(String communityId);
 }

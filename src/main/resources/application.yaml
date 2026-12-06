@@ -46,6 +46,12 @@ mana:
     # fallback. Rotating this value makes existing id_number_hash rows
     # unmatchable, so rotation means re-collecting the ID numbers.
     id-pepper: ${MANA_KYC_ID_PEPPER:}
+  gate:
+    # Signs the five-minute resident identity code shown at the gate
+    # (com.manacommunity.api.gate.ops.ResidentIdCodeService). Use a long random
+    # secret (>= 32 bytes of entropy). If unset, no code is issued or accepted.
+    # Rotating it invalidates codes already shown, which expire in minutes anyway.
+    id-secret: ${MANA_GATE_ID_SECRET:}
 
 spring:
   application:
@@ -306,6 +312,28 @@ app:
       per-user-per-minute: ${SMS_RATE_PER_USER:2}
       per-phone-per-minute: ${SMS_RATE_PER_PHONE:2}
       per-ip-per-minute: ${SMS_RATE_PER_IP:10}
+
+  # ── Exotel voice calls ───────────────────────────────────────────
+  # Calls are only placed when enabled=true and credentials are set.
+  # ivr-flow-url is the Exotel applet that plays the approval prompt.
+  exotel:
+    enabled: ${EXOTEL_ENABLED:false}
+    account-sid: ${EXOTEL_ACCOUNT_SID:}
+    api-key: ${EXOTEL_API_KEY:}
+    api-token: ${EXOTEL_API_TOKEN:}
+    base-url: ${EXOTEL_BASE_URL:https://api.exotel.com}
+    caller-id: ${EXOTEL_CALLER_ID:}
+    ivr-flow-url: ${EXOTEL_IVR_FLOW_URL:}
+    webhook-token: ${EXOTEL_WEBHOOK_TOKEN:}
+
+  # ── WhatsApp Business (Meta Cloud API) ───────────────────────────
+  # provider: MOCK (nothing is sent) or META. Templates must be approved in Meta first.
+  whatsapp:
+    provider: ${WHATSAPP_PROVIDER:MOCK}
+    base-url: ${WHATSAPP_BASE_URL:https://graph.facebook.com/v20.0}
+    phone-number-id: ${WHATSAPP_PHONE_NUMBER_ID:}
+    access-token: ${WHATSAPP_ACCESS_TOKEN:}
+    language-code: ${WHATSAPP_LANGUAGE_CODE:en}
 
   # ── Weekly Schedule Digest ───────────────────────────────────────
   # Cron expression for the digest email job (default: Monday 7:00 AM).

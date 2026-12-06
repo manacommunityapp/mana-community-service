@@ -15,4 +15,10 @@ public interface VehicleStickerRepository extends JpaRepository<VehicleSticker, 
     Optional<VehicleSticker> findByVehicle(@Param("communityId") Long communityId, @Param("vehicleNumber") String vehicleNumber);
 
     Optional<VehicleSticker> findByStickerCodeAndActiveTrue(String stickerCode);
+
+    java.util.List<VehicleSticker> findByCommunityIdOrderByIdDesc(Long communityId);
+
+    java.util.List<VehicleSticker> findByCommunityIdAndOwnerUserIdOrderByIdDesc(Long communityId, Long ownerUserId);
+
+    boolean existsByStickerCode(String stickerCode);
 }

@@ -25,6 +25,13 @@ import java.util.List;
 @Slf4j
 public class HelpdeskEscalationScheduler {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.user.repository.AppUserRepository userRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher events;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.helpdesk.service.EscalationMatrix matrix;
+
     private final TicketRepository ticketRepository;
     private final TicketSlaRuleRepository slaRuleRepository;
     private final TicketCommentRepository commentRepository;
@@ -66,8 +73,13 @@ public class HelpdeskEscalationScheduler {
                         ticket.getCategory(), ticket.getPriority()))
                 .orElse(null);
 
-        int targetLevel = slaEngine.evaluateEscalationLevel(ticket, now, rule);
+        java.util.List<com.manacommunity.api.helpdesk.entity.EscalationRule> ladder =
+                matrix == null ? java.util.List.of() : matrix.forTicket(ticket);
+        int targetLevel = ladder.isEmpty()
+                ? slaEngine.evaluateEscalationLevel(ticket, now, rule)
+                : com.manacommunity.api.helpdesk.service.EscalationMatrix.levelDue(ladder, ticket, now);
         if (targetLevel > ticket.getEscalationLevel()) {
+            int previousLevel = ticket.getEscalationLevel();
             ticket.setEscalated(true);
             ticket.setEscalationLevel(targetLevel);
             ticket.setEscalatedAt(now);
@@ -83,11 +95,54 @@ public class HelpdeskEscalationScheduler {
             commentRepository.save(escalationComment);
             log.warn("Ticket {} auto-escalated to Level {}", ticket.getTicketNumber(), targetLevel);
             notifyResident(ticket, targetLevel);
+            if (ladder.isEmpty()) {
+                notifyEscalationOwners(ticket, targetLevel);
+            } else {
+                // Everyone on a level passed since the last sweep hears of it.
+                java.util.List<String> roles = ladder.stream()
+                        .filter(r -> r.getEscalationLevel() > previousLevel && r.getEscalationLevel() <= targetLevel)
+                        .map(com.manacommunity.api.helpdesk.entity.EscalationRule::getEscalateToRole)
+                        .distinct().toList();
+                tell(ticket, targetLevel, roles);
+            }
         }
 
         if (changed) {
             ticketRepository.save(ticket);
         }
+    }
+
+    /** Level 1 goes to the assignee and facility managers; level 2 also reaches society admins. */
+    private void notifyEscalationOwners(Ticket ticket, int escalationLevel) {
+        java.util.List<String> roles = new java.util.ArrayList<>(java.util.List.of("ESTATE_MANAGER", "FACILITY_MANAGER"));
+        if (escalationLevel >= 2) {
+            roles.add("COMMUNITY_ADMIN");
+            roles.add("ADMIN");
+        }
+        tell(ticket, escalationLevel, roles);
+    }
+
+    private void tell(Ticket ticket, int escalationLevel, java.util.List<String> roles) {
+        if (ticket.getCommunity() == null || userRepository == null || events == null) {
+            return;
+        }
+        Long communityId = ticket.getCommunity().getId();
+        java.util.Set<Long> owners = new java.util.LinkedHashSet<>();
+        if (ticket.getAssignedTo() != null) {
+            owners.add(ticket.getAssignedTo().getId());
+        }
+        roles.forEach(role -> userRepository.findByCommunityIdAndUserRoleName(communityId, role)
+                .forEach(user -> owners.add(user.getId())));
+        if (owners.isEmpty()) {
+            log.warn("Ticket {} escalated to level {} but there is nobody to tell",
+                    ticket.getTicketNumber(), escalationLevel);
+            return;
+        }
+        owners.forEach(userId -> events.publishEvent(new com.manacommunity.api.notification.resident.ResidentNoticeRequested(
+                userId, communityId,
+                "Escalation level " + escalationLevel + ": " + ticket.getTicketNumber(),
+                "\"" + ticket.getSubject() + "\" has passed its SLA and needs your attention.",
+                "/helpdesk")));
     }
 
     private void notifyResident(Ticket ticket, int escalationLevel) {

@@ -36,6 +36,9 @@ public class IdempotentBillingService {
     @Autowired(required = false)
     private CanonicalBillingHelper canonicalBillingHelper;
 
+    @Autowired(required = false)
+    private com.manacommunity.api.resident.repository.CommunityFlatRepository flatRepo;
+
     public IdempotentBillingService(BillingRunRepository billingRunRepo,
                                     BillingRunLineItemRepository lineItemRepo,
                                     InvoiceRepository invoiceRepo,
@@ -50,6 +53,12 @@ public class IdempotentBillingService {
         this.ledgerService = ledgerService;
     }
 
+    /** Charges applied to every billed flat in one run. */
+    public record Charges(BigDecimal maintenancePerSqft, BigDecimal flatRate, BigDecimal sinkingFund,
+                          BigDecimal waterCharges, BigDecimal parkingCharges,
+                          boolean applyGst, boolean applyPenalty, int dueDays) {
+    }
+
     @Transactional
     public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
                                                BigDecimal maintenancePerSqft,
@@ -58,128 +67,210 @@ public class IdempotentBillingService {
                                                BigDecimal parkingCharges,
                                                boolean applyGst, boolean applyPenalty,
                                                int dueDays) {
-        String idempotencyKey = String.format("MAINT-%d-%04d%02d", communityId, year, month);
+        return startOrResumeBillingRun(communityId, month, year, null,
+                new Charges(maintenancePerSqft, BigDecimal.ZERO, sinkingFund, waterCharges, parkingCharges,
+                        applyGst, applyPenalty, dueDays));
+    }
 
-        Optional<BillingRun> existing = billingRunRepo.findByIdempotencyKey(idempotencyKey);
-        if (existing.isPresent()) {
-            BillingRun run = existing.get();
-            if ("COMPLETED".equals(run.getStatus())) {
-                log.info("Billing run {} already completed — returning existing", idempotencyKey);
-                return run;
-            }
-            if ("RUNNING".equals(run.getStatus())) {
-                log.info("Billing run {} in progress — resuming from flat {}", idempotencyKey, run.getLastProcessedFlatId());
-                return resumeBillingRun(run, maintenancePerSqft, sinkingFund, waterCharges,
-                                         parkingCharges, applyGst, applyPenalty, dueDays);
-            }
+    /** Whether empty flats are billed too, and who pays for those with no owner on record. */
+    public record VacantFlats(boolean include, String payerEmail) {
+        public static final VacantFlats SKIP = new VacantFlats(false, null);
+    }
+
+    /** Limits a run to one tower and/or one kind of resident (Owner or Tenant); blank means everyone. */
+    public record Target(String tower, String occupancy) {
+        public static final Target ALL = new Target(null, null);
+
+        public boolean limited() {
+            return (tower != null && !tower.isBlank()) || (occupancy != null && !occupancy.isBlank());
         }
 
-        Community community = communityRepo.findById(communityId)
-                .orElseThrow(() -> new IllegalArgumentException("Community not found: " + communityId));
+        public boolean includes(AppUser user) {
+            boolean towerOk = tower == null || tower.isBlank() || tower.trim().equalsIgnoreCase(user.getTower());
+            boolean kindOk = occupancy == null || occupancy.isBlank() || occupancy.trim().equalsIgnoreCase(user.getOccupancyStatus());
+            return towerOk && kindOk;
+        }
+    }
 
-        List<AppUser> residents = appUserRepo.findByCommunityIdAndIsActiveTrue(communityId);
-        if (residents.isEmpty()) {
-            log.warn("No active residents for community {} — aborting billing run", communityId);
-            throw new IllegalStateException("No active residents found");
+    /** Registered flats a run with these settings would leave without an invoice. */
+    @Transactional(readOnly = true)
+    public List<String> unbilledFlats(Long communityId, VacantFlats vacant) {
+        if (canonicalBillingHelper == null || flatRepo == null) {
+            return List.of();
+        }
+        List<CanonicalBillingHelper.BillableUnit> occupied = canonicalBillingHelper.resolveBillableUnits(
+                communityId, appUserRepo.findByCommunityIdAndIsActiveTrue(communityId));
+        CanonicalBillingHelper.VacantUnits empty = vacantUnits(communityId, occupied, vacant);
+        List<String> unbilled = new java.util.ArrayList<>(empty.unbilled());
+        if (!vacant.include()) {
+            empty.billable().forEach(unit -> unbilled.add(unit.flatLabel()));
+        }
+        return unbilled;
+    }
+
+    private CanonicalBillingHelper.VacantUnits vacantUnits(Long communityId,
+                                                           List<CanonicalBillingHelper.BillableUnit> occupied,
+                                                           VacantFlats vacant) {
+        AppUser payer = null;
+        if (vacant.include() && vacant.payerEmail() != null && !vacant.payerEmail().isBlank()) {
+            payer = appUserRepo.findByEmailIgnoreCase(vacant.payerEmail().trim())
+                    .filter(u -> u.getCommunity() != null && communityId.equals(u.getCommunity().getId()))
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "No account in this community has the email " + vacant.payerEmail().trim()));
+        }
+        return canonicalBillingHelper.resolveVacantUnits(communityId, occupied,
+                flatRepo.findByCommunityId(communityId), payer);
+    }
+
+    /** The run already created for this period, if any. */
+    @Transactional(readOnly = true)
+    public Optional<BillingRun> findRun(Long communityId, int month, int year, String additionalReference) {
+        return billingRunRepo.findByIdempotencyKey(idempotencyKey(communityId, month, year, additionalReference));
+    }
+
+    /**
+     * Bills every flat once for a period. A completed run is returned unchanged, so repeating the
+     * request cannot bill twice. {@code additionalReference} distinguishes a deliberate extra
+     * levy in the same month.
+     */
+    @Transactional
+    public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
+                                              String additionalReference, Charges charges) {
+        return startOrResumeBillingRun(communityId, month, year, additionalReference, charges, VacantFlats.SKIP);
+    }
+
+    @Transactional
+    public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
+                                              String additionalReference, Charges charges, VacantFlats vacant) {
+        return startOrResumeBillingRun(communityId, month, year, additionalReference, charges, vacant, Target.ALL);
+    }
+
+    /** A run for one tower or one kind of resident needs its own reference, so it cannot clash with the main run. */
+    @Transactional
+    public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
+                                              String additionalReference, Charges charges, VacantFlats vacant,
+                                              Target target) {
+        if (target.limited() && (additionalReference == null || additionalReference.isBlank())) {
+            throw new IllegalArgumentException(
+                    "A run for one tower or one kind of resident needs a reference, such as 'Tower A lift levy'.");
+        }
+        if (canonicalBillingHelper == null) {
+            throw new IllegalStateException("Billing is unavailable: flat resolution is not configured");
+        }
+        String key = idempotencyKey(communityId, month, year, additionalReference);
+
+        Optional<BillingRun> existing = billingRunRepo.findByIdempotencyKey(key);
+        if (existing.isPresent() && "COMPLETED".equals(existing.get().getStatus())) {
+            return existing.get();
         }
 
-        BillingRun run = BillingRun.builder()
-                .idempotencyKey(idempotencyKey)
+        Community community = existing.map(BillingRun::getCommunity).orElseGet(() ->
+                communityRepo.findById(communityId)
+                        .orElseThrow(() -> new IllegalArgumentException("Community not found: " + communityId)));
+
+        List<CanonicalBillingHelper.BillableUnit> units = new java.util.ArrayList<>(
+                canonicalBillingHelper.resolveBillableUnits(
+                        communityId, appUserRepo.findByCommunityIdAndIsActiveTrue(communityId)));
+        if (target.limited()) {
+            units.removeIf(unit -> unit.billedTo() == null || !target.includes(unit.billedTo()));
+        } else if (vacant.include() && flatRepo != null) {
+            units.addAll(vacantUnits(communityId, units, vacant).billable());
+        }
+        if (units.isEmpty()) {
+            throw new IllegalStateException(target.limited()
+                    ? "No flats match the tower or resident type you chose."
+                    : "No flats to bill. Link residents to flats, or include vacant flats.");
+        }
+
+        BillingRun run = existing.orElseGet(() -> billingRunRepo.save(BillingRun.builder()
+                .idempotencyKey(key)
                 .community(community)
                 .billingMonth(month)
                 .billingYear(year)
                 .runType("MAINTENANCE")
                 .status("RUNNING")
-                .totalFlats(residents.size())
+                .totalFlats(units.size())
                 .processedFlats(0)
                 .failedFlats(0)
                 .totalAmount(BigDecimal.ZERO)
                 .gstAmount(BigDecimal.ZERO)
                 .penaltyAmount(BigDecimal.ZERO)
                 .startedAt(LocalDateTime.now())
-                .build();
-        run = billingRunRepo.save(run);
+                .build()));
+        run.setStatus("RUNNING");
+        run.setTotalFlats(units.size());
+        run.setFailedFlats(0);
 
-        return executeBillingRun(run, residents, maintenancePerSqft, sinkingFund,
-                                  waterCharges, parkingCharges, applyGst, applyPenalty, dueDays);
+        return executeBillingRun(run, units, charges);
     }
 
-    private BillingRun resumeBillingRun(BillingRun run, BigDecimal maintenancePerSqft,
-                                         BigDecimal sinkingFund, BigDecimal waterCharges,
-                                         BigDecimal parkingCharges, boolean applyGst,
-                                         boolean applyPenalty, int dueDays) {
-        Long lastProcessed = run.getLastProcessedFlatId();
-        List<AppUser> remaining = appUserRepo.findByCommunityIdAndIsActiveTrue(run.getCommunity().getId())
-                .stream()
-                .filter(r -> lastProcessed == null || r.getId() > lastProcessed)
-                .sorted((a, b) -> Long.compare(a.getId(), b.getId()))
-                .toList();
-
-        if (remaining.isEmpty()) {
-            run.setStatus("COMPLETED");
-            run.setCompletedAt(LocalDateTime.now());
-            return billingRunRepo.save(run);
-        }
-
-        return executeBillingRun(run, remaining, maintenancePerSqft, sinkingFund,
-                                  waterCharges, parkingCharges, applyGst, applyPenalty, dueDays);
+    private static String idempotencyKey(Long communityId, int month, int year, String additionalReference) {
+        String key = String.format("MAINT-%d-%04d%02d", communityId, year, month);
+        return additionalReference == null || additionalReference.isBlank()
+                ? key : key + "-" + additionalReference.trim().toUpperCase();
     }
 
-    private BillingRun executeBillingRun(BillingRun run, List<AppUser> residents,
-                                          BigDecimal maintenancePerSqft, BigDecimal sinkingFund,
-                                          BigDecimal waterCharges, BigDecimal parkingCharges,
-                                          boolean applyGst, boolean applyPenalty, int dueDays) {
-        LocalDate dueDate = LocalDate.of(run.getBillingYear(), run.getBillingMonth(), 1).plusDays(dueDays);
+    private BillingRun executeBillingRun(BillingRun run, List<CanonicalBillingHelper.BillableUnit> units,
+                                         Charges charges) {
+        LocalDate periodStart = LocalDate.of(run.getBillingYear(), run.getBillingMonth(), 1);
+        LocalDate today = LocalDate.now();
+        // A run raised part-way through its own month must not fall due before it was raised.
+        LocalDate dueBase = today.getYear() == periodStart.getYear() && today.getMonth() == periodStart.getMonth()
+                ? today : periodStart;
+        LocalDate dueDate = dueBase.plusDays(charges.dueDays());
         String datePrefix = String.format("%04d%02d", run.getBillingYear(), run.getBillingMonth());
         long baseSeq = invoiceRepo.countByCommunityId(run.getCommunity().getId());
         BigDecimal runTotal = run.getTotalAmount() != null ? run.getTotalAmount() : BigDecimal.ZERO;
         BigDecimal runGst = run.getGstAmount() != null ? run.getGstAmount() : BigDecimal.ZERO;
         BigDecimal runPenalty = run.getPenaltyAmount() != null ? run.getPenaltyAmount() : BigDecimal.ZERO;
+        BigDecimal sinkingFund = orZero(charges.sinkingFund());
+        BigDecimal waterCharges = orZero(charges.waterCharges());
+        BigDecimal parkingCharges = orZero(charges.parkingCharges());
 
         StringBuilder errorLog = new StringBuilder();
 
-        for (AppUser resident : residents) {
-            Optional<BillingRunLineItem> existingLine =
-                    lineItemRepo.findByBillingRunIdAndResidentId(run.getId(), resident.getId());
+        for (CanonicalBillingHelper.BillableUnit unit : units) {
+            AppUser resident = unit.billedTo();
+            Optional<BillingRunLineItem> existingLine = lineItemRepo.findByBillingRunIdAndResidentIdAndFlatNo(
+                    run.getId(), resident.getId(), unit.flatLabel());
             if (existingLine.isPresent() && "GENERATED".equals(existingLine.get().getStatus())) {
                 continue;
             }
+            BillingRunLineItem line = existingLine.orElseGet(() -> BillingRunLineItem.builder()
+                    .billingRun(run)
+                    .resident(resident)
+                    .flatNo(unit.flatLabel())
+                    .build());
+            line.setDueDate(dueDate);
+            line.setProcessedAt(LocalDateTime.now());
 
             try {
-                Long commId = run.getCommunity() != null ? run.getCommunity().getId() : null;
-                BigDecimal sqft = canonicalBillingHelper != null
-                        ? canonicalBillingHelper.resolveResidentFlatSqft(resident, commId)
-                        : new BigDecimal("1000.00");
-                BigDecimal maintenance = maintenancePerSqft.multiply(sqft).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal maintenance = orZero(charges.maintenancePerSqft()).multiply(unit.areaSqft())
+                        .add(orZero(charges.flatRate()))
+                        .setScale(2, RoundingMode.HALF_UP);
                 BigDecimal gstSubjectCharges = maintenance.add(sinkingFund).add(parkingCharges);
                 BigDecimal taxable = gstSubjectCharges.add(waterCharges);
 
                 BigDecimal penalty = BigDecimal.ZERO;
-                if (applyPenalty) {
-                    long overdueCount = invoiceRepo.countByResidentIdAndStatus(resident.getId(), "OVERDUE");
-                    if (overdueCount > 0) {
-                        penalty = taxable.multiply(PENALTY_RATE).setScale(2, RoundingMode.HALF_UP);
-                    }
+                if (charges.applyPenalty()
+                        && invoiceRepo.countByResidentIdAndStatus(resident.getId(), "OVERDUE") > 0) {
+                    penalty = taxable.multiply(PENALTY_RATE).setScale(2, RoundingMode.HALF_UP);
                 }
 
                 BigDecimal cgst = BigDecimal.ZERO;
                 BigDecimal sgst = BigDecimal.ZERO;
-                if (applyGst) {
-                    if (canonicalBillingHelper != null) {
-                        CanonicalBillingHelper.GstSplit gst = canonicalBillingHelper.computeRwaMaintenanceGst(
-                                gstSubjectCharges, waterCharges, canonicalBillingHelper.isCommunityGstRegistered(run.getCommunity()));
-                        cgst = gst.cgst();
-                        sgst = gst.sgst();
-                    } else if (gstSubjectCharges.compareTo(CanonicalBillingHelper.RWA_GST_CLIFF_LIMIT) > 0) {
-                        cgst = gstSubjectCharges.multiply(GST_RATE).setScale(2, RoundingMode.HALF_UP);
-                        sgst = gstSubjectCharges.multiply(GST_RATE).setScale(2, RoundingMode.HALF_UP);
-                    }
+                if (charges.applyGst()) {
+                    CanonicalBillingHelper.GstSplit gst = canonicalBillingHelper.computeRwaMaintenanceGst(
+                            gstSubjectCharges, waterCharges,
+                            canonicalBillingHelper.isCommunityGstRegistered(run.getCommunity()));
+                    cgst = gst.cgst();
+                    sgst = gst.sgst();
                 }
 
                 BigDecimal total = taxable.add(cgst).add(sgst).add(penalty);
                 String invoiceNumber = String.format("INV-%s-%04d", datePrefix, baseSeq + run.getProcessedFlats() + 1);
 
-                Invoice invoice = Invoice.builder()
+                Invoice invoice = invoiceRepo.save(Invoice.builder()
                         .invoiceNumber(invoiceNumber)
                         .resident(resident)
                         .community(run.getCommunity())
@@ -189,27 +280,20 @@ public class IdempotentBillingService {
                         .totalAmount(total)
                         .dueDate(dueDate)
                         .status("UNPAID")
-                        .build();
-                invoice = invoiceRepo.save(invoice);
+                        .build());
 
-                BillingRunLineItem lineItem = BillingRunLineItem.builder()
-                        .billingRun(run)
-                        .resident(resident)
-                        .flatNo(resident.getFlatNo())
-                        .maintenanceAmount(maintenance)
-                        .sinkingFund(sinkingFund)
-                        .waterCharges(waterCharges)
-                        .parkingCharges(parkingCharges)
-                        .penaltyAmount(penalty)
-                        .cgst(cgst)
-                        .sgst(sgst)
-                        .totalAmount(total)
-                        .dueDate(dueDate)
-                        .status("GENERATED")
-                        .invoice(invoice)
-                        .processedAt(LocalDateTime.now())
-                        .build();
-                lineItemRepo.save(lineItem);
+                line.setMaintenanceAmount(maintenance);
+                line.setSinkingFund(sinkingFund);
+                line.setWaterCharges(waterCharges);
+                line.setParkingCharges(parkingCharges);
+                line.setPenaltyAmount(penalty);
+                line.setCgst(cgst);
+                line.setSgst(sgst);
+                line.setTotalAmount(total);
+                line.setStatus("GENERATED");
+                line.setErrorMessage(null);
+                line.setInvoice(invoice);
+                lineItemRepo.save(line);
 
                 ledgerService.recordBillingEntry(run.getCommunity().getId(), invoice);
 
@@ -220,36 +304,30 @@ public class IdempotentBillingService {
                 runPenalty = runPenalty.add(penalty);
 
             } catch (Exception e) {
-                log.error("Failed to process billing for resident {} in run {}",
-                          resident.getId(), run.getId(), e);
+                log.error("Failed to bill flat {} in run {}", unit.flatLabel(), run.getId(), e);
                 run.setFailedFlats(run.getFailedFlats() + 1);
                 errorLog.append(String.format("Flat %s (user %d): %s\n",
-                        resident.getFlatNo(), resident.getId(), e.getMessage()));
-
-                BillingRunLineItem failedItem = BillingRunLineItem.builder()
-                        .billingRun(run)
-                        .resident(resident)
-                        .flatNo(resident.getFlatNo())
-                        .maintenanceAmount(BigDecimal.ZERO)
-                        .totalAmount(BigDecimal.ZERO)
-                        .dueDate(dueDate)
-                        .status("FAILED")
-                        .errorMessage(e.getMessage())
-                        .processedAt(LocalDateTime.now())
-                        .build();
-                lineItemRepo.save(failedItem);
+                        unit.flatLabel(), resident.getId(), e.getMessage()));
+                line.setMaintenanceAmount(BigDecimal.ZERO);
+                line.setTotalAmount(BigDecimal.ZERO);
+                line.setStatus("FAILED");
+                line.setErrorMessage(e.getMessage());
+                lineItemRepo.save(line);
             }
         }
 
         run.setTotalAmount(runTotal);
         run.setGstAmount(runGst);
         run.setPenaltyAmount(runPenalty);
-        run.setStatus("COMPLETED");
+        // A run with failures stays open so repeating the request retries only the failed flats.
+        run.setStatus(run.getFailedFlats() > 0 ? "PARTIAL" : "COMPLETED");
         run.setCompletedAt(LocalDateTime.now());
-        if (!errorLog.isEmpty()) {
-            run.setErrorLog(errorLog.toString());
-        }
+        run.setErrorLog(errorLog.isEmpty() ? null : errorLog.toString());
         return billingRunRepo.save(run);
+    }
+
+    private static BigDecimal orZero(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
     }
 
     @Transactional(readOnly = true)

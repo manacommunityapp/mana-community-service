@@ -5,6 +5,7 @@ import com.manacommunity.api.childsecurity.entity.BusBoardingLog.*;
 import com.manacommunity.api.childsecurity.entity.BusGateEvent.GateEventType;
 import com.manacommunity.api.childsecurity.entity.SchoolBusRoute.BusStatus;
 import com.manacommunity.api.childsecurity.repository.*;
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -27,14 +28,15 @@ public class BusNotificationPipeline {
     private final GuardianAuthorizationRepository guardianRepo;
 
     @Transactional
-    public BusArrivalResult processRfidGateEntry(String rfidTagId, String gateId, String guardOnDuty) {
-        SchoolBusRoute bus = busRepo.findByRfidTagId(rfidTagId)
-                .orElseThrow(() -> new RuntimeException("Unknown RFID tag: " + rfidTagId));
+    public BusArrivalResult processRfidGateEntry(String communityId, String rfidTagId, String gateId,
+                                                 String guardOnDuty) {
+        SchoolBusRoute bus = busRepo.findByRfidTagIdAndCommunityId(rfidTagId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bus route", "rfidTagId", rfidTagId));
 
         bus.setCurrentStatus(BusStatus.AT_GATE);
         busRepo.save(bus);
 
-        List<ChildProfile> childrenOnRoute = childRepo.findByBusRouteId(bus.getId());
+        List<ChildProfile> childrenOnRoute = childRepo.findByCommunityIdAndBusRouteId(communityId, bus.getId());
 
         BusGateEvent event = BusGateEvent.builder()
                 .busRouteId(bus.getId()).communityId(bus.getCommunityId())
@@ -81,9 +83,9 @@ public class BusNotificationPipeline {
     }
 
     @Transactional
-    public BusBoardingLog confirmDropoff(Long boardingId, String confirmedBy) {
-        BusBoardingLog boarding = boardingRepo.findById(boardingId)
-                .orElseThrow(() -> new RuntimeException("Boarding log not found"));
+    public BusBoardingLog confirmDropoff(String communityId, Long boardingId, String confirmedBy) {
+        BusBoardingLog boarding = boardingRepo.findByIdAndCommunityId(boardingId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Boarding log", boardingId));
 
         boarding.setBoardingStatus(BoardingStatus.DROPPED_SAFE);
         boarding.setDroppedAt(LocalDateTime.now());
@@ -94,11 +96,11 @@ public class BusNotificationPipeline {
         return boardingRepo.save(boarding);
     }
 
-    public BusDashboard getDashboard() {
-        List<SchoolBusRoute> routes = busRepo.findAll();
-        List<BusBoardingLog> allBoardings = boardingRepo.findAll();
-        List<BusGateEvent> allEvents = gateEventRepo.findAll();
-        List<ChildProfile> busChildren = childRepo.findAll().stream()
+    public BusDashboard getDashboard(String communityId) {
+        List<SchoolBusRoute> routes = busRepo.findByCommunityId(communityId);
+        List<BusBoardingLog> allBoardings = boardingRepo.findByCommunityId(communityId);
+        List<BusGateEvent> allEvents = gateEventRepo.findByCommunityId(communityId);
+        List<ChildProfile> busChildren = childRepo.findByCommunityId(communityId).stream()
                 .filter(c -> c.getBusRouteId() != null).toList();
 
         long activeRoutes = routes.stream().filter(SchoolBusRoute::isActive).count();

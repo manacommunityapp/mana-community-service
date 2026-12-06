@@ -29,6 +29,10 @@ public class SosIncidentController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.emergency.service.CompactSosAndEvacuationService compactEvacService;
 
+    private final com.manacommunity.api.emergency.service.EmergencyBroadcastService broadcastService;
+    private final com.manacommunity.api.emergency.service.EmergencyContactDirectory contactDirectory;
+    private final com.manacommunity.api.emergency.service.SosCaseworkService casework;
+
     @PostMapping("/broadcast")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<?> broadcast(
@@ -37,12 +41,18 @@ public class SosIncidentController {
         Long requestedCommunityId = req.containsKey("communityId") && req.get("communityId") != null
                 ? Long.valueOf(req.get("communityId").toString()) : null;
         Long communityId = ErpTenantGuard.resolveScopedCommunityId(principal, requestedCommunityId);
-        return ResponseEntity.ok(java.util.Map.of(
-                "status", "BROADCAST_SENT",
-                "communityId", communityId,
-                "message", req.getOrDefault("message", ""),
-                "severity", req.getOrDefault("severity", "HIGH")
-        ));
+        return ResponseEntity.ok(broadcastService.broadcast(loggedInUserService.resolve(principal), communityId,
+                text(req, "message"), text(req, "severity"), channels(req)));
+    }
+
+    private static String text(java.util.Map<String, Object> req, String key) {
+        Object value = req.get(key);
+        return value == null ? null : value.toString();
+    }
+
+    private static java.util.List<String> channels(java.util.Map<String, Object> req) {
+        return req.get("channels") instanceof java.util.List<?> list
+                ? list.stream().map(String::valueOf).toList() : java.util.List.of();
     }
 
     @PostMapping({"/sos/trigger", "/sos"})
@@ -126,11 +136,24 @@ public class SosIncidentController {
     }
 
     @GetMapping("/contacts")
-    public ResponseEntity<List<Map<String, Object>>> getEmergencyContacts(
+    public ResponseEntity<List<com.manacommunity.api.emergency.service.EmergencyContactDirectory.Contact>> getEmergencyContacts(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
-        loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(List.of());
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(contactDirectory.forCommunity(user.getCommunity().getId()));
+    }
+
+    @GetMapping("/sos/{id}/updates")
+    public ResponseEntity<List<com.manacommunity.api.emergency.service.SosCaseworkService.NoteView>> getUpdates(
+            @AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id) {
+        return ResponseEntity.ok(casework.notes(loggedInUserService.resolve(principal), id));
+    }
+
+    @PostMapping("/sos/{id}/updates")
+    public ResponseEntity<com.manacommunity.api.emergency.service.SosCaseworkService.NoteView> addUpdate(
+            @AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id,
+            @RequestBody java.util.Map<String, String> body) {
+        return ResponseEntity.ok(casework.addNote(loggedInUserService.resolve(principal), id, body.get("note")));
     }
 
     @PostMapping("/sos/{id}/escalate")
@@ -141,21 +164,24 @@ public class SosIncidentController {
             @RequestBody(required = false) Map<String, Object> body
     ) {
         ErpTenantGuard.requireCommunityId(principal);
+        sosService.escalateSos(loggedInUserService.resolve(principal), id);
         return ResponseEntity.ok(Map.of("id", id, "status", "ESCALATED",
                 "escalatedAt", java.time.LocalDateTime.now().toString()));
     }
 
     @PostMapping("/sos/{id}/eta")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
-    public ResponseEntity<Map<String, Object>> updateEta(
+    public ResponseEntity<SosIncidentResponse> updateEta(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
-            @RequestBody(required = false) Map<String, Object> body
+            @RequestBody java.util.Map<String, Object> body
     ) {
-        ErpTenantGuard.requireCommunityId(principal);
-        Object eta = body != null ? body.get("eta") : null;
-        return ResponseEntity.ok(Map.of("id", id, "eta", eta != null ? eta : 0,
-                "updatedAt", java.time.LocalDateTime.now().toString()));
+        Object eta = body.get("etaMinutes") != null ? body.get("etaMinutes") : body.get("eta");
+        if (eta == null) {
+            throw new com.manacommunity.api.exception.InvalidInputException("etaMinutes is required.");
+        }
+        return ResponseEntity.ok(casework.setArrivalEstimate(
+                loggedInUserService.resolve(principal), id, Integer.parseInt(eta.toString().trim())));
     }
 
     @PostMapping("/sos/{id}/on-scene")

@@ -177,7 +177,7 @@ public class DashboardServiceImpl implements DashboardService {
                     communityId, monthStartTime, monthEndTime);
             breachedSlaTickets = ticketRepository.countByCommunityIdAndSlaStatusAndStatusIn(
                     communityId, Ticket.SlaStatus.BREACHED,
-                    List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS));
+                    List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS, Ticket.TicketStatus.ON_HOLD));
             facilityBookingsToday = resourceBookingRepository.countFacilityBookingsForDate(
                     communityId, LocalDate.now(), List.of(BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN));
             monthlyFacilityBookings = resourceBookingRepository.countFacilityBookingsForPeriod(
@@ -322,7 +322,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         long myTickets = ticketRepository.countByRaisedByIdAndStatusIn(
                 caller.getId(),
-                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS));
+                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS, Ticket.TicketStatus.ON_HOLD));
 
         List<UserDashboardStatsResponse.QuickNotice> recentNotices = List.of();
         if (communityId != null) {

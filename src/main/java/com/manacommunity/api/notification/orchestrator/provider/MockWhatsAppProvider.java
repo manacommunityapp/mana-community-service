@@ -6,12 +6,17 @@ import com.manacommunity.api.notification.orchestrator.WhatsAppDeliveryLog;
 import com.manacommunity.api.notification.orchestrator.WhatsAppDeliveryLogRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
-import java.util.UUID;
 
+/**
+ * Stand-in used when no WhatsApp provider is configured. It records the attempt and reports
+ * failure, so nothing upstream treats an unsent message as delivered.
+ */
 @Slf4j
 @Service
+@ConditionalOnProperty(name = "app.whatsapp.provider", havingValue = "MOCK", matchIfMissing = true)
 @RequiredArgsConstructor
 public class MockWhatsAppProvider implements WhatsAppProvider {
 
@@ -19,25 +24,22 @@ public class MockWhatsAppProvider implements WhatsAppProvider {
 
     @Override
     public WhatsAppTemplateResponse sendTemplateMessage(WhatsAppTemplateRequest request) {
-        log.info("[MOCK-WHATSAPP] Dispatching template '{}' to phone '{}'", 
+        log.warn("[MOCK-WHATSAPP] NOT SENT (no provider configured): template '{}' to phone '{}'", 
                 request.getTemplateName(), request.getRecipientPhone());
-
-        String messageId = "wam_" + UUID.randomUUID().toString().substring(0, 12);
 
         WhatsAppDeliveryLog deliveryLog = WhatsAppDeliveryLog.builder()
                 .recipientPhone(request.getRecipientPhone())
                 .templateName(request.getTemplateName())
                 .parametersJson(request.getParameters() != null ? request.getParameters().toString() : "{}")
-                .status("SENT")
-                .providerMessageId(messageId)
+                .status("SIMULATED")
+                .errorMessage("No WhatsApp provider configured")
                 .build();
 
         waLogRepository.save(deliveryLog);
 
         return WhatsAppTemplateResponse.builder()
-                .success(true)
-                .providerMessageId(messageId)
-                .status("SENT")
+                .success(false)
+                .status("SIMULATED")
                 .build();
     }
 }

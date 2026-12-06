@@ -23,9 +23,18 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
     List<Invoice> findByExpenseId(Long expenseId);
 
+    /** Serialises concurrent payments against one invoice. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Invoice i WHERE i.id = :id")
+    java.util.Optional<Invoice> lockForSettlement(@Param("id") Long id);
+
     long countByCommunityIdAndStatus(Long communityId, String status);
 
     long countByResidentIdAndStatus(Long residentId, String status);
+
+    @Query("SELECT i FROM Invoice i WHERE i.community.id = :communityId AND i.resident.id = :residentId "
+            + "AND UPPER(i.status) NOT IN ('PAID', 'CANCELLED')")
+    List<Invoice> findUnpaidByResident(@Param("communityId") Long communityId, @Param("residentId") Long residentId);
 
     java.util.Optional<Invoice> findByIdAndCommunityId(Long id, Long communityId);
 
@@ -34,7 +43,7 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
     long countByCommunityId(Long communityId);
 
     @Query("SELECT COUNT(i) FROM Invoice i WHERE i.community.id = :cid " +
-           "AND i.status IN ('UNPAID','OVERDUE') AND i.dueDate < :today")
+           "AND i.status IN ('UNPAID','OVERDUE','PARTIAL') AND i.dueDate < :today")
     long countOverdue(@Param("cid") Long communityId, @Param("today") LocalDate today);
 
     @Query("SELECT COALESCE(SUM(i.totalAmount), 0) FROM Invoice i WHERE i.community.id = :cid " +

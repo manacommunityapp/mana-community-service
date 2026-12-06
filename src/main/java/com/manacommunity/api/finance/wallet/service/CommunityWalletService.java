@@ -305,6 +305,23 @@ public class CommunityWalletService {
         return saved;
     }
 
+    /** Debits part of a maintenance invoice. The caller books it against the invoice in the same transaction. */
+    @Transactional
+    public CommunityWalletTransaction payInvoicePortion(Long residentId, Long communityId,
+                                                        Long invoiceId, BigDecimal amount) {
+        requirePositiveAmount(amount);
+        if (invoiceRepository == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invoice payment integration is unavailable");
+        var invoice = invoiceRepository.findByIdAndCommunityId(invoiceId, communityId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found"));
+        if (invoice.getResident() == null || !residentId.equals(invoice.getResident().getId())) {
+            throw new AccessDeniedException("Invoice belongs to another resident");
+        }
+        CommunityResidentWallet wallet = getOrCreateWallet(residentId, communityId);
+        debit(wallet, amount, "INVOICE");
+        return recordLedger(wallet, "MAINTENANCE_PAYMENT", "DEBIT", amount,
+                "INVOICE", invoiceId, "Part payment of maintenance invoice #" + invoiceId, "WALLET", null);
+    }
+
     /** Pay maintenance invoice; falls back to credit line if balance insufficient. */
     @Transactional
     public CommunityWalletTransaction payInvoice(Long residentId, Long communityId,

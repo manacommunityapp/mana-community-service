@@ -1,5 +1,6 @@
 package com.manacommunity.api.parking.service;
 
+import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.parking.dto.*;
@@ -20,6 +21,7 @@ public class ParkingSlotService {
 
     private final ParkingSlotRepository slotRepository;
     private final ResidentVehicleRepository vehicleRepository;
+    private final AppUserRepository userRepository;
 
     // ── Parking Slots ────────────────────────────────────────────────────
 
@@ -71,14 +73,17 @@ public class ParkingSlotService {
 
     @Transactional
     public ParkingSlotResponse assignSlot(Long slotId, Long userId, AppUser caller) {
-        ParkingSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", slotId));
+        Long communityId = requireCommunity(caller);
+        ParkingSlot slot = requireSlot(slotId, communityId);
+        AppUser resident = userRepository.findById(userId)
+                .filter(u -> u.getCommunity() != null && communityId.equals(u.getCommunity().getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Resident", userId));
 
         if (slot.getStatus() == ParkingSlot.SlotStatus.OCCUPIED) {
             throw new InvalidInputException("Slot " + slot.getSlotNumber() + " is already occupied.");
         }
 
-        slot.setAssignedTo(caller);
+        slot.setAssignedTo(resident);
         slot.setStatus(ParkingSlot.SlotStatus.OCCUPIED);
         return toSlotResponse(slotRepository.save(slot));
     }
@@ -131,8 +136,10 @@ public class ParkingSlotService {
 
         ParkingSlot slot = null;
         if (req.parkingSlotId() != null) {
-            slot = slotRepository.findById(req.parkingSlotId())
-                    .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", req.parkingSlotId()));
+            slot = requireSlot(req.parkingSlotId(), communityId);
+            if (slot.getAssignedTo() != null && !slot.getAssignedTo().getId().equals(caller.getId())) {
+                throw new InvalidInputException("Slot " + slot.getSlotNumber() + " is assigned to another resident.");
+            }
         }
 
         ResidentVehicle vehicle = ResidentVehicle.builder()
@@ -201,6 +208,13 @@ public class ParkingSlotService {
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
+
+    /** A slot of the caller's own community; anything else is reported as not found. */
+    private ParkingSlot requireSlot(Long slotId, Long communityId) {
+        return slotRepository.findById(slotId)
+                .filter(s -> s.getCommunity() != null && communityId.equals(s.getCommunity().getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", slotId));
+    }
 
     private Long requireCommunity(AppUser caller) {
         if (caller.getCommunity() == null) {

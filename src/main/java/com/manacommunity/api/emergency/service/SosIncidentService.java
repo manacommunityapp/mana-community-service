@@ -19,6 +19,7 @@ import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -40,6 +41,7 @@ public class SosIncidentService {
     private final SosSlaEngine slaEngine;
     private final GateLockdownEngine lockdownEngine;
     private final SimpMessagingTemplate messagingTemplate;
+    private final ApplicationEventPublisher events;
 
     // ── Panic Trigger & Response Lifecycle ───────────────────────────────────
 
@@ -89,6 +91,7 @@ public class SosIncidentService {
         }
 
         broadcastEmergencyAlert(community.getId(), incident);
+        events.publishEvent(alertFor(incident, resident, false));
 
         log.warn("EMERGENCY SOS TRIGGERED: id={} resident={} type={} severity={} lockdown={}",
                 incident.getId(), resident.getFullName(), type, severity, shouldLockdown);
@@ -96,10 +99,35 @@ public class SosIncidentService {
         return SosIncidentResponse.from(incident);
     }
 
+    /** Re-alerts responders, household and emergency contacts for an incident that is still open. */
+    @Transactional
+    public SosIncidentResponse escalateSos(AppUser actor, Long incidentId) {
+        SosIncident incident = incidentRepository.findById(incidentId)
+                .filter(i -> actor.getCommunity() != null && i.getCommunity() != null
+                        && actor.getCommunity().getId().equals(i.getCommunity().getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        broadcastEmergencyAlert(incident.getCommunity().getId(), incident);
+        events.publishEvent(alertFor(incident, incident.getResident(), true));
+        log.warn("EMERGENCY SOS ESCALATED: id={} by={}", incidentId, actor.getFullName());
+        return SosIncidentResponse.from(incident);
+    }
+
+    private static SosAlertRequested alertFor(SosIncident incident, AppUser resident, boolean escalation) {
+        String location = java.util.stream.Stream.of(
+                        incident.getBuildingBlock(),
+                        incident.getFlatNumber() != null ? "Flat " + incident.getFlatNumber() : null,
+                        incident.getLocationDetails())
+                .filter(part -> part != null && !part.isBlank())
+                .collect(java.util.stream.Collectors.joining(", "));
+        return new SosAlertRequested(incident.getId(), incident.getCommunity().getId(), resident.getId(),
+                resident.getFullName(), location, incident.getEmergencyType().name(), escalation);
+    }
+
     @Transactional
     public SosIncidentResponse acknowledgeSos(AppUser guard, Long incidentId) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(guard, incident);
 
         if (incident.getStatus() == IncidentStatus.TRIGGERED) {
             incident.setStatus(IncidentStatus.ACKNOWLEDGED);
@@ -115,6 +143,7 @@ public class SosIncidentService {
     public SosIncidentResponse dispatchGuard(Long incidentId, AppUser guard, String notes) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(guard, incident);
 
         SosDispatch dispatch = SosDispatch.builder()
                 .incident(incident)
@@ -141,6 +170,7 @@ public class SosIncidentService {
     public SosIncidentResponse recordGuardArrival(AppUser guard, Long incidentId, String notes) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(guard, incident);
 
         LocalDateTime arrivedAt = LocalDateTime.now();
         incident.setArrivedAt(arrivedAt);
@@ -173,6 +203,7 @@ public class SosIncidentService {
     public SosIncidentResponse resolveSos(AppUser resolver, Long incidentId, SosResolveRequest request) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(resolver, incident);
 
         incident.setStatus(request.status() != null ? request.status() : IncidentStatus.RESOLVED);
         incident.setResolvedAt(LocalDateTime.now());
@@ -274,6 +305,13 @@ public class SosIncidentService {
             messagingTemplate.convertAndSend("/topic/community/" + communityId + "/emergency/sos", alert);
         } catch (Exception ex) {
             log.warn("Could not broadcast SOS WebSocket alert: {}", ex.getMessage());
+        }
+    }
+
+    private static void requireSameSociety(AppUser actor, SosIncident incident) {
+        if (actor.getCommunity() != null && incident.getCommunity() != null
+                && !actor.getCommunity().getId().equals(incident.getCommunity().getId())) {
+            throw new ResourceNotFoundException("SosIncident", incident.getId());
         }
     }
 }

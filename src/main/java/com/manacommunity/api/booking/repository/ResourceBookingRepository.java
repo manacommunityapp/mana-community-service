@@ -42,6 +42,17 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
             @Param("startTime") LocalTime startTime,
             @Param("endTime") LocalTime endTime);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT b FROM ResourceBooking b WHERE b.resource.id IN :resourceIds " +
+           "AND b.bookingDate = :date " +
+           "AND b.status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN') " +
+           "AND b.startTime < :endTime AND b.endTime > :startTime")
+    List<ResourceBooking> findConflictingForResources(
+            @Param("resourceIds") List<Long> resourceIds,
+            @Param("date") LocalDate date,
+            @Param("startTime") LocalTime startTime,
+            @Param("endTime") LocalTime endTime);
+
     @Query("SELECT b FROM ResourceBooking b WHERE b.status IN ('PENDING', 'CONFIRMED') " +
            "AND b.paymentStatus IN ('PENDING', 'INITIATED') " +
            "AND b.holdExpiresAt IS NOT NULL AND b.holdExpiresAt < :now")
@@ -70,6 +81,24 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
     long countByBookedByIdAndResourceIdAndStatusIn(Long userId, Long resourceId, List<BookingStatus> statuses);
 
     long countByBookedByIdAndStatusIn(Long userId, List<BookingStatus> statuses);
+
+    long countByResourceIdAndBookedByIdInAndStatusIn(Long resourceId, java.util.Collection<Long> userIds,
+                                                     java.util.Collection<BookingStatus> statuses);
+
+    long countByResourceIdAndBookedByIdInAndStatusNotInAndBookingDateBetween(
+            Long resourceId, java.util.Collection<Long> userIds, java.util.Collection<BookingStatus> statuses,
+            java.time.LocalDate from, java.time.LocalDate to);
+
+    /** The same counts across every amenity that shares a booking group, so a group has one quota per flat. */
+    long countByResourceIdInAndBookedByIdInAndStatusIn(java.util.Collection<Long> resourceIds, java.util.Collection<Long> userIds,
+                                                       java.util.Collection<BookingStatus> statuses);
+
+    long countByResourceIdInAndBookedByIdInAndStatusNotInAndBookingDateBetween(
+            java.util.Collection<Long> resourceIds, java.util.Collection<Long> userIds, java.util.Collection<BookingStatus> statuses,
+            java.time.LocalDate from, java.time.LocalDate to);
+
+    long countByResourceIdAndBookedByIdAndCancelledByResidentTrueAndCancelledAtBetween(
+            Long resourceId, Long userId, java.time.LocalDateTime from, java.time.LocalDateTime to);
 
     Optional<ResourceBooking> findByBookingNumber(String bookingNumber);
 

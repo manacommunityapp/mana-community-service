@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 public class PatrolLogResponse {
     private Long id;
     private String guardName;
+    private Long checkpointId;
     private String checkpointName;
     private String checkpointLocation;
     private LocalDateTime scannedAt;

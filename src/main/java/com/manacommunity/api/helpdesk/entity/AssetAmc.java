@@ -50,6 +50,9 @@ public class AssetAmc {
     @Builder.Default
     private int renewalReminderDays = 30;
 
+    @jakarta.persistence.Column(name = "last_reminder_sent_on")
+    private java.time.LocalDate lastReminderSentOn;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     @Builder.Default

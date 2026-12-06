@@ -46,6 +46,7 @@ public class SosIncidentServiceTest {
     @Mock SosDispatchRepository dispatchRepository;
     @Mock GateLockdownLogRepository lockdownLogRepository;
     @Mock SimpMessagingTemplate messagingTemplate;
+    @Mock org.springframework.context.ApplicationEventPublisher events;
     @Spy  SosSlaEngine slaEngine;
     @Spy  GateLockdownEngine lockdownEngine;
 

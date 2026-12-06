@@ -23,6 +23,9 @@ import java.util.Optional;
  */
 @Repository
 public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.springframework.data.jpa.repository.JpaSpecificationExecutor<AppUser> {
+    @Query("SELECT u FROM AppUser u LEFT JOIN FETCH u.community WHERE u.id = :userId")
+    Optional<AppUser> findByIdWithCommunity(@Param("userId") Long userId);
+
     Optional<AppUser> findByEmail(String email);
     Optional<AppUser> findByEmailIgnoreCase(String email);
     Optional<AppUser> findByPhone(String phone);

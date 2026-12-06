@@ -251,6 +251,8 @@ public class SecurityConfig { // BUG FIX: was package-private
             )
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterAfter(tenantFilter, JwtAuthenticationFilter.class)
+            // View-only admins and auditors may look but not change or (mostly) download, on every endpoint.
+            .addFilterAfter(new com.manacommunity.api.rbac.presets.ReadOnlyRoleFilter(), JwtAuthenticationFilter.class)
             // Render filter-level auth failures (missing/invalid token, forbidden)
             // in the same ErrorResponse envelope as @RestControllerAdvice, instead
             // of Spring's default BasicErrorController body (no errorCode/message/
@@ -357,7 +359,14 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .anyRequest().authenticated()
             );
         if (requireHttps) {
-            http.requiresChannel(channel -> channel.anyRequest().requiresSecure());
+            // Mirror the actuator health/info exemption from authorizeHttpRequests above:
+            // the EC2/Lightsail deploy script and any load balancer probe these paths
+            // directly over plain HTTP (TLS termination happens at Nginx, in front of
+            // this process), so requiring HTTPS here would 302-redirect every health
+            // check forever and the app would never be seen as healthy.
+            http.requiresChannel(channel -> channel
+                    .requestMatchers("/actuator/health/**", "/actuator/info").requiresInsecure()
+                    .anyRequest().requiresSecure());
         }
 
         return http.build();

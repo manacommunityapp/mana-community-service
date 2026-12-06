@@ -33,7 +33,7 @@ public class FmOpsDashboardService {
     public void refreshAllCommunitySnapshots() {
         try {
             List<Long> ids = jdbc.queryForList(
-                "SELECT DISTINCT community_id FROM communities WHERE active = true LIMIT 100",
+                "SELECT id FROM community WHERE active = true LIMIT 100",
                 Long.class
             );
             for (Long cid : ids) {

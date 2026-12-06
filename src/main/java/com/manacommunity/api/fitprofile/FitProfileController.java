@@ -1,5 +1,7 @@
 package com.manacommunity.api.fitprofile;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -34,6 +36,7 @@ public class FitProfileController {
 
     @PutMapping("/fit-profile")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Void> saveProfile(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody FitProfileRequest req) {
@@ -45,6 +48,7 @@ public class FitProfileController {
 
     @GetMapping("/fit-profile")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<FitProfileService.Profile> getProfile(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -55,6 +59,7 @@ public class FitProfileController {
 
     @DeleteMapping("/fit-profile")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Void> deleteProfile(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -64,6 +69,7 @@ public class FitProfileController {
 
     @GetMapping("/recommendations")
     @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<List<RecommendationService.Recommendation>> getRecommendations(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(defaultValue = "EARRINGS") String category,

@@ -46,6 +46,9 @@ public class Resource extends BaseAuditEntity {
     @Column(length = 100)
     private String building;
 
+    @Column(name = "booking_group_key", length = 100)
+    private String bookingGroupKey;
+
     @Column(length = 50)
     private String floor;
 
@@ -85,8 +88,31 @@ public class Resource extends BaseAuditEntity {
     @Column(name = "max_active_bookings")
     private Integer maxActiveBookings;
 
+    /** Upcoming bookings of this resource a whole flat may hold; null or 0 means no limit. */
+    @Column(name = "max_active_bookings_per_flat")
+    private Integer maxActiveBookingsPerFlat;
+
+    /** Bookings of this resource a whole flat may make for one calendar month; null or 0 means no limit. */
+    @Column(name = "max_bookings_per_flat_per_month")
+    private Integer maxBookingsPerFlatPerMonth;
+
     @Column(name = "cancellation_hours")
     private Integer cancellationHours;
+
+    /** What a resident agrees to when booking, such as house rules; blank means none. */
+    @Column(name = "terms_and_conditions", length = 4000)
+    private String termsAndConditions;
+
+    /** Cancellations a resident may make of this resource in a calendar month; null or 0 means no limit. */
+    @Column(name = "max_cancellations_per_month")
+    private Integer maxCancellationsPerMonth;
+
+    /** Lets a resident hold a paid booking now and pay within {@code payLaterHours}. */
+    @Column(name = "allow_pay_later", nullable = false)
+    private boolean allowPayLater;
+
+    @Column(name = "pay_later_hours")
+    private Integer payLaterHours;
 
     @Column(name = "late_cancellation_fee_percent", precision = 5, scale = 2)
     @Builder.Default

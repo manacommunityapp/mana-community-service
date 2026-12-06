@@ -19,6 +19,7 @@ public class ResourceRequest {
     private Integer capacity;
     private String location;
     private String building;
+    private String bookingGroupKey;
     private String floor;
     private BigDecimal latitude;
     private BigDecimal longitude;
@@ -32,6 +33,12 @@ public class ResourceRequest {
     private Integer advanceBookingDays;
     private Integer maxBookingsPerUser;
     private Integer maxActiveBookings;
+    private Integer maxActiveBookingsPerFlat;
+    private Integer maxBookingsPerFlatPerMonth;
+    private String termsAndConditions;
+    private Integer maxCancellationsPerMonth;
+    private Boolean allowPayLater;
+    private Integer payLaterHours;
     private Integer cancellationHours;
     private Boolean autoCancel;
     private Boolean approvalRequired;

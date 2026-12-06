@@ -62,6 +62,7 @@ public class ResourceService {
                 .capacity(req.getCapacity())
                 .location(req.getLocation())
                 .building(req.getBuilding())
+                .bookingGroupKey(normalizeBookingGroupKey(req.getBookingGroupKey()))
                 .floor(req.getFloor())
                 .bookingDurationMinutes(req.getBookingDurationMinutes())
                 .minimumDurationMinutes(req.getMinimumDurationMinutes())
@@ -71,6 +72,12 @@ public class ResourceService {
                 .advanceBookingDays(req.getAdvanceBookingDays())
                 .maxBookingsPerUser(req.getMaxBookingsPerUser())
                 .maxActiveBookings(req.getMaxActiveBookings())
+                .maxActiveBookingsPerFlat(req.getMaxActiveBookingsPerFlat())
+                .maxBookingsPerFlatPerMonth(req.getMaxBookingsPerFlatPerMonth())
+                .termsAndConditions(blankToNull(req.getTermsAndConditions()))
+                .maxCancellationsPerMonth(req.getMaxCancellationsPerMonth())
+                .allowPayLater(Boolean.TRUE.equals(req.getAllowPayLater()))
+                .payLaterHours(req.getPayLaterHours())
                 .cancellationHours(req.getCancellationHours())
                 .maxCapacity(req.getMaxCapacity())
                 .community(community)
@@ -118,6 +125,7 @@ public class ResourceService {
         if (req.getCapacity() != null) resource.setCapacity(req.getCapacity());
         if (req.getLocation() != null) resource.setLocation(req.getLocation());
         if (req.getBuilding() != null) resource.setBuilding(req.getBuilding());
+        if (req.getBookingGroupKey() != null) resource.setBookingGroupKey(normalizeBookingGroupKey(req.getBookingGroupKey()));
         if (req.getFloor() != null) resource.setFloor(req.getFloor());
         if (req.getLatitude() != null) resource.setLatitude(req.getLatitude().doubleValue());
         if (req.getLongitude() != null) resource.setLongitude(req.getLongitude().doubleValue());
@@ -135,6 +143,12 @@ public class ResourceService {
         if (req.getAdvanceBookingDays() != null) resource.setAdvanceBookingDays(req.getAdvanceBookingDays());
         if (req.getMaxBookingsPerUser() != null) resource.setMaxBookingsPerUser(req.getMaxBookingsPerUser());
         if (req.getMaxActiveBookings() != null) resource.setMaxActiveBookings(req.getMaxActiveBookings());
+        if (req.getMaxActiveBookingsPerFlat() != null) resource.setMaxActiveBookingsPerFlat(req.getMaxActiveBookingsPerFlat());
+        if (req.getMaxBookingsPerFlatPerMonth() != null) resource.setMaxBookingsPerFlatPerMonth(req.getMaxBookingsPerFlatPerMonth());
+        if (req.getTermsAndConditions() != null) resource.setTermsAndConditions(blankToNull(req.getTermsAndConditions()));
+        if (req.getMaxCancellationsPerMonth() != null) resource.setMaxCancellationsPerMonth(req.getMaxCancellationsPerMonth());
+        if (req.getAllowPayLater() != null) resource.setAllowPayLater(req.getAllowPayLater());
+        if (req.getPayLaterHours() != null) resource.setPayLaterHours(req.getPayLaterHours());
         if (req.getCancellationHours() != null) resource.setCancellationHours(req.getCancellationHours());
         if (req.getMaxCapacity() != null) resource.setMaxCapacity(req.getMaxCapacity());
         if (req.getAutoCancel() != null) resource.setAutoCancel(req.getAutoCancel());
@@ -190,6 +204,7 @@ public class ResourceService {
                 .capacity(r.getCapacity())
                 .location(r.getLocation())
                 .building(r.getBuilding())
+                .bookingGroupKey(r.getBookingGroupKey())
                 .floor(r.getFloor())
                 .latitude(r.getLatitude() != null ? java.math.BigDecimal.valueOf(r.getLatitude()) : null)
                 .longitude(r.getLongitude() != null ? java.math.BigDecimal.valueOf(r.getLongitude()) : null)
@@ -203,6 +218,12 @@ public class ResourceService {
                 .advanceBookingDays(r.getAdvanceBookingDays())
                 .maxBookingsPerUser(r.getMaxBookingsPerUser())
                 .maxActiveBookings(r.getMaxActiveBookings())
+                .maxActiveBookingsPerFlat(r.getMaxActiveBookingsPerFlat())
+                .maxBookingsPerFlatPerMonth(r.getMaxBookingsPerFlatPerMonth())
+                .termsAndConditions(r.getTermsAndConditions())
+                .maxCancellationsPerMonth(r.getMaxCancellationsPerMonth())
+                .allowPayLater(r.isAllowPayLater())
+                .payLaterHours(r.getPayLaterHours())
                 .cancellationHours(r.getCancellationHours())
                 .autoCancel(r.isAutoCancel())
                 .approvalRequired(r.isApprovalRequired())
@@ -230,5 +251,17 @@ public class ResourceService {
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("Invalid value '" + value + "' for " + enumClass.getSimpleName());
         }
+    }
+
+    private String normalizeBookingGroupKey(String value) {
+        if (value == null || value.isBlank()) return null;
+        String normalized = value.trim().toUpperCase(java.util.Locale.ROOT);
+        if (normalized.length() > 100) {
+            throw new IllegalArgumentException("Booking group key must be 100 characters or fewer");
+        }
+        return normalized;
+    }
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

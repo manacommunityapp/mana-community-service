@@ -11,6 +11,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -44,11 +47,13 @@ class ChildExitGuardrailTest {
     @Mock EscalationLogRepository escalationRepo;
     @Mock GuardianAuthorizationRepository guardianRepo;
     @Mock ChildProfileRepository childRepo;
+    @Mock org.springframework.context.ApplicationEventPublisher events;
 
     @InjectMocks ExitEscalationStateMachine stateMachine;
 
     // ── Shared fixtures ──────────────────────────────────────────────────────
 
+    private static final String COMMUNITY  = "COMM-1";
     private static final Long CHILD_ID     = 1L;
     private static final Long REQUEST_ID   = 10L;
     private static final Long PRIMARY_ID   = 100L;
@@ -146,13 +151,13 @@ class ChildExitGuardrailTest {
     @DisplayName("PRIMARY_PARENT approves exit lock request → status=APPROVED")
     void primaryParent_canApprove_whenExitLockEnabled() {
         stubSavePassThrough();
-        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
         when(guardianRepo.findById(PRIMARY_ID)).thenReturn(Optional.of(primaryGuardian));
         when(childRepo.findById(CHILD_ID)).thenReturn(Optional.of(lockedChild));
         when(escalationRepo.findByExitRequestIdOrderByAttemptNumber(REQUEST_ID))
                 .thenReturn(List.of());  // no prior escalation logs to update
 
-        ChildExitRequest result = stateMachine.guardianRespond(REQUEST_ID, PRIMARY_ID, true);
+        ChildExitRequest result = stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, PRIMARY_ID, true);
 
         assertThat(result.getStatus()).isEqualTo(ExitRequestStatus.APPROVED);
         assertThat(result.getApprovedByGuardianId()).isEqualTo(PRIMARY_ID);
@@ -167,11 +172,11 @@ class ChildExitGuardrailTest {
     @Test
     @DisplayName("SECONDARY_PARENT approve when exit lock active → UnauthorizedActionException")
     void secondaryParent_blocked_whenExitLockEnabled() {
-        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
         when(guardianRepo.findById(SECONDARY_ID)).thenReturn(Optional.of(secondaryGuardian));
         when(childRepo.findById(CHILD_ID)).thenReturn(Optional.of(lockedChild));
 
-        assertThatThrownBy(() -> stateMachine.guardianRespond(REQUEST_ID, SECONDARY_ID, true))
+        assertThatThrownBy(() -> stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, SECONDARY_ID, true))
                 .isInstanceOf(UnauthorizedActionException.class)
                 .hasMessageContaining("Primary Parent Only exit lock active");
 
@@ -185,10 +190,10 @@ class ChildExitGuardrailTest {
     @Test
     @DisplayName("VIEW_ONLY guardian approve attempt → UnauthorizedActionException (checked before lock)")
     void viewOnly_cannotApprove_regardlessOfLockState() {
-        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
         when(guardianRepo.findById(VIEW_ONLY_ID)).thenReturn(Optional.of(viewOnlyGuardian));
 
-        assertThatThrownBy(() -> stateMachine.guardianRespond(REQUEST_ID, VIEW_ONLY_ID, true))
+        assertThatThrownBy(() -> stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, VIEW_ONLY_ID, true))
                 .isInstanceOf(UnauthorizedActionException.class)
                 .hasMessageContaining("VIEW_ONLY guardian cannot approve");
 
@@ -251,6 +256,25 @@ class ChildExitGuardrailTest {
         assertThat(result.getRemarks()).contains("exhausted");
     }
 
+    @ParameterizedTest(name = "state={0}")
+    @EnumSource(value = EscalationState.class,
+            names = {"AWAITING_PRIMARY", "PRIMARY_TIMEOUT_ESCALATE_BACKUP"})
+    @DisplayName("processTimeout with no active guardian → AUTO_LOCKED, nobody alerted")
+    void timeout_noActiveGuardian_autoLocks(EscalationState state) {
+        stubSavePassThrough();
+        pendingRequest.setEscalationState(state);
+        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findByChildIdOrderByEscalation(CHILD_ID)).thenReturn(List.of());
+
+        ChildExitRequest result = stateMachine.processTimeout(REQUEST_ID);
+
+        assertThat(result.getStatus()).isEqualTo(ExitRequestStatus.AUTO_LOCKED);
+        assertThat(result.getEscalationState()).isEqualTo(EscalationState.ALL_ESCALATIONS_EXHAUSTED);
+        assertThat(result.getRemarks()).isEqualTo("No active guardian for this child. Child held at gate.");
+        assertThat(result.getTotalEscalationAttempts()).isEqualTo(1);
+        verifyNoInteractions(escalationRepo, events);
+    }
+
     // ────────────────────────────────────────────────────────────────────────
     // Test 6 — SECONDARY_PARENT can DENY even when exit lock is active
     //          (lock only blocks approval, not denial)
@@ -259,17 +283,47 @@ class ChildExitGuardrailTest {
     @DisplayName("SECONDARY_PARENT can DENY request even when exit lock active")
     void secondaryParent_canDeny_whenExitLockEnabled() {
         stubSavePassThrough();
-        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
         when(guardianRepo.findById(SECONDARY_ID)).thenReturn(Optional.of(secondaryGuardian));
         when(escalationRepo.findByExitRequestIdOrderByAttemptNumber(REQUEST_ID))
                 .thenReturn(List.of());
 
-        ChildExitRequest result = stateMachine.guardianRespond(REQUEST_ID, SECONDARY_ID, false);
+        ChildExitRequest result = stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, SECONDARY_ID, false);
 
         assertThat(result.getStatus()).isEqualTo(ExitRequestStatus.DENIED);
         assertThat(result.getDeniedAt()).isNotNull();
         assertThat(result.getRemarks()).contains("Priya Kumar");
         // childRepo.findById should never be called — the lock check is only on approved=true
         verify(childRepo, never()).findById(any());
+    }
+
+    @ParameterizedTest(name = "approved={0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("a deactivated guardian can neither approve nor deny")
+    void deactivatedGuardian_cannotAnswer(boolean approved) {
+        primaryGuardian.setActive(false);
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findById(PRIMARY_ID)).thenReturn(Optional.of(primaryGuardian));
+
+        assertThatThrownBy(() -> stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, PRIMARY_ID, approved))
+                .isInstanceOf(UnauthorizedActionException.class)
+                .hasMessageContaining("no longer active");
+
+        assertThat(pendingRequest.getStatus()).isEqualTo(ExitRequestStatus.PENDING);
+        assertThat(pendingRequest.getEscalationState()).isEqualTo(EscalationState.AWAITING_PRIMARY);
+        verify(exitRepo, never()).save(any());
+        verifyNoInteractions(escalationRepo);
+    }
+
+    @Test
+    @DisplayName("a guardian of another child cannot answer this request")
+    void guardianOfAnotherChild_isRejected() {
+        secondaryGuardian.setChildId(999L);
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findById(SECONDARY_ID)).thenReturn(Optional.of(secondaryGuardian));
+
+        assertThatThrownBy(() -> stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, SECONDARY_ID, true))
+                .isInstanceOf(UnauthorizedActionException.class)
+                .hasMessageContaining("not registered for this child");
     }
 }

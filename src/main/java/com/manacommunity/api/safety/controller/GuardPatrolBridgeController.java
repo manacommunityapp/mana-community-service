@@ -14,7 +14,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -25,6 +24,7 @@ public class GuardPatrolBridgeController {
 
     private final PatrolService patrolService;
     private final LoggedInUserService loggedInUserService;
+    private final com.manacommunity.api.safety.rounds.PatrolRoundService patrolRounds;
 
     @GetMapping("/checkpoints")
     public ResponseEntity<List<PatrolCheckpointResponse>> getCheckpoints(
@@ -40,7 +40,9 @@ public class GuardPatrolBridgeController {
             @Valid @RequestBody PatrolScanRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.status(HttpStatus.CREATED).body(patrolService.scanCheckpoint(request, user));
+        var log = patrolService.scanCheckpoint(request, user);
+        patrolRounds.recordScan(user, log.getCheckpointId());
+        return ResponseEntity.status(HttpStatus.CREATED).body(log);
     }
 
     @GetMapping("/logs")
@@ -54,25 +56,12 @@ public class GuardPatrolBridgeController {
     @PostMapping("/session")
     public ResponseEntity<Map<String, Object>> startSession(
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Map<String, Object> session = new HashMap<>();
-        session.put("sessionId", System.currentTimeMillis());
-        session.put("guardId", user.getId());
-        session.put("guardName", user.getFullName());
-        session.put("startedAt", java.time.LocalDateTime.now().toString());
-        session.put("status", "ACTIVE");
-        return ResponseEntity.ok(session);
+        return ResponseEntity.ok(patrolRounds.currentSession(loggedInUserService.resolve(principal)));
     }
 
     @GetMapping("/session")
     public ResponseEntity<Map<String, Object>> getCurrentSession(
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        Map<String, Object> session = new HashMap<>();
-        session.put("guardId", user.getId());
-        session.put("guardName", user.getFullName());
-        session.put("status", "ACTIVE");
-        session.put("checkpointsScanned", 0);
-        return ResponseEntity.ok(session);
+        return ResponseEntity.ok(patrolRounds.currentSession(loggedInUserService.resolve(principal)));
     }
 }

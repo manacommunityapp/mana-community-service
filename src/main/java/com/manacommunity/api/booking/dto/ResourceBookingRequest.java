@@ -25,6 +25,10 @@ public class ResourceBookingRequest {
     private Integer numberOfGuests;
     private List<Long> equipmentIds;
     private String couponCode;
+    /** The resident has read and accepted the amenity's terms. */
+    private Boolean acceptedTerms;
+    /** Hold a paid booking now and pay before the deadline the amenity allows. */
+    private Boolean payLater;
 
     private Boolean isRecurring;
     /** DAILY, WEEKLY, BIWEEKLY, MONTHLY */

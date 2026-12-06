@@ -1,5 +1,6 @@
 package com.manacommunity.api.payments.service;
 
+import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
 import com.manacommunity.api.payments.entity.BillReminder;
 import com.manacommunity.api.payments.repository.BillReminderRepository;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class BillReminderService {
     private final BillReminderRepository repo;
+    private final com.manacommunity.api.notification.resident.ResidentNotifier notifier;
 
     public List<BillReminder> listByUser(Long communityId, Long userId) {
         return repo.findByCommunityIdAndUserId(communityId, userId);
@@ -38,15 +40,28 @@ public class BillReminderService {
         return repo.save(r);
     }
 
+    /**
+     * Sends reminders that have reached their lead time. Not transactional: each reminder is saved on
+     * its own, and one is marked sent only after the resident actually received it.
+     */
     @Scheduled(cron = "0 0 9 * * *")
-    @Transactional
     public void sendDueReminders() {
-        LocalDate cutoff = LocalDate.now().plusDays(3);
-        List<BillReminder> due = repo.findByPaidFalseAndReminderSentFalseAndDueDateLessThanEqual(cutoff);
-        for (BillReminder r : due) {
-            r.setReminderSent(true);
-            r.setReminderSentAt(Instant.now());
-            repo.save(r);
+        LocalDate today = LocalDate.now();
+        List<BillReminder> candidates = repo.findByPaidFalseAndReminderSentFalseAndDueDateLessThanEqual(today.plusDays(30));
+        for (BillReminder r : candidates) {
+            int leadDays = r.getReminderDays() != null ? r.getReminderDays() : 3;
+            if (r.getDueDate().isAfter(today.plusDays(leadDays))) {
+                continue;
+            }
+            String body = r.getBillerName() + " (" + r.getBillType() + ")"
+                    + (r.getAmount() != null ? " of Rs." + r.getAmount() : "")
+                    + (r.getDueDate().isBefore(today) ? " was due on " : " is due on ") + r.getDueDate() + ".";
+            if (notifier.notify(new ResidentNoticeRequested(
+                    r.getUserId(), r.getCommunityId(), "Bill reminder", body, "/finance/bills"))) {
+                r.setReminderSent(true);
+                r.setReminderSentAt(Instant.now());
+                repo.save(r);
+            }
         }
     }
 }

@@ -40,7 +40,6 @@ import com.manacommunity.api.payments.model.PaymentOrderStatus;
 import com.manacommunity.api.payments.model.PaymentReferenceType;
 import com.manacommunity.api.payments.repository.PaymentOrderRepository;
 import com.manacommunity.api.payments.service.CashfreePaymentService;
-import com.manacommunity.api.payments.service.PaymentAmountResolver;
 import com.manacommunity.api.payments.service.RazorpayPaymentService;
 import com.manacommunity.api.payments.service.UnifiedPaymentOrderService;
 import com.manacommunity.api.rbac.service.CrossSocietyTenantGuard;
@@ -319,14 +318,13 @@ class P0AuthzAndIsolationTest {
     void unifiedPaymentOrderController_replacesClientAmountWithAuthoritativeServerAmount() {
         UnifiedPaymentOrderService orderService = mock(UnifiedPaymentOrderService.class);
         PaymentOrderRepository repo = mock(PaymentOrderRepository.class);
-        PaymentAmountResolver resolver = mock(PaymentAmountResolver.class);
+        com.manacommunity.api.payments.service.PayablePricing pricing =
+                mock(com.manacommunity.api.payments.service.PayablePricing.class);
         ObjectProvider<CashfreePaymentService> cfProvider = mock(ObjectProvider.class);
         ObjectProvider<RazorpayPaymentService> rpProvider = mock(ObjectProvider.class);
-        ObjectProvider<PaymentAmountResolver> resolverProvider = mock(ObjectProvider.class);
-        when(resolverProvider.getIfAvailable()).thenReturn(resolver);
+        when(pricing.supports(PaymentReferenceType.FOOD_ORDER)).thenReturn(true);
+        when(pricing.priceForPayer(PaymentReferenceType.FOOD_ORDER, 77L, 1L, 10L)).thenReturn(new BigDecimal("1999.00"));
 
-        when(resolver.resolve(eq("COMMERCE_ORDER"), eq(77L), eq(1L), eq(10L), eq(new BigDecimal("1.00"))))
-                .thenReturn(new PaymentAmountResolver.ResolvedAmount("COMMERCE_ORDER", new BigDecimal("1999.00"), true));
         when(orderService.createOrder(any())).thenAnswer(inv -> {
             CreatePaymentOrderRequest r = inv.getArgument(0);
             PaymentOrder po = new PaymentOrder();
@@ -334,18 +332,19 @@ class P0AuthzAndIsolationTest {
             po.setCommunityId(r.getCommunityId());
             po.setAmount(r.getAmount());
             po.setCurrency("INR");
-            po.setGateway(PaymentGateway.RAZORPAY);
+            po.setGateway(PaymentGateway.MANA_PAY);
             po.setStatus(PaymentOrderStatus.INITIATED);
             return po;
         });
 
         UnifiedPaymentOrderController controller = new UnifiedPaymentOrderController(
-                orderService, repo, cfProvider, rpProvider, resolverProvider);
+                orderService, repo, cfProvider, rpProvider, pricing,
+                mock(com.manacommunity.api.user.repository.AppUserRepository.class));
 
         CreatePaymentOrderRequest req = CreatePaymentOrderRequest.builder()
                 .communityId(1L)
                 .idempotencyKey("idem-1")
-                .gateway(PaymentGateway.RAZORPAY)
+                .gateway(PaymentGateway.MANA_PAY)
                 .referenceType(PaymentReferenceType.FOOD_ORDER)
                 .referenceId(77L)
                 .amount(new BigDecimal("1.00"))
