@@ -614,6 +614,100 @@ public class ResourceBookingService {
         return toResponse(bookingRepo.save(booking));
     }
 
+    // ── Gate desk ──────────────────────────────────────────────────
+
+    /** Minutes before the start a guest may be let in. */
+    private static final int GATE_EARLY_MINUTES = 30;
+
+    /** Today's confirmed and checked-in bookings, for the guard at the amenity. */
+    @Transactional(readOnly = true)
+    public List<com.manacommunity.api.booking.dto.GateBookingView> gateToday(Long communityId, LocalDateTime now) {
+        return bookingRepo.findByCommunityIdAndBookingDateBetweenOrderByBookingDateAsc(communityId, now.toLocalDate(), now.toLocalDate())
+                .stream()
+                .filter(b -> b.getStatus() == BookingStatus.CONFIRMED || b.getStatus() == BookingStatus.CHECKED_IN)
+                .sorted(java.util.Comparator.comparing(ResourceBooking::getStartTime))
+                .map(b -> gateView(b, now))
+                .toList();
+    }
+
+    /** One booking by the number on the resident's pass. */
+    @Transactional(readOnly = true)
+    public com.manacommunity.api.booking.dto.GateBookingView gateLookup(String code, Long communityId, LocalDateTime now) {
+        return gateView(gateBooking(code, communityId), now);
+    }
+
+    /** Lets a booker in. Only on the day, from half an hour before the start, and only once the booking is paid for or settled. */
+    @Transactional
+    public com.manacommunity.api.booking.dto.GateBookingView gateCheckIn(String code, Long communityId, LocalDateTime now) {
+        ResourceBooking booking = gateBooking(code, communityId);
+        com.manacommunity.api.booking.dto.GateBookingView view = gateView(booking, now);
+        if (booking.getStatus() == BookingStatus.CHECKED_IN) {
+            throw new IllegalStateException("This booking is already checked in");
+        }
+        if (!view.isMayEnter()) {
+            throw new IllegalStateException(view.getHoldReason());
+        }
+        booking.setStatus(BookingStatus.CHECKED_IN);
+        booking.setCheckedInAt(now);
+        return gateView(bookingRepo.save(booking), now);
+    }
+
+    @Transactional
+    public com.manacommunity.api.booking.dto.GateBookingView gateCheckOut(String code, Long communityId, LocalDateTime now) {
+        ResourceBooking booking = gateBooking(code, communityId);
+        if (booking.getStatus() != BookingStatus.CHECKED_IN) {
+            throw new IllegalStateException("This booking is not checked in");
+        }
+        booking.setStatus(BookingStatus.CHECKED_OUT);
+        booking.setCheckedOutAt(now);
+        return gateView(bookingRepo.save(booking), now);
+    }
+
+    private ResourceBooking gateBooking(String code, Long communityId) {
+        if (code == null || code.isBlank()) {
+            throw new IllegalArgumentException("Enter the booking number");
+        }
+        ResourceBooking booking = bookingRepo.findByBookingNumber(code.trim().toUpperCase())
+                .orElseThrow(() -> new IllegalArgumentException("No booking with that number"));
+        if (communityId == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Booking belongs to another community");
+        }
+        assertBookingCommunity(booking, communityId);
+        return booking;
+    }
+
+    private com.manacommunity.api.booking.dto.GateBookingView gateView(ResourceBooking b, LocalDateTime now) {
+        String hold = gateHold(b, now);
+        return com.manacommunity.api.booking.dto.GateBookingView.builder()
+                .id(b.getId()).bookingNumber(b.getBookingNumber())
+                .resourceName(b.getResource() != null ? b.getResource().getName() : null)
+                .bookedBy(b.getBookedBy() != null ? b.getBookedBy().getFullName() : null)
+                .flatNumber(b.getBookedBy() != null ? b.getBookedBy().getFlatNo() : null)
+                .date(String.valueOf(b.getBookingDate()))
+                .startTime(String.valueOf(b.getStartTime())).endTime(String.valueOf(b.getEndTime()))
+                .guests(b.getNumberOfGuests())
+                .status(b.getStatus().name())
+                .paymentStatus(b.getPaymentStatus() != null ? b.getPaymentStatus().name() : null)
+                .mayEnter(hold == null && b.getStatus() == BookingStatus.CONFIRMED)
+                .holdReason(hold)
+                .build();
+    }
+
+    static String gateHold(ResourceBooking b, LocalDateTime now) {
+        if (b.getStatus() == BookingStatus.CHECKED_IN) return "Already inside";
+        if (b.getStatus() != BookingStatus.CONFIRMED) return "Booking is " + b.getStatus().name().toLowerCase().replace('_', ' ');
+        if (!now.toLocalDate().equals(b.getBookingDate())) return "Booked for " + b.getBookingDate();
+        LocalTime time = now.toLocalTime();
+        if (time.isBefore(subtractMinutesClampedToDayStart(b.getStartTime(), GATE_EARLY_MINUTES))) {
+            return "Too early: starts at " + b.getStartTime();
+        }
+        if (time.isAfter(b.getEndTime())) return "The booking has ended";
+        boolean settled = b.getPaymentStatus() == PaymentStatus.PAID || b.getPaymentStatus() == PaymentStatus.WAIVED
+                || b.isPayLater();
+        if (!settled) return "Payment is pending";
+        return null;
+    }
+
     private void assertBookingCommunity(ResourceBooking booking, Long communityId) {
         if (communityId == null) {
             return;
