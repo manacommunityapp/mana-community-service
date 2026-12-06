@@ -332,18 +332,19 @@ class P0AuthzAndIsolationTest {
             po.setCommunityId(r.getCommunityId());
             po.setAmount(r.getAmount());
             po.setCurrency("INR");
-            po.setGateway(PaymentGateway.RAZORPAY);
+            po.setGateway(PaymentGateway.MANA_PAY);
             po.setStatus(PaymentOrderStatus.INITIATED);
             return po;
         });
 
         UnifiedPaymentOrderController controller = new UnifiedPaymentOrderController(
-                orderService, repo, cfProvider, rpProvider, pricing);
+                orderService, repo, cfProvider, rpProvider, pricing,
+                mock(com.manacommunity.api.user.repository.AppUserRepository.class));
 
         CreatePaymentOrderRequest req = CreatePaymentOrderRequest.builder()
                 .communityId(1L)
                 .idempotencyKey("idem-1")
-                .gateway(PaymentGateway.RAZORPAY)
+                .gateway(PaymentGateway.MANA_PAY)
                 .referenceType(PaymentReferenceType.FOOD_ORDER)
                 .referenceId(77L)
                 .amount(new BigDecimal("1.00"))

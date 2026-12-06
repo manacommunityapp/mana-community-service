@@ -230,6 +230,38 @@ public class UnifiedPaymentOrderService {
         return repository.save(order);
     }
 
+    /**
+     * Records the gateway's own order for this payment and moves it to PENDING. Also stores the
+     * gateway actually used, because the order may have failed over to the community's fallback.
+     */
+    @Transactional
+    public PaymentOrder bindGatewayOrder(Long orderId, PaymentGateway gateway, String gatewayOrderId) {
+        PaymentOrder order = repository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("PaymentOrder not found: " + orderId));
+        stateMachine.assertTransition(order.getStatus(), PaymentOrderStatus.PENDING);
+        order.setGateway(gateway);
+        order.setGatewayOrderId(gatewayOrderId);
+        order.setStatus(PaymentOrderStatus.PENDING);
+        return repository.save(order);
+    }
+
+    /**
+     * Called by the gateway services once they have confirmed a payment themselves (verify or webhook).
+     * If a ledger order was raised for that gateway order it is marked paid, which drives the module
+     * confirmation and the ledger posting. Returns true when such an order exists, so the caller does
+     * not report the same capture a second time.
+     */
+    @Transactional
+    public boolean settleFromGateway(PaymentGateway gateway, String gatewayOrderId, String gatewayPaymentId) {
+        Optional<PaymentOrder> found = repository.findByGatewayAndGatewayOrderId(gateway, gatewayOrderId);
+        if (found.isEmpty()) return false;
+        PaymentOrder order = found.get();
+        if (order.getStatus() == PaymentOrderStatus.PENDING) {
+            markSuccess(order.getIdempotencyKey(), gatewayPaymentId, gatewayOrderId);
+        }
+        return true;
+    }
+
     // ─── Success ─────────────────────────────────────────────────────────────────
 
     /**

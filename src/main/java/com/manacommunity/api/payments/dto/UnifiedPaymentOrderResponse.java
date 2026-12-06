@@ -34,6 +34,24 @@ public class UnifiedPaymentOrderResponse {
     private BigDecimal        grossAmount;
     private OffsetDateTime    createdAt;
 
+    /** Cashfree: what the checkout SDK opens with. Only returned when the order is created. */
+    private String            paymentSessionId;
+    /** Cashfree application id (publishable). */
+    private String            gatewayAppId;
+    /** Razorpay publishable key id. */
+    private String            gatewayKeyId;
+
+    public UnifiedPaymentOrderResponse withCashfree(String sessionId, String appId) {
+        this.paymentSessionId = sessionId;
+        this.gatewayAppId = appId;
+        return this;
+    }
+
+    public UnifiedPaymentOrderResponse withRazorpay(String keyId) {
+        this.gatewayKeyId = keyId;
+        return this;
+    }
+
     public static UnifiedPaymentOrderResponse from(PaymentOrder o) {
         return UnifiedPaymentOrderResponse.builder()
             .id(o.getId())
