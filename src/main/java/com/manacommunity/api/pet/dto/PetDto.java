@@ -14,6 +14,7 @@ public class PetDto {
     private String name;
     private String species;
     private String breed;
+    private String gender;
     private String color;
     private Integer ageMonths;
     private BigDecimal weightKg;
