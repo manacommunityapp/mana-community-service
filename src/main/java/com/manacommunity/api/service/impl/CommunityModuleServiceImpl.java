@@ -28,10 +28,6 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
 
-    private static final long MODULES_CACHE_TTL_MS = 300_000L; // 5 minutes
-    private record CachedModules(long timestamp, List<String> modules) {}
-    private final java.util.concurrent.ConcurrentHashMap<Long, CachedModules> enabledModulesCache = new java.util.concurrent.ConcurrentHashMap<>();
-
     @Override
     @Transactional(readOnly = true)
     public List<CommunityModuleResponse> getModulesForCommunity(Long communityId) {
@@ -46,27 +42,17 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         if (communityId == null) {
             return java.util.Collections.emptyList();
         }
-        CachedModules cached = enabledModulesCache.get(communityId);
-        long now = System.currentTimeMillis();
-        if (cached != null && (now - cached.timestamp()) < MODULES_CACHE_TTL_MS) {
-            return cached.modules();
-        }
-
         if (!communityModuleRepo.existsByCommunityId(communityId)) {
             initializeModulesForCommunity(communityId);
         }
-        List<String> result = communityModuleRepo.findEnabledByCommunityId(communityId).stream()
+        return communityModuleRepo.findEnabledByCommunityId(communityId).stream()
                 .map(CommunityModule::getModuleKey)
                 .toList();
-        enabledModulesCache.put(communityId, new CachedModules(now, result));
-        return result;
     }
 
     @Override
     @Transactional
     public CommunityModuleResponse toggleModule(Long communityId, String moduleKey, boolean enabled) {
-        enabledModulesCache.remove(communityId);
-        evictRedisCache(communityId);
         Community community = communityRepo.findById(communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Community", communityId));
 
@@ -86,7 +72,9 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                 });
 
         cm.setIsEnabled(enabled);
-        return toResponse(communityModuleRepo.save(cm));
+        CommunityModuleResponse response = toResponse(communityModuleRepo.save(cm));
+        evictRedisCacheAfterCommit(communityId);
+        return response;
     }
 
     @Override
@@ -116,8 +104,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         }).toList();
 
         log.info("Bulk-updated {} modules for community {}", results.size(), request.communityId());
-        enabledModulesCache.remove(request.communityId());
-        evictRedisCache(request.communityId());
+        evictRedisCacheAfterCommit(request.communityId());
         return results;
     }
 
@@ -180,6 +167,21 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         return sb.toString();
     }
 
+    private void evictRedisCacheAfterCommit(Long communityId) {
+        Runnable eviction = () -> evictRedisCache(communityId);
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            eviction.run();
+            return;
+        }
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        eviction.run();
+                    }
+                }
+        );
+    }
     private void evictRedisCache(Long communityId) {
         if (redisTemplate != null && communityId != null) {
             try {

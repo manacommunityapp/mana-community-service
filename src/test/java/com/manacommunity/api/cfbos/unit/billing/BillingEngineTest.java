@@ -19,6 +19,8 @@ import com.manacommunity.api.cfbos.charge.enums.CalculationMethod;
 import com.manacommunity.api.cfbos.shared.sequence.service.DocumentSequenceService;
 import com.manacommunity.api.cfbos.tax.dto.GstCalculationResult;
 import com.manacommunity.api.cfbos.tax.engine.TaxEngine;
+import com.manacommunity.api.cfbos.tax.repository.TaxConfigRepository;
+import com.manacommunity.api.cfbos.tax.repository.TaxRateRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -45,6 +47,8 @@ class BillingEngineTest {
     @Mock private BillingRunLineRepository billingRunLineRepository;
     @Mock private ChargeCalculationEngine chargeCalculationEngine;
     @Mock private TaxEngine taxEngine;
+    @Mock private TaxRateRepository taxRateRepository;
+    @Mock private TaxConfigRepository taxConfigRepository;
     @Mock private DocumentSequenceService documentSequenceService;
 
     private BillingEngine billingEngine;
@@ -53,7 +57,8 @@ class BillingEngineTest {
     void setUp() {
         billingEngine = new BillingEngine(
                 billingRuleRepository, billingScheduleRepository, billingRunRepository,
-                billingRunLineRepository, chargeCalculationEngine, taxEngine, documentSequenceService
+                billingRunLineRepository, chargeCalculationEngine, taxEngine,
+                taxRateRepository, taxConfigRepository, documentSequenceService
         );
     }
 
