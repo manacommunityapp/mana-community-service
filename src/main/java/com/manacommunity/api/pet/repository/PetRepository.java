@@ -14,4 +14,6 @@ public interface PetRepository extends JpaRepository<Pet, Long> {
     List<Pet> findByOwnerIdOrderByCreatedAtDesc(Long ownerId);
 
     List<Pet> findByCommunityIdAndStatusOrderByCreatedAtDesc(Long communityId, String status);
+
+    List<Pet> findByStatusAndVaccineExpiryDateLessThanEqual(String status, java.time.LocalDate date);
 }
