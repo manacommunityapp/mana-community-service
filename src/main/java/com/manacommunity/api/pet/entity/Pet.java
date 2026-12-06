@@ -53,6 +53,14 @@ public class Pet extends BaseAuditEntity {
     @Column(name = "microchip_id", length = 50)
     private String microchipId;
 
+    /** MALE, FEMALE or UNKNOWN. */
+    @Column(name = "gender", length = 10)
+    private String gender;
+
+    /** The day the owner was last reminded that a vaccination is due, so the reminder is not sent daily. */
+    @Column(name = "last_vaccine_reminder_on")
+    private LocalDate lastVaccineReminderOn;
+
     @Column(name = "is_vaccinated", nullable = false)
     @Builder.Default
     private boolean vaccinated = false;
