@@ -80,7 +80,9 @@ public class PetController {
                 .name(getString(body, "name", "Pet"))
                 .species(getString(body, "species", "DOG"))
                 .breed(getString(body, "breed", null))
+                .gender(gender(body, null))
                 .color(getString(body, "color", null))
+                .ageMonths(ageMonths(body, null))
                 .microchipId(getString(body, "microchipId", null))
                 .imageUrl(getString(body, "imageUrl", null))
                 .notes(getString(body, "notes", null))
@@ -108,6 +110,12 @@ public class PetController {
         if (body.containsKey("name"))        pet.setName(getString(body, "name", pet.getName()));
         if (body.containsKey("species"))     pet.setSpecies(getString(body, "species", pet.getSpecies()));
         if (body.containsKey("breed"))       pet.setBreed(getString(body, "breed", pet.getBreed()));
+        if (body.containsKey("gender"))      pet.setGender(gender(body, pet.getGender()));
+        if (body.containsKey("color"))       pet.setColor(getString(body, "color", pet.getColor()));
+        if (body.containsKey("ageMonths"))   pet.setAgeMonths(ageMonths(body, pet.getAgeMonths()));
+        if (body.containsKey("microchipId")) pet.setMicrochipId(getString(body, "microchipId", pet.getMicrochipId()));
+        if (body.containsKey("imageUrl"))    pet.setImageUrl(getString(body, "imageUrl", pet.getImageUrl()));
+        if (body.containsKey("notes"))       pet.setNotes(getString(body, "notes", pet.getNotes()));
         if (body.containsKey("isVaccinated")) pet.setVaccinated(Boolean.TRUE.equals(body.get("isVaccinated")));
         if (body.containsKey("status"))      pet.setStatus(getString(body, "status", pet.getStatus()));
         return ResponseEntity.ok(toDto(petRepo.save(pet)));
@@ -136,6 +144,7 @@ public class PetController {
                 .name(p.getName())
                 .species(p.getSpecies())
                 .breed(p.getBreed())
+                .gender(p.getGender())
                 .color(p.getColor())
                 .ageMonths(p.getAgeMonths())
                 .weightKg(p.getWeightKg())
@@ -149,6 +158,36 @@ public class PetController {
                 .ownerFlat(p.getOwner().getFlatNo())
                 .communityId(p.getCommunity() != null ? p.getCommunity().getId() : null)
                 .build();
+    }
+
+    /** The age in months, from a number or a numeric string; refused if it is not a sensible age. */
+    private Integer ageMonths(Map<String, Object> body, Integer fallback) {
+        Object value = body.get("ageMonths");
+        if (value == null || (value instanceof String text && text.isBlank())) {
+            return fallback;
+        }
+        int months;
+        try {
+            months = value instanceof Number number ? number.intValue() : Integer.parseInt(value.toString().trim());
+        } catch (NumberFormatException e) {
+            throw new com.manacommunity.api.exception.InvalidInputException("The pet's age must be a whole number of months.");
+        }
+        if (months < 0 || months > 600) {
+            throw new com.manacommunity.api.exception.InvalidInputException("The pet's age must be between 0 and 600 months.");
+        }
+        return months;
+    }
+
+    private String gender(Map<String, Object> body, String fallback) {
+        Object value = body.get("gender");
+        if (!(value instanceof String s) || s.isBlank()) {
+            return fallback;
+        }
+        String upper = s.trim().toUpperCase();
+        if (!upper.equals("MALE") && !upper.equals("FEMALE") && !upper.equals("UNKNOWN")) {
+            throw new com.manacommunity.api.exception.InvalidInputException("Gender is MALE, FEMALE or UNKNOWN.");
+        }
+        return upper;
     }
 
     private String getString(Map<String, Object> body, String key, String fallback) {
