@@ -315,6 +315,42 @@ public class BookingController {
         return ResponseEntity.ok(bookingService.rejectBooking(id, user, comments));
     }
 
+    /** The guard at the amenity: today's bookings. */
+    @GetMapping("/bookings/gate/today")
+    @PreAuthorize("hasAnyAuthority('Manage Gate', 'Manage Resources')")
+    public ResponseEntity<java.util.List<com.manacommunity.api.booking.dto.GateBookingView>> gateToday(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = gateCommunity(principal);
+        return ResponseEntity.ok(communityId == null ? java.util.List.of()
+                : bookingService.gateToday(communityId, java.time.LocalDateTime.now()));
+    }
+
+    @GetMapping("/bookings/gate/{code}")
+    @PreAuthorize("hasAnyAuthority('Manage Gate', 'Manage Resources')")
+    public ResponseEntity<com.manacommunity.api.booking.dto.GateBookingView> gateLookup(
+            @PathVariable String code, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(bookingService.gateLookup(code, gateCommunity(principal), java.time.LocalDateTime.now()));
+    }
+
+    @PutMapping("/bookings/gate/{code}/check-in")
+    @PreAuthorize("hasAnyAuthority('Manage Gate', 'Manage Resources')")
+    public ResponseEntity<com.manacommunity.api.booking.dto.GateBookingView> gateCheckIn(
+            @PathVariable String code, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(bookingService.gateCheckIn(code, gateCommunity(principal), java.time.LocalDateTime.now()));
+    }
+
+    @PutMapping("/bookings/gate/{code}/check-out")
+    @PreAuthorize("hasAnyAuthority('Manage Gate', 'Manage Resources')")
+    public ResponseEntity<com.manacommunity.api.booking.dto.GateBookingView> gateCheckOut(
+            @PathVariable String code, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(bookingService.gateCheckOut(code, gateCommunity(principal), java.time.LocalDateTime.now()));
+    }
+
+    private Long gateCommunity(UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return user.getCommunity() != null ? user.getCommunity().getId() : null;
+    }
+
     @PutMapping("/bookings/{id}/check-in")
     @PreAuthorize("hasAuthority('Manage Resources')")
     public ResponseEntity<ResourceBookingResponse> checkIn(
