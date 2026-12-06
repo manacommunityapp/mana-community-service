@@ -199,6 +199,39 @@ class ChildSecurityCommunityScopeTest extends BaseRepositoryTest {
     }
 
     @Test
+    @DisplayName("a deactivated guardian cannot answer, in person or through an admin")
+    void deactivatedGuardianCannotAnswer() {
+        ours.guardian().setActive(false);
+        guardianRepo.saveAndFlush(ours.guardian());
+
+        for (String role : List.of("RESIDENT", "ADMIN")) {
+            for (boolean approved : new boolean[] {true, false}) {
+                assertThatThrownBy(() -> controller.guardianRespond(ours.request().getId(),
+                        ours.guardian().getId(), approved, user(OURS, role)))
+                        .isInstanceOf(UnauthorizedActionException.class)
+                        .hasMessageContaining("no longer active");
+            }
+        }
+
+        assertUntouched(ours);
+    }
+
+    @Test
+    @DisplayName("a timeout with every guardian deactivated locks the request and takes it off the sweep")
+    void timeoutWithoutActiveGuardianLocksRequest() {
+        ours.guardian().setActive(false);
+        guardianRepo.saveAndFlush(ours.guardian());
+
+        controller.processTimeout(ours.request().getId(), user(OURS, "GUARD"));
+
+        assertThat(exitRepo.findById(ours.request().getId()).orElseThrow().getStatus())
+                .isEqualTo(ExitRequestStatus.AUTO_LOCKED);
+        assertThat(exitRepo.findPendingRequests()).extracting(ChildExitRequest::getId)
+                .containsExactly(theirs.request().getId());
+        assertThat(escalationRepo.count()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("a timeout cannot be forced on another community's exit request")
     void cannotTimeOutForeignRequest() {
         assertThatThrownBy(() -> controller.processTimeout(theirs.request().getId(), user(OURS, "GUARD")))

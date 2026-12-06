@@ -9,6 +9,7 @@ import com.manacommunity.api.user.model.UserProfile;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.repository.UserProfileRepository;
 import com.manacommunity.api.user.service.UserProfileService;
+import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,11 +35,13 @@ public class UserProfileServiceImpl implements UserProfileService {
     @Override
     @Transactional
     public UserProfileResponse getProfile(AppUser user) {
+        AppUser profileUser = appUserRepository.findByIdWithCommunity(user.getId())
+                .orElseThrow(() -> new EntityNotFoundException("Authenticated user no longer exists"));
         UserProfile profile = userProfileRepository.findByUserId(user.getId())
                 .orElseGet(() -> {
                     // Create default empty profile if none exists
                     UserProfile newProfile = UserProfile.builder()
-                            .user(user)
+                            .user(profileUser)
                             .bio(null)
                             .skills(null)
                             .posts(0)
@@ -51,7 +54,7 @@ public class UserProfileServiceImpl implements UserProfileService {
                     return userProfileRepository.save(newProfile);
                 });
 
-        return mapToResponse(user, profile);
+        return mapToResponse(profileUser, profile);
     }
 
     @Override

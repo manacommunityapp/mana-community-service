@@ -1,4 +1,4 @@
-CREATE TABLE community_migration_project (
+CREATE TABLE IF NOT EXISTS community_migration_project (
     id BIGSERIAL PRIMARY KEY,
     community_id BIGINT NOT NULL REFERENCES community(id) ON DELETE CASCADE,
     source_system VARCHAR(120) NOT NULL,
@@ -11,16 +11,16 @@ CREATE TABLE community_migration_project (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_migration_project_community_created
+CREATE INDEX IF NOT EXISTS idx_migration_project_community_created
     ON community_migration_project (community_id, created_at DESC);
 
-CREATE TABLE community_migration_project_module (
+CREATE TABLE IF NOT EXISTS community_migration_project_module (
     project_id BIGINT NOT NULL REFERENCES community_migration_project(id) ON DELETE CASCADE,
     module_key VARCHAR(50) NOT NULL,
     PRIMARY KEY (project_id, module_key)
 );
 
-CREATE TABLE community_migration_milestone (
+CREATE TABLE IF NOT EXISTS community_migration_milestone (
     id BIGSERIAL PRIMARY KEY,
     project_id BIGINT NOT NULL REFERENCES community_migration_project(id) ON DELETE CASCADE,
     code VARCHAR(40) NOT NULL,
@@ -36,7 +36,7 @@ CREATE TABLE community_migration_milestone (
     CONSTRAINT uq_migration_project_milestone UNIQUE (project_id, code)
 );
 
-CREATE TABLE community_migration_reconciliation (
+CREATE TABLE IF NOT EXISTS community_migration_reconciliation (
     id BIGSERIAL PRIMARY KEY,
     project_id BIGINT NOT NULL REFERENCES community_migration_project(id) ON DELETE CASCADE,
     module_key VARCHAR(50) NOT NULL,
@@ -54,10 +54,10 @@ CREATE TABLE community_migration_reconciliation (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_migration_recon_project_module
+CREATE INDEX IF NOT EXISTS idx_migration_recon_project_module
     ON community_migration_reconciliation (project_id, module_key, created_at DESC);
 
-CREATE TABLE community_migration_import_batch (
+CREATE TABLE IF NOT EXISTS community_migration_import_batch (
     id BIGSERIAL PRIMARY KEY,
     project_id BIGINT NOT NULL REFERENCES community_migration_project(id) ON DELETE CASCADE,
     module_key VARCHAR(50) NOT NULL,
@@ -76,5 +76,5 @@ CREATE TABLE community_migration_import_batch (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_migration_import_project_module
+CREATE INDEX IF NOT EXISTS idx_migration_import_project_module
     ON community_migration_import_batch (project_id, module_key, created_at DESC);

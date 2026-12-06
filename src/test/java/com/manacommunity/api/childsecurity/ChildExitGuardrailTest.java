@@ -11,6 +11,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -253,6 +256,25 @@ class ChildExitGuardrailTest {
         assertThat(result.getRemarks()).contains("exhausted");
     }
 
+    @ParameterizedTest(name = "state={0}")
+    @EnumSource(value = EscalationState.class,
+            names = {"AWAITING_PRIMARY", "PRIMARY_TIMEOUT_ESCALATE_BACKUP"})
+    @DisplayName("processTimeout with no active guardian → AUTO_LOCKED, nobody alerted")
+    void timeout_noActiveGuardian_autoLocks(EscalationState state) {
+        stubSavePassThrough();
+        pendingRequest.setEscalationState(state);
+        when(exitRepo.findById(REQUEST_ID)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findByChildIdOrderByEscalation(CHILD_ID)).thenReturn(List.of());
+
+        ChildExitRequest result = stateMachine.processTimeout(REQUEST_ID);
+
+        assertThat(result.getStatus()).isEqualTo(ExitRequestStatus.AUTO_LOCKED);
+        assertThat(result.getEscalationState()).isEqualTo(EscalationState.ALL_ESCALATIONS_EXHAUSTED);
+        assertThat(result.getRemarks()).isEqualTo("No active guardian for this child. Child held at gate.");
+        assertThat(result.getTotalEscalationAttempts()).isEqualTo(1);
+        verifyNoInteractions(escalationRepo, events);
+    }
+
     // ────────────────────────────────────────────────────────────────────────
     // Test 6 — SECONDARY_PARENT can DENY even when exit lock is active
     //          (lock only blocks approval, not denial)
@@ -273,6 +295,24 @@ class ChildExitGuardrailTest {
         assertThat(result.getRemarks()).contains("Priya Kumar");
         // childRepo.findById should never be called — the lock check is only on approved=true
         verify(childRepo, never()).findById(any());
+    }
+
+    @ParameterizedTest(name = "approved={0}")
+    @ValueSource(booleans = {true, false})
+    @DisplayName("a deactivated guardian can neither approve nor deny")
+    void deactivatedGuardian_cannotAnswer(boolean approved) {
+        primaryGuardian.setActive(false);
+        when(exitRepo.findByIdAndCommunityId(REQUEST_ID, COMMUNITY)).thenReturn(Optional.of(pendingRequest));
+        when(guardianRepo.findById(PRIMARY_ID)).thenReturn(Optional.of(primaryGuardian));
+
+        assertThatThrownBy(() -> stateMachine.guardianRespond(COMMUNITY, REQUEST_ID, PRIMARY_ID, approved))
+                .isInstanceOf(UnauthorizedActionException.class)
+                .hasMessageContaining("no longer active");
+
+        assertThat(pendingRequest.getStatus()).isEqualTo(ExitRequestStatus.PENDING);
+        assertThat(pendingRequest.getEscalationState()).isEqualTo(EscalationState.AWAITING_PRIMARY);
+        verify(exitRepo, never()).save(any());
+        verifyNoInteractions(escalationRepo);
     }
 
     @Test
