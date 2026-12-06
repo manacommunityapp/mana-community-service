@@ -1,0 +1,80 @@
+package com.manacommunity.api.finance.office;
+
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/** Monthly billing plans, the deposit register and the dues, advance and deposit position. */
+@RestController
+@RequestMapping("/api/finance/automation")
+@PreAuthorize("isAuthenticated()")
+@RequiredArgsConstructor
+public class BillingAutomationController {
+
+    private final RecurringBillingService plans;
+    private final SocietyDepositService deposits;
+    private final PositionReportService position;
+    private final LoggedInUserService loggedInUserService;
+
+    public record ActiveRequest(boolean active) {
+    }
+
+    @GetMapping("/plans")
+    public List<RecurringBillingPlan> plans(@AuthenticationPrincipal UserPrincipal principal) {
+        return plans.list(loggedInUserService.resolve(principal));
+    }
+
+    @PostMapping("/plans")
+    public ResponseEntity<RecurringBillingPlan> addPlan(@RequestBody RecurringBillingService.Input input,
+                                                        @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(plans.add(loggedInUserService.resolve(principal), input));
+    }
+
+    @PutMapping("/plans/{id}")
+    public RecurringBillingPlan updatePlan(@PathVariable Long id, @RequestBody RecurringBillingService.Input input,
+                                           @AuthenticationPrincipal UserPrincipal principal) {
+        return plans.update(loggedInUserService.resolve(principal), id, input);
+    }
+
+    @PutMapping("/plans/{id}/active")
+    public RecurringBillingPlan setActive(@PathVariable Long id, @RequestBody ActiveRequest request,
+                                          @AuthenticationPrincipal UserPrincipal principal) {
+        return plans.setActive(loggedInUserService.resolve(principal), id, request.active());
+    }
+
+    @PostMapping("/plans/{id}/run")
+    public RecurringBillingPlan runNow(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        return plans.runNow(loggedInUserService.resolve(principal), id, LocalDate.now());
+    }
+
+    @GetMapping("/deposits")
+    public SocietyDepositService.Register deposits(@RequestParam(required = false) SocietyDeposit.Status status,
+                                                   @AuthenticationPrincipal UserPrincipal principal) {
+        return deposits.register(loggedInUserService.resolve(principal), status);
+    }
+
+    @PostMapping("/deposits")
+    public ResponseEntity<SocietyDeposit> record(@RequestBody SocietyDepositService.Input input,
+                                                 @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(deposits.record(loggedInUserService.resolve(principal), input));
+    }
+
+    @PutMapping("/deposits/{id}/refund")
+    public SocietyDeposit refund(@PathVariable Long id, @RequestBody SocietyDepositService.Refund request,
+                                 @AuthenticationPrincipal UserPrincipal principal) {
+        return deposits.refund(loggedInUserService.resolve(principal), id, request);
+    }
+
+    @GetMapping("/position")
+    public PositionReportService.Position position(@AuthenticationPrincipal UserPrincipal principal) {
+        return position.position(loggedInUserService.resolve(principal));
+    }
+}
