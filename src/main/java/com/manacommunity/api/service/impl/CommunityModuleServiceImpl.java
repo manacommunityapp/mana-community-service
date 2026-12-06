@@ -3,6 +3,7 @@ package com.manacommunity.api.service.impl;
 import com.manacommunity.api.constants.ModuleConstants;
 import com.manacommunity.api.dto.CommunityModuleBulkRequest;
 import com.manacommunity.api.dto.CommunityModuleResponse;
+import com.manacommunity.api.dto.ModuleCatalogResponse;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.model.CommunityModule;
@@ -15,7 +16,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -27,6 +32,15 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+
+    @Override
+    public ModuleCatalogResponse getCatalog() {
+        return new ModuleCatalogResponse(
+                ModuleConstants.CATALOG_VERSION,
+                ModuleConstants.MODULE_CATALOG,
+                ModuleConstants.MODULE_ALIASES
+        );
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -56,21 +70,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         Community community = communityRepo.findById(communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Community", communityId));
 
-        CommunityModule cm = communityModuleRepo.findByCommunityIdAndModuleKey(communityId, moduleKey)
-                .orElseGet(() -> {
-                    ModuleConstants.ModuleDef def = resolveModuleDef(moduleKey);
-                    LocalDateTime now = LocalDateTime.now();
-                    return CommunityModule.builder()
-                            .community(community)
-                            .moduleKey(def.key())
-                            .moduleLabel(def.label())
-                            .isEnabled(false)
-                            .sortOrder(def.sortOrder())
-                            .createdAt(now)
-                            .updatedAt(now)
-                            .build();
-                });
-
+        CommunityModule cm = findOrCreateModuleRow(community, communityId, moduleKey);
         cm.setIsEnabled(enabled);
         CommunityModuleResponse response = toResponse(communityModuleRepo.save(cm));
         evictRedisCacheAfterCommit(communityId);
@@ -84,21 +84,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                 .orElseThrow(() -> new ResourceNotFoundException("Community", request.communityId()));
 
         List<CommunityModuleResponse> results = request.modules().stream().map(toggle -> {
-            CommunityModule cm = communityModuleRepo
-                    .findByCommunityIdAndModuleKey(request.communityId(), toggle.moduleKey())
-                    .orElseGet(() -> {
-                        ModuleConstants.ModuleDef def = resolveModuleDef(toggle.moduleKey());
-                        LocalDateTime now = LocalDateTime.now();
-                        return CommunityModule.builder()
-                                .community(community)
-                                .moduleKey(def.key())
-                                .moduleLabel(def.label())
-                                .isEnabled(false)
-                                .sortOrder(def.sortOrder())
-                                .createdAt(now)
-                                .updatedAt(now)
-                                .build();
-                    });
+            CommunityModule cm = findOrCreateModuleRow(community, request.communityId(), toggle.moduleKey());
             cm.setIsEnabled(toggle.isEnabled());
             return toResponse(communityModuleRepo.save(cm));
         }).toList();
@@ -111,7 +97,42 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
     @Override
     @Transactional
     public void initializeModulesForCommunity(Long communityId) {
-        if (communityModuleRepo.existsByCommunityId(communityId)) {
+        if (!communityModuleRepo.existsByCommunityId(communityId)) {
+            Community community = communityRepo.findById(communityId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Community", communityId));
+
+            LocalDateTime now = LocalDateTime.now();
+            List<CommunityModule> modules = ModuleConstants.ALL_MODULES.stream()
+                    .map(def -> CommunityModule.builder()
+                            .community(community)
+                            .moduleKey(def.key())
+                            .moduleLabel(def.label())
+                            .isEnabled(false)
+                            .sortOrder(def.sortOrder())
+                            .createdAt(now)
+                            .updatedAt(now)
+                            .build())
+                    .toList();
+
+            communityModuleRepo.saveAll(modules);
+            log.info("Initialized {} modules for community '{}'", modules.size(), community.getName());
+            return;
+        }
+
+        List<CommunityModule> existing = communityModuleRepo.findByCommunityIdOrderBySortOrderAsc(communityId);
+        Set<String> existingKeys = new HashSet<>();
+        Set<String> enabledCanonicalKeys = new HashSet<>();
+        for (CommunityModule cm : existing) {
+            existingKeys.add(cm.getModuleKey());
+            if (Boolean.TRUE.equals(cm.getIsEnabled())) {
+                enabledCanonicalKeys.add(ModuleConstants.resolveCanonicalKey(cm.getModuleKey()));
+            }
+        }
+
+        List<ModuleConstants.ModuleCatalogDef> toCreate = ModuleConstants.MODULE_CATALOG.stream()
+                .filter(def -> !existingKeys.contains(def.key()))
+                .toList();
+        if (toCreate.isEmpty()) {
             return;
         }
 
@@ -119,20 +140,24 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                 .orElseThrow(() -> new ResourceNotFoundException("Community", communityId));
 
         LocalDateTime now = LocalDateTime.now();
-        List<CommunityModule> modules = ModuleConstants.ALL_MODULES.stream()
-                .map(def -> CommunityModule.builder()
-                        .community(community)
-                        .moduleKey(def.key())
-                        .moduleLabel(def.label())
-                        .isEnabled(false)
-                        .sortOrder(def.sortOrder())
-                        .createdAt(now)
-                        .updatedAt(now)
-                        .build())
-                .toList();
+        List<CommunityModule> missing = new ArrayList<>();
+        for (ModuleConstants.ModuleCatalogDef def : toCreate) {
+            boolean inheritEnabled = def.inheritEnabledFrom().stream()
+                    .anyMatch(enabledCanonicalKeys::contains);
+            missing.add(CommunityModule.builder()
+                    .community(community)
+                    .moduleKey(def.key())
+                    .moduleLabel(def.label())
+                    .isEnabled(inheritEnabled)
+                    .sortOrder(def.sortOrder())
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build());
+        }
 
-        communityModuleRepo.saveAll(modules);
-        log.info("Initialized {} modules for community '{}'", modules.size(), community.getName());
+        communityModuleRepo.saveAll(missing);
+        evictRedisCacheAfterCommit(communityId);
+        log.info("Backfilled {} missing canonical modules for community '{}'", missing.size(), community.getName());
     }
 
     @Override
@@ -141,14 +166,52 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         if (!communityModuleRepo.existsByCommunityId(communityId)) {
             return false;
         }
-        return communityModuleRepo.isModuleEnabled(communityId, moduleKey);
+        String canonicalKey = ModuleConstants.resolveCanonicalKey(moduleKey);
+        if (communityModuleRepo.isModuleEnabled(communityId, canonicalKey)) {
+            return true;
+        }
+        if (canonicalKey != null && !canonicalKey.equals(moduleKey)
+                && communityModuleRepo.isModuleEnabled(communityId, moduleKey)) {
+            return true;
+        }
+        ModuleConstants.ModuleCatalogDef def = ModuleConstants.CATALOG_BY_KEY.get(canonicalKey);
+        if (def != null) {
+            for (String alias : def.aliases()) {
+                if (communityModuleRepo.isModuleEnabled(communityId, alias)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private CommunityModule findOrCreateModuleRow(Community community, Long communityId, String rawModuleKey) {
+        String canonicalKey = ModuleConstants.resolveCanonicalKey(rawModuleKey);
+        return communityModuleRepo.findByCommunityIdAndModuleKey(communityId, canonicalKey)
+                .or(() -> canonicalKey != null && !canonicalKey.equals(rawModuleKey)
+                        ? communityModuleRepo.findByCommunityIdAndModuleKey(communityId, rawModuleKey)
+                        : Optional.empty())
+                .orElseGet(() -> {
+                    ModuleConstants.ModuleDef def = resolveModuleDef(canonicalKey);
+                    LocalDateTime now = LocalDateTime.now();
+                    return CommunityModule.builder()
+                            .community(community)
+                            .moduleKey(def.key())
+                            .moduleLabel(def.label())
+                            .isEnabled(false)
+                            .sortOrder(def.sortOrder())
+                            .createdAt(now)
+                            .updatedAt(now)
+                            .build();
+                });
     }
 
     private ModuleConstants.ModuleDef resolveModuleDef(String moduleKey) {
+        String canonicalKey = ModuleConstants.resolveCanonicalKey(moduleKey);
         return ModuleConstants.ALL_MODULES.stream()
-                .filter(m -> m.key().equals(moduleKey))
+                .filter(m -> m.key().equals(canonicalKey))
                 .findFirst()
-                .orElseGet(() -> new ModuleConstants.ModuleDef(moduleKey, formatLabel(moduleKey), 99));
+                .orElseGet(() -> new ModuleConstants.ModuleDef(canonicalKey, formatLabel(canonicalKey), 99));
     }
 
     private String formatLabel(String moduleKey) {
@@ -182,6 +245,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                 }
         );
     }
+
     private void evictRedisCache(Long communityId) {
         if (redisTemplate != null && communityId != null) {
             try {

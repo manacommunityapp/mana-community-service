@@ -312,7 +312,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return true;
         }
         String moduleKey = ModuleConstants.getModuleForPermission(permissionKey);
-        return moduleKey == null || enabledModules.contains(moduleKey);
+        return moduleKey == null || enabledModules.contains(ModuleConstants.resolveCanonicalKey(moduleKey));
     }
 
     private Set<String> resolveEnabledModules(Long communityId) {
@@ -321,7 +321,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             try {
                 Set<String> cached = redisTemplate.opsForSet().members(cacheKey);
                 if (cached != null && !cached.isEmpty()) {
-                    return cached;
+                    return cached.stream()
+                            .map(ModuleConstants::resolveCanonicalKey)
+                            .collect(Collectors.toSet());
                 }
             } catch (Exception e) {
                 log.debug("Redis read failed for key {}: {}", cacheKey, e.getMessage());
@@ -331,6 +333,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         Set<String> modules = communityModuleRepository.findEnabledByCommunityId(communityId)
                 .stream()
                 .map(com.manacommunity.api.model.CommunityModule::getModuleKey)
+                .map(ModuleConstants::resolveCanonicalKey)
                 .collect(Collectors.toSet());
 
         if (redisTemplate != null && !modules.isEmpty()) {
