@@ -32,6 +32,14 @@ public class CommunityBylawConfig {
     @Builder.Default
     private Integer defaulterCutoffDays = 90;
 
+    /** Overdue days after which amenity bookings are paused; null or 0 means never. */
+    @Column(name = "amenity_block_overdue_days")
+    private Integer amenityBlockOverdueDays;
+
+    /** Overdue days after which non-urgent helpdesk requests are paused; null or 0 means never. */
+    @Column(name = "helpdesk_block_overdue_days")
+    private Integer helpdeskBlockOverdueDays;
+
     @Column(name = "max_proxies_per_holder", nullable = false)
     @Builder.Default
     private Integer maxProxiesPerHolder = 2;

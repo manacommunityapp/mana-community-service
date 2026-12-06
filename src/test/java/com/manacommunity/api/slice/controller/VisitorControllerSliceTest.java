@@ -40,6 +40,9 @@ class VisitorControllerSliceTest extends BaseWebMvcTest {
     private VisitorPassService visitorPassService;
 
     @MockitoBean
+    private com.manacommunity.api.visitor.service.VisitorCallService visitorCallService;
+
+    @MockitoBean
     private LoggedInUserService loggedInUserService;
 
     @MockitoBean

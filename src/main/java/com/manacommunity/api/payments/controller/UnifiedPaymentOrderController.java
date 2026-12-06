@@ -62,7 +62,10 @@ public class UnifiedPaymentOrderController {
     private final PaymentOrderRepository     orderRepository;
     private final ObjectProvider<CashfreePaymentService> cashfreePaymentService;
     private final ObjectProvider<RazorpayPaymentService> razorpayPaymentService;
-    private final ObjectProvider<com.manacommunity.api.payments.service.PaymentAmountResolver> amountResolverProvider;
+    private final com.manacommunity.api.payments.service.PayablePricing pricing;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.InvoiceSettlementService invoiceSettlements;
 
     // ─── Create ──────────────────────────────────────────────────────────────────
 
@@ -78,25 +81,28 @@ public class UnifiedPaymentOrderController {
                 "communityId in request does not match authenticated user's community");
         }
 
-        // Server-side price authority for supported order reference types
-        var resolver = amountResolverProvider.getIfAvailable();
-        if (resolver != null && request.getReferenceType() != null && request.getReferenceId() != null) {
-            String resolverType = switch (request.getReferenceType()) {
-                case FOOD_ORDER, FOOD_GROCERY_ORDER -> "COMMERCE_ORDER";
-                case TRIP_SETTLEMENT -> "MOBILITY_TRIP";
-                default -> null;
-            };
-            if (resolverType != null) {
-                var resolved = resolver.resolve(resolverType, request.getReferenceId(),
-                        principal.getCommunityId(), principal.getUserId(), request.getAmount());
-                request.setAmount(resolved.amount());
-            }
+        // The amount comes from the record being paid for, never from the app.
+        PaymentReferenceType type = request.getReferenceType();
+        if (type == null || request.getReferenceId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "referenceType and referenceId are required");
+        }
+        if (type == PaymentReferenceType.MAINTENANCE_BILL) {
+            // The caller's own invoice, and never more than is owed on it.
+            request.setAmount(maintenancePrice(request.getReferenceId(), principal, request.getAmount()));
+        } else if (pricing.supports(type)) {
+            request.setAmount(pricing.priceForPayer(type, request.getReferenceId(),
+                    principal.getCommunityId(), principal.getUserId()));
+        } else {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Payments of type " + type + " cannot be raised here: no price is held for them");
         }
 
-        // Auto-generate idempotency key if caller omitted it
-        if (request.getIdempotencyKey() == null || request.getIdempotencyKey().isBlank()) {
-            request.setIdempotencyKey(UUID.randomUUID().toString());
-        }
+        // Auto-generate idempotency key if caller omitted it. Supplied keys are kept per member.
+        String key = request.getIdempotencyKey() == null || request.getIdempotencyKey().isBlank()
+                ? UUID.randomUUID().toString() : request.getIdempotencyKey().trim();
+        key = "u" + principal.getUserId() + "-" + key;
+        request.setIdempotencyKey(key.length() <= 128 ? key
+                : "u" + principal.getUserId() + "-" + UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
 
         // Stamp the payer from the authenticated principal — never trust frontend
         request.setPayerUserId(principal.getUserId());
@@ -133,6 +139,7 @@ public class UnifiedPaymentOrderController {
         // Filter to this community only — community isolation
         List<UnifiedPaymentOrderResponse> result = orders.stream()
             .filter(o -> principal.getCommunityId().equals(o.getCommunityId()))
+            .filter(o -> ownOrStaff(o, principal))
             .map(UnifiedPaymentOrderResponse::from)
             .toList();
 
@@ -192,7 +199,11 @@ public class UnifiedPaymentOrderController {
 
         PaymentOrder order = loadAndAssertAccess(body.getOrderId(), principal);
 
-        // Community isolation already asserted by loadAndAssertAccess
+        // The wallet debited is the payer's, so only the payer may start it, and only while it is still due.
+        if (!principal.getUserId().equals(order.getPayerUserId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the payer can pay this order");
+        }
+        assertStillDue(order, principal);
         PaymentOrder updated = orderService.initiateManaPayOrder(order.getId());
         return ResponseEntity.ok(UnifiedPaymentOrderResponse.from(updated));
     }
@@ -218,11 +229,39 @@ public class UnifiedPaymentOrderController {
         PaymentOrder order = orderRepository.findById(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "Payment order not found: " + id));
-        if (!principal.getCommunityId().equals(order.getCommunityId())) {
+        if (!principal.getCommunityId().equals(order.getCommunityId()) || !ownOrStaff(order, principal)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                 "Access denied to payment order " + id);
         }
         return order;
+    }
+
+    private static boolean ownOrStaff(PaymentOrder order, UserPrincipal principal) {
+        return principal.getUserId().equals(order.getPayerUserId())
+                || com.manacommunity.api.rbac.service.ErpTenantGuard.isCommunityStaff(principal);
+    }
+
+    private java.math.BigDecimal maintenancePrice(Long invoiceId, UserPrincipal principal, java.math.BigDecimal requested) {
+        if (invoiceSettlements == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Maintenance payments are unavailable");
+        }
+        return invoiceSettlements.priceOrder(invoiceId, principal.getCommunityId(), principal.getUserId(),
+                com.manacommunity.api.rbac.service.ErpTenantGuard.isCommunityStaff(principal), requested);
+    }
+
+    private void assertStillDue(PaymentOrder order, UserPrincipal principal) {
+        if (order.getReferenceType() == PaymentReferenceType.MAINTENANCE_BILL) {
+            maintenancePrice(order.getReferenceId(), principal, order.getAmount());
+            return;
+        }
+        if (!pricing.supports(order.getReferenceType())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "This payment type cannot be paid here");
+        }
+        java.math.BigDecimal price = pricing.priceForPayer(order.getReferenceType(), order.getReferenceId(),
+                order.getCommunityId(), order.getPayerUserId());
+        if (order.getAmount().compareTo(price) != 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The price has changed. Start the payment again.");
+        }
     }
 
     private void verifyCashfree(PaymentOrder order) {
@@ -272,6 +311,20 @@ public class UnifiedPaymentOrderController {
         if (principalCommunityId == null || !principalCommunityId.equals(req.getCommunityId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                 "communityId in request does not match authenticated user's community");
+        }
+
+        if (req.getAmount() == null || req.getAmount().signum() <= 0 || req.getReferenceType() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A payment type and a positive amount are required");
+        }
+        if (req.getReferenceType() == PaymentReferenceType.MAINTENANCE_BILL) {
+            maintenancePrice(req.getReferenceId(), principal, req.getAmount());
+        } else if (pricing.supports(req.getReferenceType())) {
+            var payable = pricing.find(req.getReferenceType(), req.getReferenceId(), principalCommunityId, req.getPayerUserId())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "No such record in your community"));
+            if (req.getPayerUserId() == null) {
+                req.setPayerUserId(payable.ownerId());
+            }
         }
 
         PaymentOrder recorded = orderService.recordManualPayment(req, principal.getId());

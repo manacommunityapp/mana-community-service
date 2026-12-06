@@ -54,6 +54,16 @@ public class SafetyAlertDispatcher {
         return app || sms;
     }
 
+    /** In-app and push, with SMS only when asked for. */
+    public boolean alert(Long userId, NotificationCategory category, String title, String body,
+                         Map<String, Object> data, String actionUrl, boolean alsoBySms) {
+        if (alsoBySms) {
+            return alertUser(userId, category, title, body, data, actionUrl);
+        }
+        return send(userId, category, title, body, data, actionUrl,
+                List.of(NotificationChannel.IN_APP, NotificationChannel.PUSH));
+    }
+
     private boolean send(Long userId, NotificationCategory category, String title, String body,
                          Map<String, Object> data, String actionUrl, List<NotificationChannel> channels) {
         try {

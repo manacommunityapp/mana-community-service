@@ -60,6 +60,14 @@ public class EventRegistrationPaymentController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
         }
 
+        if ((reg.getUser() == null || !principal.getUserId().equals(reg.getUser().getId()))
+                && !com.manacommunity.api.rbac.service.ErpTenantGuard.isCommunityStaff(principal)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only pay for your own registration");
+        }
+        if ("PAID".equalsIgnoreCase(reg.getPaymentStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This registration is already paid");
+        }
+
         if (reg.getBookingFee() == null || reg.getBookingFee() <= 0.0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Registration has no booking fee — no payment order required");
@@ -71,7 +79,7 @@ public class EventRegistrationPaymentController {
         PaymentOrder order = paymentOrderService.createOrder(
                 CreatePaymentOrderRequest.builder()
                         .communityId(principal.getCommunityId())
-                        .idempotencyKey("EVENT-REG-" + registrationId)
+                        .idempotencyKey("EVENT-REG-" + registrationId + "-" + BigDecimal.valueOf(reg.getBookingFee()).toPlainString())
                         .gateway(gateway)
                         .referenceType(PaymentReferenceType.EVENT_REGISTRATION)
                         .referenceId(registrationId)

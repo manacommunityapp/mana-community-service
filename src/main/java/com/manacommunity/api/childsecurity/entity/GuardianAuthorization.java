@@ -16,6 +16,9 @@ public class GuardianAuthorization extends BaseAuditEntity {
     private Long childId;
     private String communityId;
 
+    /** Member account of this guardian; when set, only that account can answer as them. */
+    private Long userId;
+
     private String guardianName;
     private String guardianPhone;
     private String guardianEmail;
