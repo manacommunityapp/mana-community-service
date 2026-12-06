@@ -89,6 +89,13 @@ public class VisitorPass {
     @Column(name = "guard_out", length = 100)
     private String guardOut;
 
+    /** When the visitor was confirmed at the second checkpoint (tower lobby). */
+    @Column(name = "tower_arrived_at")
+    private LocalDateTime towerArrivedAt;
+
+    @Column(name = "tower_guard", length = 100)
+    private String towerGuard;
+
     @Column(name = "visitor_photo", columnDefinition = "TEXT")
     private String visitorPhoto;
 

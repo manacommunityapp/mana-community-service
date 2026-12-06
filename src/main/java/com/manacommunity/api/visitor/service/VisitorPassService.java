@@ -666,6 +666,42 @@ public class VisitorPassService {
         return toResponse(saved);
     }
 
+    /**
+     * Second checkpoint: the guard at the tower lobby confirms a visitor who already
+     * passed the main gate has actually arrived. Only passes that are inside can be marked.
+     */
+    @Transactional
+    public VisitorPassResponse markTowerArrival(Long id, String guard) {
+        VisitorPass pass = repo.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Pass not found: " + id));
+        if (pass.getStatus() != VisitorPass.PassStatus.CHECKED_IN) {
+            throw new IllegalStateException("Visitor is not inside the community. Current status: " + pass.getStatus());
+        }
+        if (pass.getTowerArrivedAt() != null) {
+            throw new IllegalStateException("Visitor was already confirmed at the tower.");
+        }
+        pass.setTowerArrivedAt(LocalDateTime.now());
+        pass.setTowerGuard(guard);
+        VisitorPass saved = repo.save(pass);
+        writeAudit(saved.getId(), saved.getVisitorName(), "TOWER_ARRIVAL",
+                guard != null ? "Guard (" + guard + ")" : "Guard",
+                "Visitor confirmed at the tower checkpoint.");
+        return toResponse(saved);
+    }
+
+    /** Visitors who are inside but have not yet been confirmed at the second checkpoint. */
+    @Transactional(readOnly = true)
+    public List<VisitorPassResponse> awaitingTower(Long communityId, String flatPrefix) {
+        String prefix = flatPrefix == null ? "" : flatPrefix.trim().toLowerCase();
+        return repo.findByCommunityIdAndStatusOrderByCreatedAtDesc(communityId, VisitorPass.PassStatus.CHECKED_IN)
+                .stream()
+                .filter(p -> p.getTowerArrivedAt() == null)
+                .filter(p -> prefix.isEmpty()
+                        || (p.getFlatNumber() != null && p.getFlatNumber().trim().toLowerCase().startsWith(prefix)))
+                .map(this::toResponse)
+                .collect(java.util.stream.Collectors.toList());
+    }
+
     @Transactional
     public VisitorPassResponse checkOut(Long id) {
         return checkOut(id, null, null);
@@ -1215,6 +1251,8 @@ public class VisitorPassService {
                 .gateOut(p.getGateOut())
                 .guardIn(p.getGuardIn())
                 .guardOut(p.getGuardOut())
+                .towerArrivedAt(formatDt(p.getTowerArrivedAt()))
+                .towerGuard(p.getTowerGuard())
                 .visitorPhoto(p.getVisitorPhoto())
                 // encryptedToken is NEVER returned in responses
                 .build();
