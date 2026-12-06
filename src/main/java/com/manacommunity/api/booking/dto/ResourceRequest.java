@@ -35,6 +35,10 @@ public class ResourceRequest {
     private Integer maxActiveBookings;
     private Integer maxActiveBookingsPerFlat;
     private Integer maxBookingsPerFlatPerMonth;
+    private String termsAndConditions;
+    private Integer maxCancellationsPerMonth;
+    private Boolean allowPayLater;
+    private Integer payLaterHours;
     private Integer cancellationHours;
     private Boolean autoCancel;
     private Boolean approvalRequired;
