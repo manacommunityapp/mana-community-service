@@ -28,8 +28,13 @@ public class GuestEntryPassService {
     private final AppUserRepository users;
     private final SecureRandom random = new SecureRandom();
 
+    /** For a recurring invite, maxEntries is the number of entries allowed each day. */
     public record CreateRequest(Long residentId, String guestName, String guestPhone, String validFrom,
-                                String validUntil, Integer maxEntries, String purpose) {
+                                String validUntil, Integer maxEntries, String purpose, Boolean recurring) {
+        public CreateRequest(Long residentId, String guestName, String guestPhone, String validFrom,
+                             String validUntil, Integer maxEntries, String purpose) {
+            this(residentId, guestName, guestPhone, validFrom, validUntil, maxEntries, purpose, false);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -59,7 +64,10 @@ public class GuestEntryPassService {
                     .filter(u -> u.getCommunity() != null && communityId.equals(u.getCommunity().getId()))
                     .orElseThrow(() -> new ResourceNotFoundException("Resident", request.residentId()));
         }
+        boolean recurring = Boolean.TRUE.equals(request.recurring());
         return passes.save(GuestEntryPass.builder()
+                .recurring(recurring)
+                .dailySeed(recurring ? newSeed() : null)
                 .communityId(communityId)
                 .residentId(host.getId())
                 .residentName(host.getFullName())
@@ -89,26 +97,69 @@ public class GuestEntryPassService {
         return scans.findByPassIdOrderByScannedAtDesc(own(user, id).getId());
     }
 
-    /** Admits a guest if the pass is live, then counts the entry. */
+    /** The code a recurring invite needs today; null for an ordinary pass. */
+    public String todayCode(GuestEntryPass pass, LocalDate day) {
+        return pass.isRecurring() && pass.getDailySeed() != null ? DailyCode.of(pass.getDailySeed(), day) : null;
+    }
+
+    /** Admits a guest if the pass is live, then counts the entry. A six-digit code is a recurring invite's code for today. */
     @Transactional
     public GuestEntryPass admit(AppUser guard, String passCode, String gate, LocalDateTime now) {
         CommunityStaff.require(guard);
-        GuestEntryPass pass = passes.findByCommunityIdAndPassCode(CommunityStaff.communityOf(guard),
-                        passCode == null ? "" : passCode.trim().toUpperCase())
-                .orElseThrow(() -> new InvalidInputException("No guest pass with this code."));
+        Long communityId = CommunityStaff.communityOf(guard);
+        String code = passCode == null ? "" : passCode.trim().toUpperCase();
+        GuestEntryPass pass = code.matches("[0-9]{6}") ? recurringFor(communityId, code, now) : byPassCode(communityId, code);
         if (!"ACTIVE".equals(pass.getStatus())) {
             throw new InvalidInputException("This pass is " + pass.getStatus().toLowerCase() + ".");
         }
         if (now.isBefore(pass.getValidFrom()) || now.isAfter(pass.getValidUntil())) {
             throw new InvalidInputException("This pass is not valid at this time.");
         }
-        pass.setUsedEntries(pass.getUsedEntries() + 1);
-        if (pass.getUsedEntries() >= pass.getMaxEntries()) {
-            pass.setStatus("USED");
+        if (pass.isRecurring()) {
+            LocalDate day = now.toLocalDate();
+            long today = scans.countByPassIdAndScannedAtBetween(pass.getId(), day.atStartOfDay(), day.plusDays(1).atStartOfDay());
+            if (today >= pass.getMaxEntries()) {
+                throw new InvalidInputException("The entries allowed today on this invite are used up.");
+            }
+            pass.setUsedEntries(pass.getUsedEntries() + 1);
+        } else {
+            pass.setUsedEntries(pass.getUsedEntries() + 1);
+            if (pass.getUsedEntries() >= pass.getMaxEntries()) {
+                pass.setStatus("USED");
+            }
         }
         scans.save(GuestEntryScan.builder()
                 .passId(pass.getId()).scannedAt(now).scannedBy(guard.getFullName()).gate(gate).build());
         return passes.save(pass);
+    }
+
+    private GuestEntryPass byPassCode(Long communityId, String code) {
+        GuestEntryPass pass = passes.findByCommunityIdAndPassCode(communityId, code)
+                .orElseThrow(() -> new InvalidInputException("No guest pass with this code."));
+        if (pass.isRecurring()) {
+            throw new InvalidInputException("This is a recurring invite. Ask the guest for today's six-digit code.");
+        }
+        return pass;
+    }
+
+    private GuestEntryPass recurringFor(Long communityId, String code, LocalDateTime now) {
+        List<GuestEntryPass> matches = passes.findByCommunityIdAndRecurringTrueAndStatus(communityId, "ACTIVE").stream()
+                .filter(p -> p.getDailySeed() != null && !now.isBefore(p.getValidFrom()) && !now.isAfter(p.getValidUntil()))
+                .filter(p -> DailyCode.of(p.getDailySeed(), now.toLocalDate()).equals(code))
+                .toList();
+        if (matches.isEmpty()) {
+            throw new InvalidInputException("No guest pass with this code.");
+        }
+        if (matches.size() > 1) {
+            throw new InvalidInputException("More than one invite has this code today. Ask the resident to create a new invite.");
+        }
+        return matches.get(0);
+    }
+
+    private String newSeed() {
+        byte[] bytes = new byte[24];
+        random.nextBytes(bytes);
+        return java.util.HexFormat.of().formatHex(bytes);
     }
 
     private GuestEntryPass own(AppUser user, Long id) {

@@ -11,4 +11,6 @@ public interface GuestEntryPassRepository extends JpaRepository<GuestEntryPass, 
     List<GuestEntryPass> findByCommunityIdAndResidentIdOrderByCreatedAtDesc(Long communityId, Long residentId);
 
     Optional<GuestEntryPass> findByCommunityIdAndPassCode(Long communityId, String passCode);
+
+    List<GuestEntryPass> findByCommunityIdAndRecurringTrueAndStatus(Long communityId, String status);
 }
