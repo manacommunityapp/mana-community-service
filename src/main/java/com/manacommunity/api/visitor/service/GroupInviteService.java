@@ -6,7 +6,11 @@ import com.manacommunity.api.visitor.entity.GroupInvite;
 import com.manacommunity.api.visitor.repository.GroupInviteRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.visitor.dto.GroupEntryView;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -52,16 +56,67 @@ public class GroupInviteService {
         return repo.save(invite);
     }
 
-    public GroupInvite checkInGuest(Long inviteId, Long guestId) {
-        GroupInvite invite = repo.findById(inviteId).orElseThrow(() -> new IllegalArgumentException("Group invite not found: " + inviteId));
-        if (invite.getGuests() != null) {
-            for (GroupGuest g : invite.getGuests()) {
-                if (g.getId().equals(guestId)) {
-                    g.setIsCheckedIn(true);
-                    break;
-                }
-            }
+    /** Guard looks up a group by the code the host shared. Only inside the guard's own community. */
+    @Transactional(readOnly = true)
+    public GroupEntryView lookupForGate(String code, Long gateCommunityId) {
+        GroupInvite invite = repo.findByPassCode(code == null ? "" : code.trim().toUpperCase())
+                .orElseThrow(() -> new IllegalArgumentException("No group invite with that code"));
+        assertGateAccess(invite, gateCommunityId);
+        return view(invite);
+    }
+
+    /**
+     * Admits one guest of a group. Only the invite's own community can do it, only while the
+     * invite is active and only on the event day; a guest cannot be admitted twice.
+     */
+    @Transactional
+    public GroupEntryView checkInGuest(Long inviteId, Long guestId, String guardName, String photo,
+                                       Long gateCommunityId) {
+        GroupInvite invite = repo.findById(inviteId)
+                .orElseThrow(() -> new IllegalArgumentException("Group invite not found: " + inviteId));
+        assertGateAccess(invite, gateCommunityId);
+        if (!"ACTIVE".equals(invite.getStatus())) {
+            throw new IllegalStateException("This group invite is " + invite.getStatus());
         }
-        return repo.save(invite);
+        if (invite.getEventDate() != null && !invite.getEventDate().equals(LocalDate.now())) {
+            throw new IllegalStateException("This group invite is for " + invite.getEventDate());
+        }
+        GroupGuest guest = invite.getGuests().stream()
+                .filter(g -> g.getId().equals(guestId)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Guest not part of this invite"));
+        if (Boolean.TRUE.equals(guest.getIsCheckedIn())) {
+            throw new IllegalStateException(guest.getName() + " is already checked in");
+        }
+        guest.setIsCheckedIn(true);
+        guest.setCheckedInAt(LocalDateTime.now());
+        guest.setCheckedInBy(guardName);
+        if (photo != null && !photo.isBlank()) guest.setEntryPhoto(photo);
+        repo.save(invite);
+        return view(invite);
+    }
+
+    private void assertGateAccess(GroupInvite invite, Long gateCommunityId) {
+        Long inviteCommunity = invite.getCommunity() != null ? invite.getCommunity().getId() : null;
+        if (gateCommunityId == null || inviteCommunity == null || !inviteCommunity.equals(gateCommunityId)) {
+            throw new AccessDeniedException("Group invite belongs to another community");
+        }
+    }
+
+    private GroupEntryView view(GroupInvite invite) {
+        List<GroupEntryView.Guest> guests = invite.getGuests().stream().map(g -> GroupEntryView.Guest.builder()
+                .id(g.getId()).name(g.getName()).vehicleNumber(g.getVehicleNumber())
+                .checkedIn(Boolean.TRUE.equals(g.getIsCheckedIn()))
+                .checkedInAt(g.getCheckedInAt() != null ? g.getCheckedInAt().toString() : null)
+                .hasEntryPhoto(g.hasEntryPhoto()).build()).toList();
+        AppUser host = invite.getHost();
+        return GroupEntryView.builder()
+                .inviteId(invite.getId()).title(invite.getTitle())
+                .eventDate(invite.getEventDate() != null ? invite.getEventDate().toString() : null)
+                .status(invite.getStatus())
+                .hostName(host != null ? host.getFullName() : null)
+                .flatNumber(host != null ? host.getFlatNo() : null)
+                .totalGuests(guests.size())
+                .checkedInCount((int) guests.stream().filter(GroupEntryView.Guest::isCheckedIn).count())
+                .guests(guests).build();
     }
 }

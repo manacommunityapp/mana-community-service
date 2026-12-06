@@ -61,6 +61,8 @@ public class VisitorPassController {
                         .gateOut(p.getGateOut())
                         .guardIn(p.getGuardIn())
                         .guardOut(p.getGuardOut())
+                        .towerArrivedAt(p.getTowerArrivedAt())
+                        .towerGuard(p.getTowerGuard())
                         .visitorPhoto(p.getVisitorPhoto())
                         .build();
             }
@@ -195,6 +197,29 @@ public class VisitorPassController {
         assertSameCommunity(principal, visitorPassService.getById(id));
         String photo = body != null ? body.get("visitorPhoto") : null;
         return ResponseEntity.ok(visitorPassService.checkIn(id, gate, guard, photo));
+    }
+
+    /** Visitors who are inside but not yet confirmed at the second (tower) checkpoint. */
+    @GetMapping("/awaiting-tower")
+    @PreAuthorize("hasAuthority('Manage Gate')")
+    public ResponseEntity<List<VisitorPassResponse>> awaitingTower(
+            @RequestParam(value = "flatPrefix", required = false) String flatPrefix,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if (communityId == null) return ResponseEntity.ok(List.of());
+        return ResponseEntity.ok(maskPhoneForGuard(visitorPassService.awaitingTower(communityId, flatPrefix)));
+    }
+
+    /** Guard at the tower lobby confirms the visitor arrived. */
+    @PutMapping("/{id}/tower-arrival")
+    @PreAuthorize("hasAuthority('Manage Gate')")
+    public ResponseEntity<VisitorPassResponse> towerArrival(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSameCommunity(principal, visitorPassService.getById(id));
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(visitorPassService.markTowerArrival(id, caller.getFullName()));
     }
 
     @PutMapping("/code/{passCode}/check-in")
