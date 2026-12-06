@@ -110,12 +110,26 @@ public class MaintenanceDuesController {
         List<Invoice> account = invoice.getResident() == null ? List.of()
                 : invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(invoice.getResident().getId());
         byte[] pdf = generator.generateMaintenanceInvoicePdf(invoice, com.manacommunity.api.finance.service.ArrearsReport
-                .before(invoice, account, settlements.paidFor(account)));
+                .before(invoice, account, settlements.paidFor(account)), brandingFor(invoice));
         return ResponseEntity.ok()
                 .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
                         "attachment; filename=\"invoice-" + invoice.getId() + ".pdf\"")
                 .contentType(org.springframework.http.MediaType.APPLICATION_PDF)
                 .body(pdf);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.office.BillingSettingsService billingSettings;
+
+    /** The society's own letterhead, footer and payment QR, when it has set them up. */
+    private com.manacommunity.api.finance.service.ErpPdfGeneratorService.InvoiceBranding brandingFor(Invoice invoice) {
+        if (billingSettings == null || invoice.getCommunity() == null) {
+            return null;
+        }
+        var settings = billingSettings.get(invoice.getCommunity().getId());
+        return new com.manacommunity.api.finance.service.ErpPdfGeneratorService.InvoiceBranding(
+                settings.getSocietyName(), settings.getAddress(), settings.getGstin(), settings.getFooterText(),
+                settings.getUpiId(), settings.isShowUpiQr());
     }
 
     @Data
@@ -664,6 +678,10 @@ public class MaintenanceDuesController {
         String reference = body != null && body.get("additionalChargeReference") != null
                 ? body.get("additionalChargeReference").toString() : null;
 
+        com.manacommunity.api.service.IdempotentBillingService.Target target =
+                new com.manacommunity.api.service.IdempotentBillingService.Target(
+                        body != null && body.get("tower") != null ? body.get("tower").toString() : null,
+                        body != null && body.get("occupancy") != null ? body.get("occupancy").toString() : null);
         if (billingRunService == null) {
             throw new IllegalStateException("Billing run service is unavailable.");
         }
@@ -686,7 +704,7 @@ public class MaintenanceDuesController {
                 commId, period.getMonthValue(), period.getYear(), reference,
                 new com.manacommunity.api.service.IdempotentBillingService.Charges(
                         ratePerSqft, flatRate, sinkingFund, waterCharges, parkingCharges, applyGst, false, dueDays),
-                vacant);
+                vacant, target);
         return ResponseEntity.ok(Map.of("generated", run.getProcessedFlats(), "failed", run.getFailedFlats(),
                 "runId", run.getId(), "status", run.getFailedFlats() > 0 ? "PARTIAL" : "SUCCESS",
                 "unbilledFlats", billingRunService.unbilledFlats(commId, vacant)));
