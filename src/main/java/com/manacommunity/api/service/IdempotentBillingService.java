@@ -77,6 +77,21 @@ public class IdempotentBillingService {
         public static final VacantFlats SKIP = new VacantFlats(false, null);
     }
 
+    /** Limits a run to one tower and/or one kind of resident (Owner or Tenant); blank means everyone. */
+    public record Target(String tower, String occupancy) {
+        public static final Target ALL = new Target(null, null);
+
+        public boolean limited() {
+            return (tower != null && !tower.isBlank()) || (occupancy != null && !occupancy.isBlank());
+        }
+
+        public boolean includes(AppUser user) {
+            boolean towerOk = tower == null || tower.isBlank() || tower.trim().equalsIgnoreCase(user.getTower());
+            boolean kindOk = occupancy == null || occupancy.isBlank() || occupancy.trim().equalsIgnoreCase(user.getOccupancyStatus());
+            return towerOk && kindOk;
+        }
+    }
+
     /** Registered flats a run with these settings would leave without an invoice. */
     @Transactional(readOnly = true)
     public List<String> unbilledFlats(Long communityId, VacantFlats vacant) {
@@ -127,6 +142,18 @@ public class IdempotentBillingService {
     @Transactional
     public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
                                               String additionalReference, Charges charges, VacantFlats vacant) {
+        return startOrResumeBillingRun(communityId, month, year, additionalReference, charges, vacant, Target.ALL);
+    }
+
+    /** A run for one tower or one kind of resident needs its own reference, so it cannot clash with the main run. */
+    @Transactional
+    public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
+                                              String additionalReference, Charges charges, VacantFlats vacant,
+                                              Target target) {
+        if (target.limited() && (additionalReference == null || additionalReference.isBlank())) {
+            throw new IllegalArgumentException(
+                    "A run for one tower or one kind of resident needs a reference, such as 'Tower A lift levy'.");
+        }
         if (canonicalBillingHelper == null) {
             throw new IllegalStateException("Billing is unavailable: flat resolution is not configured");
         }
@@ -144,11 +171,15 @@ public class IdempotentBillingService {
         List<CanonicalBillingHelper.BillableUnit> units = new java.util.ArrayList<>(
                 canonicalBillingHelper.resolveBillableUnits(
                         communityId, appUserRepo.findByCommunityIdAndIsActiveTrue(communityId)));
-        if (vacant.include() && flatRepo != null) {
+        if (target.limited()) {
+            units.removeIf(unit -> unit.billedTo() == null || !target.includes(unit.billedTo()));
+        } else if (vacant.include() && flatRepo != null) {
             units.addAll(vacantUnits(communityId, units, vacant).billable());
         }
         if (units.isEmpty()) {
-            throw new IllegalStateException("No flats to bill. Link residents to flats, or include vacant flats.");
+            throw new IllegalStateException(target.limited()
+                    ? "No flats match the tower or resident type you chose."
+                    : "No flats to bill. Link residents to flats, or include vacant flats.");
         }
 
         BillingRun run = existing.orElseGet(() -> billingRunRepo.save(BillingRun.builder()
