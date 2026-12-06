@@ -120,9 +120,17 @@ public class CommunityServiceImpl implements CommunityService {
         Community community = communityRepository.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("Community", id));
 
+        java.util.Set<String> canonicalRequested = modules == null
+                ? java.util.Set.of()
+                : modules.stream()
+                        .filter(java.util.Objects::nonNull)
+                        .map(com.manacommunity.api.constants.ModuleConstants::resolveCanonicalKey)
+                        .collect(java.util.stream.Collectors.toSet());
+
         var allModules = communityModuleRepo.findByCommunityIdOrderBySortOrderAsc(id);
         for (CommunityModule cm : allModules) {
-            boolean shouldEnable = modules != null && modules.contains(cm.getModuleKey());
+            boolean shouldEnable = canonicalRequested.contains(
+                    com.manacommunity.api.constants.ModuleConstants.resolveCanonicalKey(cm.getModuleKey()));
             cm.setIsEnabled(shouldEnable);
         }
         communityModuleRepo.saveAll(allModules);

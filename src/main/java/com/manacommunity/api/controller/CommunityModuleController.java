@@ -2,6 +2,7 @@ package com.manacommunity.api.controller;
 
 import com.manacommunity.api.dto.CommunityModuleBulkRequest;
 import com.manacommunity.api.dto.CommunityModuleResponse;
+import com.manacommunity.api.dto.ModuleCatalogResponse;
 import com.manacommunity.api.service.CommunityModuleService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +19,12 @@ import java.util.Map;
 public class CommunityModuleController {
 
     private final CommunityModuleService communityModuleService;
+
+    @GetMapping("/catalog")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ModuleCatalogResponse> getCatalog() {
+        return ResponseEntity.ok(communityModuleService.getCatalog());
+    }
 
     @GetMapping("/{communityId}")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")

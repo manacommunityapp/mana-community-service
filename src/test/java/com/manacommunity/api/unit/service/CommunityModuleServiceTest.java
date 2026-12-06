@@ -125,4 +125,37 @@ class CommunityModuleServiceTest {
         assertThat(response.moduleLabel()).isEqualTo("Entertainment & Movies");
         verify(communityModuleRepository).save(any(CommunityModule.class));
     }
+
+    @Test
+    @DisplayName("isModuleEnabled resolves alias keys to their canonical module")
+    void isModuleEnabledResolvesAlias() {
+        when(communityModuleRepository.existsByCommunityId(1L)).thenReturn(true);
+        when(communityModuleRepository.isModuleEnabled(1L, "ENTERTAINMENT")).thenReturn(true);
+
+        assertThat(communityModuleService.isModuleEnabled(1L, "MOVIES")).isTrue();
+    }
+
+    @Test
+    @DisplayName("initializeModulesForCommunity backfills missing v2 modules and inherits enabled state from legacy parents")
+    void initializeModulesBackfillsExistingCommunity() {
+        Community community = TestDataBuilder.community();
+        when(communityModuleRepository.existsByCommunityId(1L)).thenReturn(true);
+        when(communityModuleRepository.findByCommunityIdOrderBySortOrderAsc(1L)).thenReturn(List.of(
+                CommunityModule.builder().moduleKey("VISITORS").isEnabled(true).build(),
+                CommunityModule.builder().moduleKey("FINANCE_MGMT").isEnabled(false).build()
+        ));
+        when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
+
+        communityModuleService.initializeModulesForCommunity(1L);
+
+        ArgumentCaptor<List<CommunityModule>> listCaptor = ArgumentCaptor.forClass(List.class);
+        verify(communityModuleRepository).saveAll(listCaptor.capture());
+
+        List<CommunityModule> added = listCaptor.getValue();
+        assertThat(added).noneMatch(cm -> "VISITORS".equals(cm.getModuleKey()) || "FINANCE_MGMT".equals(cm.getModuleKey()));
+        assertThat(added).anyMatch(cm -> "PARKING".equals(cm.getModuleKey()) && Boolean.TRUE.equals(cm.getIsEnabled()));
+        assertThat(added).anyMatch(cm -> "GUARDS".equals(cm.getModuleKey()) && Boolean.TRUE.equals(cm.getIsEnabled()));
+        assertThat(added).anyMatch(cm -> "PAYMENTS".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
+        assertThat(added).anyMatch(cm -> "CPOS".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
+    }
 }

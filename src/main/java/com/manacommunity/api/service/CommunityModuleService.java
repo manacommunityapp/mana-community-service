@@ -2,11 +2,14 @@ package com.manacommunity.api.service;
 
 import com.manacommunity.api.dto.CommunityModuleBulkRequest;
 import com.manacommunity.api.dto.CommunityModuleResponse;
+import com.manacommunity.api.dto.ModuleCatalogResponse;
 import com.manacommunity.api.exception.ModuleNotEnabledException;
 
 import java.util.List;
 
 public interface CommunityModuleService {
+
+    ModuleCatalogResponse getCatalog();
 
     List<CommunityModuleResponse> getModulesForCommunity(Long communityId);
 
