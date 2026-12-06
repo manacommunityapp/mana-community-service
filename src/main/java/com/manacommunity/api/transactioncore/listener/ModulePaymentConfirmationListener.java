@@ -1,5 +1,10 @@
 package com.manacommunity.api.transactioncore.listener;
 
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import com.manacommunity.api.payments.model.PaymentReferenceType;
+import com.manacommunity.api.payments.model.PaymentOrderStatus;
+import com.manacommunity.api.payments.model.PaymentGateway;
 import com.manacommunity.api.booking.entity.enums.PaymentStatus;
 import com.manacommunity.api.booking.repository.ResourceBookingRepository;
 import com.manacommunity.api.commerce.core.repository.CommerceOrderRepository;
@@ -44,16 +49,23 @@ public class ModulePaymentConfirmationListener {
     private final TripBookingRepository               tripBookingRepo;
     private final com.manacommunity.api.homeservice.repository.HomeServiceBookingRepository homeServiceBookingRepo;
     private final com.manacommunity.api.sports.repository.SportsEventRegistrationRepository sportsRegistrationRepo;
-    private final com.manacommunity.api.repository.InvoiceRepository invoiceRepo;
+    private final com.manacommunity.api.finance.service.InvoiceSettlementService invoiceSettlements;
+    private final com.manacommunity.api.payments.service.PayablePricing pricing;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onPaymentCaptured(GatewayPaymentCapturedEvent event) {
         try {
             PaymentOrder order = paymentOrderRepository.findById(event.getInternalOrderId())
+                    .filter(event::refersTo)
                     .orElse(null);
-            if (order == null) {
-                log.warn("[ModuleConfirm] PaymentOrder {} not found — cannot update module entity",
-                        event.getInternalOrderId());
+            if (order == null || order.getStatus() != PaymentOrderStatus.SUCCESS) {
+                log.debug("[ModuleConfirm] Event {} is not for a successful ledger order", event.getInternalOrderId());
+                return;
+            }
+            if (!mayConfirm(order)) {
+                log.warn("[ModuleConfirm] Payment order {} does not cover {} {}; record left unpaid",
+                        order.getId(), order.getReferenceType(), order.getReferenceId());
                 return;
             }
 
@@ -103,7 +115,7 @@ public class ModulePaymentConfirmationListener {
                     });
 
                 case TRIP_SETTLEMENT ->
-                    tripBookingRepo.findById(String.valueOf(order.getReferenceId())).ifPresent(tb -> {
+                    pricing.tripBooking(order.getPayerUserId(), order.getReferenceId()).ifPresent(tb -> {
                         tb.setPaymentOrderId(order.getId());
                         tb.setPaymentStatus("PAID");
                         tripBookingRepo.save(tb);
@@ -126,12 +138,8 @@ public class ModulePaymentConfirmationListener {
                     });
 
                 case MAINTENANCE_BILL ->
-                    invoiceRepo.findById(order.getReferenceId()).ifPresent(inv -> {
-                        inv.setStatus("PAID");
-                        inv.setPaidAt(java.time.LocalDateTime.now());
-                        invoiceRepo.save(inv);
-                        log.info("[ModuleConfirm] Maintenance invoice {} marked PAID", order.getReferenceId());
-                    });
+                    // PAID only once the ledger covers the total; anything less is a part payment.
+                    invoiceSettlements.refresh(order.getReferenceId());
 
                 case BBPS_BILL ->
                     log.info("[ModuleConfirm] BBPS bill {} payment captured — bbps_bill_fetch updated via BbpsController callback",
@@ -148,9 +156,15 @@ public class ModulePaymentConfirmationListener {
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onPaymentFailed(GatewayPaymentFailedEvent event) {
         if (event.getReferenceType() == null) return;
         try {
+            PaymentOrder failed = paymentOrderRepository.findById(event.getInternalOrderId()).orElse(null);
+            // A failed attempt must not undo a record that other payments already cover.
+            if (failed == null || (pricing.supports(failed.getReferenceType()) && pricing.covered(failed))) {
+                return;
+            }
             switch (event.getReferenceType()) {
                 case EVENT_REGISTRATION, POOJA_BOOKING ->
                     eventRegistrationRepo.findById(event.getReferenceId()).ifPresent(reg -> {
@@ -204,7 +218,7 @@ public class ModulePaymentConfirmationListener {
                     });
 
                 case TRIP_SETTLEMENT ->
-                    tripBookingRepo.findById(String.valueOf(event.getReferenceId())).ifPresent(tb -> {
+                    pricing.tripBooking(failed.getPayerUserId(), event.getReferenceId()).ifPresent(tb -> {
                         tb.setPaymentStatus("PAYMENT_FAILED");
                         tripBookingRepo.save(tb);
                         log.info("[ModuleConfirm] Trip booking {} marked PAYMENT_FAILED", event.getReferenceId());
@@ -223,11 +237,8 @@ public class ModulePaymentConfirmationListener {
                     });
 
                 case MAINTENANCE_BILL ->
-                    invoiceRepo.findById(event.getReferenceId()).ifPresent(inv -> {
-                        inv.setStatus("UNPAID");
-                        invoiceRepo.save(inv);
-                        log.warn("[ModuleConfirm] Payment failed for maintenance invoice {}", event.getReferenceId());
-                    });
+                    // A failed attempt takes nothing away from earlier payments.
+                    log.warn("[ModuleConfirm] Payment failed for maintenance invoice {}", event.getReferenceId());
 
                 default ->
                     log.debug("[ModuleConfirm] No failure handler for referenceType={}", event.getReferenceType());
@@ -236,5 +247,25 @@ public class ModulePaymentConfirmationListener {
             log.error("[ModuleConfirm] onPaymentFailed error for payment order {}: {}",
                     event.getInternalOrderId(), e.getMessage(), e);
         }
+    }
+
+    /**
+     * Maintenance is reconciled from the ledger and utility bills carry no record here. A priced record
+     * needs payments covering its price. A type without a price is confirmed only on a payment the
+     * office recorded itself, for a record of its own community.
+     */
+    private boolean mayConfirm(PaymentOrder order) {
+        PaymentReferenceType type = order.getReferenceType();
+        if (type == PaymentReferenceType.MAINTENANCE_BILL || type == PaymentReferenceType.BBPS_BILL) {
+            return true;
+        }
+        if (pricing.supports(type)) {
+            return pricing.covered(order);
+        }
+        return order.getGateway() == PaymentGateway.MANUAL
+                && type == PaymentReferenceType.SPORTS_REGISTRATION
+                && sportsRegistrationRepo.findById(order.getReferenceId())
+                        .map(r -> r.getCommunity() != null && order.getCommunityId().equals(r.getCommunity().getId()))
+                        .orElse(false);
     }
 }

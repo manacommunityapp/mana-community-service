@@ -38,6 +38,11 @@ public class ErpPdfGeneratorService {
     public record InvoiceLineRow(String description, String hsnSac, BigDecimal amount) {}
 
     public byte[] generateMaintenanceInvoicePdf(Invoice inv) {
+        return generateMaintenanceInvoicePdf(inv, BigDecimal.ZERO);
+    }
+
+    /** @param arrears still unpaid on this account's earlier invoices; shown with the amount now payable */
+    public byte[] generateMaintenanceInvoicePdf(Invoice inv, BigDecimal arrears) {
         BigDecimal taxable = safe(inv.getTaxableAmount());
         BigDecimal cgst = safe(inv.getCgst());
         BigDecimal sgst = safe(inv.getSgst());
@@ -57,7 +62,7 @@ public class ErpPdfGeneratorService {
                 residentName + " (Unit " + flatNo + ")",
                 inv.getStatus() != null ? inv.getStatus() : "UNPAID",
                 List.of(new InvoiceLineRow("Society Maintenance & Community Charges", "9995", taxable)),
-                taxable, cgst, sgst, total);
+                taxable, cgst, sgst, total, safe(arrears));
     }
 
     public byte[] generateCfbosInvoicePdf(CfbosInvoice inv) {
@@ -94,6 +99,22 @@ public class ErpPdfGeneratorService {
                                         BigDecimal cgst,
                                         BigDecimal sgst,
                                         BigDecimal totalAmount) {
+        return generateTaxInvoicePdf(issuerName, invoiceNumber, invoiceDate, dueDate, billTo, status, lines,
+                taxable, cgst, sgst, totalAmount, BigDecimal.ZERO);
+    }
+
+    private byte[] generateTaxInvoicePdf(String issuerName,
+                                         String invoiceNumber,
+                                         LocalDate invoiceDate,
+                                         LocalDate dueDate,
+                                         String billTo,
+                                         String status,
+                                         List<InvoiceLineRow> lines,
+                                         BigDecimal taxable,
+                                         BigDecimal cgst,
+                                         BigDecimal sgst,
+                                         BigDecimal totalAmount,
+                                         BigDecimal arrears) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Document doc = new Document(PageSize.A4, 36, 36, 40, 36);
         try {
@@ -132,7 +153,13 @@ public class ErpPdfGeneratorService {
             doc.add(table);
             doc.add(new Paragraph(" "));
             doc.add(new Paragraph("Subtotal / Taxable Base: INR " + formatMoney(taxable), BODY_FONT));
-            doc.add(new Paragraph("Total Payable: INR " + formatMoney(totalAmount), LABEL_FONT));
+            if (arrears.signum() > 0) {
+                doc.add(new Paragraph("This Invoice: INR " + formatMoney(totalAmount), LABEL_FONT));
+                doc.add(new Paragraph("Unpaid From Earlier Invoices: INR " + formatMoney(arrears), BODY_FONT));
+                doc.add(new Paragraph("Total Outstanding Including Arrears: INR " + formatMoney(safe(totalAmount).add(arrears)), LABEL_FONT));
+            } else {
+                doc.add(new Paragraph("Total Payable: INR " + formatMoney(totalAmount), LABEL_FONT));
+            }
         } finally {
             doc.close();
         }

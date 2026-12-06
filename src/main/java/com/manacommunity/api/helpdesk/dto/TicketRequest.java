@@ -33,4 +33,7 @@ public class TicketRequest {
 
     @Size(max = 80)
     private String subCategory;
+
+    /** One of the society's own categories; it sets the built-in category and department. */
+    private Long categoryId;
 }

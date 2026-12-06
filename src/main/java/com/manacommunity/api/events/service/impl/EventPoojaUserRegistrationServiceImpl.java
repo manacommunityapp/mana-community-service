@@ -43,6 +43,10 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
     private final EventPoojaBookingParticipantRepository participantRepository;
     private final ObjectMapper objectMapper;
 
+    /** Without it a member's booking is treated as having no price on record. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.manacommunity.api.events.service.EventFeeResolver fees;
+
     public EventPoojaUserRegistrationServiceImpl(
             EventPoojaUserRegistrationRepository repository,
             CommunityRepository communityRepository,
@@ -197,23 +201,10 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
             registration.setStatus("CONFIRMED");
         }
 
-        if (registration.getBookingFee() != null) {
-            registration.setBookingFee(Math.max(0.0, registration.getBookingFee()));
-        } else {
-            registration.setBookingFee(0.0);
-        }
-
         if (registration.getDevoteeCount() != null) {
             registration.setDevoteeCount(Math.max(1, registration.getDevoteeCount()));
         } else {
             registration.setDevoteeCount(1);
-        }
-
-        if (registration.getBookingFee() <= 0.0) {
-            registration.setPaymentStatus("FREE");
-            registration.setPaymentMethod("Free Seva");
-        } else if (registration.getPaymentStatus() == null) {
-            registration.setPaymentStatus("PAID");
         }
 
         // Auto-populate poojaSevaTimeSlotsId from the schedule when the booking engine path is used
@@ -259,6 +250,20 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
         }
         registration.setOverrideUsed(adminOverride);
 
+        if (adminOverride || isAdmin) {
+            // The office may set the fee and record what has been collected.
+            registration.setBookingFee(registration.getBookingFee() != null
+                    ? Math.max(0.0, registration.getBookingFee()) : 0.0);
+            if (registration.getBookingFee() <= 0.0) {
+                registration.setPaymentStatus("FREE");
+                registration.setPaymentMethod("Free Seva");
+            } else if (registration.getPaymentStatus() == null || "FREE".equals(registration.getPaymentStatus())) {
+                registration.setPaymentStatus("PAID");
+            }
+        } else {
+            priceForMember(registration);
+        }
+
         EventPoojaUserRegistration saved = repository.save(registration);
 
         // Confirm the pre-hold so capacity is counted as confirmed, not reserved
@@ -283,6 +288,10 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
             throw new org.springframework.security.access.AccessDeniedException("You can only update your own pooja registrations.");
         }
 
+        int peopleBefore = headCount(existing);
+        Long sevaBefore = existing.getPoojaSevaId();
+        Long scheduleBefore = existing.getScheduleId();
+
         if (patch.getParticipantName() != null && !patch.getParticipantName().isBlank()) {
             existing.setParticipantName(patch.getParticipantName());
         }
@@ -300,8 +309,8 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
         if (patch.getVenue() != null) existing.setVenue(patch.getVenue());
         if (patch.getMandap() != null) existing.setMandap(patch.getMandap());
         if (patch.getPanditName() != null) existing.setPanditName(patch.getPanditName());
-        if (patch.getBookingFee() != null) existing.setBookingFee(patch.getBookingFee());
-        if (patch.getPaymentStatus() != null) existing.setPaymentStatus(patch.getPaymentStatus());
+        if (isAdmin && patch.getBookingFee() != null) existing.setBookingFee(patch.getBookingFee());
+        if (isAdmin && patch.getPaymentStatus() != null) existing.setPaymentStatus(patch.getPaymentStatus());
         if (patch.getPaymentMethod() != null) existing.setPaymentMethod(patch.getPaymentMethod());
         if (patch.getPrasadamMode() != null) existing.setPrasadamMode(patch.getPrasadamMode());
         if (patch.getStatus() != null && !patch.getStatus().isBlank()) {
@@ -368,6 +377,12 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
                             });
                 }
             } catch (Exception ignored) {}
+        }
+
+        if (!isAdmin && (headCount(existing) != peopleBefore
+                || !java.util.Objects.equals(sevaBefore, existing.getPoojaSevaId())
+                || !java.util.Objects.equals(scheduleBefore, existing.getScheduleId()))) {
+            reprice(existing, peopleBefore);
         }
 
         EventPoojaUserRegistration saved = repository.save(existing);
@@ -623,4 +638,66 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
         Object v = map.get(key);
         return v instanceof String s ? s.trim() : null;
     }
+    private int headCount(EventPoojaUserRegistration registration) {
+        return EventBookingRegistrationServiceImpl.computeDevoteeCount(
+                registration.getDevoteeCount(), registration.getAttendingDevotees(), null);
+    }
+
+    /** The slot's own seva decides the price; ids sent alongside it cannot pick a cheaper one. */
+    private java.util.Optional<com.manacommunity.api.events.service.EventFeeResolver.Quote> quoteFor(
+            EventPoojaUserRegistration registration) {
+        if (fees == null) {
+            return java.util.Optional.empty();
+        }
+        Long sevaId = null;
+        if (registration.getScheduleId() != null) {
+            sevaId = scheduleRepository.findById(registration.getScheduleId())
+                    .map(s -> s.getPoojaSeva() != null ? s.getPoojaSeva().getId() : null)
+                    .orElse(null);
+        }
+        if (sevaId == null) {
+            sevaId = registration.getPoojaSevaId();
+        }
+        if (sevaId != null) {
+            registration.setPoojaSevaId(sevaId);
+            return fees.quote("pooja-" + sevaId);
+        }
+        return fees.quote(registration.getActivityId());
+    }
+
+    private void priceForMember(EventPoojaUserRegistration registration) {
+        var quote = quoteFor(registration);
+        var charge = com.manacommunity.api.events.service.EventFeeResolver.chargeFor(quote, headCount(registration),
+                com.manacommunity.api.events.service.EventFeeResolver.hasText(registration.getTransactionId())
+                        || com.manacommunity.api.events.service.EventFeeResolver.hasText(registration.getPaymentReceiptUrl()));
+        registration.setBookingFee(charge.fee());
+        registration.setPaymentStatus(charge.paymentStatus());
+        if ("FREE".equals(charge.paymentStatus())) {
+            registration.setPaymentMethod("Free Seva");
+        } else if ("Free Seva".equals(registration.getPaymentMethod())) {
+            registration.setPaymentMethod(null);
+        }
+        quote.map(q -> q.title())
+                .filter(com.manacommunity.api.events.service.EventFeeResolver::hasText)
+                .filter(t -> !com.manacommunity.api.events.service.EventFeeResolver.hasText(registration.getPoojaSlotName()))
+                .ifPresent(registration::setPoojaSlotName);
+    }
+
+    private void reprice(EventPoojaUserRegistration registration, int peopleBefore) {
+        var quote = quoteFor(registration);
+        var charge = com.manacommunity.api.events.service.EventFeeResolver.chargeFor(quote, headCount(registration), false);
+        double current = registration.getBookingFee() != null ? registration.getBookingFee() : 0.0;
+        if ("PAID".equalsIgnoreCase(registration.getPaymentStatus())) {
+            if (quote.isPresent() ? charge.fee() > current : headCount(registration) > peopleBefore) {
+                throw new IllegalStateException(
+                        "This registration is already paid. Ask the event office to add people or change the seva.");
+            }
+        } else if (quote.isPresent()) {
+            registration.setBookingFee(charge.fee());
+            registration.setPaymentStatus(charge.fee() <= 0 ? "FREE" : "PENDING");
+        } else if (headCount(registration) > peopleBefore) {
+            registration.setPaymentStatus("PENDING");
+        }
+    }
+
 }

@@ -27,9 +27,9 @@ public class FoodOrderService {
     private final FoodGroupOrderRepository groupOrderRepo;
     private final FoodGroupOrderParticipantRepository participantRepo;
     private final FoodOrderRefundRepository refundRepo;
+    private final FoodOrderPricing pricing;
 
     @Transactional
-    @SuppressWarnings("unchecked")
     public Map<String, Object> placeOrder(Long communityId, Map<String, Object> request, AppUser user) {
         Community community = user.getCommunity();
         String orderNumber = "ORD-" + System.currentTimeMillis() + "-" + String.format("%04d", new Random().nextInt(10000));
@@ -43,29 +43,29 @@ public class FoodOrderService {
                 .community(community)
                 .build();
 
-        if (request.containsKey("providerType")) {
-            order.setProviderType(FoodOrder.ProviderType.valueOf((String) request.get("providerType")));
+        // Older app builds name the home chef as restaurantId and send no provider type.
+        Object providerId = request.get("providerId") != null ? request.get("providerId") : request.get("restaurantId");
+        if (providerId != null) {
+            order.setProviderId(Long.valueOf(providerId.toString().trim()));
         }
-        if (request.containsKey("providerId")) {
-            order.setProviderId(Long.valueOf(request.get("providerId").toString()));
+        if (request.get("providerType") != null) {
+            order.setProviderType(FoodOrder.ProviderType.valueOf(request.get("providerType").toString()));
+        } else if (request.get("restaurantId") != null) {
+            order.setProviderType(FoodOrder.ProviderType.HOME_CHEF);
         }
+
+        // Every amount comes from the menu. No provider holds a tax, delivery fee or discount rate yet.
+        List<FoodOrderPricing.Line> lines = pricing.price(order.getProviderType(), order.getProviderId(),
+                community.getId(), request.get("items"));
+        BigDecimal subtotal = lines.stream().map(FoodOrderPricing.Line::total).reduce(BigDecimal.ZERO, BigDecimal::add);
+        order.setSubtotal(subtotal);
+        order.setTax(BigDecimal.ZERO);
+        order.setDeliveryFee(BigDecimal.ZERO);
+        order.setDiscount(BigDecimal.ZERO);
+        order.setTotalAmount(subtotal);
+
         if (request.containsKey("orderType")) {
             order.setOrderType(FoodOrder.OrderType.valueOf((String) request.get("orderType")));
-        }
-        if (request.containsKey("subtotal")) {
-            order.setSubtotal(new BigDecimal(request.get("subtotal").toString()));
-        }
-        if (request.containsKey("tax")) {
-            order.setTax(new BigDecimal(request.get("tax").toString()));
-        }
-        if (request.containsKey("deliveryFee")) {
-            order.setDeliveryFee(new BigDecimal(request.get("deliveryFee").toString()));
-        }
-        if (request.containsKey("discount")) {
-            order.setDiscount(new BigDecimal(request.get("discount").toString()));
-        }
-        if (request.containsKey("totalAmount")) {
-            order.setTotalAmount(new BigDecimal(request.get("totalAmount").toString()));
         }
         if (request.containsKey("paymentMethod")) {
             order.setPaymentMethod((String) request.get("paymentMethod"));
@@ -100,22 +100,18 @@ public class FoodOrderService {
 
         FoodOrder savedOrder = orderRepo.save(order);
 
-        if (request.containsKey("items")) {
-            List<Map<String, Object>> items = (List<Map<String, Object>>) request.get("items");
-            for (Map<String, Object> itemReq : items) {
-                FoodOrderItem orderItem = FoodOrderItem.builder()
-                        .order(savedOrder)
-                        .itemId(itemReq.containsKey("itemId") ? Long.valueOf(itemReq.get("itemId").toString()) : null)
-                        .itemName((String) itemReq.get("itemName"))
-                        .quantity(itemReq.containsKey("quantity") ? (Integer) itemReq.get("quantity") : 1)
-                        .unitPrice(itemReq.containsKey("unitPrice") ? new BigDecimal(itemReq.get("unitPrice").toString()) : null)
-                        .totalPrice(itemReq.containsKey("totalPrice") ? new BigDecimal(itemReq.get("totalPrice").toString()) : null)
-                        .variantName((String) itemReq.get("variantName"))
-                        .specialInstructions((String) itemReq.get("specialInstructions"))
-                        .isVeg(itemReq.containsKey("isVeg") ? (Boolean) itemReq.get("isVeg") : null)
-                        .build();
-                orderItemRepo.save(orderItem);
-            }
+        for (FoodOrderPricing.Line line : lines) {
+            orderItemRepo.save(FoodOrderItem.builder()
+                    .order(savedOrder)
+                    .itemId(line.itemId())
+                    .itemName(line.name())
+                    .quantity(line.quantity())
+                    .unitPrice(line.unitPrice())
+                    .totalPrice(line.total())
+                    .variantName(line.variantName())
+                    .specialInstructions(line.instructions())
+                    .isVeg(line.veg())
+                    .build());
         }
 
         return toResponse(savedOrder);
@@ -328,9 +324,20 @@ public class FoodOrderService {
         FoodOrder order = orderRepo.findByIdAndCommunityId(orderId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order", orderId));
 
+        if (order.getUser() == null || !order.getUser().getId().equals(userId)) {
+            throw new ResourceNotFoundException("Order", orderId);
+        }
+        BigDecimal amount = request.get("amount") != null
+                ? new BigDecimal(request.get("amount").toString()) : order.getTotalAmount();
+        if (amount == null || amount.signum() <= 0 || order.getTotalAmount() == null
+                || amount.compareTo(order.getTotalAmount()) > 0) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "A refund cannot be more than the order total.");
+        }
+
         FoodOrderRefund refund = FoodOrderRefund.builder()
                 .order(order)
-                .amount(request.containsKey("amount") ? new BigDecimal(request.get("amount").toString()) : order.getTotalAmount())
+                .amount(amount)
                 .reason((String) request.get("reason"))
                 .status(FoodOrderRefund.RefundStatus.REQUESTED)
                 .refundMethod((String) request.get("refundMethod"))

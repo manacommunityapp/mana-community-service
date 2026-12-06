@@ -52,7 +52,7 @@ public class CommunityInsightsService {
 
         // Open complaints from helpdesk
         List<Ticket> openTickets = ticketRepo.findByCommunityAndStatuses(
-                communityId, List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS));
+                communityId, List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS, Ticket.TicketStatus.ON_HOLD));
         s.setOpenComplaints(openTickets.size());
 
         // Average resolution hours for recently resolved tickets (last 30 days)

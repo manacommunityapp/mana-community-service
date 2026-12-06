@@ -28,6 +28,7 @@ import java.util.stream.Collectors;
 public class VisitorPassController {
 
     private final VisitorPassService visitorPassService;
+    private final com.manacommunity.api.visitor.service.VisitorCallService visitorCallService;
     private final LoggedInUserService loggedInUserService;
     private final PiiMaskingService piiMaskingService;
 
@@ -325,6 +326,14 @@ public class VisitorPassController {
         String reason = body != null ? body.get("reason") : null;
         visitorPassService.sendOverstayAlert(id, reason);
         return ResponseEntity.ok(Map.of("success", true, "message", "Overstay alert dispatched."));
+    }
+
+    @PostMapping("/{id}/call-resident")
+    @PreAuthorize("hasAuthority('Manage Gate')")
+    public ResponseEntity<com.manacommunity.api.visitor.service.VisitorCallService.CallOutcome> callResident(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(visitorCallService.callResident(id, loggedInUserService.resolve(principal)));
     }
 
     @GetMapping("/{id}/approval-status")

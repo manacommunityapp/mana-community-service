@@ -52,7 +52,7 @@ public class GuardianAlertSender {
                 + request.getFlatNumber() + ")"
                 + (request.getCompanionName() != null && !request.getCompanionName().isBlank()
                         ? " with " + request.getCompanionName() : "")
-                + " and needs your approval to leave. Please call the gate to approve or deny.";
+                + " and needs your approval to leave. Approve or deny in the app, or call the gate.";
 
         if (entry.getMethod() == EscalationMethod.IVR_CALL) {
             deliverCall(entry, title, message);
@@ -88,7 +88,7 @@ public class GuardianAlertSender {
         if (entry.getMethod() != EscalationMethod.SMS && user.isPresent()
                 && dispatcher.alertUser(user.get().getId(), NotificationCategory.EMERGENCY_SOS, title, message,
                         Map.of("exitRequestId", entry.getExitRequestId(), "guardianId", entry.getGuardianId()),
-                        "/child-security")) {
+                        "/child/approvals")) {
             return true;
         }
         return dispatcher.alertPhone(entry.getGuardianPhone(), message);

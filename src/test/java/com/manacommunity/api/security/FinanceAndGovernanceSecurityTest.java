@@ -93,7 +93,9 @@ class FinanceAndGovernanceSecurityTest {
     @BeforeEach
     void setUp() {
         duesController = new MaintenanceDuesController(
-                invoiceRepository, appUserRepository, glRepository, walletService, razorpayProperties);
+                invoiceRepository, appUserRepository, glRepository, walletService, razorpayProperties,
+                new com.manacommunity.api.finance.service.InvoiceSettlementService(invoiceRepository,
+                        org.mockito.Mockito.mock(com.manacommunity.api.payments.repository.PaymentOrderRepository.class)));
 
         governanceController = new GovernanceController(
                 meetingRepo, proposalRepo, ballotRepo, resolutionRepo, vaultRepo);

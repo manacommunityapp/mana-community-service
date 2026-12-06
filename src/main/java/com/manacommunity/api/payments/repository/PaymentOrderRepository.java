@@ -23,10 +23,23 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
 
     boolean existsByIdempotencyKey(String idempotencyKey);
 
+    boolean existsByGatewayPaymentIdAndStatus(String gatewayPaymentId, PaymentOrderStatus status);
+
+    /** Net amount collected per maintenance invoice: rows of (invoice id, amount). */
+    @Query("SELECT p.referenceId, SUM(p.amount - p.refundedAmount) FROM PaymentOrder p " +
+           "WHERE p.referenceType = com.manacommunity.api.payments.model.PaymentReferenceType.MAINTENANCE_BILL " +
+           "AND p.referenceId IN :ids " +
+           "AND p.status IN (com.manacommunity.api.payments.model.PaymentOrderStatus.SUCCESS, " +
+           "com.manacommunity.api.payments.model.PaymentOrderStatus.PARTIALLY_REFUNDED) " +
+           "GROUP BY p.referenceId")
+    List<Object[]> sumPaidForInvoices(@Param("ids") java.util.Collection<Long> ids);
+
     List<PaymentOrder> findByReferenceTypeAndReferenceId(
             PaymentReferenceType referenceType, Long referenceId);
 
     Page<PaymentOrder> findByCommunityId(Long communityId, Pageable pageable);
+
+    List<PaymentOrder> findByCommunityIdAndReferenceType(Long communityId, PaymentReferenceType referenceType);
 
     Page<PaymentOrder> findByCommunityIdAndStatus(
             Long communityId, PaymentOrderStatus status, Pageable pageable);

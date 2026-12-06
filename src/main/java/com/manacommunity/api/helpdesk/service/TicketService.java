@@ -57,6 +57,12 @@ public class TicketService {
     private final UnifiedNotificationService notificationService;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.DuesRestrictionService duesRestrictions;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.helpdesk.repository.HelpdeskCategoryRepository societyCategories;
+
     private static final Set<String> MANAGER_ROLES = Set.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "HELPDESK_ADMIN", "MANAGER");
 
     private static boolean hasManagerRole(AppUser user) {
@@ -94,14 +100,14 @@ public class TicketService {
     @Transactional(readOnly = true)
     public List<TicketResponse> getOpenTickets(Long communityId) {
         return repo.findByCommunityAndStatuses(communityId,
-                        List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS))
+                        List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS, Ticket.TicketStatus.ON_HOLD))
                 .stream().map(ticket -> toResponse(ticket, false)).toList();
     }
 
     @Transactional(readOnly = true)
     public Page<TicketResponse> getOpenTickets(Long communityId, Pageable pageable) {
         return repo.findByCommunityAndStatuses(communityId,
-                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS), pageable).map(ticket -> toResponse(ticket, false));
+                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS, Ticket.TicketStatus.ON_HOLD), pageable).map(ticket -> toResponse(ticket, false));
     }
 
     @Transactional(readOnly = true)
@@ -120,7 +126,7 @@ public class TicketService {
         LocalDateTime monthStart = LocalDateTime.now().withDayOfMonth(1).toLocalDate().atStartOfDay();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("openTickets", repo.countByRaisedByIdAndStatusIn(userId,
-                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS)));
+                List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS, Ticket.TicketStatus.ON_HOLD)));
         result.put("resolvedThisMonth", repo.countRecentlyResolvedByResident(userId,
                 List.of(Ticket.TicketStatus.RESOLVED, Ticket.TicketStatus.CLOSED), monthStart));
         result.put("avgResolutionDays", null);
@@ -164,6 +170,17 @@ public class TicketService {
 
     @Transactional
     public TicketResponse create(TicketRequest req, AppUser user, Community community) {
+        com.manacommunity.api.helpdesk.entity.HelpdeskCategory own = null;
+        if (req.getCategoryId() != null) {
+            if (societyCategories == null || community == null) {
+                throw new IllegalArgumentException("Society categories are unavailable.");
+            }
+            own = societyCategories.findByIdAndCommunityId(req.getCategoryId(), community.getId())
+                    .filter(com.manacommunity.api.helpdesk.entity.HelpdeskCategory::isActive)
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown category."));
+            req.setCategory(own.getBaseCategory().name());
+            req.setSubCategory(own.getName());
+        }
         // AI Triage and Safety Classification
         AiClassificationResult aiResult = aiClassificationEngine.classifyTicket(req.getSubject(), req.getDescription());
 
@@ -184,6 +201,13 @@ public class TicketService {
             if (priority == null) throw new IllegalArgumentException("Invalid ticket priority: " + req.getPriority());
         } else {
             priority = aiResult.suggestedPriority();
+        }
+
+        // Safety hazards and urgent problems are always accepted, whatever the flat owes.
+        boolean urgent = aiResult.isSafetyHazard() || priority == Ticket.TicketPriority.CRITICAL;
+        if (!urgent && duesRestrictions != null && user != null && community != null && !hasManagerRole(user)) {
+            duesRestrictions.requireNotBlocked(community.getId(), user.getId(),
+                    com.manacommunity.api.finance.service.DuesRestrictionService.Restricted.HELPDESK);
         }
 
         TicketSlaRule rule = slaRuleRepository.findByCategoryAndPriorityAndCommunityIdAndActiveTrue(
@@ -218,6 +242,7 @@ public class TicketService {
                 .preferredTimeSlot(req.getPreferredTimeSlot() != null ? HtmlSanitizer.sanitizePlainText(req.getPreferredTimeSlot()) : null)
                 .locationArea(req.getLocationArea() != null ? HtmlSanitizer.sanitizePlainText(req.getLocationArea()) : null)
                 .subCategory(req.getSubCategory() != null ? HtmlSanitizer.sanitizePlainText(req.getSubCategory()) : null)
+                .department(own != null ? own.getDepartment() : null)
                 .slaStatus(Ticket.SlaStatus.ON_TRACK)
                 .urgencyScore(aiResult.urgencyScore())
                 .aiClassificationJson(aiResult.toJson())
@@ -354,6 +379,7 @@ public class TicketService {
         if (ticket.getStatus() == Ticket.TicketStatus.CLOSED) {
             throw new IllegalStateException("A closed ticket cannot be reopened through status update.");
         }
+        changeHold(ticket, s, remarks);
         ticket.setStatus(s);
         if (remarks != null) ticket.setAdminRemarks(HtmlSanitizer.sanitizePlainText(remarks));
         Ticket saved = repo.save(ticket);
@@ -361,6 +387,33 @@ public class TicketService {
                 "Your ticket is now " + saved.getStatus().name().replace('_', ' ').toLowerCase() + ".",
                 NotificationPriority.NORMAL);
         return toResponse(saved, false);
+    }
+
+    /** Starts or ends a hold. Time on hold moves the SLA deadline and does not count towards escalation. */
+    private static void changeHold(Ticket ticket, Ticket.TicketStatus next, String remarks) {
+        boolean held = ticket.getStatus() == Ticket.TicketStatus.ON_HOLD;
+        LocalDateTime now = LocalDateTime.now();
+        if (next == Ticket.TicketStatus.ON_HOLD && !held) {
+            if (ticket.getStatus() != Ticket.TicketStatus.OPEN && ticket.getStatus() != Ticket.TicketStatus.IN_PROGRESS) {
+                throw new IllegalStateException("Only open tickets can be put on hold.");
+            }
+            if (remarks == null || remarks.isBlank()) {
+                throw new IllegalArgumentException("Say why the ticket is going on hold.");
+            }
+            String reason = HtmlSanitizer.sanitizePlainText(remarks);
+            ticket.setHoldReason(reason.length() > 500 ? reason.substring(0, 500) : reason);
+            ticket.setHeldAt(now);
+        } else if (held && next != Ticket.TicketStatus.ON_HOLD) {
+            if (ticket.getHeldAt() != null) {
+                long minutes = Math.max(0, java.time.Duration.between(ticket.getHeldAt(), now).toMinutes());
+                ticket.setHeldMinutes((ticket.getHeldMinutes() == null ? 0 : ticket.getHeldMinutes()) + minutes);
+                if (ticket.getSlaDueAt() != null) {
+                    ticket.setSlaDueAt(ticket.getSlaDueAt().plusMinutes(minutes));
+                }
+            }
+            ticket.setHeldAt(null);
+            ticket.setHoldReason(null);
+        }
     }
 
     @Transactional
@@ -563,6 +616,10 @@ public class TicketService {
                 .resolutionNotes(t.getResolutionNotes())
                 .resolutionProofUrl(t.getResolutionProofUrl())
                 .reopenCount(t.getReopenCount())
+                .reopened(t.getReopenCount() > 0 && t.getStatus() != Ticket.TicketStatus.RESOLVED
+                        && t.getStatus() != Ticket.TicketStatus.CLOSED && t.getStatus() != Ticket.TicketStatus.REJECTED)
+                .department(t.getDepartment())
+                .holdReason(t.getHoldReason())
                 .isEscalated(t.isEscalated())
                 .escalatedAt(formatDt(t.getEscalatedAt()))
                 .escalationLevel(t.getEscalationLevel())

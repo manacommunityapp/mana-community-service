@@ -378,43 +378,26 @@ public class BbpsController {
     }
 
     /**
-     * UPI intent callback â€” called by the mobile app after UPI app returns.
-     * Marks the payment_order SUCCESS and the bill fetch record PAID.
-     * NOTE: Real BBPS aggregator (Setu/Razorpay BillPay) will call a separate
-     * webhook instead. Wire that webhook once credentials are provisioned.
+     * UPI intent callback, called by the app after the UPI app returns. The app's report is not proof
+     * of payment, so the order only moves to awaiting confirmation; a biller or aggregator
+     * confirmation is needed before anything is marked paid.
      */
     @PostMapping("/payment/callback")
     public ResponseEntity<Map<String, Object>> paymentCallback(
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         String idempotencyKey = body.get("transactionRef");
-        String upiTxnId       = body.getOrDefault("upiTransactionId", "UNKNOWN");
-        log.info("[BBPS] payment callback transactionRef={} upiTxnId={}", idempotencyKey, upiTxnId);
-
-        try {
-            paymentOrderService.markSuccess(idempotencyKey, upiTxnId, null);
-
-            billFetchRepository.findAll().stream()
-                .filter(f -> idempotencyKey != null && idempotencyKey.startsWith("BBPS-")
-                          && f.getPaymentOrderId() != null
-                          && "PAYMENT_INITIATED".equals(f.getStatus()))
-                .filter(f -> {
-                    // key format: BBPS-<billNumber>-<userId>
-                    String suffix = idempotencyKey.substring(5);
-                    int lastDash = suffix.lastIndexOf('-');
-                    return lastDash > 0 && suffix.substring(0, lastDash).equals(f.getBillNumber());
-                })
-                .findFirst()
-                .ifPresent(f -> {
-                    f.setStatus("PAID");
-                    f.setPaidAt(LocalDateTime.now());
-                    billFetchRepository.save(f);
-                });
-
-            return ResponseEntity.ok(Map.of("status", "SUCCESS", "transactionRef", idempotencyKey));
-        } catch (Exception e) {
-            log.error("[BBPS] callback failed for transactionRef={}: {}", idempotencyKey, e.getMessage());
-            return ResponseEntity.badRequest().body(Map.of("status", "FAILED", "error", e.getMessage()));
+        String upiTxnId = body.getOrDefault("upiTransactionId", "UNKNOWN");
+        boolean ownBill = idempotencyKey != null && principal != null
+                && paymentOrderService.findByIdempotencyKey(idempotencyKey)
+                        .filter(o -> o.getReferenceType() == PaymentReferenceType.BBPS_BILL
+                                && principal.getUserId().equals(o.getPayerUserId()))
+                        .isPresent();
+        if (!ownBill) {
+            return ResponseEntity.status(404).body(Map.of("status", "FAILED", "error", "No such bill payment"));
         }
+        paymentOrderService.markAwaitingConfirmation(idempotencyKey, upiTxnId);
+        log.info("[BBPS] payment reported by payer, awaiting confirmation transactionRef={}", idempotencyKey);
+        return ResponseEntity.ok(Map.of("status", "PENDING_CONFIRMATION", "transactionRef", idempotencyKey));
     }
 }

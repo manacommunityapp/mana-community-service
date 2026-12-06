@@ -127,6 +127,7 @@ public class SosIncidentService {
     public SosIncidentResponse acknowledgeSos(AppUser guard, Long incidentId) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(guard, incident);
 
         if (incident.getStatus() == IncidentStatus.TRIGGERED) {
             incident.setStatus(IncidentStatus.ACKNOWLEDGED);
@@ -142,6 +143,7 @@ public class SosIncidentService {
     public SosIncidentResponse dispatchGuard(Long incidentId, AppUser guard, String notes) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(guard, incident);
 
         SosDispatch dispatch = SosDispatch.builder()
                 .incident(incident)
@@ -168,6 +170,7 @@ public class SosIncidentService {
     public SosIncidentResponse recordGuardArrival(AppUser guard, Long incidentId, String notes) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(guard, incident);
 
         LocalDateTime arrivedAt = LocalDateTime.now();
         incident.setArrivedAt(arrivedAt);
@@ -200,6 +203,7 @@ public class SosIncidentService {
     public SosIncidentResponse resolveSos(AppUser resolver, Long incidentId, SosResolveRequest request) {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
+        requireSameSociety(resolver, incident);
 
         incident.setStatus(request.status() != null ? request.status() : IncidentStatus.RESOLVED);
         incident.setResolvedAt(LocalDateTime.now());
@@ -301,6 +305,13 @@ public class SosIncidentService {
             messagingTemplate.convertAndSend("/topic/community/" + communityId + "/emergency/sos", alert);
         } catch (Exception ex) {
             log.warn("Could not broadcast SOS WebSocket alert: {}", ex.getMessage());
+        }
+    }
+
+    private static void requireSameSociety(AppUser actor, SosIncident incident) {
+        if (actor.getCommunity() != null && incident.getCommunity() != null
+                && !actor.getCommunity().getId().equals(incident.getCommunity().getId())) {
+            throw new ResourceNotFoundException("SosIncident", incident.getId());
         }
     }
 }

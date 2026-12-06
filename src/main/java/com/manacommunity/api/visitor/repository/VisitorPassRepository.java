@@ -20,6 +20,14 @@ public interface VisitorPassRepository extends JpaRepository<VisitorPass, Long> 
 
     Optional<VisitorPass> findByIdempotencyKey(String idempotencyKey);
 
+    /** Gate-raised requests still waiting for an answer. */
+    @EntityGraph(attributePaths = {"resident", "community"})
+    List<VisitorPass> findByStatusAndGuardInIsNotNullAndCreatedAtBetween(
+            VisitorPass.PassStatus status, java.time.LocalDateTime from, java.time.LocalDateTime to);
+
+    @EntityGraph(attributePaths = {"resident", "community"})
+    Optional<VisitorPass> findWithPeopleById(Long id);
+
     @Query("""
            SELECT v FROM VisitorPass v
            WHERE v.status = :status

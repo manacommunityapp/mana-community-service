@@ -74,6 +74,20 @@ public class Ticket extends BaseAuditEntity {
     @Column(name = "location_area", length = 120)
     private String locationArea;
 
+    /** Department of the society category the ticket was raised under. */
+    @Column(length = 80)
+    private String department;
+
+    @Column(name = "hold_reason", length = 500)
+    private String holdReason;
+
+    @Column(name = "held_at")
+    private LocalDateTime heldAt;
+
+    /** Minutes spent on hold so far; they do not count towards escalation. */
+    @Column(name = "held_minutes")
+    private Long heldMinutes;
+
     @Column(name = "sub_category", length = 80)
     private String subCategory;
 
@@ -145,6 +159,6 @@ public class Ticket extends BaseAuditEntity {
 
     public enum TicketCategory { GENERAL, PLUMBING, ELECTRICAL, CARPENTRY, SECURITY, PARKING, NOISE, CLEANLINESS, ELEVATOR, OTHER }
     public enum TicketPriority { LOW, MEDIUM, HIGH, CRITICAL }
-    public enum TicketStatus { OPEN, IN_PROGRESS, RESOLVED, CLOSED, REJECTED }
+    public enum TicketStatus { OPEN, IN_PROGRESS, ON_HOLD, RESOLVED, CLOSED, REJECTED }
     public enum SlaStatus { ON_TRACK, AT_RISK, BREACHED }
 }

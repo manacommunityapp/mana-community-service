@@ -40,6 +40,9 @@ public class ExitEscalationStateMachine {
                                                   String companionPhone, String companionRelation) {
         ChildProfile child = childRepo.findByIdAndCommunityId(childId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Child", childId));
+        if (child.getStatus() == ChildProfile.ChildStatus.INACTIVE) {
+            throw new UnauthorizedActionException("This child's registration is not yet verified by the society office");
+        }
 
         if (!child.isExitLockEnabled() && exitType != ExitType.UNACCOMPANIED) {
             return createAutoApproved(child, guardOnDuty, gateId, exitType);
