@@ -46,6 +46,12 @@ mana:
     # fallback. Rotating this value makes existing id_number_hash rows
     # unmatchable, so rotation means re-collecting the ID numbers.
     id-pepper: ${MANA_KYC_ID_PEPPER:}
+  gate:
+    # Signs the five-minute resident identity code shown at the gate
+    # (com.manacommunity.api.gate.ops.ResidentIdCodeService). Use a long random
+    # secret (>= 32 bytes of entropy). If unset, no code is issued or accepted.
+    # Rotating it invalidates codes already shown, which expire in minutes anyway.
+    id-secret: ${MANA_GATE_ID_SECRET:}
 
 spring:
   application:

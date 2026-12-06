@@ -41,7 +41,7 @@ public class GuardPatrolBridgeController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         var log = patrolService.scanCheckpoint(request, user);
-        patrolRounds.recordScan(user, request.getCheckpointId());
+        patrolRounds.recordScan(user, log.getCheckpointId());
         return ResponseEntity.status(HttpStatus.CREATED).body(log);
     }
 
