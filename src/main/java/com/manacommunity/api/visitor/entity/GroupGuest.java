@@ -32,6 +32,22 @@ public class GroupGuest {
     @Builder.Default
     private Boolean isCheckedIn = false;
 
+    @Column(name = "checked_in_at")
+    private java.time.LocalDateTime checkedInAt;
+
+    @Column(name = "checked_in_by", length = 100)
+    private String checkedInBy;
+
+    /** Photo taken by the guard at entry. Kept out of the host's JSON; only its presence is shown. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "entry_photo", columnDefinition = "TEXT")
+    private String entryPhoto;
+
+    @com.fasterxml.jackson.annotation.JsonProperty("hasEntryPhoto")
+    public boolean hasEntryPhoto() {
+        return entryPhoto != null && !entryPhoto.isBlank();
+    }
+
     @com.fasterxml.jackson.annotation.JsonProperty("checkedIn")
     public Boolean getCheckedIn() {
         return isCheckedIn;

@@ -12,6 +12,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
+import java.util.Map;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.manacommunity.api.visitor.dto.GroupEntryView;
 
 @RestController
 @RequestMapping("/api/visitors/group-invites")
@@ -48,9 +51,29 @@ public class GroupInviteController {
                 .body(groupInviteService.addGuest(id, guest, loggedInUserService.resolve(principal)));
     }
 
+    /** Guard: look up a group by its code. */
+    @GetMapping("/gate/{code}")
+    @PreAuthorize("hasAuthority('Manage Gate')")
+    public ResponseEntity<GroupEntryView> lookupForGate(@PathVariable String code,
+                                                        @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(groupInviteService.lookupForGate(code, communityOf(principal)));
+    }
+
+    /** Guard: admit one guest, optionally with a photo taken at the gate. */
     @PutMapping("/{id}/guests/{guestId}/check-in")
-    public ResponseEntity<GroupInvite> checkInGuest(@PathVariable Long id,
-                                                    @PathVariable Long guestId) {
-        return ResponseEntity.ok(groupInviteService.checkInGuest(id, guestId));
+    @PreAuthorize("hasAuthority('Manage Gate')")
+    public ResponseEntity<GroupEntryView> checkInGuest(@PathVariable Long id,
+                                                       @PathVariable Long guestId,
+                                                       @RequestBody(required = false) Map<String, String> body,
+                                                       @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser guard = loggedInUserService.resolve(principal);
+        String photo = body != null ? body.get("photo") : null;
+        return ResponseEntity.ok(groupInviteService.checkInGuest(
+                id, guestId, guard.getFullName(), photo, communityOf(principal)));
+    }
+
+    private Long communityOf(UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return user.getCommunity() != null ? user.getCommunity().getId() : null;
     }
 }

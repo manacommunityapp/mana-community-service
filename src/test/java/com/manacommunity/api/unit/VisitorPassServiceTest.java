@@ -499,4 +499,43 @@ class VisitorPassServiceTest {
         verify(notificationService).createNotification(eq(10L), any(), any(), eq("Visitor Overstay Alert"),
                 contains("45-min SLA"), any(), any(), eq(702L), any(), any(), eq(1L));
     }
+
+    @Test
+    @DisplayName("tower checkpoint confirms an inside visitor once and lists only unconfirmed ones")
+    void towerArrival_marksInsideVisitorOnce() {
+        VisitorPass inside = VisitorPass.builder()
+                .id(801L).passCode("TOWER801").visitorName("Guest One").flatNumber("A-402")
+                .passType(PassType.GUEST).status(PassStatus.CHECKED_IN)
+                .resident(resident).community(community).build();
+        VisitorPass elsewhere = VisitorPass.builder()
+                .id(802L).passCode("TOWER802").visitorName("Guest Two").flatNumber("B-101")
+                .passType(PassType.GUEST).status(PassStatus.CHECKED_IN)
+                .resident(resident).community(community).build();
+        when(repo.findById(801L)).thenReturn(Optional.of(inside));
+        when(repo.findByCommunityIdAndStatusOrderByCreatedAtDesc(1L, PassStatus.CHECKED_IN))
+                .thenReturn(List.of(inside, elsewhere));
+
+        assertThat(service.awaitingTower(1L, null)).hasSize(2);
+        assertThat(service.awaitingTower(1L, "a-")).extracting(VisitorPassResponse::getId).containsExactly(801L);
+
+        VisitorPassResponse done = service.markTowerArrival(801L, "Guard Bahadur");
+        assertThat(done.getTowerArrivedAt()).isNotNull();
+        assertThat(done.getTowerGuard()).isEqualTo("Guard Bahadur");
+        assertThat(service.awaitingTower(1L, null)).extracting(VisitorPassResponse::getId).containsExactly(802L);
+
+        assertThatThrownBy(() -> service.markTowerArrival(801L, "Guard Bahadur"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("already");
+    }
+
+    @Test
+    @DisplayName("tower checkpoint refuses a visitor who never passed the main gate")
+    void towerArrival_requiresCheckedIn() {
+        VisitorPass approved = VisitorPass.builder()
+                .id(803L).passCode("TOWER803").visitorName("Guest Three")
+                .passType(PassType.GUEST).status(PassStatus.APPROVED)
+                .resident(resident).community(community).build();
+        when(repo.findById(803L)).thenReturn(Optional.of(approved));
+        assertThatThrownBy(() -> service.markTowerArrival(803L, "Guard Bahadur"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("not inside");
+    }
 }
