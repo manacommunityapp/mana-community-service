@@ -89,6 +89,17 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
             Long resourceId, java.util.Collection<Long> userIds, java.util.Collection<BookingStatus> statuses,
             java.time.LocalDate from, java.time.LocalDate to);
 
+    /** The same counts across every amenity that shares a booking group, so a group has one quota per flat. */
+    long countByResourceIdInAndBookedByIdInAndStatusIn(java.util.Collection<Long> resourceIds, java.util.Collection<Long> userIds,
+                                                       java.util.Collection<BookingStatus> statuses);
+
+    long countByResourceIdInAndBookedByIdInAndStatusNotInAndBookingDateBetween(
+            java.util.Collection<Long> resourceIds, java.util.Collection<Long> userIds, java.util.Collection<BookingStatus> statuses,
+            java.time.LocalDate from, java.time.LocalDate to);
+
+    long countByResourceIdAndBookedByIdAndCancelledByResidentTrueAndCancelledAtBetween(
+            Long resourceId, Long userId, java.time.LocalDateTime from, java.time.LocalDateTime to);
+
     Optional<ResourceBooking> findByBookingNumber(String bookingNumber);
 
     @Query("SELECT COUNT(b) FROM ResourceBooking b WHERE b.resource.id = :resourceId " +

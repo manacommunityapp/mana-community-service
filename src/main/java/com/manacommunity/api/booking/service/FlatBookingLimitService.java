@@ -32,24 +32,48 @@ public class FlatBookingLimitService {
 
     /** Call with the resource row locked, so two members of a flat cannot both take the last booking. */
     public void requireRoom(Resource resource, AppUser booker, LocalDate date) {
+        requireRoom(resource, booker, date, List.of(resource.getId()));
+    }
+
+    /**
+     * As above, but counts across all the amenities of a booking group, so the group shares one quota per flat.
+     *
+     * @param group ids of the amenities that count together, the booked one included
+     */
+    public void requireRoom(Resource resource, AppUser booker, LocalDate date, List<Long> group) {
+        boolean shared = group != null && group.size() > 1;
+        String what = shared ? "this group of amenities" : resource.getName();
         int active = limit(resource.getMaxActiveBookingsPerFlat());
         int monthly = limit(resource.getMaxBookingsPerFlatPerMonth());
         if ((active == 0 && monthly == 0) || booker == null || booker.getCommunity() == null) {
             return;
         }
         Set<Long> household = household(booker);
-        if (active > 0 && bookings.countByResourceIdAndBookedByIdInAndStatusIn(resource.getId(), household, UPCOMING) >= active) {
+        if (active > 0 && upcoming(resource, household, shared ? group : null) >= active) {
             throw new IllegalStateException("Your flat already holds " + active + " upcoming booking(s) of "
-                    + resource.getName() + ", the most allowed.");
+                    + what + ", the most allowed.");
         }
         if (monthly > 0) {
             YearMonth month = YearMonth.from(date);
-            if (bookings.countByResourceIdAndBookedByIdInAndStatusNotInAndBookingDateBetween(
-                    resource.getId(), household, VOID, month.atDay(1), month.atEndOfMonth()) >= monthly) {
+            if (thisMonth(resource, household, shared ? group : null, month) >= monthly) {
                 throw new IllegalStateException("Your flat has reached " + monthly + " booking(s) of "
-                        + resource.getName() + " for " + month.getMonth() + " " + month.getYear() + ".");
+                        + what + " for " + month.getMonth() + " " + month.getYear() + ".");
             }
         }
+    }
+
+    private long upcoming(Resource resource, Set<Long> household, List<Long> group) {
+        return group == null
+                ? bookings.countByResourceIdAndBookedByIdInAndStatusIn(resource.getId(), household, UPCOMING)
+                : bookings.countByResourceIdInAndBookedByIdInAndStatusIn(group, household, UPCOMING);
+    }
+
+    private long thisMonth(Resource resource, Set<Long> household, List<Long> group, YearMonth month) {
+        return group == null
+                ? bookings.countByResourceIdAndBookedByIdInAndStatusNotInAndBookingDateBetween(
+                        resource.getId(), household, VOID, month.atDay(1), month.atEndOfMonth())
+                : bookings.countByResourceIdInAndBookedByIdInAndStatusNotInAndBookingDateBetween(
+                        group, household, VOID, month.atDay(1), month.atEndOfMonth());
     }
 
     Set<Long> household(AppUser booker) {
