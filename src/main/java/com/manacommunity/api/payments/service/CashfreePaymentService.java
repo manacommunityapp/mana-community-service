@@ -95,6 +95,10 @@ public class CashfreePaymentService {
 
     @Lazy @Autowired private UnifiedNotificationService notificationService;
 
+    /** The ledger order a checkout was raised from, when there is one. */
+    @Lazy @Autowired(required = false)
+    private com.manacommunity.api.payments.service.UnifiedPaymentOrderService unifiedOrders;
+
     @Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsMessagePublisher sqsMessagePublisher;
 
@@ -226,6 +230,71 @@ public class CashfreePaymentService {
         }
     }
 
+    /**
+     * Opens a Cashfree order for a ledger order that has already been priced by the server.
+     * What is charged is the ledger order's gross amount (price plus any convenience fee); the
+     * caller never supplies it. The local record is saved first so there is always an audit trail.
+     */
+    @Transactional
+    public CashfreeOrderResponse createForLedgerOrder(
+            com.manacommunity.api.payments.entity.PaymentOrder ledger, AppUser user, Community community,
+            String customerPhone) {
+        BigDecimal payable = ledger.getGrossAmount() != null ? ledger.getGrossAmount() : ledger.getAmount();
+        String manaOrderId = "MANA-P" + ledger.getId() + "-" + System.currentTimeMillis();
+
+        CashfreeOrder saved = orderRepository.save(CashfreeOrder.builder()
+                .manaOrderId(manaOrderId)
+                .amount(payable)
+                .currency(properties.getCurrency())
+                .status("CREATED")
+                .referenceType(ledger.getReferenceType().name())
+                .referenceId(ledger.getReferenceId())
+                .description(ledger.getReferenceType() + " #" + ledger.getReferenceId())
+                .user(user)
+                .community(community)
+                .build());
+
+        Map<String, Object> customerDetails = new HashMap<>();
+        customerDetails.put("customer_id", "mana_user_" + user.getId());
+        customerDetails.put("customer_name", user.getFullName() != null ? user.getFullName() : user.getName());
+        customerDetails.put("customer_email", user.getEmail());
+        customerDetails.put("customer_phone", customerPhone != null && customerPhone.matches("^[0-9]{10}$")
+                ? customerPhone : "9999999999");
+
+        Map<String, Object> orderMeta = new HashMap<>();
+        orderMeta.put("return_url", "mana://payment/return?order_id=" + manaOrderId);
+        orderMeta.put("notify_url", "https://api.manacommunityapp.com/api/payments/cashfree/webhook");
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("order_id", manaOrderId);
+        body.put("order_amount", payable);
+        body.put("order_currency", properties.getCurrency());
+        body.put("customer_details", customerDetails);
+        body.put("order_meta", orderMeta);
+        body.put("order_note", saved.getDescription());
+
+        try {
+            ResponseEntity<Map> response = restTemplate.exchange(
+                    properties.getBaseUrl() + "/orders", HttpMethod.POST,
+                    new HttpEntity<>(body, buildHeaders()), Map.class);
+            Map<?, ?> responseBody = response.getBody();
+            if (responseBody == null || responseBody.get("payment_session_id") == null) {
+                throw new PaymentGatewayException("Empty response from Cashfree.");
+            }
+            saved.setCfOrderId(String.valueOf(responseBody.get("cf_order_id")));
+            saved.setPaymentSessionId(String.valueOf(responseBody.get("payment_session_id")));
+            saved = orderRepository.save(saved);
+            auditService.record(AuditAction.PAYMENT_ORDER_CREATED, AuditModule.PAYMENT,
+                    "CashfreeOrder", String.valueOf(saved.getId()));
+            log.info("Cashfree order created for ledger order {}: manaOrderId={} amount=₹{}",
+                    ledger.getId(), manaOrderId, payable);
+            return toResponse(saved, true);
+        } catch (RestClientException e) {
+            log.error("Failed to create Cashfree order for ledger order {}: {}", ledger.getId(), e.getMessage(), e);
+            throw new PaymentGatewayException("Payment gateway error. Please try again.", e);
+        }
+    }
+
     private void validateMobilityReference(CashfreeCreateOrderRequest req, AppUser user, Community community) {
         if (!"MOBILITY_TRIP".equalsIgnoreCase(req.getReferenceType())) return;
         MobilityTrip trip = mobilityTripRepository.findById(req.getReferenceId())
@@ -309,6 +378,10 @@ public class CashfreePaymentService {
                 order.setPaidAt(LocalDateTime.now());
                 orderRepository.save(order);
                 dispatchBusinessConfirmation(order);
+                if (unifiedOrders != null) {
+                    unifiedOrders.settleFromGateway(
+                            com.manacommunity.api.payments.model.PaymentGateway.CASHFREE, manaOrderId, cfPaymentId);
+                }
                 auditService.record(AuditAction.PAYMENT_COMPLETED, AuditModule.PAYMENT,
                         "CashfreeOrder", String.valueOf(order.getId()), prev, "PAID");
                 log.info("Payment verified PAID: manaOrderId={} cfPaymentId={} amount=₹{}",
@@ -423,14 +496,19 @@ public class CashfreePaymentService {
                         "CashfreeOrder", String.valueOf(order.getId()), prev, "PAID");
                 log.info("Webhook PAYMENT_SUCCESS: order {} PAID via cfPaymentId={}", manaOrderId, cfPaymentId);
 
-                GatewayPaymentCapturedEvent cashfreeCaptured = new GatewayPaymentCapturedEvent(
-                        GatewayPaymentCapturedEvent.Gateway.CASHFREE,
-                        manaOrderId, cfPaymentId, order.getAmount(), "INR",
-                        "Cashfree payment captured: " + manaOrderId, order.getId());
-                eventPublisher.publishEvent(cashfreeCaptured);
-                domainEventPublisher.publish("PAYMENT_ORDER", String.valueOf(order.getId()),
-                        "GatewayPaymentCaptured", cashfreeCaptured,
-                        order.getCommunity() != null ? order.getCommunity().getId() : null);
+                // A checkout raised from a ledger order is reported through that order, once.
+                boolean ledgerSettled = unifiedOrders != null && unifiedOrders.settleFromGateway(
+                        com.manacommunity.api.payments.model.PaymentGateway.CASHFREE, manaOrderId, cfPaymentId);
+                if (!ledgerSettled) {
+                    GatewayPaymentCapturedEvent cashfreeCaptured = new GatewayPaymentCapturedEvent(
+                            GatewayPaymentCapturedEvent.Gateway.CASHFREE,
+                            manaOrderId, cfPaymentId, order.getAmount(), "INR",
+                            "Cashfree payment captured: " + manaOrderId, order.getId());
+                    eventPublisher.publishEvent(cashfreeCaptured);
+                    domainEventPublisher.publish("PAYMENT_ORDER", String.valueOf(order.getId()),
+                            "GatewayPaymentCaptured", cashfreeCaptured,
+                            order.getCommunity() != null ? order.getCommunity().getId() : null);
+                }
 
                 // Wire to business workflows & notify the payer asynchronously via SQS after commit.
                 enqueueBusinessConfirmation(order);
