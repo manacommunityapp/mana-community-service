@@ -74,6 +74,10 @@ public class ResourceService {
                 .maxActiveBookings(req.getMaxActiveBookings())
                 .maxActiveBookingsPerFlat(req.getMaxActiveBookingsPerFlat())
                 .maxBookingsPerFlatPerMonth(req.getMaxBookingsPerFlatPerMonth())
+                .termsAndConditions(blankToNull(req.getTermsAndConditions()))
+                .maxCancellationsPerMonth(req.getMaxCancellationsPerMonth())
+                .allowPayLater(Boolean.TRUE.equals(req.getAllowPayLater()))
+                .payLaterHours(req.getPayLaterHours())
                 .cancellationHours(req.getCancellationHours())
                 .maxCapacity(req.getMaxCapacity())
                 .community(community)
@@ -141,6 +145,10 @@ public class ResourceService {
         if (req.getMaxActiveBookings() != null) resource.setMaxActiveBookings(req.getMaxActiveBookings());
         if (req.getMaxActiveBookingsPerFlat() != null) resource.setMaxActiveBookingsPerFlat(req.getMaxActiveBookingsPerFlat());
         if (req.getMaxBookingsPerFlatPerMonth() != null) resource.setMaxBookingsPerFlatPerMonth(req.getMaxBookingsPerFlatPerMonth());
+        if (req.getTermsAndConditions() != null) resource.setTermsAndConditions(blankToNull(req.getTermsAndConditions()));
+        if (req.getMaxCancellationsPerMonth() != null) resource.setMaxCancellationsPerMonth(req.getMaxCancellationsPerMonth());
+        if (req.getAllowPayLater() != null) resource.setAllowPayLater(req.getAllowPayLater());
+        if (req.getPayLaterHours() != null) resource.setPayLaterHours(req.getPayLaterHours());
         if (req.getCancellationHours() != null) resource.setCancellationHours(req.getCancellationHours());
         if (req.getMaxCapacity() != null) resource.setMaxCapacity(req.getMaxCapacity());
         if (req.getAutoCancel() != null) resource.setAutoCancel(req.getAutoCancel());
@@ -212,6 +220,10 @@ public class ResourceService {
                 .maxActiveBookings(r.getMaxActiveBookings())
                 .maxActiveBookingsPerFlat(r.getMaxActiveBookingsPerFlat())
                 .maxBookingsPerFlatPerMonth(r.getMaxBookingsPerFlatPerMonth())
+                .termsAndConditions(r.getTermsAndConditions())
+                .maxCancellationsPerMonth(r.getMaxCancellationsPerMonth())
+                .allowPayLater(r.isAllowPayLater())
+                .payLaterHours(r.getPayLaterHours())
                 .cancellationHours(r.getCancellationHours())
                 .autoCancel(r.isAutoCancel())
                 .approvalRequired(r.isApprovalRequired())
@@ -248,5 +260,8 @@ public class ResourceService {
             throw new IllegalArgumentException("Booking group key must be 100 characters or fewer");
         }
         return normalized;
+    }
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

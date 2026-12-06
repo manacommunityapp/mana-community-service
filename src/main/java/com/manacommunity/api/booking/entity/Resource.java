@@ -99,6 +99,21 @@ public class Resource extends BaseAuditEntity {
     @Column(name = "cancellation_hours")
     private Integer cancellationHours;
 
+    /** What a resident agrees to when booking, such as house rules; blank means none. */
+    @Column(name = "terms_and_conditions", length = 4000)
+    private String termsAndConditions;
+
+    /** Cancellations a resident may make of this resource in a calendar month; null or 0 means no limit. */
+    @Column(name = "max_cancellations_per_month")
+    private Integer maxCancellationsPerMonth;
+
+    /** Lets a resident hold a paid booking now and pay within {@code payLaterHours}. */
+    @Column(name = "allow_pay_later", nullable = false)
+    private boolean allowPayLater;
+
+    @Column(name = "pay_later_hours")
+    private Integer payLaterHours;
+
     @Column(name = "late_cancellation_fee_percent", precision = 5, scale = 2)
     @Builder.Default
     private java.math.BigDecimal lateCancellationFeePercent = new java.math.BigDecimal("25.00");

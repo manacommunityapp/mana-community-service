@@ -122,6 +122,8 @@ public class ResourceBookingService {
             occReq.setNumberOfGuests(req.getNumberOfGuests());
             occReq.setEquipmentIds(req.getEquipmentIds());
             occReq.setCouponCode(req.getCouponCode());
+            occReq.setAcceptedTerms(req.getAcceptedTerms());
+            occReq.setPayLater(req.getPayLater());
 
             ResourceBookingResponse created = createSingleOccurrence(
                     resource, occReq, user, community, true, pattern, parentBookingId);
@@ -151,8 +153,14 @@ public class ResourceBookingService {
         LocalTime startTime = LocalTime.parse(req.getStartTime());
         LocalTime endTime = LocalTime.parse(req.getEndTime());
         LocalDate endDate = req.getEndDate() != null ? LocalDate.parse(req.getEndDate()) : null;
+        List<Resource> bookingGroup = findBookingGroup(resource);
+        if (amenityBlocks != null) {
+            amenityBlocks.requireNotBlocked(user, resource, LocalDate.now());
+        }
+        requireTermsAccepted(resource, req);
+        requireCancellationAllowance(resource, user);
         if (flatLimits != null) {
-            flatLimits.requireRoom(resource, user, bookingDate);
+            flatLimits.requireRoom(resource, user, bookingDate, bookingGroup.stream().map(Resource::getId).toList());
         }
 
         if (!endTime.isAfter(startTime) && endDate == null) {
@@ -175,14 +183,17 @@ public class ResourceBookingService {
         int cleaningMinutes = resource.getCleaningTimeMinutes() != null && resource.getCleaningTimeMinutes() > 0
                 ? resource.getCleaningTimeMinutes() : 0;
         LocalTime conflictCheckEnd = addMinutesClampedToDayEnd(endTime, cleaningMinutes);
-        List<Resource> bookingGroup = findBookingGroup(resource);
-        List<ResourceBooking> conflicts = bookingGroup.size() > 1
-                ? bookingRepo.findConflictingForResources(bookingGroup.stream().map(Resource::getId).toList(),
-                        bookingDate, startTime, conflictCheckEnd)
-                : bookingRepo.findConflicting(resource.getId(), bookingDate, startTime, conflictCheckEnd);
         int maxConcurrentSlots = (resource.getMaxCapacity() != null && resource.getMaxCapacity() > 1)
                 ? resource.getMaxCapacity() : 1;
         if (bookingGroup.size() > 1) maxConcurrentSlots = 1;
+        // The cool-down between bookings: nothing may end within the buffer before this one starts. It applies where
+        // one booking uses the whole amenity; a court with several places is not blocked by its neighbours.
+        LocalTime conflictCheckStart = maxConcurrentSlots == 1
+                ? subtractMinutesClampedToDayStart(startTime, bufferMinutes(resource)) : startTime;
+        List<ResourceBooking> conflicts = bookingGroup.size() > 1
+                ? bookingRepo.findConflictingForResources(bookingGroup.stream().map(Resource::getId).toList(),
+                        bookingDate, conflictCheckStart, conflictCheckEnd)
+                : bookingRepo.findConflicting(resource.getId(), bookingDate, conflictCheckStart, conflictCheckEnd);
         if (conflicts.size() >= maxConcurrentSlots) {
             throw new IllegalStateException("The requested time slot conflicts with an existing booking (capacity full)");
         }
@@ -240,6 +251,10 @@ public class ResourceBookingService {
         LocalDateTime holdExpiresAt = resource.isPaymentRequired()
                 ? LocalDateTime.now().plusMinutes(DEFAULT_PAYMENT_HOLD_MINUTES)
                 : null;
+        boolean payLater = Boolean.TRUE.equals(req.getPayLater());
+        if (payLater) {
+            holdExpiresAt = payLaterDeadline(resource, bookingDate, startTime, LocalDateTime.now());
+        }
 
         ResourceBooking booking = ResourceBooking.builder()
                 .bookingNumber(bookingNumber)
@@ -254,6 +269,8 @@ public class ResourceBookingService {
                 .status(bookingStatus)
                 .approvalStatus(approvalStatus)
                 .holdExpiresAt(holdExpiresAt)
+                .payLater(payLater)
+                .termsAcceptedAt(resource.getTermsAndConditions() == null || resource.getTermsAndConditions().isBlank() ? null : LocalDateTime.now())
                 .totalAmount(finalAmount)
                 .taxAmount(taxAmount)
                 .discountAmount(discountAmount)
@@ -389,6 +406,7 @@ public class ResourceBookingService {
         BigDecimal refund = calculateRefundAmount(booking, fee);
 
         booking.setStatus(BookingStatus.CANCELLED);
+        booking.setCancelledByResident(true);
         booking.setCancellationReason(reason);
         booking.setCancelledAt(LocalDateTime.now());
         booking.setCancellationFee(fee);
@@ -1118,6 +1136,8 @@ public class ResourceBookingService {
                 .cancellationFee(b.getCancellationFee())
                 .refundAmount(b.getRefundAmount())
                 .holdExpiresAt(formatDt(b.getHoldExpiresAt()))
+                .payLater(b.isPayLater())
+                .termsAcceptedAt(formatDt(b.getTermsAcceptedAt()))
                 .parentBookingId(b.getParentBookingId())
                 .equipment(equipmentList)
                 .createdAt(formatDt(b.getCreatedAt()))
@@ -1297,6 +1317,55 @@ public class ResourceBookingService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private FlatBookingLimitService flatLimits;
+
+    @Autowired(required = false)
+    private AmenityBlockService amenityBlocks;
+
+    /** An amenity with terms is booked only by someone who has accepted them. */
+    private static void requireTermsAccepted(Resource resource, ResourceBookingRequest req) {
+        String terms = resource.getTermsAndConditions();
+        if (terms != null && !terms.isBlank() && !Boolean.TRUE.equals(req.getAcceptedTerms())) {
+            throw new IllegalArgumentException("Read and accept the terms of " + resource.getName() + " to book it.");
+        }
+    }
+
+    /** A resident who keeps cancelling is held to the amenity's monthly limit of cancellations. */
+    private void requireCancellationAllowance(Resource resource, AppUser user) {
+        int most = resource.getMaxCancellationsPerMonth() == null ? 0 : resource.getMaxCancellationsPerMonth();
+        if (most <= 0 || user == null) {
+            return;
+        }
+        java.time.YearMonth month = java.time.YearMonth.now();
+        long used = bookingRepo.countByResourceIdAndBookedByIdAndCancelledByResidentTrueAndCancelledAtBetween(
+                resource.getId(), user.getId(), month.atDay(1).atStartOfDay(), month.plusMonths(1).atDay(1).atStartOfDay());
+        if (used >= most) {
+            throw new IllegalStateException("You have cancelled " + used + " booking(s) of " + resource.getName()
+                    + " this month, the most allowed. Ask the society office to book for you.");
+        }
+    }
+
+    /** Pay later holds the booking until the amenity's deadline, but never later than an hour before it starts. */
+    static LocalDateTime payLaterDeadline(Resource resource, LocalDate date, LocalTime start, LocalDateTime now) {
+        if (!resource.isPaymentRequired() || !resource.isAllowPayLater()) {
+            throw new IllegalArgumentException("Pay later is not offered for " + resource.getName() + ".");
+        }
+        int hours = resource.getPayLaterHours() == null || resource.getPayLaterHours() < 1 ? 24 : resource.getPayLaterHours();
+        LocalDateTime lastChance = LocalDateTime.of(date, start).minusHours(1);
+        LocalDateTime deadline = now.plusHours(hours).isBefore(lastChance) ? now.plusHours(hours) : lastChance;
+        if (!deadline.isAfter(now.plusMinutes(DEFAULT_PAYMENT_HOLD_MINUTES))) {
+            throw new IllegalStateException("This booking is too soon to pay later. Pay now to confirm it.");
+        }
+        return deadline;
+    }
+
+    private static int bufferMinutes(Resource resource) {
+        return resource.getBufferTimeMinutes() != null && resource.getBufferTimeMinutes() > 0 ? resource.getBufferTimeMinutes() : 0;
+    }
+
+    private static LocalTime subtractMinutesClampedToDayStart(LocalTime time, int minutes) {
+        int total = time.getHour() * 60 + time.getMinute() - minutes;
+        return total <= 0 ? LocalTime.MIN : LocalTime.of(total / 60, total % 60);
+    }
 
     private void requireDuesInOrder(AppUser user, Community community) {
         if (duesRestrictions != null && user != null && community != null) {
