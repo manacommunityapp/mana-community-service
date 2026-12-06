@@ -38,8 +38,7 @@ public class PatrolServiceImpl implements PatrolService {
     @Override
     @Transactional
     public PatrolLogResponse scanCheckpoint(PatrolScanRequest request, AppUser guard) {
-        PatrolCheckpoint checkpoint = checkpointRepository.findById(request.getCheckpointId())
-                .orElseThrow(() -> new RuntimeException("Checkpoint not found with id: " + request.getCheckpointId()));
+        PatrolCheckpoint checkpoint = resolve(request, guard);
 
         PatrolLog log = PatrolLog.builder()
                 .guard(guard)
@@ -72,6 +71,31 @@ public class PatrolServiceImpl implements PatrolService {
                 .toList();
     }
 
+    /** A checkpoint is found by the code on its tag or by id, and only within the guard's own society. */
+    private PatrolCheckpoint resolve(PatrolScanRequest request, AppUser guard) {
+        Long communityId = guard.getCommunity() == null ? null : guard.getCommunity().getId();
+        if (communityId == null) {
+            throw new com.manacommunity.api.exception.UnauthorizedActionException("You are not linked to a community");
+        }
+        PatrolCheckpoint checkpoint;
+        if (request.getTagCode() != null && !request.getTagCode().isBlank()) {
+            checkpoint = checkpointRepository.findByCommunityIdAndQrCode(communityId, request.getTagCode().trim())
+                    .orElseThrow(() -> new com.manacommunity.api.exception.InvalidInputException(
+                            "This tag is not a patrol checkpoint of your society."));
+        } else if (request.getCheckpointId() != null) {
+            checkpoint = checkpointRepository.findById(request.getCheckpointId())
+                    .filter(c -> c.getCommunity() != null && communityId.equals(c.getCommunity().getId()))
+                    .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException(
+                            "PatrolCheckpoint", request.getCheckpointId()));
+        } else {
+            throw new com.manacommunity.api.exception.InvalidInputException("Scan a checkpoint tag or choose a checkpoint.");
+        }
+        if (!Boolean.TRUE.equals(checkpoint.getActive())) {
+            throw new com.manacommunity.api.exception.InvalidInputException("This checkpoint is switched off.");
+        }
+        return checkpoint;
+    }
+
     private PatrolCheckpointResponse toCheckpointResponse(PatrolCheckpoint checkpoint) {
         PatrolCheckpointResponse response = new PatrolCheckpointResponse();
         response.setId(checkpoint.getId());
@@ -88,6 +112,7 @@ public class PatrolServiceImpl implements PatrolService {
         PatrolLogResponse response = new PatrolLogResponse();
         response.setId(log.getId());
         response.setGuardName(log.getGuard() != null ? log.getGuard().getFullName() : null);
+        response.setCheckpointId(log.getCheckpoint() != null ? log.getCheckpoint().getId() : null);
         response.setCheckpointName(log.getCheckpoint() != null ? log.getCheckpoint().getName() : null);
         response.setCheckpointLocation(log.getCheckpoint() != null ? log.getCheckpoint().getLocation() : null);
         response.setScannedAt(log.getScannedAt());

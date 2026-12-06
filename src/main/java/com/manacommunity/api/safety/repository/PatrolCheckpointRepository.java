@@ -8,4 +8,10 @@ import java.util.List;
 public interface PatrolCheckpointRepository extends JpaRepository<PatrolCheckpoint, Long> {
 
     List<PatrolCheckpoint> findByCommunityIdAndActiveTrueOrderBySequenceOrderAsc(Long communityId);
+
+    List<PatrolCheckpoint> findByCommunityIdOrderBySequenceOrderAsc(Long communityId);
+
+    java.util.Optional<PatrolCheckpoint> findByCommunityIdAndQrCode(Long communityId, String qrCode);
+
+    boolean existsByCommunityIdAndQrCode(Long communityId, String qrCode);
 }

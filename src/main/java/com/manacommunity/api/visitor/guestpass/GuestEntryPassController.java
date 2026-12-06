@@ -10,6 +10,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,13 +30,15 @@ public class GuestEntryPassController {
 
     @GetMapping
     public List<Map<String, Object>> list(@AuthenticationPrincipal UserPrincipal principal) {
-        return service.list(user(principal)).stream().map(GuestEntryPassController::view).toList();
+        AppUser viewer = user(principal);
+        return service.list(viewer).stream().map(p -> view(p, viewer)).toList();
     }
 
     @PostMapping
     public ResponseEntity<Map<String, Object>> create(@RequestBody GuestEntryPassService.CreateRequest request,
                                                       @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(view(service.create(user(principal), request)));
+        AppUser viewer = user(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(view(service.create(viewer, request), viewer));
     }
 
     @PutMapping("/{id}/revoke")
@@ -52,14 +55,15 @@ public class GuestEntryPassController {
     @PostMapping("/scan")
     public Map<String, Object> scan(@RequestBody ScanRequest request,
                                     @AuthenticationPrincipal UserPrincipal principal) {
-        return view(service.admit(user(principal), request.passCode(), request.gate(), LocalDateTime.now()));
+        return view(service.admit(user(principal), request.passCode(), request.gate(), LocalDateTime.now()), null);
     }
 
     private AppUser user(UserPrincipal principal) {
         return loggedInUserService.resolve(principal);
     }
 
-    private static Map<String, Object> view(GuestEntryPass p) {
+    /** Only the resident who owns a recurring invite sees its code for today; guards must be told it. */
+    private Map<String, Object> view(GuestEntryPass p, AppUser viewer) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", p.getId());
         m.put("communityId", p.getCommunityId());
@@ -73,8 +77,11 @@ public class GuestEntryPassController {
         m.put("maxEntries", p.getMaxEntries());
         m.put("usedEntries", p.getUsedEntries());
         m.put("purpose", p.getPurpose());
-        m.put("passCode", p.getPassCode());
-        m.put("qrCodeData", p.getPassCode());
+        boolean owner = viewer != null && p.getResidentId().equals(viewer.getId());
+        m.put("recurring", p.isRecurring());
+        m.put("passCode", p.isRecurring() && !owner ? null : p.getPassCode());
+        m.put("todayCode", owner ? service.todayCode(p, LocalDate.now()) : null);
+        m.put("qrCodeData", p.isRecurring() ? (owner ? service.todayCode(p, LocalDate.now()) : null) : p.getPassCode());
         m.put("qrCodeImageUrl", null);
         m.put("status", "ACTIVE".equals(p.getStatus()) && p.getValidUntil().isBefore(LocalDateTime.now())
                 ? "EXPIRED" : p.getStatus());

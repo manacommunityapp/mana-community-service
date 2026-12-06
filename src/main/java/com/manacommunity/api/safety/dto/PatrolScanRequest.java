@@ -1,13 +1,14 @@
 package com.manacommunity.api.safety.dto;
 
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 @Data
 public class PatrolScanRequest {
 
-    @NotNull
+    /** Either the checkpoint's id or the code read from its QR or NFC tag. */
     private Long checkpointId;
+
+    private String tagCode;
 
     private Long shiftId;
     private String notes;
