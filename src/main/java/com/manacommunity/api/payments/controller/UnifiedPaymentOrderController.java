@@ -63,6 +63,7 @@ public class UnifiedPaymentOrderController {
     private final ObjectProvider<CashfreePaymentService> cashfreePaymentService;
     private final ObjectProvider<RazorpayPaymentService> razorpayPaymentService;
     private final com.manacommunity.api.payments.service.PayablePricing pricing;
+    private final com.manacommunity.api.user.repository.AppUserRepository userRepository;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.service.InvoiceSettlementService invoiceSettlements;
@@ -108,8 +109,69 @@ public class UnifiedPaymentOrderController {
         request.setPayerUserId(principal.getUserId());
 
         PaymentOrder order = orderService.createOrder(request);
-        return ResponseEntity.status(HttpStatus.CREATED)
-            .body(UnifiedPaymentOrderResponse.from(order));
+        UnifiedPaymentOrderResponse response = UnifiedPaymentOrderResponse.from(order);
+        if (order.getStatus() == PaymentOrderStatus.INITIATED && order.getGatewayOrderId() == null
+                && (order.getGateway() == PaymentGateway.CASHFREE || order.getGateway() == PaymentGateway.RAZORPAY)) {
+            response = openAtGateway(order, principal);
+        } else if (order.getStatus() == PaymentOrderStatus.PENDING && order.getGatewayOrderId() != null) {
+            response = reopenCheckout(order, principal);
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    /**
+     * Raises the order at the payment gateway and records the gateway's order id, so the app
+     * has something to open checkout with. If the primary gateway is down, the community's
+     * fallback gateway is tried once.
+     */
+    private UnifiedPaymentOrderResponse openAtGateway(PaymentOrder order, UserPrincipal principal) {
+        var payer = userRepository.findById(principal.getUserId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Unknown user"));
+        var community = payer.getCommunity();
+        if (community == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Your account is not linked to a community");
+        }
+        final UnifiedPaymentOrderResponse[] opened = new UnifiedPaymentOrderResponse[1];
+        orderService.initiateWithFailover(order, current -> {
+            if (current.getGateway() == PaymentGateway.CASHFREE) {
+                CashfreePaymentService cashfree = cashfreePaymentService.getIfAvailable();
+                if (cashfree == null) throw new IllegalStateException("Cashfree is not enabled");
+                var created = cashfree.createForLedgerOrder(current, payer, community, null);
+                PaymentOrder bound = orderService.bindGatewayOrder(current.getId(), PaymentGateway.CASHFREE, created.getManaOrderId());
+                opened[0] = UnifiedPaymentOrderResponse.from(bound).withCashfree(created.getPaymentSessionId(), created.getAppId());
+                return bound;
+            }
+            RazorpayPaymentService razorpay = razorpayPaymentService.getIfAvailable();
+            if (razorpay == null) throw new IllegalStateException("Razorpay is not enabled");
+            var created = razorpay.createForLedgerOrder(current, payer, community);
+            PaymentOrder bound = orderService.bindGatewayOrder(current.getId(), PaymentGateway.RAZORPAY, created.getRazorpayOrderId());
+            opened[0] = UnifiedPaymentOrderResponse.from(bound).withRazorpay(created.getKeyId());
+            return bound;
+        });
+        return opened[0];
+    }
+
+    /** The same request sent again must reopen the existing gateway order, not raise a second one. */
+    private UnifiedPaymentOrderResponse reopenCheckout(PaymentOrder order, UserPrincipal principal) {
+        UnifiedPaymentOrderResponse response = UnifiedPaymentOrderResponse.from(order);
+        try {
+            if (order.getGateway() == PaymentGateway.CASHFREE) {
+                var payer = userRepository.findById(principal.getUserId()).orElse(null);
+                var cashfree = cashfreePaymentService.getIfAvailable();
+                if (payer != null && cashfree != null) {
+                    var existing = cashfree.getUserOrder(order.getGatewayOrderId(), payer);
+                    return response.withCashfree(existing.getPaymentSessionId(), existing.getAppId());
+                }
+            } else if (order.getGateway() == PaymentGateway.RAZORPAY) {
+                var razorpay = razorpayPaymentService.getIfAvailable();
+                if (razorpay != null) {
+                    return response.withRazorpay(razorpay.checkoutFor(order.getGatewayOrderId(), principal.getUserId()).getKeyId());
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("[UnifiedPaymentOrderController] Could not reopen checkout for order {}: {}", order.getId(), e.getMessage());
+        }
+        return response;
     }
 
     // ─── Get ─────────────────────────────────────────────────────────────────────
@@ -156,6 +218,7 @@ public class UnifiedPaymentOrderController {
     @PostMapping("/{id}/verify")
     public ResponseEntity<UnifiedPaymentOrderResponse> verifyPayment(
             @PathVariable Long id,
+            @RequestBody(required = false) VerifyPaymentRequest checkoutResult,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         PaymentOrder order = loadAndAssertAccess(id, principal);
@@ -169,7 +232,7 @@ public class UnifiedPaymentOrderController {
             if (order.getGateway() == PaymentGateway.CASHFREE) {
                 verifyCashfree(order);
             } else if (order.getGateway() == PaymentGateway.RAZORPAY) {
-                verifyRazorpay(order);
+                verifyRazorpay(order, checkoutResult);
             }
         } catch (Exception e) {
             log.warn("[UnifiedPaymentOrderController] Verification failed for order id={}: {}",
@@ -274,22 +337,20 @@ public class UnifiedPaymentOrderController {
         cashfreePaymentService.ifAvailable(service -> service.verifyPayment(order.getGatewayOrderId()));
     }
 
-    private void verifyRazorpay(PaymentOrder order) {
-        if (order.getGatewayOrderId() == null || order.getGatewayPaymentId() == null) return;
+    /**
+     * Razorpay confirms through a signature the checkout hands back: the payment id and signature
+     * are checked against the order id held here, so they cannot be made up by the app.
+     */
+    private void verifyRazorpay(PaymentOrder order, VerifyPaymentRequest checkoutResult) {
+        if (order.getGatewayOrderId() == null || checkoutResult == null
+                || checkoutResult.getRazorpayPaymentId() == null || checkoutResult.getRazorpaySignature() == null) return;
         razorpayPaymentService.ifAvailable(service -> {
             VerifyPaymentRequest req = new VerifyPaymentRequest();
             req.setRazorpayOrderId(order.getGatewayOrderId());
-            req.setRazorpayPaymentId(order.getGatewayPaymentId());
-            var response = service.verifyPayment(req, order.getCommunityId());
-            if (response != null) {
-                String pgStatus = response.getStatus() != null ? response.getStatus() : "";
-                if ("PAID".equalsIgnoreCase(pgStatus) || "captured".equalsIgnoreCase(pgStatus)) {
-                    orderService.markSuccess(order.getIdempotencyKey(),
-                        order.getGatewayPaymentId(), order.getGatewayOrderId());
-                } else if ("FAILED".equalsIgnoreCase(pgStatus)) {
-                    orderService.markFailed(order.getIdempotencyKey(), pgStatus);
-                }
-            }
+            req.setRazorpayPaymentId(checkoutResult.getRazorpayPaymentId());
+            req.setRazorpaySignature(checkoutResult.getRazorpaySignature());
+            // A valid signature marks the Razorpay record paid and the ledger order with it.
+            service.verifyPayment(req, order.getCommunityId());
         });
     }
 
