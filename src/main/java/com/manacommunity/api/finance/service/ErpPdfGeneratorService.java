@@ -37,12 +37,21 @@ public class ErpPdfGeneratorService {
 
     public record InvoiceLineRow(String description, String hsnSac, BigDecimal amount) {}
 
+    /** What a society adds to its invoices: its own name and address, GSTIN, a footer and a UPI payment QR. */
+    public record InvoiceBranding(String societyName, String address, String gstin, String footerText,
+                                  String upiId, boolean showUpiQr) {}
+
     public byte[] generateMaintenanceInvoicePdf(Invoice inv) {
         return generateMaintenanceInvoicePdf(inv, BigDecimal.ZERO);
     }
 
     /** @param arrears still unpaid on this account's earlier invoices; shown with the amount now payable */
     public byte[] generateMaintenanceInvoicePdf(Invoice inv, BigDecimal arrears) {
+        return generateMaintenanceInvoicePdf(inv, arrears, null);
+    }
+
+    /** @param branding the society's own letterhead, footer and payment QR; null prints the plain invoice */
+    public byte[] generateMaintenanceInvoicePdf(Invoice inv, BigDecimal arrears, InvoiceBranding branding) {
         BigDecimal taxable = safe(inv.getTaxableAmount());
         BigDecimal cgst = safe(inv.getCgst());
         BigDecimal sgst = safe(inv.getSgst());
@@ -62,7 +71,9 @@ public class ErpPdfGeneratorService {
                 residentName + " (Unit " + flatNo + ")",
                 inv.getStatus() != null ? inv.getStatus() : "UNPAID",
                 List.of(new InvoiceLineRow("Society Maintenance & Community Charges", "9995", taxable)),
-                taxable, cgst, sgst, total, safe(arrears));
+                taxable, cgst, sgst, total, safe(arrears), branding,
+                "PAID".equalsIgnoreCase(inv.getStatus()) || "CANCELLED".equalsIgnoreCase(inv.getStatus())
+                        ? BigDecimal.ZERO : total.add(safe(arrears)));
     }
 
     public byte[] generateCfbosInvoicePdf(CfbosInvoice inv) {
@@ -115,12 +126,38 @@ public class ErpPdfGeneratorService {
                                          BigDecimal sgst,
                                          BigDecimal totalAmount,
                                          BigDecimal arrears) {
+        return generateTaxInvoicePdf(issuerName, invoiceNumber, invoiceDate, dueDate, billTo, status, lines,
+                taxable, cgst, sgst, totalAmount, arrears, null, BigDecimal.ZERO);
+    }
+
+    private byte[] generateTaxInvoicePdf(String issuerName,
+                                         String invoiceNumber,
+                                         LocalDate invoiceDate,
+                                         LocalDate dueDate,
+                                         String billTo,
+                                         String status,
+                                         List<InvoiceLineRow> lines,
+                                         BigDecimal taxable,
+                                         BigDecimal cgst,
+                                         BigDecimal sgst,
+                                         BigDecimal totalAmount,
+                                         BigDecimal arrears,
+                                         InvoiceBranding branding,
+                                         BigDecimal amountDue) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         Document doc = new Document(PageSize.A4, 36, 36, 40, 36);
         try {
             PdfWriter.getInstance(doc, out);
             doc.open();
-            doc.add(new Paragraph(issuerName + " — TAX INVOICE", TITLE_FONT));
+            String heading = branding != null && branding.societyName() != null && !branding.societyName().isBlank()
+                    ? branding.societyName() : issuerName;
+            doc.add(new Paragraph(heading + " — TAX INVOICE", TITLE_FONT));
+            if (branding != null && branding.address() != null && !branding.address().isBlank()) {
+                doc.add(new Paragraph(branding.address(), BODY_FONT));
+            }
+            if (branding != null && branding.gstin() != null && !branding.gstin().isBlank()) {
+                doc.add(new Paragraph("GSTIN: " + branding.gstin(), BODY_FONT));
+            }
             doc.add(new Paragraph(" "));
             doc.add(new Paragraph("Invoice No: " + nullSafe(invoiceNumber), LABEL_FONT));
             doc.add(new Paragraph("Bill To: " + nullSafe(billTo), BODY_FONT));
@@ -160,6 +197,22 @@ public class ErpPdfGeneratorService {
             } else {
                 doc.add(new Paragraph("Total Payable: INR " + formatMoney(totalAmount), LABEL_FONT));
             }
+            if (branding != null && branding.showUpiQr() && branding.upiId() != null && !branding.upiId().isBlank()
+                    && amountDue != null && amountDue.signum() > 0) {
+                String note = nullSafe(invoiceNumber);
+                com.lowagie.text.Image qr = com.lowagie.text.Image.getInstance(UpiQr.png(
+                        UpiQr.payload(branding.upiId(), heading, amountDue, note), 220));
+                qr.scaleAbsolute(110, 110);
+                doc.add(new Paragraph(" "));
+                doc.add(qr);
+                doc.add(new Paragraph("Scan with any UPI app to pay INR " + formatMoney(amountDue) + " to " + branding.upiId(), BODY_FONT));
+            }
+            if (branding != null && branding.footerText() != null && !branding.footerText().isBlank()) {
+                doc.add(new Paragraph(" "));
+                doc.add(new Paragraph(branding.footerText(), BODY_FONT));
+            }
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Could not build the invoice PDF", e);
         } finally {
             doc.close();
         }
