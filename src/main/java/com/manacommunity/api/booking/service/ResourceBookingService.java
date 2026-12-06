@@ -79,6 +79,7 @@ public class ResourceBookingService {
 
     @Transactional
     public ResourceBookingResponse createBooking(ResourceBookingRequest req, AppUser user, Community community) {
+        requireDuesInOrder(user, community);
         if (Boolean.TRUE.equals(req.getIsRecurring())) {
             List<ResourceBookingResponse> series = createRecurringBookings(req, user, community);
             return series.get(0);
@@ -89,6 +90,7 @@ public class ResourceBookingService {
 
     @Transactional
     public List<ResourceBookingResponse> createRecurringBookings(ResourceBookingRequest req, AppUser user, Community community) {
+        requireDuesInOrder(user, community);
         Resource resource = lockResourceForBooking(req.getResourceId());
         if (!resource.isRecurringBookingAllowed()) {
             throw new IllegalStateException("Recurring bookings are not enabled for resource: " + resource.getName());
@@ -149,6 +151,9 @@ public class ResourceBookingService {
         LocalTime startTime = LocalTime.parse(req.getStartTime());
         LocalTime endTime = LocalTime.parse(req.getEndTime());
         LocalDate endDate = req.getEndDate() != null ? LocalDate.parse(req.getEndDate()) : null;
+        if (flatLimits != null) {
+            flatLimits.requireRoom(resource, user, bookingDate);
+        }
 
         if (!endTime.isAfter(startTime) && endDate == null) {
             throw new IllegalArgumentException("End time must be after start time");
@@ -1289,4 +1294,17 @@ public class ResourceBookingService {
         booking.setPaymentNote(paymentNote);
         return bookingRepo.save(booking);
     }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FlatBookingLimitService flatLimits;
+
+    private void requireDuesInOrder(AppUser user, Community community) {
+        if (duesRestrictions != null && user != null && community != null) {
+            duesRestrictions.requireNotBlocked(community.getId(), user.getId(),
+                    com.manacommunity.api.finance.service.DuesRestrictionService.Restricted.AMENITY_BOOKING);
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.DuesRestrictionService duesRestrictions;
 }

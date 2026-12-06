@@ -122,6 +122,7 @@ public class UnifiedPaymentOrderService {
         BigDecimal grossAmount = req.getAmount().add(convenienceFee);
 
         return repository.findByIdempotencyKey(req.getIdempotencyKey())
+            .map(existing -> sameRequest(existing, req))
             .orElseGet(() -> {
                 PaymentOrder order = PaymentOrder.builder()
                     .communityId(req.getCommunityId())
@@ -186,6 +187,32 @@ public class UnifiedPaymentOrderService {
             order.setGateway(fallbackGateway);
             return initiator.apply(order);
         }
+    }
+
+    /** A repeated key may only return the order it was first used for. */
+    private static PaymentOrder sameRequest(PaymentOrder existing, CreatePaymentOrderRequest req) {
+        if (!java.util.Objects.equals(existing.getCommunityId(), req.getCommunityId())
+                || existing.getReferenceType() != req.getReferenceType()
+                || !java.util.Objects.equals(existing.getReferenceId(), req.getReferenceId())
+                || !java.util.Objects.equals(existing.getPayerUserId(), req.getPayerUserId())) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "This idempotency key was used for another payment");
+        }
+        return existing;
+    }
+
+    /** Records that the payer reports having paid; the order stays unpaid until that is confirmed. */
+    @Transactional
+    public PaymentOrder markAwaitingConfirmation(String idempotencyKey, String reportedPaymentId) {
+        PaymentOrder order = findByKeyOrThrow(idempotencyKey);
+        if (order.getStatus() == PaymentOrderStatus.INITIATED) {
+            order.setStatus(PaymentOrderStatus.PENDING);
+        }
+        if (order.getStatus() == PaymentOrderStatus.PENDING) {
+            order.setGatewayPaymentId(reportedPaymentId);
+            return repository.save(order);
+        }
+        return order;
     }
 
     // ─── Gateway order ID bind ───────────────────────────────────────────────────

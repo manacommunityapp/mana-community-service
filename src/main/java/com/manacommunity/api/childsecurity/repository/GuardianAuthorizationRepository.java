@@ -12,6 +12,7 @@ import java.util.List;
 public interface GuardianAuthorizationRepository extends JpaRepository<GuardianAuthorization, Long> {
     List<GuardianAuthorization> findByChildIdAndIsActiveTrue(Long childId);
     List<GuardianAuthorization> findByChildIdIn(Collection<Long> childIds);
+    List<GuardianAuthorization> findByCommunityIdAndIsActiveTrue(String communityId);
 
     @Query("SELECT g FROM GuardianAuthorization g WHERE g.childId = :childId AND g.isActive = true ORDER BY g.escalationOrder")
     List<GuardianAuthorization> findByChildIdOrderByEscalation(Long childId);

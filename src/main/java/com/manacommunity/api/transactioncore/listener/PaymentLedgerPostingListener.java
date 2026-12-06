@@ -60,7 +60,7 @@ public class PaymentLedgerPostingListener {
             }
 
             // Fetch the stored order to get gross amount and convenience fee.
-            var orderOpt = paymentOrderRepository.findById(event.getInternalOrderId());
+            var orderOpt = paymentOrderRepository.findById(event.getInternalOrderId()).filter(event::refersTo);
             BigDecimal grossAmount = orderOpt.map(o -> o.getGrossAmount() != null
                     ? o.getGrossAmount() : o.getAmount()).orElse(event.getAmount());
             BigDecimal convenienceFee = orderOpt.map(o -> o.getConvenienceFeeAmount() != null

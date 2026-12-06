@@ -61,6 +61,12 @@ public class CommunityBylawService {
         if (patch.getDefaultQuorumPct() != null) existing.setDefaultQuorumPct(patch.getDefaultQuorumPct());
         if (patch.getAgmNoticeDaysPrior() != null) existing.setAgmNoticeDaysPrior(patch.getAgmNoticeDaysPrior());
         if (patch.getDefaulterCutoffDays() != null) existing.setDefaulterCutoffDays(patch.getDefaulterCutoffDays());
+        if (patch.getAmenityBlockOverdueDays() != null) {
+            existing.setAmenityBlockOverdueDays(Math.max(0, patch.getAmenityBlockOverdueDays()));
+        }
+        if (patch.getHelpdeskBlockOverdueDays() != null) {
+            existing.setHelpdeskBlockOverdueDays(Math.max(0, patch.getHelpdeskBlockOverdueDays()));
+        }
         if (patch.getMaxProxiesPerHolder() != null) existing.setMaxProxiesPerHolder(patch.getMaxProxiesPerHolder());
         if (patch.getDefaultVotingMode() != null && !patch.getDefaultVotingMode().isBlank()) {
             existing.setDefaultVotingMode(patch.getDefaultVotingMode());

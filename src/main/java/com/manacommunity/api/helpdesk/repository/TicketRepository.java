@@ -60,4 +60,11 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
     List<Ticket> findByStatusIn(List<Ticket.TicketStatus> statuses);
 
     long countByAssignedToIdAndStatusIn(Long assignedToId, List<Ticket.TicketStatus> statuses);
+
+    @org.springframework.data.jpa.repository.Query(
+            "SELECT t FROM Ticket t WHERE t.community.id = :communityId AND t.createdAt >= :from AND t.createdAt < :to")
+    java.util.List<com.manacommunity.api.helpdesk.entity.Ticket> findByCommunityIdAndCreatedAtBetween(
+            @org.springframework.data.repository.query.Param("communityId") Long communityId,
+            @org.springframework.data.repository.query.Param("from") java.time.LocalDateTime from,
+            @org.springframework.data.repository.query.Param("to") java.time.LocalDateTime to);
 }

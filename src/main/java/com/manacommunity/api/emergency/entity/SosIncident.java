@@ -109,6 +109,9 @@ public class SosIncident {
     @JoinColumn(name = "resolved_by_id")
     private AppUser resolvedBy;
 
+    @Column(name = "eta_minutes")
+    private Integer etaMinutes;
+
     @OneToMany(mappedBy = "incident", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<SosDispatch> dispatches = new ArrayList<>();

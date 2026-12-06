@@ -57,10 +57,17 @@ public class SlotBookingService {
         this.maintenanceRepository = maintenanceRepository;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.DuesRestrictionService duesRestrictions;
+
     @Transactional
     public BookingResult bookSlot(Long slotId, Long residentId, String flatNo) {
         FacilitySlot slot = slotRepository.findByIdWithPessimisticLock(slotId)
                 .orElseThrow(() -> new IllegalArgumentException("Slot not found: " + slotId));
+        if (duesRestrictions != null) {
+            duesRestrictions.requireNotBlocked(slot.getCommunityId(), residentId,
+                    com.manacommunity.api.finance.service.DuesRestrictionService.Restricted.AMENITY_BOOKING);
+        }
 
         if (!slot.hasAvailableCapacity()) {
             return new BookingResult(false, "Slot is no longer available (status: " + slot.getStatus() + ")", null, slot.getId());

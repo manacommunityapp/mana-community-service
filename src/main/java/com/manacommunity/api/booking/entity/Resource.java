@@ -88,6 +88,14 @@ public class Resource extends BaseAuditEntity {
     @Column(name = "max_active_bookings")
     private Integer maxActiveBookings;
 
+    /** Upcoming bookings of this resource a whole flat may hold; null or 0 means no limit. */
+    @Column(name = "max_active_bookings_per_flat")
+    private Integer maxActiveBookingsPerFlat;
+
+    /** Bookings of this resource a whole flat may make for one calendar month; null or 0 means no limit. */
+    @Column(name = "max_bookings_per_flat_per_month")
+    private Integer maxBookingsPerFlatPerMonth;
+
     @Column(name = "cancellation_hours")
     private Integer cancellationHours;
 

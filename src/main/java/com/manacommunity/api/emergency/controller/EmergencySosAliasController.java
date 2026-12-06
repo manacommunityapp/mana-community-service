@@ -16,23 +16,25 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class EmergencySosAliasController {
 
+    private static final String RESPONDERS = "hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN',"
+            + "'ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')";
+
     private final SosIncidentService sosService;
     private final LoggedInUserService loggedInUserService;
+    private final com.manacommunity.api.emergency.service.EmergencyBroadcastService broadcastService;
 
     @PostMapping("/broadcast")
+    @org.springframework.security.access.prepost.PreAuthorize(RESPONDERS)
     public ResponseEntity<?> broadcast(
             @RequestBody java.util.Map<String, Object> req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user != null && user.getCommunity() != null
-                ? user.getCommunity().getId()
-                : (req.containsKey("communityId") && req.get("communityId") != null ? Long.valueOf(req.get("communityId").toString()) : null);
-        return ResponseEntity.ok(java.util.Map.of(
-                "status", "BROADCAST_SENT",
-                "communityId", communityId != null ? communityId : 0L,
-                "message", req.getOrDefault("message", ""),
-                "severity", req.getOrDefault("severity", "HIGH")
-        ));
+        Long communityId = com.manacommunity.api.security.CommunityStaff.communityOf(user);
+        Object channels = req.get("channels");
+        return ResponseEntity.ok(broadcastService.broadcast(user, communityId,
+                req.get("message") == null ? null : req.get("message").toString(),
+                req.get("severity") == null ? null : req.get("severity").toString(),
+                channels instanceof java.util.List<?> list ? list.stream().map(String::valueOf).toList() : java.util.List.of()));
     }
 
     @PostMapping("/sos/trigger")
@@ -44,6 +46,7 @@ public class EmergencySosAliasController {
     }
 
     @PostMapping("/sos/{id}/resolve")
+    @org.springframework.security.access.prepost.PreAuthorize(RESPONDERS)
     public ResponseEntity<?> resolveSos(
             @PathVariable Long id,
             @RequestBody SosResolveRequest request,
@@ -53,6 +56,7 @@ public class EmergencySosAliasController {
     }
 
     @PostMapping("/sos/{id}/acknowledge")
+    @org.springframework.security.access.prepost.PreAuthorize(RESPONDERS)
     public ResponseEntity<?> acknowledgeSos(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -61,6 +65,7 @@ public class EmergencySosAliasController {
     }
 
     @GetMapping("/sos/active")
+    @org.springframework.security.access.prepost.PreAuthorize(RESPONDERS)
     public ResponseEntity<?> activeIncidents(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(sosService.getActiveIncidents(user.getCommunity().getId()));

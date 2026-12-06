@@ -82,6 +82,13 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
 
     long countByBookedByIdAndStatusIn(Long userId, List<BookingStatus> statuses);
 
+    long countByResourceIdAndBookedByIdInAndStatusIn(Long resourceId, java.util.Collection<Long> userIds,
+                                                     java.util.Collection<BookingStatus> statuses);
+
+    long countByResourceIdAndBookedByIdInAndStatusNotInAndBookingDateBetween(
+            Long resourceId, java.util.Collection<Long> userIds, java.util.Collection<BookingStatus> statuses,
+            java.time.LocalDate from, java.time.LocalDate to);
+
     Optional<ResourceBooking> findByBookingNumber(String bookingNumber);
 
     @Query("SELECT COUNT(b) FROM ResourceBooking b WHERE b.resource.id = :resourceId " +

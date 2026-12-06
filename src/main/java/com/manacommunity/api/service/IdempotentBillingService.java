@@ -36,6 +36,9 @@ public class IdempotentBillingService {
     @Autowired(required = false)
     private CanonicalBillingHelper canonicalBillingHelper;
 
+    @Autowired(required = false)
+    private com.manacommunity.api.resident.repository.CommunityFlatRepository flatRepo;
+
     public IdempotentBillingService(BillingRunRepository billingRunRepo,
                                     BillingRunLineItemRepository lineItemRepo,
                                     InvoiceRepository invoiceRepo,
@@ -69,6 +72,41 @@ public class IdempotentBillingService {
                         applyGst, applyPenalty, dueDays));
     }
 
+    /** Whether empty flats are billed too, and who pays for those with no owner on record. */
+    public record VacantFlats(boolean include, String payerEmail) {
+        public static final VacantFlats SKIP = new VacantFlats(false, null);
+    }
+
+    /** Registered flats a run with these settings would leave without an invoice. */
+    @Transactional(readOnly = true)
+    public List<String> unbilledFlats(Long communityId, VacantFlats vacant) {
+        if (canonicalBillingHelper == null || flatRepo == null) {
+            return List.of();
+        }
+        List<CanonicalBillingHelper.BillableUnit> occupied = canonicalBillingHelper.resolveBillableUnits(
+                communityId, appUserRepo.findByCommunityIdAndIsActiveTrue(communityId));
+        CanonicalBillingHelper.VacantUnits empty = vacantUnits(communityId, occupied, vacant);
+        List<String> unbilled = new java.util.ArrayList<>(empty.unbilled());
+        if (!vacant.include()) {
+            empty.billable().forEach(unit -> unbilled.add(unit.flatLabel()));
+        }
+        return unbilled;
+    }
+
+    private CanonicalBillingHelper.VacantUnits vacantUnits(Long communityId,
+                                                           List<CanonicalBillingHelper.BillableUnit> occupied,
+                                                           VacantFlats vacant) {
+        AppUser payer = null;
+        if (vacant.include() && vacant.payerEmail() != null && !vacant.payerEmail().isBlank()) {
+            payer = appUserRepo.findByEmailIgnoreCase(vacant.payerEmail().trim())
+                    .filter(u -> u.getCommunity() != null && communityId.equals(u.getCommunity().getId()))
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "No account in this community has the email " + vacant.payerEmail().trim()));
+        }
+        return canonicalBillingHelper.resolveVacantUnits(communityId, occupied,
+                flatRepo.findByCommunityId(communityId), payer);
+    }
+
     /** The run already created for this period, if any. */
     @Transactional(readOnly = true)
     public Optional<BillingRun> findRun(Long communityId, int month, int year, String additionalReference) {
@@ -83,6 +121,12 @@ public class IdempotentBillingService {
     @Transactional
     public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
                                               String additionalReference, Charges charges) {
+        return startOrResumeBillingRun(communityId, month, year, additionalReference, charges, VacantFlats.SKIP);
+    }
+
+    @Transactional
+    public BillingRun startOrResumeBillingRun(Long communityId, int month, int year,
+                                              String additionalReference, Charges charges, VacantFlats vacant) {
         if (canonicalBillingHelper == null) {
             throw new IllegalStateException("Billing is unavailable: flat resolution is not configured");
         }
@@ -97,10 +141,14 @@ public class IdempotentBillingService {
                 communityRepo.findById(communityId)
                         .orElseThrow(() -> new IllegalArgumentException("Community not found: " + communityId)));
 
-        List<CanonicalBillingHelper.BillableUnit> units = canonicalBillingHelper.resolveBillableUnits(
-                communityId, appUserRepo.findByCommunityIdAndIsActiveTrue(communityId));
+        List<CanonicalBillingHelper.BillableUnit> units = new java.util.ArrayList<>(
+                canonicalBillingHelper.resolveBillableUnits(
+                        communityId, appUserRepo.findByCommunityIdAndIsActiveTrue(communityId)));
+        if (vacant.include() && flatRepo != null) {
+            units.addAll(vacantUnits(communityId, units, vacant).billable());
+        }
         if (units.isEmpty()) {
-            throw new IllegalStateException("No flats with active residents found. Link residents to flats before billing.");
+            throw new IllegalStateException("No flats to bill. Link residents to flats, or include vacant flats.");
         }
 
         BillingRun run = existing.orElseGet(() -> billingRunRepo.save(BillingRun.builder()

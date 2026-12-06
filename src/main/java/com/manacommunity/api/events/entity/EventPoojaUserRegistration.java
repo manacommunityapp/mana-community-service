@@ -27,6 +27,10 @@ public class EventPoojaUserRegistration {
     @Column(name = "reg_code", unique = true, length = 100, nullable = false)
     private String regCode;
 
+    /** Activity the app booked, e.g. {@code pooja-5} or {@code event-3}. Used for pricing, not stored. */
+    @Transient
+    private String activityId;
+
     @Column(name = "event_id")
     private Long eventId;
 

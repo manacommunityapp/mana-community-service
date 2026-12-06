@@ -45,6 +45,10 @@ public class TicketResponse {
     private String resolutionProofUrl;
     private String resolutionCode;
     private int reopenCount;
+    /** Active again after having been resolved. */
+    private boolean reopened;
+    private String department;
+    private String holdReason;
     private String createdAt;
     private String updatedAt;
     private List<CommentDto> comments;

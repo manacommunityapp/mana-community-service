@@ -16,6 +16,7 @@ import com.manacommunity.api.childsecurity.entity.SchoolBusRoute.BusStatus;
 import com.manacommunity.api.childsecurity.repository.*;
 import com.manacommunity.api.childsecurity.service.BusNotificationPipeline;
 import com.manacommunity.api.childsecurity.service.ExitEscalationStateMachine;
+import com.manacommunity.api.childsecurity.service.GuardianIdentity;
 import com.manacommunity.api.config.DemoEndpointGuard;
 import com.manacommunity.api.config.tenant.TenantContext;
 import lombok.RequiredArgsConstructor;
@@ -92,7 +93,7 @@ public class ChildSecurityController {
     }
 
     @PostMapping("/exit/{requestId}/respond")
-    @PreAuthorize("hasAnyRole('RESIDENT','PARENT','GUARDIAN','ADMIN','SOCIETY_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("isAuthenticated()") // who may answer is decided per guardian below
     public ResponseEntity<?> guardianRespond(@PathVariable Long requestId,
                                                @RequestParam Long guardianId, @RequestParam boolean approved,
                                                @AuthenticationPrincipal UserPrincipal principal) {
@@ -111,18 +112,9 @@ public class ChildSecurityController {
         GuardianAuthorization guardian = guardianRepo.findById(guardianId)
                 .filter(g -> communityId.equals(g.getCommunityId()))
                 .orElseThrow(() -> new UnauthorizedActionException("Unknown guardian"));
-        boolean samePhone = lastTenDigits(guardian.getGuardianPhone()).length() == 10
-                && lastTenDigits(guardian.getGuardianPhone()).equals(lastTenDigits(caller.getPhone()));
-        boolean sameEmail = guardian.getGuardianEmail() != null && !guardian.getGuardianEmail().isBlank()
-                && guardian.getGuardianEmail().equalsIgnoreCase(caller.getEmail());
-        if (!samePhone && !sameEmail) {
+        if (!GuardianIdentity.matches(guardian, caller)) {
             throw new UnauthorizedActionException("You can only answer as yourself");
         }
-    }
-
-    private static String lastTenDigits(String phone) {
-        String digits = phone == null ? "" : phone.replaceAll("[^0-9]", "");
-        return digits.length() > 10 ? digits.substring(digits.length() - 10) : digits;
     }
 
     @PostMapping("/exit/{requestId}/timeout")

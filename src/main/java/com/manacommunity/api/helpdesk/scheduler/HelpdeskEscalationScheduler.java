@@ -29,6 +29,8 @@ public class HelpdeskEscalationScheduler {
     private com.manacommunity.api.user.repository.AppUserRepository userRepository;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.ApplicationEventPublisher events;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.helpdesk.service.EscalationMatrix matrix;
 
     private final TicketRepository ticketRepository;
     private final TicketSlaRuleRepository slaRuleRepository;
@@ -71,8 +73,13 @@ public class HelpdeskEscalationScheduler {
                         ticket.getCategory(), ticket.getPriority()))
                 .orElse(null);
 
-        int targetLevel = slaEngine.evaluateEscalationLevel(ticket, now, rule);
+        java.util.List<com.manacommunity.api.helpdesk.entity.EscalationRule> ladder =
+                matrix == null ? java.util.List.of() : matrix.forTicket(ticket);
+        int targetLevel = ladder.isEmpty()
+                ? slaEngine.evaluateEscalationLevel(ticket, now, rule)
+                : com.manacommunity.api.helpdesk.service.EscalationMatrix.levelDue(ladder, ticket, now);
         if (targetLevel > ticket.getEscalationLevel()) {
+            int previousLevel = ticket.getEscalationLevel();
             ticket.setEscalated(true);
             ticket.setEscalationLevel(targetLevel);
             ticket.setEscalatedAt(now);
@@ -88,7 +95,16 @@ public class HelpdeskEscalationScheduler {
             commentRepository.save(escalationComment);
             log.warn("Ticket {} auto-escalated to Level {}", ticket.getTicketNumber(), targetLevel);
             notifyResident(ticket, targetLevel);
-            notifyEscalationOwners(ticket, targetLevel);
+            if (ladder.isEmpty()) {
+                notifyEscalationOwners(ticket, targetLevel);
+            } else {
+                // Everyone on a level passed since the last sweep hears of it.
+                java.util.List<String> roles = ladder.stream()
+                        .filter(r -> r.getEscalationLevel() > previousLevel && r.getEscalationLevel() <= targetLevel)
+                        .map(com.manacommunity.api.helpdesk.entity.EscalationRule::getEscalateToRole)
+                        .distinct().toList();
+                tell(ticket, targetLevel, roles);
+            }
         }
 
         if (changed) {
@@ -98,6 +114,15 @@ public class HelpdeskEscalationScheduler {
 
     /** Level 1 goes to the assignee and facility managers; level 2 also reaches society admins. */
     private void notifyEscalationOwners(Ticket ticket, int escalationLevel) {
+        java.util.List<String> roles = new java.util.ArrayList<>(java.util.List.of("ESTATE_MANAGER", "FACILITY_MANAGER"));
+        if (escalationLevel >= 2) {
+            roles.add("COMMUNITY_ADMIN");
+            roles.add("ADMIN");
+        }
+        tell(ticket, escalationLevel, roles);
+    }
+
+    private void tell(Ticket ticket, int escalationLevel, java.util.List<String> roles) {
         if (ticket.getCommunity() == null || userRepository == null || events == null) {
             return;
         }
@@ -105,11 +130,6 @@ public class HelpdeskEscalationScheduler {
         java.util.Set<Long> owners = new java.util.LinkedHashSet<>();
         if (ticket.getAssignedTo() != null) {
             owners.add(ticket.getAssignedTo().getId());
-        }
-        java.util.List<String> roles = new java.util.ArrayList<>(java.util.List.of("ESTATE_MANAGER", "FACILITY_MANAGER"));
-        if (escalationLevel >= 2) {
-            roles.add("COMMUNITY_ADMIN");
-            roles.add("ADMIN");
         }
         roles.forEach(role -> userRepository.findByCommunityIdAndUserRoleName(communityId, role)
                 .forEach(user -> owners.add(user.getId())));

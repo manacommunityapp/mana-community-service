@@ -55,6 +55,11 @@ public class ResourceBookingPaymentController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
         }
 
+        if ((booking.getBookedBy() == null || !principal.getUserId().equals(booking.getBookedBy().getId()))
+                && !com.manacommunity.api.rbac.service.ErpTenantGuard.isCommunityStaff(principal)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only pay for your own booking");
+        }
+
         if (booking.getTotalAmount() == null || booking.getTotalAmount().compareTo(BigDecimal.ZERO) <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Booking has no payable amount");

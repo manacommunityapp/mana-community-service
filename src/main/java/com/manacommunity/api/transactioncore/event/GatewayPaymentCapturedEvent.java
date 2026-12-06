@@ -23,4 +23,13 @@ public class GatewayPaymentCapturedEvent {
     private final String  narration;
     /** Internal order DB id — used as sourceDocumentId in the journal entry. */
     private final Long    internalOrderId;
+
+    /**
+     * Whether {@code order} is the ledger order this event reports. Some publishers number their events
+     * from their own gateway tables, so a matching id alone does not identify a ledger order.
+     */
+    public boolean refersTo(com.manacommunity.api.payments.entity.PaymentOrder order) {
+        return java.util.Objects.equals(gatewayOrderId, order.getGatewayOrderId())
+                || (gatewayOrderId != null && gatewayOrderId.equals(order.getIdempotencyKey()));
+    }
 }

@@ -43,8 +43,8 @@ import java.util.*;
  *   <li>An invoice is only ever marked PAID after either (a) a gateway signature
  *       that verifies against the configured Razorpay secret, or (b) a successful
  *       debit of the resident's <em>persistent</em> community wallet.</li>
- *   <li>Amounts are always taken from the server-side invoice, never from the
- *       request body, and are {@link BigDecimal} end to end.</li>
+ *   <li>A payment is for the invoice's balance, or a smaller part of it; gateway
+ *       payments are booked at the amount their order was raised for.</li>
  *   <li>Cross-community access is denied for every role except SUPER_ADMIN.</li>
  * </ul>
  *
@@ -57,14 +57,15 @@ import java.util.*;
 @RequiredArgsConstructor
 public class MaintenanceDuesController {
 
-    /** Prefix of the order ids minted by {@link #initiatePayment}. */
-    private static final String LOCAL_ORDER_PREFIX = "order_mana_";
-
     private final InvoiceRepository invoiceRepository;
     private final AppUserRepository appUserRepository;
     private final GeneralLedgerEntryRepository generalLedgerEntryRepository;
     private final CommunityWalletService walletService;
     private final RazorpayProperties razorpayProperties;
+    private final com.manacommunity.api.finance.service.InvoiceSettlementService settlements;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.MaintenanceGatewayOrders gatewayOrders;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
@@ -106,7 +107,10 @@ public class MaintenanceDuesController {
         Invoice invoice = getAuthorizedInvoice(billId, principal);
         var generator = pdfGeneratorService != null
                 ? pdfGeneratorService : new com.manacommunity.api.finance.service.ErpPdfGeneratorService();
-        byte[] pdf = generator.generateMaintenanceInvoicePdf(invoice);
+        List<Invoice> account = invoice.getResident() == null ? List.of()
+                : invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(invoice.getResident().getId());
+        byte[] pdf = generator.generateMaintenanceInvoicePdf(invoice, com.manacommunity.api.finance.service.ArrearsReport
+                .before(invoice, account, settlements.paidFor(account)));
         return ResponseEntity.ok()
                 .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
                         "attachment; filename=\"invoice-" + invoice.getId() + ".pdf\"")
@@ -138,6 +142,8 @@ public class MaintenanceDuesController {
         private BigDecimal totalAmount;
         private BigDecimal paidAmount;
         private BigDecimal dueAmount;
+        /** Still unpaid on earlier bills of this account. */
+        private BigDecimal arrears;
         private String dueDate;
         private String status; // PENDING, PAID, OVERDUE, PARTIAL
         private List<BillChargeDto> charges;
@@ -197,6 +203,9 @@ public class MaintenanceDuesController {
          */
         private BigDecimal amount;
 
+        /** Pay only this much of the balance. */
+        private BigDecimal partAmount;
+
         @JsonSetter("amount")
         public void setAmount(BigDecimal amount) {
             this.amount = amount;
@@ -227,9 +236,14 @@ public class MaintenanceDuesController {
         Long userId = principal.getId();
 
         List<Invoice> invoices = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(userId);
+        Map<Long, BigDecimal> paidSoFar = settlements.paidFor(invoices);
         List<MaintenanceBillDto> pending = invoices.stream()
                 .filter(i -> !"PAID".equalsIgnoreCase(i.getStatus()))
-                .map(this::toBillDto)
+                .map(i -> {
+                    MaintenanceBillDto dto = toBillDto(i, paidSoFar.get(i.getId()));
+                    dto.setArrears(com.manacommunity.api.finance.service.ArrearsReport.before(i, invoices, paidSoFar));
+                    return dto;
+                })
                 .toList();
 
         return ResponseEntity.ok(pending);
@@ -245,7 +259,7 @@ public class MaintenanceDuesController {
         List<Invoice> invoices = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(userId);
         List<MaintenanceBillDto> paid = invoices.stream()
                 .filter(i -> "PAID".equalsIgnoreCase(i.getStatus()))
-                .map(this::toBillDto)
+                .map(i -> toBillDto(i, null))
                 .toList();
 
         return ResponseEntity.ok(paid);
@@ -322,18 +336,20 @@ public class MaintenanceDuesController {
     }
 
     @PostMapping("/pay/{billId}")
-    @Transactional(readOnly = true)
+    @Transactional
     public ResponseEntity<PaymentInitiationResponse> initiatePayment(
             @PathVariable String billId,
+            @RequestBody(required = false) PartPaymentRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         Invoice invoice = getAuthorizedInvoice(billId, principal);
-        BigDecimal amount = invoice.getTotalAmount();
-        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalStateException("Invoice " + invoice.getId() + " has no payable amount.");
+        BigDecimal amount = settlements.payable(invoice, request != null ? request.amount() : null);
+        if (gatewayOrders == null) {
+            throw new IllegalStateException("Online payment is unavailable.");
         }
+        String orderId = gatewayOrders.create(invoice, amount);
+        settlements.open(invoice, amount, orderId, principal.getId());
 
-        String orderId = LOCAL_ORDER_PREFIX + billId + "_" + System.currentTimeMillis();
         PaymentInitiationResponse resp = PaymentInitiationResponse.builder()
                 .orderId(orderId)
                 .amount(amount)
@@ -344,6 +360,10 @@ public class MaintenanceDuesController {
                 .build();
 
         return ResponseEntity.ok(resp);
+    }
+
+    /** Optional body of {@code /pay}: leave the amount out to pay the whole balance. */
+    public record PartPaymentRequest(BigDecimal amount) {
     }
 
     /**
@@ -372,29 +392,21 @@ public class MaintenanceDuesController {
                     .build());
         }
 
-        String orderId = request.getOrderId();
-        // Bind the signed order to this bill: an order id minted by initiatePayment
-        // embeds its bill id, so a signature issued for bill A cannot settle bill B.
-        if (orderId != null && orderId.startsWith(LOCAL_ORDER_PREFIX)
-                && !orderId.startsWith(LOCAL_ORDER_PREFIX + request.getBillId() + "_")) {
-            log.warn("SECURITY: maintenance verify rejected — order {} does not belong to bill {} (user {})",
-                    orderId, request.getBillId(), principal.getId());
-            throw new com.manacommunity.api.payments.exception.PaymentVerificationException(
-                    "This payment order does not belong to the selected bill.");
-        }
+        // The order must be one raised for this bill, so a signature for anything else cannot settle it.
+        com.manacommunity.api.payments.entity.PaymentOrder order =
+                settlements.pendingOrder(invoice, request.getOrderId());
 
         // Throws PaymentVerificationException (HTTP 400) on any failure, including
         // "no gateway secret configured".
         walletService.requireVerifiedGatewaySignature(
-                orderId, request.getPaymentId(), request.getSignature());
+                request.getOrderId(), request.getPaymentId(), request.getSignature());
 
         LocalDateTime now = LocalDateTime.now();
-        invoice.setStatus("PAID");
-        invoice.setPaidAt(now);
-        invoiceRepository.save(invoice);
-        postGlEntryForInvoice(invoice, request.getMethod() != null ? request.getMethod() : "GATEWAY");
+        BigDecimal received = settlements.confirm(invoice, order, request.getPaymentId());
+        postGlEntry(invoice, request.getMethod() != null ? request.getMethod() : "GATEWAY",
+                received, "-P" + order.getId());
 
-        log.info("Invoice {} settled via gateway paymentId={} by user {}",
+        log.info("Payment against invoice {} verified, paymentId={} user {}",
                 invoice.getId(), request.getPaymentId(), principal.getId());
 
         PaymentVerificationResponse resp = PaymentVerificationResponse.builder()
@@ -439,35 +451,10 @@ public class MaintenanceDuesController {
             throw new IllegalStateException("This bill has already been settled.");
         }
 
-        // Server-side amount only. request.getAmount() is deliberately unused.
-        BigDecimal due = invoice.getTotalAmount();
-        if (due == null || due.signum() <= 0) {
-            throw new IllegalStateException("This bill has no payable amount.");
-        }
-
-        Long residentId = invoice.getResident() != null ? invoice.getResident().getId() : null;
-        Long communityId = invoice.getCommunity() != null ? invoice.getCommunity().getId() : null;
-        if (residentId == null || communityId == null) {
-            throw new IllegalStateException("This bill is not linked to a resident wallet.");
-        }
-
-        CommunityWalletTransaction txn;
-        try {
-            txn = walletService.payInvoice(residentId, communityId, invoice.getId(), due);
-        } catch (IllegalStateException e) {
-            // Insufficient balance (and credit line) — nothing is debited, nothing is PAID.
-            log.info("Wallet settlement declined for invoice {} (resident {}): {}",
-                    invoice.getId(), residentId, e.getMessage());
-            throw new ManaCommunityException(
-                    "Insufficient wallet balance for this bill.",
-                    HttpStatus.PAYMENT_REQUIRED,
-                    "WALLET_INSUFFICIENT_FUNDS");
-        }
-
-        invoice.setStatus("PAID");
-        invoice.setPaidAt(LocalDateTime.now());
-        invoiceRepository.save(invoice);
-        postGlEntryForInvoice(invoice, "WALLET");
+        // The legacy amount field is ignored; a smaller part is paid only when partAmount asks for it.
+        BigDecimal due = settlements.payable(invoice, request != null ? request.getPartAmount() : null);
+        CommunityWalletTransaction txn = debitWallet(invoice, due, "This bill");
+        postGlEntry(invoice, "WALLET", due, "-W" + txn.getId());
 
         log.info("Invoice {} settled from wallet txn {} amount={} by user {}",
                 invoice.getId(), txn.getId(), due, principal.getId());
@@ -502,12 +489,13 @@ public class MaintenanceDuesController {
         int pendingCount = 0;
         int overdueCount = 0;
         LocalDate today = LocalDate.now();
+        Map<Long, BigDecimal> paidSoFar = settlements.paidFor(list);
         for (Invoice inv : list) {
-            double amt = inv.getTotalAmount() != null ? inv.getTotalAmount().doubleValue() : 0.0;
-            if ("PAID".equalsIgnoreCase(inv.getStatus())) {
-                totalPaid += amt;
-            } else {
-                totalDue += amt;
+            totalPaid += com.manacommunity.api.finance.service.InvoiceSettlementService
+                    .received(inv, paidSoFar.get(inv.getId())).doubleValue();
+            if (!"PAID".equalsIgnoreCase(inv.getStatus())) {
+                totalDue += com.manacommunity.api.finance.service.InvoiceSettlementService
+                        .owed(inv, paidSoFar.get(inv.getId())).doubleValue();
                 pendingCount++;
                 if (inv.getDueDate() != null && inv.getDueDate().isBefore(today)) {
                     overdueCount++;
@@ -542,7 +530,8 @@ public class MaintenanceDuesController {
         if (status != null && !status.isBlank()) {
             list = list.stream().filter(i -> status.equalsIgnoreCase(i.getStatus())).toList();
         }
-        List<Map<String, Object>> content = list.stream().map(this::toDueMap).toList();
+        Map<Long, BigDecimal> paidSoFar = settlements.paidFor(list);
+        List<Map<String, Object>> content = list.stream().map(i -> toDueMap(i, paidSoFar.get(i.getId()))).toList();
         return ResponseEntity.ok(Map.of(
                 "content", content,
                 "totalElements", content.size(),
@@ -550,6 +539,20 @@ public class MaintenanceDuesController {
                 "size", size,
                 "number", page
         ));
+    }
+
+    /** Unpaid balances per account, aged from the due date. */
+    @GetMapping("/arrears")
+    @Transactional(readOnly = true)
+    public ResponseEntity<com.manacommunity.api.finance.service.ArrearsReport.Report> getArrears(
+            @RequestParam(required = false) Long societyId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null || !isCommunityStaff(principal)) {
+            throw new AccessDeniedException("Community finance staff privileges required.");
+        }
+        List<Invoice> list = invoiceRepository.findByCommunityId(resolveScopedCommunityId(principal, societyId));
+        return ResponseEntity.ok(com.manacommunity.api.finance.service.ArrearsReport.of(
+                list, settlements.paidFor(list), LocalDate.now()));
     }
 
     @GetMapping("/dues/mine")
@@ -560,7 +563,8 @@ public class MaintenanceDuesController {
             @AuthenticationPrincipal UserPrincipal principal) {
         if (principal == null) throw new AccessDeniedException("Authentication required.");
         List<Invoice> invoices = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(principal.getId());
-        List<Map<String, Object>> content = invoices.stream().map(this::toDueMap).toList();
+        Map<Long, BigDecimal> paidSoFar = settlements.paidFor(invoices);
+        List<Map<String, Object>> content = invoices.stream().map(i -> toDueMap(i, paidSoFar.get(i.getId()))).toList();
         return ResponseEntity.ok(Map.of(
                 "content", content,
                 "totalElements", content.size(),
@@ -576,7 +580,7 @@ public class MaintenanceDuesController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         Invoice invoice = getAuthorizedInvoice(String.valueOf(id), principal);
-        return ResponseEntity.ok(toDueMap(invoice));
+        return ResponseEntity.ok(toDueMap(invoice, settlements.paid(invoice.getId())));
     }
 
     @PostMapping("/dues/{dueId}/pay")
@@ -597,46 +601,36 @@ public class MaintenanceDuesController {
         String paymentId = body != null && body.get("paymentId") != null ? body.get("paymentId").toString() : null;
         String signature = body != null && body.get("signature") != null ? body.get("signature").toString() : null;
 
+        BigDecimal requested = body != null && body.get("amount") != null
+                ? new BigDecimal(body.get("amount").toString().trim()) : null;
+        LocalDateTime now = LocalDateTime.now();
+        BigDecimal received;
+        String voucherSuffix;
         if (orderId != null || paymentId != null || signature != null) {
-            if (orderId != null && orderId.startsWith(LOCAL_ORDER_PREFIX)
-                    && !orderId.startsWith(LOCAL_ORDER_PREFIX + dueId + "_")) {
-                throw new com.manacommunity.api.payments.exception.PaymentVerificationException(
-                        "This payment order does not belong to the selected invoice.");
-            }
+            com.manacommunity.api.payments.entity.PaymentOrder order = settlements.pendingOrder(invoice, orderId);
             walletService.requireVerifiedGatewaySignature(orderId, paymentId, signature);
+            received = settlements.confirm(invoice, order, paymentId);
+            voucherSuffix = "-P" + order.getId();
         } else if ("WALLET".equalsIgnoreCase(mode)) {
-            BigDecimal due = invoice.getTotalAmount();
-            if (due == null || due.signum() <= 0) {
-                throw new IllegalStateException("This invoice has no payable amount.");
-            }
-            Long residentId = invoice.getResident() != null ? invoice.getResident().getId() : null;
-            Long communityId = invoice.getCommunity() != null ? invoice.getCommunity().getId() : null;
-            if (residentId == null || communityId == null) {
-                throw new IllegalStateException("This invoice is not linked to a resident wallet.");
-            }
-            try {
-                walletService.payInvoice(residentId, communityId, invoice.getId(), due);
-            } catch (IllegalStateException e) {
-                throw new ManaCommunityException(
-                        "Insufficient wallet balance for this invoice.",
-                        HttpStatus.PAYMENT_REQUIRED,
-                        "WALLET_INSUFFICIENT_FUNDS");
-            }
-        } else if (!isCommunityStaff(principal)) {
+            received = settlements.payable(invoice, requested);
+            voucherSuffix = "-W" + debitWalletId(debitWallet(invoice, received, "This invoice"));
+        } else if (isCommunityStaff(principal)) {
+            received = settlements.payable(invoice, requested);
+            settlements.record(invoice, received, com.manacommunity.api.payments.model.PaymentGateway.MANUAL,
+                    invoice.getResident() != null ? invoice.getResident().getId() : principal.getId());
+            voucherSuffix = "-M" + System.currentTimeMillis();
+        } else {
             throw new AccessDeniedException(
                     "Resident invoice settlement requires verified gateway signature or wallet debit.");
         }
-
-        LocalDateTime now = LocalDateTime.now();
-        invoice.setStatus("PAID");
-        invoice.setPaidAt(now);
-        invoiceRepository.save(invoice);
-        postGlEntryForInvoice(invoice, mode);
+        postGlEntry(invoice, mode, received, voucherSuffix);
 
         Map<String, Object> resp = new HashMap<>();
         resp.put("id", invoice.getId());
         resp.put("unitNumber", invoice.getResident() != null ? invoice.getResident().getFlatNo() : "");
-        resp.put("amount", invoice.getTotalAmount() != null ? invoice.getTotalAmount().doubleValue() : 0.0);
+        resp.put("amount", received.doubleValue());
+        resp.put("status", invoice.getStatus());
+        resp.put("outstanding", settlements.outstanding(invoice).doubleValue());
         resp.put("paymentDate", now.toString());
         resp.put("paymentMode", mode);
         resp.put("receiptNumber", "RCP-" + invoice.getId());
@@ -683,12 +677,19 @@ public class MaintenanceDuesController {
                             + "to raise a separate levy."));
         }
 
+        com.manacommunity.api.service.IdempotentBillingService.VacantFlats vacant =
+                new com.manacommunity.api.service.IdempotentBillingService.VacantFlats(
+                        body != null && Boolean.parseBoolean(String.valueOf(body.get("includeVacantFlats"))),
+                        body != null && body.get("vacantFlatsPayerEmail") != null
+                                ? body.get("vacantFlatsPayerEmail").toString() : null);
         com.manacommunity.api.model.BillingRun run = billingRunService.startOrResumeBillingRun(
                 commId, period.getMonthValue(), period.getYear(), reference,
                 new com.manacommunity.api.service.IdempotentBillingService.Charges(
-                        ratePerSqft, flatRate, sinkingFund, waterCharges, parkingCharges, applyGst, false, dueDays));
+                        ratePerSqft, flatRate, sinkingFund, waterCharges, parkingCharges, applyGst, false, dueDays),
+                vacant);
         return ResponseEntity.ok(Map.of("generated", run.getProcessedFlats(), "failed", run.getFailedFlats(),
-                "runId", run.getId(), "status", run.getFailedFlats() > 0 ? "PARTIAL" : "SUCCESS"));
+                "runId", run.getId(), "status", run.getFailedFlats() > 0 ? "PARTIAL" : "SUCCESS",
+                "unbilledFlats", billingRunService.unbilledFlats(commId, vacant)));
     }
 
     private static java.time.YearMonth parsePeriod(Map<String, Object> body) {
@@ -751,7 +752,7 @@ public class MaintenanceDuesController {
         return ResponseEntity.ok(Map.of("sent", sent, "status", "SUCCESS"));
     }
 
-    private Map<String, Object> toDueMap(Invoice inv) {
+    private Map<String, Object> toDueMap(Invoice inv, BigDecimal ledger) {
         Map<String, Object> m = new HashMap<>();
         m.put("id", inv.getId());
         m.put("unitNumber", inv.getResident() != null ? inv.getResident().getFlatNo() : "");
@@ -759,20 +760,60 @@ public class MaintenanceDuesController {
         m.put("amount", inv.getTotalAmount() != null ? inv.getTotalAmount().doubleValue() : 0.0);
         m.put("dueDate", inv.getDueDate() != null ? inv.getDueDate().toString() : "");
         m.put("status", inv.getStatus());
-        m.put("paidAmount", "PAID".equalsIgnoreCase(inv.getStatus()) ? (inv.getTotalAmount() != null ? inv.getTotalAmount().doubleValue() : 0.0) : 0.0);
+        m.put("paidAmount", com.manacommunity.api.finance.service.InvoiceSettlementService.received(inv, ledger).doubleValue());
+        m.put("outstanding", com.manacommunity.api.finance.service.InvoiceSettlementService.owed(inv, ledger).doubleValue());
         m.put("paidDate", inv.getPaidAt() != null ? inv.getPaidAt().toString() : null);
         m.put("month", inv.getGeneratedAt() != null ? inv.getGeneratedAt().getMonth().toString() : "");
         return m;
     }
 
-    private void postGlEntryForInvoice(Invoice invoice, String method) {
+    /** Debits the resident's wallet for the whole balance or part of it and books it on the invoice. */
+    private CommunityWalletTransaction debitWallet(Invoice invoice, BigDecimal amount, String subject) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new IllegalStateException(subject + " has no payable amount.");
+        }
+        Long residentId = invoice.getResident() != null ? invoice.getResident().getId() : null;
+        Long communityId = invoice.getCommunity() != null ? invoice.getCommunity().getId() : null;
+        if (residentId == null || communityId == null) {
+            throw new IllegalStateException(subject + " is not linked to a resident wallet.");
+        }
+        boolean whole = !"PARTIAL".equalsIgnoreCase(invoice.getStatus())
+                && invoice.getTotalAmount() != null && amount.compareTo(invoice.getTotalAmount()) == 0;
+        try {
+            if (whole) {
+                CommunityWalletTransaction txn = walletService.payInvoice(residentId, communityId, invoice.getId(), amount);
+                invoice.setStatus("PAID");
+                invoice.setPaidAt(LocalDateTime.now());
+                invoiceRepository.save(invoice);
+                return txn;
+            }
+            CommunityWalletTransaction txn = walletService.payInvoicePortion(residentId, communityId, invoice.getId(), amount);
+            settlements.record(invoice, amount, com.manacommunity.api.payments.model.PaymentGateway.WALLET, residentId);
+            return txn;
+        } catch (IllegalStateException e) {
+            // Insufficient balance (and credit line): nothing is debited and nothing is booked.
+            log.info("Wallet settlement declined for invoice {} (resident {}): {}",
+                    invoice.getId(), residentId, e.getMessage());
+            throw new ManaCommunityException("Insufficient wallet balance for " + subject.toLowerCase() + ".",
+                    HttpStatus.PAYMENT_REQUIRED, "WALLET_INSUFFICIENT_FUNDS");
+        }
+    }
+
+    private static String debitWalletId(CommunityWalletTransaction txn) {
+        return txn == null ? String.valueOf(System.currentTimeMillis()) : String.valueOf(txn.getId());
+    }
+
+    private void postGlEntry(Invoice invoice, String method, BigDecimal received, String voucherSuffix) {
         if (invoice == null || invoice.getCommunity() == null) return;
         try {
             Long commId = invoice.getCommunity().getId();
-            BigDecimal amt = invoice.getTotalAmount() != null ? invoice.getTotalAmount() : BigDecimal.ZERO;
+            BigDecimal amt = received != null ? received : BigDecimal.ZERO;
             if (amt.compareTo(BigDecimal.ZERO) <= 0) return;
 
-            String vNum = "REC-" + (invoice.getInvoiceNumber() != null ? invoice.getInvoiceNumber() : invoice.getId());
+            // Whole payments keep the plain voucher number; each part payment gets its own.
+            boolean whole = invoice.getTotalAmount() != null && amt.compareTo(invoice.getTotalAmount()) == 0;
+            String vNum = "REC-" + (invoice.getInvoiceNumber() != null ? invoice.getInvoiceNumber() : invoice.getId())
+                    + (whole ? "" : voucherSuffix);
             GeneralLedgerEntry dr = GeneralLedgerEntry.builder()
                     .communityId(commId)
                     .entryDate(LocalDate.now())
@@ -900,7 +941,7 @@ public class MaintenanceDuesController {
         log.debug("No open maintenance bill exists for user {} — awaiting configured billing run.", userId);
     }
 
-    private MaintenanceBillDto toBillDto(Invoice inv) {
+    private MaintenanceBillDto toBillDto(Invoice inv, BigDecimal ledger) {
         BigDecimal taxable = inv.getTaxableAmount() != null ? inv.getTaxableAmount() : BigDecimal.ZERO;
         BigDecimal cgst = inv.getCgst() != null ? inv.getCgst() : BigDecimal.ZERO;
         BigDecimal sgst = inv.getSgst() != null ? inv.getSgst() : BigDecimal.ZERO;
@@ -930,8 +971,8 @@ public class MaintenanceDuesController {
                 .sinkingFund(BigDecimal.ZERO)
                 .penaltyLateFee(BigDecimal.ZERO)
                 .totalAmount(total)
-                .paidAmount(isPaid ? total : BigDecimal.ZERO)
-                .dueAmount(isPaid ? BigDecimal.ZERO : total)
+                .paidAmount(com.manacommunity.api.finance.service.InvoiceSettlementService.received(inv, ledger))
+                .dueAmount(com.manacommunity.api.finance.service.InvoiceSettlementService.owed(inv, ledger))
                 .dueDate(inv.getDueDate() != null ? inv.getDueDate().toString() : LocalDate.now().plusDays(15).toString())
                 .status(isPaid ? "PAID" : (inv.getStatus() != null ? inv.getStatus() : "UNPAID"))
                 .charges(charges)

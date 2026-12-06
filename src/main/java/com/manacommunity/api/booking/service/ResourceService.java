@@ -72,6 +72,8 @@ public class ResourceService {
                 .advanceBookingDays(req.getAdvanceBookingDays())
                 .maxBookingsPerUser(req.getMaxBookingsPerUser())
                 .maxActiveBookings(req.getMaxActiveBookings())
+                .maxActiveBookingsPerFlat(req.getMaxActiveBookingsPerFlat())
+                .maxBookingsPerFlatPerMonth(req.getMaxBookingsPerFlatPerMonth())
                 .cancellationHours(req.getCancellationHours())
                 .maxCapacity(req.getMaxCapacity())
                 .community(community)
@@ -137,6 +139,8 @@ public class ResourceService {
         if (req.getAdvanceBookingDays() != null) resource.setAdvanceBookingDays(req.getAdvanceBookingDays());
         if (req.getMaxBookingsPerUser() != null) resource.setMaxBookingsPerUser(req.getMaxBookingsPerUser());
         if (req.getMaxActiveBookings() != null) resource.setMaxActiveBookings(req.getMaxActiveBookings());
+        if (req.getMaxActiveBookingsPerFlat() != null) resource.setMaxActiveBookingsPerFlat(req.getMaxActiveBookingsPerFlat());
+        if (req.getMaxBookingsPerFlatPerMonth() != null) resource.setMaxBookingsPerFlatPerMonth(req.getMaxBookingsPerFlatPerMonth());
         if (req.getCancellationHours() != null) resource.setCancellationHours(req.getCancellationHours());
         if (req.getMaxCapacity() != null) resource.setMaxCapacity(req.getMaxCapacity());
         if (req.getAutoCancel() != null) resource.setAutoCancel(req.getAutoCancel());
@@ -206,6 +210,8 @@ public class ResourceService {
                 .advanceBookingDays(r.getAdvanceBookingDays())
                 .maxBookingsPerUser(r.getMaxBookingsPerUser())
                 .maxActiveBookings(r.getMaxActiveBookings())
+                .maxActiveBookingsPerFlat(r.getMaxActiveBookingsPerFlat())
+                .maxBookingsPerFlatPerMonth(r.getMaxBookingsPerFlatPerMonth())
                 .cancellationHours(r.getCancellationHours())
                 .autoCancel(r.isAutoCancel())
                 .approvalRequired(r.isApprovalRequired())

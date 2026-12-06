@@ -58,6 +58,7 @@ public class EventBookingRegistrationServiceImpl implements EventBookingRegistra
     private final EventPoojaSlotReservationRepository poojaSlotReservationRepository;
     private final EventMealRegistrationRepository mealRegistrationRepository;
     private final EventPoojaScheduleRepository scheduleRepository;
+    private final com.manacommunity.api.events.service.EventFeeResolver fees;
 
     public EventBookingRegistrationServiceImpl(
             EventBookingRegistrationRepository repository,
@@ -88,6 +89,8 @@ public class EventBookingRegistrationServiceImpl implements EventBookingRegistra
         this.poojaSlotReservationRepository = poojaSlotReservationRepository;
         this.mealRegistrationRepository = mealRegistrationRepository;
         this.scheduleRepository = scheduleRepository;
+        this.fees = new com.manacommunity.api.events.service.EventFeeResolver(poojaSevaRepository, lunchDinnerRepository,
+                competitionRepository, culturalEventRepository, communityEventRepository, ticketCategoryRepository);
     }
 
     private boolean isUserAdmin(AppUser user) {
@@ -172,23 +175,28 @@ public class EventBookingRegistrationServiceImpl implements EventBookingRegistra
             registration.setStatus("CONFIRMED");
         }
 
-        if (registration.getBookingFee() != null) {
-            registration.setBookingFee(Math.max(0.0, registration.getBookingFee()));
-        } else {
-            registration.setBookingFee(0.0);
-        }
-
-        if (registration.getPaymentStatus() == null || registration.getPaymentStatus().isBlank()) {
-            if (registration.getBookingFee() <= 0.0) {
-                registration.setPaymentStatus("FREE");
-            } else {
-                // TRUST: payment is not confirmed until gateway webhook fires — set INITIATED, not PAID
-                registration.setPaymentStatus("INITIATED");
-            }
-        }
-
         int computedDevotees = Math.max(1, computeDevoteeCount(registration.getDevoteeCount(), registration.getAttendingDevotees(), registration.getMembersJson()));
         registration.setDevoteeCount(computedDevotees);
+
+        if (isAdmin) {
+            // The office may set the fee and record what has been collected.
+            registration.setBookingFee(registration.getBookingFee() != null
+                    ? Math.max(0.0, registration.getBookingFee()) : 0.0);
+            if (registration.getPaymentStatus() == null || registration.getPaymentStatus().isBlank()) {
+                registration.setPaymentStatus(registration.getBookingFee() <= 0.0 ? "FREE" : "INITIATED");
+            }
+        } else {
+            // A member's fee and payment status come from the records, never from the request.
+            var quote = fees.quote(registration.getActivityId(), registration.getTicketType(), registration.getPassType());
+            var charge = com.manacommunity.api.events.service.EventFeeResolver.chargeFor(quote, computedDevotees,
+                    com.manacommunity.api.events.service.EventFeeResolver.hasText(registration.getTransactionId())
+                            || com.manacommunity.api.events.service.EventFeeResolver.hasText(registration.getPaymentReceiptUrl()));
+            registration.setBookingFee(charge.fee());
+            registration.setPaymentStatus(charge.paymentStatus());
+            registration.setPaymentOrderId(null);
+            quote.map(q -> q.title()).filter(com.manacommunity.api.events.service.EventFeeResolver::hasText)
+                    .ifPresent(registration::setActivityTitle);
+        }
 
         registration.setCreatedAt(LocalDateTime.now());
         registration.setUpdatedAt(LocalDateTime.now());
@@ -514,7 +522,7 @@ public class EventBookingRegistrationServiceImpl implements EventBookingRegistra
         }
     }
 
-    private int computeDevoteeCount(Integer currentCount, String attendingDevotees, String membersJson) {
+    static int computeDevoteeCount(Integer currentCount, String attendingDevotees, String membersJson) {
         int best = (currentCount != null && currentCount > 0) ? currentCount : 1;
 
         // Parse membersJson (JSON array of member objects [{name,age,...}])
@@ -790,6 +798,8 @@ public class EventBookingRegistrationServiceImpl implements EventBookingRegistra
         if (!isAdmin && "CANCELLED".equalsIgnoreCase(reg.getStatus())) {
             throw new IllegalStateException("Cannot update a cancelled registration");
         }
+        int peopleBefore = reg.getDevoteeCount() != null ? reg.getDevoteeCount() : 1;
+        String passBefore = reg.getPassType();
 
         // ── Admin-controlled status, fee & category fields ───────────────────
         if (isAdmin && patch.getStatus() != null && !patch.getStatus().isBlank()) {
@@ -863,12 +873,40 @@ public class EventBookingRegistrationServiceImpl implements EventBookingRegistra
             reg.setMainEventId(resolveMainEventId(reg.getActivityId()));
         }
 
+        if (!isAdmin) {
+            reprice(reg, peopleBefore, passBefore);
+        }
+
         reg.setUpdatedAt(LocalDateTime.now());
         EventBookingRegistration saved = repository.save(reg);
 
         syncToPoojaTableIfApplicable(saved);
 
         return saved;
+    }
+
+    /** Keeps the fee in step when a member changes how many people attend or which pass they hold. */
+    private void reprice(EventBookingRegistration reg, int peopleBefore, String passBefore) {
+        int people = reg.getDevoteeCount() != null ? reg.getDevoteeCount() : 1;
+        if (people == peopleBefore && java.util.Objects.equals(passBefore, reg.getPassType())) {
+            return;
+        }
+        var quote = fees.quote(reg.getActivityId(), reg.getTicketType(), reg.getPassType());
+        var charge = com.manacommunity.api.events.service.EventFeeResolver.chargeFor(quote, people, false);
+        double current = reg.getBookingFee() != null ? reg.getBookingFee() : 0.0;
+        boolean paid = "PAID".equalsIgnoreCase(reg.getPaymentStatus());
+        if (paid) {
+            if (quote.isPresent() ? charge.fee() > current : people > peopleBefore) {
+                throw new IllegalStateException(
+                        "This registration is already paid. Ask the event office to add people or change the pass.");
+            }
+        } else if (quote.isPresent()) {
+            reg.setBookingFee(charge.fee());
+            reg.setPaymentStatus(charge.fee() <= 0 ? "FREE"
+                    : "PENDING".equalsIgnoreCase(reg.getPaymentStatus()) ? "PENDING" : "INITIATED");
+        } else if (people > peopleBefore) {
+            reg.setPaymentStatus("PENDING");
+        }
     }
 
     private Long resolveMainEventId(String actId) {
