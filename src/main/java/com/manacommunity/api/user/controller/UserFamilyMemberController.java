@@ -31,9 +31,13 @@ public class UserFamilyMemberController {
     @GetMapping
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<FamilyMemberResponse>> getFamilyMembers(
-            @AuthenticationPrincipal UserPrincipal principal) {
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long userId) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = (principal != null) ? principal.getCommunityId() : null;
+        if (userId != null && !userId.equals(user.getId())) {
+            return ResponseEntity.ok(service.getFamilyMembersByUserId(userId, user, communityId));
+        }
         List<FamilyMemberResponse> list = service.getFamilyMembersResponse(user, communityId);
         return ResponseEntity.ok(list);
     }
@@ -54,7 +58,9 @@ public class UserFamilyMemberController {
             @Valid @RequestBody FamilyMemberRequest member) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = (principal != null) ? principal.getCommunityId() : null;
-        FamilyMemberResponse created = service.addFamilyMember(member, user, communityId);
+        FamilyMemberResponse created = (member.getUserId() != null && !member.getUserId().equals(user.getId()))
+                ? service.addFamilyMemberForUser(member.getUserId(), member, user, communityId)
+                : service.addFamilyMember(member, user, communityId);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
