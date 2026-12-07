@@ -302,4 +302,78 @@ class SportsEngineHardeningTest {
         service.placeBid(new com.manacommunity.api.dto.BidRequest(1L, 10L, 20L, 4000L, false), 300L);
         assertThat(team.getReservedBudget()).isEqualTo(10000L);
     }
+
+    @Test
+    @DisplayName("Opening bid accepts player base price, rejects non-SELLING/cross-config, and RTM settles with reservation release")
+    void auctionOpeningBidAndRtmSettlement() {
+        SportsAuctionServiceImpl service = new SportsAuctionServiceImpl(
+                auctionConfigRepo, playerRepo, bidRepo, teamRepo, sessionLogRepo,
+                metaRepo, userRepo, catRepo, disputeRepo, regRepo, eventRepo,
+                auditService, new SimpleMeterRegistry(), notificationService, auctionWs);
+
+        SportsAuctionConfig cfg = SportsAuctionConfig.builder()
+                .id(1L).status(SportsAuctionConfig.AuctionStatus.LIVE)
+                .rtmEnabled(true)
+                .basePrice(1000).bidIncrementDefault(500).bidIncrementAbove(1000).bidIncrementThreshold(10000L)
+                .build();
+        SportsAuctionConfig otherCfg = SportsAuctionConfig.builder().id(2L).build();
+
+        SportsAuctionPlayer p1 = SportsAuctionPlayer.builder()
+                .id(10L).config(cfg).playerName("Virat").basePrice(2500).queueOrder(1)
+                .status(SportsAuctionPlayer.PlayerStatus.SELLING).build();
+        SportsAuctionTeam topTeam = SportsAuctionTeam.builder()
+                .id(20L).config(cfg).teamName("Challengers").totalBudget(50000L).remainingBudget(50000L)
+                .reservedBudget(5000L).spent(0L).build();
+        SportsAuctionTeam rtmTeam = SportsAuctionTeam.builder()
+                .id(21L).config(cfg).teamName("Super Kings").totalBudget(50000L).remainingBudget(50000L)
+                .reservedBudget(0L).spent(0L).build();
+        SportsAuctionTeam wrongConfigTeam = SportsAuctionTeam.builder()
+                .id(99L).config(otherCfg).teamName("Outsiders").totalBudget(50000L).remainingBudget(50000L)
+                .reservedBudget(0L).spent(0L).build();
+
+        AppUser admin = new AppUser();
+        admin.setId(300L);
+
+        // 1. Opening current player returns 0 currentBid and effective player basePrice (2500) as nextBid
+        when(auctionConfigRepo.findById(1L)).thenReturn(Optional.of(cfg));
+        when(playerRepo.findSellingPlayer(1L)).thenReturn(Optional.of(p1));
+        when(bidRepo.findMaxBidForPlayer(10L)).thenReturn(Optional.empty());
+        var current = service.getCurrentPlayer(1L);
+        assertThat(current.currentBid()).isEqualTo(0L);
+        assertThat(current.nextBid()).isEqualTo(2500L);
+
+        // 2. Reject cross-config team
+        when(playerRepo.findByIdForUpdate(10L)).thenReturn(Optional.of(p1));
+        when(bidRepo.findTopBidsForPlayer(10L, PageRequest.of(0, 1))).thenReturn(List.of());
+        when(teamRepo.findByIdForUpdate(99L)).thenReturn(Optional.of(wrongConfigTeam));
+        assertThatThrownBy(() -> service.placeBid(
+                new com.manacommunity.api.dto.BidRequest(1L, 10L, 99L, 2500L, false), 300L))
+                .isInstanceOf(AuctionStateException.class)
+                .hasMessageContaining("does not belong to auction config");
+
+        // 3. Reject non-RTM sale to a team that is NOT the highest bidder
+        SportsAuctionBid topBid = SportsAuctionBid.builder()
+                .id(55L).config(cfg).player(p1).team(topTeam).bidAmount(5000L).build();
+        when(bidRepo.findTopBidsForPlayer(10L, PageRequest.of(0, 1))).thenReturn(List.of(topBid));
+        assertThatThrownBy(() -> service.soldPlayer(
+                new com.manacommunity.api.sports.dto.SoldPlayerRequest(10L, 21L, false), 300L))
+                .isInstanceOf(AuctionStateException.class)
+                .hasMessageContaining("RTM");
+
+        // 4. RTM sale releases topTeam's reservedBudget (5000 -> 0), deducts rtmTeam, sets rtmUsed=true
+        when(teamRepo.findByIdForUpdate(20L)).thenReturn(Optional.of(topTeam));
+        when(teamRepo.findByIdForUpdate(21L)).thenReturn(Optional.of(rtmTeam));
+        when(userRepo.getReferenceById(300L)).thenReturn(admin);
+        when(playerRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(teamRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        SportsAuctionPlayer sold = service.soldPlayer(
+                new com.manacommunity.api.sports.dto.SoldPlayerRequest(10L, 21L, true), 300L);
+        assertThat(sold.getRtmUsed()).isTrue();
+        assertThat(sold.getAssignedTeam().getId()).isEqualTo(21L);
+        assertThat(sold.getSoldPrice()).isEqualTo(5000L);
+        assertThat(topTeam.getReservedBudget()).isEqualTo(0L);
+        assertThat(rtmTeam.getRemainingBudget()).isEqualTo(45000L);
+        assertThat(rtmTeam.getSpent()).isEqualTo(5000L);
+    }
 }

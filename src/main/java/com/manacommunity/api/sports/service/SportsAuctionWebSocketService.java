@@ -64,8 +64,9 @@ public class SportsAuctionWebSocketService {
         }
         String destination = "/topic/auction/" + configId;
         try {
+            messagingTemplate.convertAndSend("/topic/sports-auction/" + configId, event);
             messagingTemplate.convertAndSend(destination, event);
-            log.debug("STOMP broadcast to {}: type={}", destination, event.type());
+            log.debug("STOMP broadcast to {} and /topic/sports-auction/{}: type={}", destination, configId, event.type());
         } catch (Exception ex) {
             log.error("STOMP broadcast failed to {}: type={}, error={}", destination, event.type(), ex.getMessage(), ex);
         }

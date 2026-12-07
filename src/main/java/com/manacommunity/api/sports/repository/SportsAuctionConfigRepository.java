@@ -35,6 +35,11 @@ public interface SportsAuctionConfigRepository extends JpaRepository<SportsAucti
     @Query("SELECT c FROM SportsAuctionConfig c LEFT JOIN FETCH c.sport LEFT JOIN FETCH c.event "
          + "WHERE (c.community.id = :communityId OR (c.community IS NULL AND c.createdBy.community.id = :communityId)) ORDER BY c.createdAt DESC")
     List<SportsAuctionConfig> findByCommunityIdWithAssociations(@Param("communityId") Long communityId);
+
+    @Query("SELECT c FROM SportsAuctionConfig c LEFT JOIN FETCH c.sport LEFT JOIN FETCH c.event ORDER BY c.createdAt DESC")
+    List<SportsAuctionConfig> findAllWithAssociations();
+
+    List<SportsAuctionConfig> findAllByOrderByCreatedAtDesc();
     Optional<SportsAuctionConfig> findBySportIdAndStatus(Long sportId, SportsAuctionConfig.AuctionStatus status);
     Optional<SportsAuctionConfig> findFirstByEventIdOrderByIdDesc(Long eventId);
 

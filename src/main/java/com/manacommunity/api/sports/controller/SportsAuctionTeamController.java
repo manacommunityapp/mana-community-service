@@ -5,6 +5,7 @@ import com.manacommunity.api.sports.dto.SportsAuctionTeamResponse;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.sports.service.SportsAuctionService;
 import com.manacommunity.api.sports.service.SportsAuctionTeamService;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.service.PermissionCheckService;
@@ -33,6 +34,7 @@ import java.util.List;
 public class SportsAuctionTeamController {
 
     private final SportsAuctionTeamService auctionTeamService;
+    private final SportsAuctionService auctionService;
     private final LoggedInUserService loggedInUserService;
     private final PermissionCheckService permissionCheckService;
 
@@ -41,6 +43,8 @@ public class SportsAuctionTeamController {
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_TEAMS_DASHBOARD, VIEW_PLAYER_POOL);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
         return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream().map(this::toResponse).toList());
     }
 
@@ -49,6 +53,8 @@ public class SportsAuctionTeamController {
             @PathVariable Long eventId,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_TEAMS_DASHBOARD, VIEW_PLAYER_POOL);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireEventAccess(eventId, loggedInUser);
         return ResponseEntity.ok(auctionTeamService.getNominatedCaptains(eventId).stream().map(this::toResponse).toList());
     }
 
@@ -67,6 +73,7 @@ public class SportsAuctionTeamController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
         log.info("Creating auction team configId={}", req.configId());
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(req.configId(), loggedInUser);
         SportsAuctionTeam created = auctionTeamService.createTeam(req, loggedInUser.getId());
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(created));
     }
@@ -79,6 +86,7 @@ public class SportsAuctionTeamController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_PLAYER_POOL);
         log.info("Confirming captain teamId={} confirm={}", teamId, confirm);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireTeamAccess(teamId, loggedInUser);
         boolean isAdmin = permissionCheckService.hasAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
         return ResponseEntity.ok(toResponse(auctionTeamService.confirmCaptain(teamId, confirm, loggedInUser.getId(), isAdmin)));
     }
@@ -92,6 +100,7 @@ public class SportsAuctionTeamController {
         permissionCheckService.requireAnyPermission(principal, SportsPermissions.VIEW_EVENT_REGISTRATIONS, CREATE_EDIT_PLAYER_POOL, CREATE_EDIT_TEAMS_DASHBOARD);
         log.info("Nominating captain eventId={} nominate={}", eventId, nominate);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireEventAccess(eventId, loggedInUser);
         boolean isAdmin = permissionCheckService.hasAnyPermission(principal, CREATE_EDIT_PLAYER_POOL, CREATE_EDIT_TEAMS_DASHBOARD);
         return ResponseEntity.ok(toResponse(auctionTeamService.nominateCaptain(eventId, loggedInUser.getId(), isAdmin, nominate, teamName)));
     }
@@ -102,6 +111,7 @@ public class SportsAuctionTeamController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_PLAYER_POOL);
         AppUser user = loggedInUserService.resolve(principal);
+        auctionService.requireTeamAccess(teamId, user);
         auctionTeamService.leaveTeam(teamId, user.getId());
         return ResponseEntity.noContent().build();
     }
@@ -112,6 +122,7 @@ public class SportsAuctionTeamController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
         AppUser user = loggedInUserService.resolve(principal);
+        auctionService.requireTeamAccess(teamId, user);
         auctionTeamService.dissolveTeam(teamId, user.getId());
         return ResponseEntity.noContent().build();
     }
@@ -128,6 +139,8 @@ public class SportsAuctionTeamController {
                 .colorHex(t.getColorHex())
                 .totalBudget(t.getTotalBudget())
                 .remainingBudget(t.getRemainingBudget())
+                .reservedBudget(t.getReservedBudget())
+                .availableBudget(t.getAvailableBudget())
                 .spent(t.getSpent())
                 .captainNomination(t.getCaptainNomination())
                 .captainConfirmation(t.getCaptainConfirmation())
