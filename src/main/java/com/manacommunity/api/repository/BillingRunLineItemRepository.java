@@ -16,6 +16,9 @@ public interface BillingRunLineItemRepository extends JpaRepository<BillingRunLi
 
     Optional<BillingRunLineItem> findByBillingRunIdAndResidentIdAndFlatNo(Long billingRunId, Long residentId, String flatNo);
 
+    /** The charge breakdown of the invoices a billing run raised. */
+    List<BillingRunLineItem> findByInvoiceIdIn(java.util.Collection<Long> invoiceIds);
+
     long countByBillingRunIdAndStatus(Long billingRunId, String status);
 
     List<BillingRunLineItem> findByBillingRunIdAndStatus(Long billingRunId, String status);

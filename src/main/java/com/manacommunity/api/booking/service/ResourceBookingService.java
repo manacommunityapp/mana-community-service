@@ -179,7 +179,7 @@ public class ResourceBookingService {
             validateBusinessRules(resource, user, 1);
         }
         BookingRuleChecks.check(ruleRepo.findByResourceIdAndIsActiveTrue(resource.getId()), user,
-                startTime, endTime, req.getNumberOfGuests(), LocalDate.now());
+                startTime, endTime, req.getNumberOfGuests(), LocalDate.now(), bookingDate);
 
         // Check overlapping conflicts (including mandatory cleaning turnaround buffer & multi-unit capacity)
         int cleaningMinutes = resource.getCleaningTimeMinutes() != null && resource.getCleaningTimeMinutes() > 0
