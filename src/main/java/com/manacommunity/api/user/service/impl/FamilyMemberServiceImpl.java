@@ -10,6 +10,7 @@ import com.manacommunity.api.user.dto.FamilyMemberResponse;
 import com.manacommunity.api.user.dto.FamilyMemberSlimResponse;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.model.FamilyMember;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.repository.FamilyMemberRepository;
 import com.manacommunity.api.user.service.FamilyMemberService;
 import org.springframework.stereotype.Service;
@@ -33,24 +34,57 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
     private final FamilyMemberRepository repository;
     private final CommunityRepository communityRepository;
     private final SportsEventRegistrationRepository sportsEventRegistrationRepository;
+    private final AppUserRepository appUserRepository;
 
     public FamilyMemberServiceImpl(FamilyMemberRepository repository,
                                    CommunityRepository communityRepository,
-                                   SportsEventRegistrationRepository sportsEventRegistrationRepository) {
+                                   SportsEventRegistrationRepository sportsEventRegistrationRepository,
+                                   AppUserRepository appUserRepository) {
         this.repository = repository;
         this.communityRepository = communityRepository;
         this.sportsEventRegistrationRepository = sportsEventRegistrationRepository;
+        this.appUserRepository = appUserRepository;
+    }
+
+    private boolean isSuperAdminUser(AppUser user) {
+        return user != null && (user.hasRole(ROLE_SUPER_ADMIN) || user.hasRole("ROLE_SUPER_ADMIN"));
+    }
+
+    private boolean isCommunityAdminUser(AppUser user) {
+        return user != null && (user.hasRole("ADMIN")
+                || user.hasRole("ROLE_ADMIN")
+                || user.hasRole("COMMUNITY_ADMIN")
+                || user.hasRole("ROLE_COMMUNITY_ADMIN"));
+    }
+
+    private Long resolveCommunityId(AppUser user, Long activeCommunityId) {
+        if (activeCommunityId != null) return activeCommunityId;
+        return (user != null && user.getCommunity() != null) ? user.getCommunity().getId() : null;
+    }
+
+    private boolean isUserAuthorizedForTargetUser(AppUser targetUser, AppUser actor, Long actorActiveCommunityId) {
+        if (targetUser == null || actor == null) return false;
+        if (isSuperAdminUser(actor)) return true;
+        if (targetUser.getId() != null && targetUser.getId().equals(actor.getId())) {
+            return true;
+        }
+        if (isCommunityAdminUser(actor)) {
+            Long actorCommId = resolveCommunityId(actor, actorActiveCommunityId);
+            Long targetCommId = targetUser.getCommunity() != null ? targetUser.getCommunity().getId() : null;
+            return actorCommId == null || targetCommId == null || actorCommId.equals(targetCommId);
+        }
+        return false;
     }
 
     private boolean isUserAuthorizedToManage(FamilyMember existing, AppUser currentUser) {
         if (existing == null || currentUser == null) return false;
-        if (currentUser.hasRole(ROLE_SUPER_ADMIN)) return true;
+        if (isSuperAdminUser(currentUser)) return true;
         if (existing.getUser() != null && existing.getUser().getId() != null
                 && existing.getUser().getId().equals(currentUser.getId())) {
             return true;
         }
         // Community Admin scoping
-        if (currentUser.hasRole("ADMIN") || currentUser.hasRole("COMMUNITY_ADMIN")) {
+        if (isCommunityAdminUser(currentUser)) {
             Long userCommId = currentUser.getCommunity() != null ? currentUser.getCommunity().getId() : null;
             Long targetCommId = existing.getCommunity() != null ? existing.getCommunity().getId()
                     : (existing.getUser() != null && existing.getUser().getCommunity() != null ? existing.getUser().getCommunity().getId() : null);
@@ -99,6 +133,20 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
         return repository.findByUserIdOrderByCreatedAtAsc(targetUserId).stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<FamilyMemberResponse> getFamilyMembersByUserId(Long targetUserId, AppUser actor, Long communityId) {
+        if (targetUserId == null) return Collections.emptyList();
+        if (actor != null) {
+            AppUser targetUser = appUserRepository.findById(targetUserId)
+                    .orElseThrow(() -> new ResourceNotFoundException("User", targetUserId));
+            if (!isUserAuthorizedForTargetUser(targetUser, actor, communityId)) {
+                throw new UnauthorizedActionException("You are not authorized to view this user's family members.");
+            }
+        }
+        return getFamilyMembersByUserId(targetUserId);
     }
 
     @Override
@@ -317,12 +365,29 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
 
     @Override
     @Transactional
+    public FamilyMemberResponse addFamilyMemberForUser(Long targetUserId, FamilyMemberRequest request, AppUser actor, Long communityId) {
+        if (targetUserId == null) {
+            return addFamilyMember(request, actor, communityId);
+        }
+        AppUser targetUser = appUserRepository.findById(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", targetUserId));
+        if (!isUserAuthorizedForTargetUser(targetUser, actor, communityId)) {
+            throw new UnauthorizedActionException("You are not authorized to add family members for this user.");
+        }
+        Long targetCommunityId = targetUser.getCommunity() != null
+                ? targetUser.getCommunity().getId()
+                : communityId;
+        return addFamilyMember(request, targetUser, targetCommunityId);
+    }
+
+    @Override
+    @Transactional
     public FamilyMemberResponse updateFamilyMember(Long id, FamilyMemberRequest request, AppUser user, Long communityId) {
         FamilyMember existing = repository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("FamilyMember", id));
 
         if (!isUserAuthorizedToManage(existing, user)) {
-            throw new UnauthorizedActionException("You can only modify your own family members.");
+            throw new UnauthorizedActionException("You are not authorized to update this family member.");
         }
 
         if (request.getName() != null && !request.getName().isBlank()) {
@@ -421,12 +486,23 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
 
     @Override
     @Transactional
+    public FamilyMemberResponse updateFamilyMemberForUser(Long targetUserId, Long id, FamilyMemberRequest request, AppUser actor, Long communityId) {
+        FamilyMember existing = repository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FamilyMember", id));
+        if (targetUserId != null && (existing.getUser() == null || !targetUserId.equals(existing.getUser().getId()))) {
+            throw new ResourceNotFoundException("FamilyMember", id);
+        }
+        return updateFamilyMember(id, request, actor, communityId);
+    }
+
+    @Override
+    @Transactional
     public void deleteFamilyMember(Long id, AppUser user, Long communityId) {
         FamilyMember existing = repository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("FamilyMember", id));
 
         if (!isUserAuthorizedToManage(existing, user)) {
-            throw new UnauthorizedActionException("You can only delete your own family members.");
+            throw new UnauthorizedActionException("You are not authorized to delete this family member.");
         }
 
         List<SportsEventRegistration.RegistrationStatus> activeStatuses = List.of(
@@ -440,5 +516,16 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
         }
 
         repository.delete(existing);
+    }
+
+    @Override
+    @Transactional
+    public void deleteFamilyMemberForUser(Long targetUserId, Long id, AppUser actor, Long communityId) {
+        FamilyMember existing = repository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("FamilyMember", id));
+        if (targetUserId != null && (existing.getUser() == null || !targetUserId.equals(existing.getUser().getId()))) {
+            throw new ResourceNotFoundException("FamilyMember", id);
+        }
+        deleteFamilyMember(id, actor, communityId);
     }
 }

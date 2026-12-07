@@ -6,8 +6,10 @@ import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.sports.repository.SportsEventRegistrationRepository;
 import com.manacommunity.api.user.dto.FamilyMemberRequest;
+import com.manacommunity.api.user.dto.FamilyMemberResponse;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.model.FamilyMember;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.repository.FamilyMemberRepository;
 import com.manacommunity.api.user.service.impl.FamilyMemberServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,12 +17,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
@@ -40,6 +44,9 @@ class FamilyMemberIdorTest {
 
     @Mock
     private SportsEventRegistrationRepository sportsEventRegistrationRepository;
+
+    @Mock
+    private AppUserRepository appUserRepository;
 
     @InjectMocks
     private FamilyMemberServiceImpl service;
@@ -247,6 +254,74 @@ class FamilyMemberIdorTest {
                     service.deleteFamilyMember(999L, ownerUser, 10L))
                     .isInstanceOf(ResourceNotFoundException.class)
                     .hasMessageContaining("not found");
+        }
+    }
+
+    @Nested
+    @DisplayName("adminAddFamilyMemberForUser")
+    class AdminAddForOtherUser {
+
+        @Test
+        @DisplayName("same-community admin saves family member under target resident user, not admin")
+        void adminAddsFamilyMemberForTargetUser() {
+            when(appUserRepository.findById(1L)).thenReturn(Optional.of(ownerUser));
+            when(repository.save(any(FamilyMember.class))).thenAnswer(inv -> {
+                FamilyMember m = inv.getArgument(0);
+                m.setId(77L);
+                return m;
+            });
+
+            FamilyMemberRequest req = FamilyMemberRequest.builder()
+                    .name("Priya Sharma")
+                    .relation("Spouse")
+                    .gender("Female")
+                    .dob("1995-04-10")
+                    .build();
+
+            FamilyMemberResponse created = service.addFamilyMemberForUser(1L, req, adminUser, 10L);
+
+            ArgumentCaptor<FamilyMember> captor = ArgumentCaptor.forClass(FamilyMember.class);
+            verify(repository).save(captor.capture());
+            assertThat(captor.getValue().getUser()).isEqualTo(ownerUser);
+            assertThat(captor.getValue().getUser().getId()).isEqualTo(1L);
+            assertThat(captor.getValue().getCommunity().getId()).isEqualTo(10L);
+            assertThat(created.getUserId()).isEqualTo(1L);
+            assertThat(created.getName()).isEqualTo("Priya Sharma");
+        }
+
+        @Test
+        @DisplayName("non-admin user cannot add family member for another user")
+        void nonAdminBlockedFromAddingForOtherUser() {
+            when(appUserRepository.findById(1L)).thenReturn(Optional.of(ownerUser));
+
+            FamilyMemberRequest req = FamilyMemberRequest.builder().name("Intruder").build();
+
+            assertThatThrownBy(() ->
+                    service.addFamilyMemberForUser(1L, req, attackerUser, 10L))
+                    .isInstanceOf(UnauthorizedActionException.class)
+                    .hasMessageContaining("not authorized");
+
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("admin from another community cannot add family member across tenants")
+        void crossCommunityAdminBlocked() {
+            AppUser otherAdmin = new AppUser();
+            otherAdmin.setId(88L);
+            otherAdmin.setRole("COMMUNITY_ADMIN");
+            otherAdmin.setCommunity(Community.builder().id(20L).build());
+
+            when(appUserRepository.findById(1L)).thenReturn(Optional.of(ownerUser));
+
+            FamilyMemberRequest req = FamilyMemberRequest.builder().name("Cross Tenant").build();
+
+            assertThatThrownBy(() ->
+                    service.addFamilyMemberForUser(1L, req, otherAdmin, 20L))
+                    .isInstanceOf(UnauthorizedActionException.class)
+                    .hasMessageContaining("not authorized");
+
+            verify(repository, never()).save(any());
         }
     }
 }
