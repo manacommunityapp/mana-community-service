@@ -52,6 +52,7 @@ class SportsMatchPersistenceServiceTest {
     @Mock SportsVenueRepository             venueRepo;
     @Mock SportsCourtRepository             courtRepo;
     @Mock SportsTimeSlotAllocator           timeSlots;
+    @Mock com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
 
     @InjectMocks SportsMatchPersistenceService service;
 

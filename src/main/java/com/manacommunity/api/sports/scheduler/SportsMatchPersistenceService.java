@@ -87,6 +87,7 @@ public class SportsMatchPersistenceService {
     private final SportsPlayerTournamentStatsRepository playerTournamentStatsRepo;
     private final AuditService                      auditService;
     private final ObjectMapper                      objectMapper;
+    private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
 
     // ═══════════════════════════════════════════════════════════════
     // CONFIG CRUD
@@ -219,14 +220,24 @@ public class SportsMatchPersistenceService {
     }
 
     public SportsTournamentConfigResponse toConfigResponse(SportsTournamentConfig c) {
-        int matchCount = 0;
+        com.manacommunity.api.sports.service.SportsEventPhaseService.MatchBreakdown bd = null;
         try {
             if (c.getId() != null) {
-                matchCount = matchRepo.findByConfigId(c.getId()).size();
+                bd = phaseService.summarizeByConfigIds(List.of(c.getId())).get(c.getId());
             }
         } catch (Exception e) {
-            log.debug("Could not count matches for config {}: {}", c.getId(), e.getMessage());
+            log.debug("Could not summarize matches for config {}: {}", c.getId(), e.getMessage());
         }
+        return toConfigResponse(c, bd);
+    }
+
+    private SportsTournamentConfigResponse toConfigResponse(
+            SportsTournamentConfig c,
+            com.manacommunity.api.sports.service.SportsEventPhaseService.MatchBreakdown bd
+    ) {
+        com.manacommunity.api.sports.service.SportsEventPhaseService.MatchBreakdown effectiveBd =
+                bd != null ? bd : com.manacommunity.api.sports.service.SportsEventPhaseService.MatchBreakdown.EMPTY;
+        int matchCount = (int) effectiveBd.totalMatches();
 
         Long sportId = null;
         String sportName = null;
@@ -391,13 +402,24 @@ public class SportsMatchPersistenceService {
             roundDates,
             roundTimes,
             roundDurations,
-            roundModes
+            roundModes,
+            (int) effectiveBd.draftMatches(),
+            (int) effectiveBd.scheduledMatches(),
+            (int) effectiveBd.liveMatches(),
+            (int) effectiveBd.completedMatches(),
+            effectiveBd.nextMatchAt(),
+            phaseService.computeOperationalPhaseFromConfig(c, effectiveBd)
         );
     }
 
     public List<SportsTournamentConfigResponse> getConfigsByCommunity(Long communityId) {
-        return configRepo.findByCommunityIdOrderByCreatedAtDesc(communityId)
-            .stream().map(this::toConfigResponse).toList();
+        List<SportsTournamentConfig> configs = configRepo.findByCommunityIdOrderByCreatedAtDesc(communityId);
+        List<Long> cfgIds = configs.stream().map(SportsTournamentConfig::getId).filter(Objects::nonNull).toList();
+        Map<Long, com.manacommunity.api.sports.service.SportsEventPhaseService.MatchBreakdown> byId =
+                phaseService.summarizeByConfigIds(cfgIds);
+        return configs.stream()
+                .map(c -> toConfigResponse(c, byId.get(c.getId())))
+                .toList();
     }
 
     private SportsTournamentConfig buildConfig(SportsTournamentConfigRequest req, Long adminUserId) {
