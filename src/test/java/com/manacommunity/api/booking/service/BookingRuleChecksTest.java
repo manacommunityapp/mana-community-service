@@ -77,4 +77,21 @@ class BookingRuleChecksTest {
         check(r, user("A", null, "female"), "10:00", "11:00", 0);
         assertThatThrownBy(() -> check(r, user("A", null, "MALE"), "10:00", "11:00", 0)).hasMessage("Ladies' hours only");
     }
+
+    @Test
+    void weekdayAndWeekendRulesCloseTheAmenityOrCapTheHours() {
+        LocalDate monday = LocalDate.of(2026, 12, 7);
+        LocalDate saturday = LocalDate.of(2026, 12, 12);
+        BusinessRule weekdayCap = rule(RuleType.WEEKDAY_RULE, "2", null, null);
+        BusinessRule weekendClosed = rule(RuleType.WEEKEND_RULE, "closed", null, null);
+        AppUser u = user("A", null, null);
+        BookingRuleChecks.check(List.of(weekdayCap), u, LocalTime.of(10, 0), LocalTime.of(12, 0), 0, today, monday);
+        assertThatThrownBy(() -> BookingRuleChecks.check(List.of(weekdayCap), u, LocalTime.of(10, 0), LocalTime.of(13, 0), 0, today, monday))
+                .hasMessageContaining("limited to 2 hours");
+        // the weekday cap does not apply on a Saturday, but a weekend closure does
+        BookingRuleChecks.check(List.of(weekdayCap), u, LocalTime.of(10, 0), LocalTime.of(16, 0), 0, today, saturday);
+        assertThatThrownBy(() -> BookingRuleChecks.check(List.of(weekendClosed), u, LocalTime.of(10, 0), LocalTime.of(11, 0), 0, today, saturday))
+                .hasMessageContaining("closed on weekends");
+        BookingRuleChecks.check(List.of(weekendClosed), u, LocalTime.of(10, 0), LocalTime.of(11, 0), 0, today, monday);
+    }
 }

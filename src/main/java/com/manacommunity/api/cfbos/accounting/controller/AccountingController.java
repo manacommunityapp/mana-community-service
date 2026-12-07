@@ -61,6 +61,8 @@ public class AccountingController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody JournalEntryRequest request) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        // The books written to are the caller's own, whatever community the request names.
+        request.setCommunityId(com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, request.getCommunityId()));
         JournalEntry entry = accountingEngine.createAndPostJournalEntry(request);
         return ResponseEntity.ok(journalEntryService.getById(entry.getId()));
     }
