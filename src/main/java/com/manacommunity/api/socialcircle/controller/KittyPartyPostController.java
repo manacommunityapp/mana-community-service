@@ -1,5 +1,7 @@
 package com.manacommunity.api.socialcircle.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyPostDtos.*;
 import com.manacommunity.api.socialcircle.service.KittyPartyPostService;
 import com.manacommunity.api.user.model.AppUser;
@@ -23,6 +25,7 @@ public class KittyPartyPostController {
     private final LoggedInUserService loggedInUserService;
 
     @PostMapping("/circles/{circleId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<PostResponse> createPost(
             @PathVariable Long circleId,
             @Valid @RequestBody CreatePostRequest request,
@@ -34,6 +37,7 @@ public class KittyPartyPostController {
     }
 
     @GetMapping("/circles/{circleId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<PostResponse>> getPosts(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -48,6 +52,7 @@ public class KittyPartyPostController {
     }
 
     @PostMapping("/{postId}/vote")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<PostResponse> castVote(
             @PathVariable Long postId,
             @Valid @RequestBody CastVoteRequest request,
@@ -58,11 +63,13 @@ public class KittyPartyPostController {
     }
 
     @GetMapping("/{postId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<PostDetailResponse> getPostDetail(@PathVariable Long postId) {
         return ResponseEntity.ok(postService.getPostDetail(postId));
     }
 
     @PutMapping("/{postId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<PostResponse> updatePost(
             @PathVariable Long postId,
             @Valid @RequestBody UpdatePostRequest request,
@@ -73,6 +80,7 @@ public class KittyPartyPostController {
     }
 
     @PostMapping("/{postId}/pin")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<PostResponse> togglePinPost(
             @PathVariable Long postId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -82,6 +90,7 @@ public class KittyPartyPostController {
     }
 
     @DeleteMapping("/{postId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Void> deletePost(
             @PathVariable Long postId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -92,6 +101,7 @@ public class KittyPartyPostController {
     }
 
     @PostMapping("/{postId}/comments")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CommentResponse> addComment(
             @PathVariable Long postId,
             @Valid @RequestBody CreateCommentRequest request,
@@ -103,11 +113,13 @@ public class KittyPartyPostController {
     }
 
     @GetMapping("/{postId}/comments")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<CommentResponse>> getComments(@PathVariable Long postId) {
         return ResponseEntity.ok(postService.getComments(postId));
     }
 
     @DeleteMapping("/{postId}/comments/{commentId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Void> deleteComment(
             @PathVariable Long postId,
             @PathVariable Long commentId,

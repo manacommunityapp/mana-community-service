@@ -1,5 +1,7 @@
 package com.manacommunity.api.socialcircle.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyLedgerDtos.*;
 import com.manacommunity.api.socialcircle.service.KittyPartyLedgerService;
 import com.manacommunity.api.socialcircle.service.KittyPartyReminderScheduler;
@@ -28,6 +30,7 @@ public class KittyPartyLedgerController {
     private final KittyPartyReminderScheduler reminderScheduler;
 
     @PostMapping("/circles/{circleId}/cycles")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CycleSummaryResponse> createCycle(
             @PathVariable Long circleId,
             @Valid @RequestBody CreateCycleRequest request,
@@ -39,11 +42,13 @@ public class KittyPartyLedgerController {
     }
 
     @GetMapping("/cycles/{cycleId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CycleSummaryResponse> getCycleSummary(@PathVariable Long cycleId) {
         return ResponseEntity.ok(ledgerService.getCycleSummary(cycleId));
     }
 
     @GetMapping("/circles/{circleId}/active-cycle")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CycleSummaryResponse> getActiveCycleForCircle(@PathVariable Long circleId) {
         CycleSummaryResponse cycle = ledgerService.getActiveCycleForCircle(circleId);
         if (cycle == null) {
@@ -53,6 +58,7 @@ public class KittyPartyLedgerController {
     }
 
     @GetMapping("/cycles/{cycleId}/contributions")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<ContributionEntryDto>> getContributions(
             @PathVariable Long cycleId,
             @RequestParam(required = false) Integer periodNumber
@@ -61,6 +67,7 @@ public class KittyPartyLedgerController {
     }
 
     @PostMapping("/cycles/{cycleId}/contributions")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> recordContribution(
             @PathVariable Long cycleId,
             @Valid @RequestBody RecordContributionRequest request,
@@ -72,6 +79,7 @@ public class KittyPartyLedgerController {
     }
 
     @PostMapping("/contributions/{contributionId}/verify")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> verifyContribution(
             @PathVariable Long contributionId,
             @RequestBody(required = false) VerifyContributionRequest request,
@@ -84,6 +92,7 @@ public class KittyPartyLedgerController {
     }
 
     @PostMapping("/cycles/{cycleId}/disburse")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> disbursePayout(
             @PathVariable Long cycleId,
             @RequestBody(required = false) DisbursePayoutRequest request,
@@ -100,6 +109,7 @@ public class KittyPartyLedgerController {
     // =========================================================================
 
     @PostMapping("/cycles/{cycleId}/swap-rotation")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CycleSummaryResponse> swapRotation(
             @PathVariable Long cycleId,
             @Valid @RequestBody SwapRotationRequest request,
@@ -111,6 +121,7 @@ public class KittyPartyLedgerController {
     }
 
     @PostMapping("/cycles/{cycleId}/remind")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<SendRemindersResponse> sendReminders(
             @PathVariable Long cycleId,
             @RequestBody(required = false) SendRemindersRequest request,
@@ -123,6 +134,7 @@ public class KittyPartyLedgerController {
     }
 
     @PostMapping("/cycles/{cycleId}/replace-member")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> replaceMember(
             @PathVariable Long cycleId,
             @Valid @RequestBody ReplaceMemberRequest request,
@@ -134,6 +146,7 @@ public class KittyPartyLedgerController {
     }
 
     @GetMapping("/cycles/{cycleId}/statement")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<?> getStatement(
             @PathVariable Long cycleId,
             @RequestParam(required = false) Integer periodNumber,
@@ -150,11 +163,13 @@ public class KittyPartyLedgerController {
     }
 
     @GetMapping("/cycles/{cycleId}/audit-trail")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<AuditLogEntryDto>> getAuditTrail(@PathVariable Long cycleId) {
         return ResponseEntity.ok(ledgerService.getAuditTrail(cycleId));
     }
 
     @PostMapping("/circles/{circleId}/disputes")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<DisputeResponse> createDispute(
             @PathVariable Long circleId,
             @Valid @RequestBody CreateDisputeRequest request,
@@ -166,11 +181,13 @@ public class KittyPartyLedgerController {
     }
 
     @GetMapping("/circles/{circleId}/disputes")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<DisputeResponse>> getDisputes(@PathVariable Long circleId) {
         return ResponseEntity.ok(ledgerService.getDisputes(circleId));
     }
 
     @PostMapping("/circles/{circleId}/disputes/{disputeId}/resolve")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<DisputeResponse> resolveDispute(
             @PathVariable Long circleId,
             @PathVariable Long disputeId,
@@ -183,6 +200,7 @@ public class KittyPartyLedgerController {
     }
 
     @PostMapping("/scheduler/trigger-reminders")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> triggerScheduledReminders() {
         int count = reminderScheduler.runAutomatedReminders();
         return ResponseEntity.ok(Map.of("success", true, "dispatchedCount", count));

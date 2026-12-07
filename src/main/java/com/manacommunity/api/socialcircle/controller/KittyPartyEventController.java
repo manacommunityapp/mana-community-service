@@ -1,5 +1,7 @@
 package com.manacommunity.api.socialcircle.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyEventDtos.*;
 import com.manacommunity.api.socialcircle.service.KittyPartyEventService;
 import com.manacommunity.api.user.model.AppUser;
@@ -23,6 +25,7 @@ public class KittyPartyEventController {
     private final LoggedInUserService loggedInUserService;
 
     @PostMapping("/circles/{circleId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<EventResponse> createEvent(
             @PathVariable Long circleId,
             @Valid @RequestBody CreateEventRequest request,
@@ -34,6 +37,7 @@ public class KittyPartyEventController {
     }
 
     @GetMapping("/circles/{circleId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<EventResponse>> getEvents(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -43,6 +47,7 @@ public class KittyPartyEventController {
     }
 
     @GetMapping("/circles/{circleId}/upcoming")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<EventResponse>> getUpcomingEvents(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -52,6 +57,7 @@ public class KittyPartyEventController {
     }
 
     @GetMapping("/circles/{circleId}/summary")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<EventSummaryDto> getEventSummary(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -61,6 +67,7 @@ public class KittyPartyEventController {
     }
 
     @GetMapping("/{eventId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<EventResponse> getEventById(
             @PathVariable Long eventId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -70,6 +77,7 @@ public class KittyPartyEventController {
     }
 
     @PutMapping("/{eventId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<EventResponse> updateEvent(
             @PathVariable Long eventId,
             @Valid @RequestBody UpdateEventRequest request,
@@ -80,6 +88,7 @@ public class KittyPartyEventController {
     }
 
     @PostMapping("/{eventId}/rsvp")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<RsvpResponse> submitRsvp(
             @PathVariable Long eventId,
             @Valid @RequestBody RsvpRequest request,
@@ -90,11 +99,13 @@ public class KittyPartyEventController {
     }
 
     @GetMapping("/{eventId}/rsvps")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<RsvpResponse>> getEventRsvps(@PathVariable Long eventId) {
         return ResponseEntity.ok(eventService.getEventRsvps(eventId));
     }
 
     @PostMapping("/{eventId}/attendance")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<AttendanceResponse> markAttendance(
             @PathVariable Long eventId,
             @Valid @RequestBody MarkAttendanceRequest request,
@@ -105,6 +116,7 @@ public class KittyPartyEventController {
     }
 
     @GetMapping("/{eventId}/attendance")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<AttendanceResponse>> getEventAttendance(@PathVariable Long eventId) {
         return ResponseEntity.ok(eventService.getEventAttendance(eventId));
     }
