@@ -99,14 +99,14 @@ public class UserController {
     }
 
     private java.util.List<String> getEnabledModules(AppUser user, Long activeCommunityId) {
+        Long commId = activeCommunityId != null ? activeCommunityId : (user.getCommunity() != null ? user.getCommunity().getId() : null);
+        if (commId != null) {
+            return communityModuleService.getEnabledModuleKeys(commId);
+        }
         if (user.hasRole(ROLE_SUPER_ADMIN)) {
             return com.manacommunity.api.constants.ModuleConstants.ALL_MODULES.stream()
                     .map(com.manacommunity.api.constants.ModuleConstants.ModuleDef::key)
                     .toList();
-        }
-        Long commId = activeCommunityId != null ? activeCommunityId : (user.getCommunity() != null ? user.getCommunity().getId() : null);
-        if (commId != null) {
-            return communityModuleService.getEnabledModuleKeys(commId);
         }
         return java.util.Collections.emptyList();
     }

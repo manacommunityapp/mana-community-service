@@ -591,14 +591,14 @@ public class AuthServiceImpl implements AuthService {
                         user, defaultCommunityId, towerId, flatId, rolesList));
         
         java.util.List<String> enabledModules;
-        if (user.hasRole(ROLE_SUPER_ADMIN)) {
+        if (user.getCommunity() != null) {
+            enabledModules = communityModuleService.getEnabledModuleKeys(user.getCommunity().getId());
+        } else if (user.hasRole(ROLE_SUPER_ADMIN)) {
             enabledModules = com.manacommunity.api.constants.ModuleConstants.ALL_MODULES.stream()
                     .map(com.manacommunity.api.constants.ModuleConstants.ModuleDef::key)
                     .toList();
         } else {
-            enabledModules = user.getCommunity() != null
-                    ? communityModuleService.getEnabledModuleKeys(user.getCommunity().getId())
-                    : java.util.Collections.emptyList();
+            enabledModules = java.util.Collections.emptyList();
         }
         response.setEnabledModules(enabledModules);
         response.setOccupancyStatus(user.getOccupancyStatus());

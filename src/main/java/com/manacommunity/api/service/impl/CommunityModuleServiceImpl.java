@@ -60,7 +60,8 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
             initializeModulesForCommunity(communityId);
         }
         return communityModuleRepo.findEnabledByCommunityId(communityId).stream()
-                .map(CommunityModule::getModuleKey)
+                .map(cm -> ModuleConstants.resolveCanonicalKey(cm.getModuleKey()))
+                .distinct()
                 .toList();
     }
 
@@ -73,6 +74,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         CommunityModule cm = findOrCreateModuleRow(community, communityId, moduleKey);
         cm.setIsEnabled(enabled);
         CommunityModuleResponse response = toResponse(communityModuleRepo.save(cm));
+        syncAliasRows(communityId, moduleKey, enabled);
         evictRedisCacheAfterCommit(communityId);
         return response;
     }
@@ -86,7 +88,9 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         List<CommunityModuleResponse> results = request.modules().stream().map(toggle -> {
             CommunityModule cm = findOrCreateModuleRow(community, request.communityId(), toggle.moduleKey());
             cm.setIsEnabled(toggle.isEnabled());
-            return toResponse(communityModuleRepo.save(cm));
+            CommunityModuleResponse saved = toResponse(communityModuleRepo.save(cm));
+            syncAliasRows(request.communityId(), toggle.moduleKey(), toggle.isEnabled());
+            return saved;
         }).toList();
 
         log.info("Bulk-updated {} modules for community {}", results.size(), request.communityId());
@@ -204,6 +208,37 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                             .updatedAt(now)
                             .build();
                 });
+    }
+
+    private void syncAliasRows(Long communityId, String rawModuleKey, boolean enabled) {
+        if (enabled) {
+            return;
+        }
+        String canonicalKey = ModuleConstants.resolveCanonicalKey(rawModuleKey);
+        if (canonicalKey == null) {
+            return;
+        }
+        if (!canonicalKey.equals(rawModuleKey)) {
+            communityModuleRepo.findByCommunityIdAndModuleKey(communityId, canonicalKey)
+                    .filter(row -> Boolean.TRUE.equals(row.getIsEnabled()))
+                    .ifPresent(row -> {
+                        row.setIsEnabled(false);
+                        communityModuleRepo.save(row);
+                    });
+        }
+        ModuleConstants.ModuleCatalogDef def = ModuleConstants.CATALOG_BY_KEY.get(canonicalKey);
+        if (def != null) {
+            for (String alias : def.aliases()) {
+                if (!alias.equals(rawModuleKey)) {
+                    communityModuleRepo.findByCommunityIdAndModuleKey(communityId, alias)
+                            .filter(row -> Boolean.TRUE.equals(row.getIsEnabled()))
+                            .ifPresent(row -> {
+                                row.setIsEnabled(false);
+                                communityModuleRepo.save(row);
+                            });
+                }
+            }
+        }
     }
 
     private ModuleConstants.ModuleDef resolveModuleDef(String moduleKey) {

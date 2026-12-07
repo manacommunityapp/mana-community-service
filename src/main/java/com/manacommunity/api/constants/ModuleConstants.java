@@ -105,7 +105,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_COMMUNITY_PINS, "Community Pins", "COMMUNITY", 2, MODULE_COMMUNITY_FEED,
-            List.of(MODULE_COMMUNITY_FEED), List.of(),
+            List.of(), List.of(),
             List.of(
                 sub("PINNED_UPDATES", "Pinned Resident & Admin Updates")
             )
@@ -128,7 +128,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_GOVERNANCE, "Governance & AGM", "GOVERNANCE", 5, MODULE_COMMUNITY_MGMT,
-            List.of(MODULE_COMMUNITY_MGMT), List.of(),
+            List.of(), List.of(),
             List.of(
                 sub("MEETINGS", "AGM & Committee Meetings"),
                 sub("PROPOSALS", "Resident Proposals"),
@@ -198,7 +198,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_CLUBHOUSE_POS, "Clubhouse POS", "FACILITIES_OPS", 12, MODULE_BOOKINGS,
-            List.of(MODULE_BOOKINGS, MODULE_ADMIN_HUB), List.of(),
+            List.of(), List.of(),
             List.of(
                 sub("GUEST_BILLING", "Clubhouse Guest Billing & Passes"),
                 sub("CLUBHOUSE_TERMINAL", "Clubhouse F&B & Facility POS")
@@ -224,7 +224,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_IOT_MGMT, "IoT & Smart Metering", "FACILITIES_OPS", 15, MODULE_COMMUNITY_MGMT,
-            List.of(MODULE_COMMUNITY_MGMT), List.of("AUTOMATION"),
+            List.of(), List.of("AUTOMATION"),
             List.of(
                 sub("SMART_METERS", "Prepaid & Postpaid Utility Meters"),
                 sub("IOT_SENSORS", "IoT Telemetry & Edge Gateways"),
@@ -243,7 +243,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_BUILDER_HANDOVER, "Builder Handover", "FACILITIES_OPS", 17, MODULE_COMMUNITY_MGMT,
-            List.of(MODULE_COMMUNITY_MGMT, MODULE_ADMIN_HUB), List.of(),
+            List.of(), List.of(),
             List.of(
                 sub("SNAGGING_INSPECTION", "Common Area & Unit Snagging"),
                 sub("DEFECT_LIABILITY", "Defect Liability & RWA Handover Checklists")
@@ -312,7 +312,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_SOCIAL_CIRCLES, "Social Circles & Kitty Party", "LIFESTYLE_ENGAGEMENT", 24, MODULE_EVENTS,
-            List.of(MODULE_EVENTS, MODULE_COMMUNITY_FEED), List.of("KITTY_PARTY", "SOCIAL"),
+            List.of(), List.of("KITTY_PARTY", "SOCIAL"),
             List.of(
                 sub("KITTY_CIRCLES", "Kitty Party Circles, Ledger & Payout Rotation"),
                 sub("HOUSIE_GAMES", "Live Housie Rooms & Expense Split"),
@@ -354,7 +354,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_MANAKIT_TOOLS, "ManaKit Tools", "LIFESTYLE_ENGAGEMENT", 29, null,
-            List.of(MODULE_ADMIN_HUB), List.of("MANAKIT", "MKIT"),
+            List.of(), List.of("MANAKIT", "MKIT"),
             List.of(
                 sub("FINANCE_CALCS", "EMI/SIP, Bill Splitter & Staff Salary Calculators"),
                 sub("HOME_UTILITY_CALCS", "Electricity, Fuel Mileage, Land Unit & Paint Estimators"),
@@ -400,7 +400,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_COMMUNITY_OFFERS, "Mana Deals & AdTech", "COMMERCE_SERVICES", 34, MODULE_COMMERCE,
-            List.of(MODULE_COMMERCE, MODULE_MARKETPLACE), List.of("DEALS", "ADTECH"),
+            List.of(), List.of("DEALS", "ADTECH"),
             List.of(
                 sub("MANA_DEALS", "Market Days, Partner Directory & Claims"),
                 sub("ADTECH_CAMPAIGNS", "Hyperlocal Ad Campaigns & Advertiser Workspace"),
@@ -481,7 +481,7 @@ public final class ModuleConstants {
         ),
         new ModuleCatalogDef(
             MODULE_HRM, "Workforce HRM & Payroll", "ENTERPRISE_ADMIN", 43, MODULE_ADMIN_HUB,
-            List.of(MODULE_ADMIN_HUB), List.of(),
+            List.of(), List.of(),
             List.of(
                 sub("CORE_HR", "Employees, Org Chart, Shifts, Attendance & Leaves"),
                 sub("PAYROLL_COMPLIANCE", "Payroll, Expenses, Assets, Audit & Statutory Compliance"),
