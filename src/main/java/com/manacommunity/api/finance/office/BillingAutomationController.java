@@ -24,6 +24,7 @@ public class BillingAutomationController {
     private final PositionReportService position;
     private final AgingReportService aging;
     private final FlatStatementService statements;
+    private final DuesByHeadService duesByHead;
     private final LoggedInUserService loggedInUserService;
 
     public record ActiveRequest(boolean active) {
@@ -83,6 +84,21 @@ public class BillingAutomationController {
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate to,
             @AuthenticationPrincipal UserPrincipal principal) {
         return statements.forFlat(loggedInUserService.resolve(principal), flat, from, to);
+    }
+
+    /** What is still owed, split by what it was charged for. */
+    @GetMapping("/dues-by-head")
+    public DuesByHeadService.Report duesByHead(@AuthenticationPrincipal UserPrincipal principal) {
+        return duesByHead.report(loggedInUserService.resolve(principal));
+    }
+
+    /** What was collected between two dates, split by charge head. */
+    @GetMapping("/collections-by-head")
+    public DuesByHeadService.Report collectionsByHead(
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return duesByHead.collections(loggedInUserService.resolve(principal), from, to);
     }
 
     /** Defaulters: what is owed, by how late it is. */

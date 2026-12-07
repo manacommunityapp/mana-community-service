@@ -19,6 +19,11 @@ final class BookingRuleChecks {
     }
 
     static void check(List<BusinessRule> rules, AppUser user, LocalTime start, LocalTime end, Integer guests, LocalDate today) {
+        check(rules, user, start, end, guests, today, null);
+    }
+
+    static void check(List<BusinessRule> rules, AppUser user, LocalTime start, LocalTime end, Integer guests, LocalDate today,
+                      LocalDate bookingDate) {
         for (BusinessRule rule : rules) {
             if (rule.getRuleType() == null) continue;
             String value = rule.getRuleValue() == null ? "" : rule.getRuleValue().trim();
@@ -59,10 +64,39 @@ final class BookingRuleChecks {
                         throw refused(rule, "This amenity is reserved for " + value.toLowerCase() + " residents");
                     }
                 }
+                case WEEKDAY_RULE, WEEKEND_RULE -> {
+                    if (bookingDate != null) {
+                        boolean weekend = bookingDate.getDayOfWeek() == java.time.DayOfWeek.SATURDAY
+                                || bookingDate.getDayOfWeek() == java.time.DayOfWeek.SUNDAY;
+                        boolean forWeekends = rule.getRuleType() == RuleType.WEEKEND_RULE;
+                        if (weekend == forWeekends) {
+                            dayLimit(rule, value, start, end, forWeekends ? "weekends" : "weekdays");
+                        }
+                    }
+                }
                 default -> {
                     // quota and approval rules are handled elsewhere
                 }
             }
+        }
+    }
+
+    /** "closed" shuts the amenity on those days; a number caps one booking to that many hours. */
+    private static void dayLimit(BusinessRule rule, String value, LocalTime start, LocalTime end, String days) {
+        if (value.equalsIgnoreCase("closed") || value.equals("0") || value.equalsIgnoreCase("false")) {
+            throw refused(rule, "This amenity is closed on " + days);
+        }
+        double hours = decimal(value);
+        if (hours > 0 && java.time.Duration.between(start, end).toMinutes() > hours * 60) {
+            throw refused(rule, "Bookings on " + days + " are limited to " + (hours == Math.floor(hours) ? String.valueOf((int) hours) : String.valueOf(hours)) + " hours");
+        }
+    }
+
+    private static double decimal(String value) {
+        try {
+            return Double.parseDouble(value.trim());
+        } catch (NumberFormatException e) {
+            return -1;
         }
     }
 
