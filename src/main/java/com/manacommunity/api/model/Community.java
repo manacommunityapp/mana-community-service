@@ -72,6 +72,14 @@ public class Community extends BaseAuditEntity {
     @Column(name = "longitude")
     private Double longitude;
 
+    /** How far from the society's coordinates a mobile attendance punch is accepted; blank means anywhere. */
+    @Column(name = "attendance_radius_m")
+    private Integer attendanceRadiusMeters;
+
+    /** How many parking slots one flat may hold at a time; blank means no limit. */
+    @Column(name = "parking_limit_per_flat")
+    private Integer parkingLimitPerFlat;
+
     /**
      * Soft-delete flag. "Deleting" a community sets this to false instead of
      * removing the row, so historical references (users, events) stay intact.

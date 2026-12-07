@@ -38,6 +38,9 @@ public class InvoiceSettlementService {
     private final InvoiceRepository invoices;
     private final PaymentOrderRepository orders;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private PaymentReceiptNotifier receipts;
+
     public BigDecimal paid(Long invoiceId) {
         return orders.findByReferenceTypeAndReferenceId(TYPE, invoiceId).stream()
                 .filter(o -> o.getStatus() == PaymentOrderStatus.SUCCESS
@@ -135,7 +138,8 @@ public class InvoiceSettlementService {
         order.setStatus(PaymentOrderStatus.SUCCESS);
         order.setGatewayPaymentId(gatewayPaymentId);
         orders.save(order);
-        apply(invoice, before.add(order.getAmount()));
+        apply(invoice, before.add(order.getAmount()), false);
+        announce(invoice, order.getAmount(), before.add(order.getAmount()));
         return order.getAmount();
     }
 
@@ -148,19 +152,28 @@ public class InvoiceSettlementService {
             throw new IllegalStateException("The invoice balance changed. Reload and try again.");
         }
         orders.save(order(invoice, amount, gateway, payerId).status(PaymentOrderStatus.SUCCESS).build());
-        apply(invoice, before.add(amount));
+        apply(invoice, before.add(amount), false);
+        announce(invoice, amount, before.add(amount));
+    }
+
+    private void announce(Invoice invoice, BigDecimal received, BigDecimal ledger) {
+        if (receipts != null) {
+            receipts.received(invoice, received, owed(invoice, ledger));
+        }
     }
 
     /** Brings an invoice's status in line with the ledger after a payment elsewhere succeeds or fails. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void refresh(Long invoiceId) {
-        invoices.lockForSettlement(invoiceId).ifPresent(invoice -> apply(invoice, paid(invoiceId)));
+        invoices.lockForSettlement(invoiceId).ifPresent(invoice -> apply(invoice, paid(invoiceId), true));
     }
 
-    private void apply(Invoice invoice, BigDecimal ledger) {
+    /** @param announce tell the resident when the invoice moves to part or fully paid */
+    private void apply(Invoice invoice, BigDecimal ledger, boolean announce) {
         if (PAID.equalsIgnoreCase(invoice.getStatus()) || ledger.signum() <= 0) {
             return;
         }
+        String before = invoice.getStatus();
         if (ledger.compareTo(orZero(invoice.getTotalAmount())) >= 0) {
             invoice.setStatus(PAID);
             invoice.setPaidAt(LocalDateTime.now());
@@ -168,6 +181,9 @@ public class InvoiceSettlementService {
             invoice.setStatus(PARTIAL);
         }
         invoices.save(invoice);
+        if (announce && !invoice.getStatus().equalsIgnoreCase(before)) {
+            announce(invoice, null, ledger);
+        }
     }
 
     private static PaymentOrder.PaymentOrderBuilder order(Invoice invoice, BigDecimal amount, PaymentGateway gateway,

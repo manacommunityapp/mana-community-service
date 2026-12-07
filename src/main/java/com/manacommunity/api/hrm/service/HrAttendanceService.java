@@ -31,9 +31,13 @@ public class HrAttendanceService {
     private final HrEmployeeShiftRepository employeeShiftRepository;
     private final HrAttendanceCorrectionRepository correctionRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AttendanceGeofence geofence;
+
     @Transactional
     public AttendanceResponse checkIn(HrEmployee employee, CheckInRequest request) {
         requireSelfie(request.getSource(), request.getSelfieMediaId());
+        requireOnGrounds(employee, request.getSource(), request.getLatitude(), request.getLongitude());
         // P0: pessimistic lock on employee to prevent race conditions
         employeeRepository.findByIdAndOrganizationIdWithLock(employee.getId(), employee.getOrganization().getId())
                 .orElseThrow(() -> new IllegalStateException("Employee not found"));
@@ -96,6 +100,7 @@ public class HrAttendanceService {
     @Transactional
     public AttendanceResponse checkOut(HrEmployee employee, CheckOutRequest request) {
         requireSelfie(request.getSource(), request.getSelfieMediaId());
+        requireOnGrounds(employee, request.getSource(), request.getLatitude(), request.getLongitude());
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
 
@@ -318,6 +323,12 @@ public class HrAttendanceService {
                 .overtimeApproved(att.getOvertimeApproved())
                 .remarks(att.getRemarks())
                 .build();
+    }
+
+    private void requireOnGrounds(HrEmployee employee, String source, Double latitude, Double longitude) {
+        if (geofence != null && employee.getOrganization() != null) {
+            geofence.require(employee.getOrganization().getCommunityId(), source, latitude, longitude);
+        }
     }
 
     private static void requireSelfie(String source, String selfieMediaId) {
