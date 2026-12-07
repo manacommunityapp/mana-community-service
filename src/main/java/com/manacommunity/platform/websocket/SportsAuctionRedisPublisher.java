@@ -41,6 +41,7 @@ public class SportsAuctionRedisPublisher {
 
         // Fallback: local in-memory broadcast
         if (configId != null && localMessagingTemplate != null) {
+            localMessagingTemplate.convertAndSend("/topic/sports-auction/" + configId, eventPayload);
             localMessagingTemplate.convertAndSend("/topic/auction/" + configId, eventPayload);
         }
     }

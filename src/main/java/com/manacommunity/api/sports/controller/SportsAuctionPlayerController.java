@@ -7,6 +7,7 @@ import com.manacommunity.api.sports.model.SportsAuctionPlayer;
 import com.manacommunity.api.sports.model.SportsAuctionConfig;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.sports.service.SportsAuctionPlayerService;
+import com.manacommunity.api.sports.service.SportsAuctionService;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.*;
 public class SportsAuctionPlayerController {
 
     private final SportsAuctionPlayerService auctionPlayerService;
+    private final SportsAuctionService auctionService;
     private final LoggedInUserService loggedInUserService;
 
     @PostMapping
@@ -33,20 +35,8 @@ public class SportsAuctionPlayerController {
             @AuthenticationPrincipal UserPrincipal principal) {
         log.info("Creating auction player configId={} userId={}", req.getConfigId(), req.getUserId());
         AppUser loggedInUser = loggedInUserService.resolve(principal);
-        SportsAuctionPlayer player = SportsAuctionPlayer.builder()
-                .config(SportsAuctionConfig.builder().id(req.getConfigId()).build())
-                .user(AppUser.builder().id(req.getUserId()).build())
-                .playerName(req.getPlayerName())
-                .category(req.getCategory())
-                .playerRole(req.getPlayerRole())
-                .age(req.getAge())
-                .basePrice(req.getBasePrice())
-                .innings(req.getInnings())
-                .bestBowling(req.getBestBowling())
-                .cricheroesUrl(req.getCricHeroesUrl())
-                .status(SportsAuctionPlayer.PlayerStatus.QUEUED)
-                .build();
-        SportsAuctionPlayer saved = auctionPlayerService.savePlayer(player);
+        auctionService.requireConfigAccess(req.getConfigId(), loggedInUser);
+        SportsAuctionPlayer saved = auctionService.createPlayer(req.getConfigId(), req);
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(saved));
     }
 

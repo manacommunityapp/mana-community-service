@@ -12,6 +12,7 @@ import com.manacommunity.api.sports.model.SportsAuctionBid;
 import com.manacommunity.api.sports.model.SportsAuctionConfig;
 import com.manacommunity.api.sports.model.SportsAuctionPlayer;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
+import com.manacommunity.api.user.model.AppUser;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,9 +21,15 @@ public interface SportsAuctionService {
     
     List<SportsAuctionConfig> getConfigsBySportAndCommunity(Long sportId, Long communityId);
     List<SportsAuctionConfig> getAllConfigsByCommunity(Long communityId);
+    List<SportsAuctionConfig> getAllConfigs();
     SportsAuctionConfigResponse getConfigResponse(Long id);
     List<SportsAuctionConfigResponse> getConfigResponsesBySportAndCommunity(Long sportId, Long communityId);
     List<SportsAuctionConfigResponse> getConfigResponsesByCommunity(Long communityId);
+    List<SportsAuctionConfigResponse> getAllConfigResponses();
+    void requireConfigAccess(Long configId, AppUser user);
+    void requirePlayerAccess(Long playerId, AppUser user);
+    void requireTeamAccess(Long teamId, AppUser user);
+    void requireEventAccess(Long eventId, AppUser user);
     SportsAuctionConfig createConfig(SportsAuctionConfigRequest req, Long adminUserId);
     SportsAuctionConfig updateConfig(Long configId, SportsAuctionConfigRequest req);
     SportsAuctionConfig updateStatus(Long configId, String status);
@@ -31,6 +38,7 @@ public interface SportsAuctionService {
     SportsAuctionBid placeBid(BidRequest req, Long biddingUserId);
     SportsAuctionPlayer soldPlayer(SoldPlayerRequest req, Long adminUserId);
     SportsAuctionPlayer passPlayer(Long playerId, Long adminUserId);
+    int requeueUnsoldPlayers(Long configId, Long adminUserId);
     // History and Lists
     SportsAuctionStatsResponse getAuctionStats(Long configId);
     long getConfirmedRegistrationCount(Long configId);

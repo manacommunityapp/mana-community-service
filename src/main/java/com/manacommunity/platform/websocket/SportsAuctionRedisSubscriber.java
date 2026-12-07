@@ -38,6 +38,7 @@ public class SportsAuctionRedisSubscriber implements MessageListener {
             JsonNode payload = root.has("payload") ? root.get("payload") : root;
 
             if (messagingTemplate != null) {
+                messagingTemplate.convertAndSend("/topic/sports-auction/" + configId, payload);
                 messagingTemplate.convertAndSend("/topic/auction/" + configId, payload);
                 log.debug("Distributed sports auction event for configId={} to local STOMP subscribers", configId);
             }
