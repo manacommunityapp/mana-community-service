@@ -139,7 +139,7 @@ public class InvoiceSettlementService {
         order.setGatewayPaymentId(gatewayPaymentId);
         orders.save(order);
         apply(invoice, before.add(order.getAmount()), false);
-        announce(invoice, order.getAmount(), before.add(order.getAmount()));
+        announce(invoice, order.getAmount(), before.add(order.getAmount()), order.getGateway() == null ? null : order.getGateway().name());
         return order.getAmount();
     }
 
@@ -153,12 +153,12 @@ public class InvoiceSettlementService {
         }
         orders.save(order(invoice, amount, gateway, payerId).status(PaymentOrderStatus.SUCCESS).build());
         apply(invoice, before.add(amount), false);
-        announce(invoice, amount, before.add(amount));
+        announce(invoice, amount, before.add(amount), gateway == null ? null : gateway.name());
     }
 
-    private void announce(Invoice invoice, BigDecimal received, BigDecimal ledger) {
+    private void announce(Invoice invoice, BigDecimal received, BigDecimal ledger, String mode) {
         if (receipts != null) {
-            receipts.received(invoice, received, owed(invoice, ledger));
+            receipts.received(invoice, received, owed(invoice, ledger), ledger, mode);
         }
     }
 
@@ -182,7 +182,7 @@ public class InvoiceSettlementService {
         }
         invoices.save(invoice);
         if (announce && !invoice.getStatus().equalsIgnoreCase(before)) {
-            announce(invoice, null, ledger);
+            announce(invoice, null, ledger, null);
         }
     }
 
