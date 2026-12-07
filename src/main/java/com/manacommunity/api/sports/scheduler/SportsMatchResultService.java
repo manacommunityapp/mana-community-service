@@ -95,7 +95,7 @@ public class SportsMatchResultService {
             req.matchId(), req.winnerTeamId(),
             req.scoreTeamA(), req.scoreTeamB(), req.matchNotes(),
             req.runsTeamA(), req.runsTeamB(), req.oversTeamA(), req.oversTeamB(),
-            null, null, req.tossWinnerTeamId(), req.tossDecision(),
+            req.winnerName(), req.winnerSide(), req.tossWinnerTeamId(), req.tossDecision(),
             oversTeamAStr, oversTeamBStr
         );
 

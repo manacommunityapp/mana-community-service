@@ -728,6 +728,9 @@ public class SportsTournamentSchedulerController {
             @AuthenticationPrincipal UserPrincipal principal) {
         log.info("Recording detailed match result");
         SportsMatchDetailResponse response = matchResultService.recordDetailedResult(req);
+        if (analyticsCacheService != null) {
+            analyticsCacheService.invalidateAll();
+        }
         if (feedService != null) {
             feedService.broadcastLiveFeedUpdate();
         }

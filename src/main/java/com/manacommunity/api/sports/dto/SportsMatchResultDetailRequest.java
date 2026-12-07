@@ -29,8 +29,38 @@ public record SportsMatchResultDetailRequest(
     Integer oversTeamA,
     Integer oversTeamB,
     // Scorecard (optional — can be submitted later)
-    List<InningsRequest> innings
+    List<InningsRequest> innings,
+    String winnerName,
+    String winnerSide
 ) {
+    public SportsMatchResultDetailRequest(
+        Long matchId,
+        Long winnerTeamId,
+        String resultType,
+        String scoreTeamA,
+        String scoreTeamB,
+        String winMargin,
+        String matchNotes,
+        String matchSummary,
+        Long tossWinnerTeamId,
+        String tossDecision,
+        Long manOfMatchPlayerId,
+        Long bestBatterPlayerId,
+        Long bestBowlerPlayerId,
+        String umpires,
+        Integer runsTeamA,
+        Integer runsTeamB,
+        Integer oversTeamA,
+        Integer oversTeamB,
+        List<InningsRequest> innings
+    ) {
+        this(
+            matchId, winnerTeamId, resultType, scoreTeamA, scoreTeamB,
+            winMargin, matchNotes, matchSummary, tossWinnerTeamId, tossDecision,
+            manOfMatchPlayerId, bestBatterPlayerId, bestBowlerPlayerId, umpires,
+            runsTeamA, runsTeamB, oversTeamA, oversTeamB, innings, null, null
+        );
+    }
     public record InningsRequest(
         int inningsNumber,
         @NotNull Long battingTeamId,
