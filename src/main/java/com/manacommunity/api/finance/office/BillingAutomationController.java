@@ -101,6 +101,19 @@ public class BillingAutomationController {
         return duesByHead.collections(loggedInUserService.resolve(principal), from, to);
     }
 
+    /** Unpaid bills one by one, optionally only those due in a month (yyyy-MM). */
+    @GetMapping("/open-bills")
+    public AgingReportService.Bills openBills(@RequestParam(required = false) String month,
+                                              @AuthenticationPrincipal UserPrincipal principal) {
+        java.time.YearMonth dueIn;
+        try {
+            dueIn = month == null || month.isBlank() ? null : java.time.YearMonth.parse(month.trim());
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new com.manacommunity.api.exception.InvalidInputException("The month looks like 2026-12.");
+        }
+        return aging.openBills(loggedInUserService.resolve(principal), dueIn, LocalDate.now());
+    }
+
     /** Defaulters: what is owed, by how late it is. */
     @GetMapping("/aging")
     public AgingReportService.Aging aging(
