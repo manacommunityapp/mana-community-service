@@ -60,9 +60,16 @@ public class SportsAuctionConfigController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, READ_PERMISSIONS);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        boolean isSuperAdmin = loggedInUser.hasRole(ROLE_SUPER_ADMIN);
         Long communityId = loggedInUser.getCommunity() != null ? loggedInUser.getCommunity().getId() : null;
         if (sportId != null) {
+            if (communityId == null && !isSuperAdmin) {
+                return ResponseEntity.ok(List.of());
+            }
             return ResponseEntity.ok(auctionService.getConfigResponsesBySportAndCommunity(sportId, communityId));
+        }
+        if (communityId == null && isSuperAdmin) {
+            return ResponseEntity.ok(auctionService.getAllConfigResponses());
         }
         return ResponseEntity.ok(auctionService.getConfigResponsesByCommunity(communityId));
     }
@@ -74,6 +81,9 @@ public class SportsAuctionConfigController {
         permissionCheckService.requireAnyPermission(principal, READ_PERMISSIONS);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         Long communityId = loggedInUser.getCommunity() != null ? loggedInUser.getCommunity().getId() : null;
+        if (communityId == null && loggedInUser.hasRole(ROLE_SUPER_ADMIN)) {
+            return ResponseEntity.ok(auctionService.getAllConfigResponses());
+        }
         return ResponseEntity.ok(auctionService.getConfigResponsesByCommunity(communityId));
     }
 
@@ -84,10 +94,18 @@ public class SportsAuctionConfigController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, READ_PERMISSIONS);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        boolean isSuperAdmin = loggedInUser.hasRole(ROLE_SUPER_ADMIN);
         Long communityId = loggedInUser.getCommunity() != null ? loggedInUser.getCommunity().getId() : null;
-        List<SportsAuctionConfig> configs = (sportId != null)
-                ? auctionService.getConfigsBySportAndCommunity(sportId, communityId)
-                : auctionService.getAllConfigsByCommunity(communityId);
+        List<SportsAuctionConfig> configs;
+        if (sportId != null) {
+            configs = (communityId == null && !isSuperAdmin)
+                    ? List.of()
+                    : auctionService.getConfigsBySportAndCommunity(sportId, communityId);
+        } else {
+            configs = (communityId == null && isSuperAdmin)
+                    ? auctionService.getAllConfigs()
+                    : auctionService.getAllConfigsByCommunity(communityId);
+        }
         boolean exists = !configs.isEmpty();
         return ResponseEntity.ok(Map.of(
                 "configExists", exists,
@@ -103,6 +121,7 @@ public class SportsAuctionConfigController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, READ_PERMISSIONS);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(id, loggedInUser);
         return ResponseEntity.ok(auctionService.getConfigResponse(id));
     }
 
@@ -113,6 +132,7 @@ public class SportsAuctionConfigController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, READ_PERMISSIONS);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(id, loggedInUser);
         return ResponseEntity.ok(auctionService.getAuctionStats(id));
     }
 
@@ -124,6 +144,9 @@ public class SportsAuctionConfigController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_AUCTION_CONFIG);
         log.info("Creating auction config");
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        if (req.eventId() != null) {
+            auctionService.requireEventAccess(req.eventId(), loggedInUser);
+        }
         SportsAuctionConfig created = auctionService.createConfig(req, loggedInUser.getId());
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(auctionService.getConfigResponse(created.getId()));
@@ -138,6 +161,10 @@ public class SportsAuctionConfigController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_AUCTION_CONFIG);
         log.info("Updating auction config id={}", id);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(id, loggedInUser);
+        if (req.eventId() != null) {
+            auctionService.requireEventAccess(req.eventId(), loggedInUser);
+        }
         auctionService.updateConfig(id, req);
         return ResponseEntity.ok(auctionService.getConfigResponse(id));
     }
@@ -151,6 +178,7 @@ public class SportsAuctionConfigController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
         log.info("Updating auction status id={} status={}", id, status);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(id, loggedInUser);
         auctionService.updateStatus(id, status);
         return ResponseEntity.ok(auctionService.getConfigResponse(id));
     }
@@ -164,6 +192,7 @@ public class SportsAuctionConfigController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_PLAYER_POOL);
         log.info("Uploading players CSV configId={}", id);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(id, loggedInUser);
         return ResponseEntity.ok(csvService.uploadPlayersFromFile(id, file));
     }
 
@@ -176,6 +205,7 @@ public class SportsAuctionConfigController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_PLAYER_POOL);
         log.info("Creating player manually configId={}", id);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(id, loggedInUser);
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(SportsAuctionPlayerController.toResponse(auctionService.createPlayer(id, req)));
     }
@@ -186,6 +216,8 @@ public class SportsAuctionConfigController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, READ_PERMISSIONS);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(id, loggedInUser);
         return ResponseEntity.ok(auctionService.getConfirmedRegistrationCount(id));
     }
 }

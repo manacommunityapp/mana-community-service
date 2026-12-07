@@ -50,6 +50,7 @@ public class SportsTournamentSchedulerController {
     private final com.manacommunity.api.sports.scheduler.SportsPlayoffScheduleGenerator playoffGenerator;
     private final com.manacommunity.api.sports.scheduler.SportsMatchResultService matchResultService;
     private final com.manacommunity.api.sports.service.SportsFeedService feedService;
+    private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.messaging.simp.SimpMessagingTemplate messagingTemplate;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -217,6 +218,12 @@ public class SportsTournamentSchedulerController {
             events = Collections.emptyList();
         }
 
+        List<Long> eventIds = events.stream()
+                .map(SportsEvent::getId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        Map<Long, SportsEventResponse.ScheduleSummary> scheduleSummaries = phaseService.summarizeByEventIds(eventIds);
+
         List<Map<String, Object>> result = events.stream().map(e -> {
             com.manacommunity.api.sports.model.SportsAuctionConfig ac = null;
             try {
@@ -234,6 +241,21 @@ public class SportsTournamentSchedulerController {
                 if (e.getVenue().getMapLink() != null) venueStr += " (" + e.getVenue().getMapLink() + ")";
             }
 
+            String effectiveStatus = e.getStatus() != null
+                    ? e.getStatus().name()
+                    : (e.getTournament() != null && e.getTournament().getRegistrationStatus() != null
+                        ? e.getTournament().getRegistrationStatus().name() : "");
+            SportsEventResponse.ScheduleSummary summary = scheduleSummaries.getOrDefault(
+                    e.getId(),
+                    SportsEventResponse.ScheduleSummary.builder().scheduleConfigured(false).build()
+            );
+            String opPhase = phaseService.computeOperationalPhase(
+                    effectiveStatus,
+                    e.getAuctionEnabled(),
+                    e.getAuctionStatus() != null ? e.getAuctionStatus().name() : null,
+                    summary
+            );
+
             Map<String, Object> map = new java.util.LinkedHashMap<>();
             map.put("id", e.getId());
             map.put("name", e.getName() != null ? e.getName() : "");
@@ -245,7 +267,18 @@ public class SportsTournamentSchedulerController {
             map.put("communityName", e.getCommunity() != null ? e.getCommunity().getName() : "");
             map.put("eventDateStart", e.getEventDateStart() != null ? e.getEventDateStart().toString() : "");
             map.put("eventDateEnd", e.getEventDateEnd() != null ? e.getEventDateEnd().toString() : "");
-            map.put("status", e.getTournament() != null && e.getTournament().getRegistrationStatus() != null ? e.getTournament().getRegistrationStatus().name() : "");
+            map.put("status", effectiveStatus);
+            map.put("scheduleConfigured", summary.isScheduleConfigured());
+            map.put("scheduleConfigId", summary.getConfigId());
+            map.put("scheduleStatus", summary.getConfigStatus());
+            map.put("totalMatches", summary.getTotalMatches());
+            map.put("draftMatches", summary.getDraftMatches());
+            map.put("scheduledMatches", summary.getScheduledMatches());
+            map.put("liveMatches", summary.getLiveMatches());
+            map.put("completedMatches", summary.getCompletedMatches());
+            map.put("nextMatchAt", summary.getNextMatchAt() != null ? summary.getNextMatchAt().toString() : null);
+            map.put("operationalPhase", opPhase);
+            map.put("scheduleSummary", summary);
             map.put("totalTeams", totalTeams);
             map.put("venueId", e.getVenue() != null ? e.getVenue().getId() : 0L);
             map.put("venueName", venueStr);

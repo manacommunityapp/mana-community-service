@@ -43,6 +43,7 @@ public class SportsTournamentController {
     private final SportsEventService eventService;
     private final SportsTournamentAnnouncementService announcementService;
     private final com.manacommunity.api.sports.email.SportsTournamentEmailService tournamentEmailService;
+    private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
 
     @GetMapping("/announcement/{id}")
     public ResponseEntity<com.manacommunity.api.sports.email.SportsTournamentAnnouncementEmailDTO> announcement(@PathVariable Long id) {
@@ -57,7 +58,9 @@ public class SportsTournamentController {
 
     @GetMapping("/all")
     public ResponseEntity<List<SportsTournamentResponse>> getAllTournaments(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(tournamentService.getAllTournaments().stream().map(this::toResponse).toList());
+        List<SportsTournamentResponse> list = tournamentService.getAllTournaments().stream().map(this::toResponse).toList();
+        phaseService.enrichTournamentResponses(list);
+        return ResponseEntity.ok(list);
     }
 
     @GetMapping("/community")
@@ -81,12 +84,15 @@ public class SportsTournamentController {
                 .filter(t -> sport == null || sport.isBlank() || hasSport(t, sport))
                 .filter(t -> status == null || status.isBlank() || (t.getRegistrationStatus() != null && t.getRegistrationStatus().equalsIgnoreCase(status)))
                 .toList();
+        phaseService.enrichTournamentResponses(result);
         return ResponseEntity.ok(result);
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<SportsTournamentResponse> getTournamentById(@PathVariable Long id) {
-        return ResponseEntity.ok(toResponse(tournamentService.getTournamentById(id)));
+        SportsTournamentResponse resp = toResponse(tournamentService.getTournamentById(id));
+        phaseService.enrichTournamentResponses(List.of(resp));
+        return ResponseEntity.ok(resp);
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
@@ -108,7 +114,9 @@ public class SportsTournamentController {
             req.setCommunityId(loggedInUser.getCommunity().getId());
         }
         SportsTournament tournament = tournamentService.saveTournamentRecord(req, req.getAllowAdminChat());
-        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(tournament));
+        SportsTournamentResponse resp = toResponse(tournament);
+        phaseService.enrichTournamentResponses(List.of(resp));
+        return ResponseEntity.status(HttpStatus.CREATED).body(resp);
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
@@ -116,7 +124,9 @@ public class SportsTournamentController {
     public ResponseEntity<SportsTournamentResponse> updateStatus(
             @PathVariable Long id, @RequestParam String status) {
         log.info("Updating tournament status id={} status={}", id, status);
-        return ResponseEntity.ok(toResponse(tournamentService.updateStatus(id, status)));
+        SportsTournamentResponse resp = toResponse(tournamentService.updateStatus(id, status));
+        phaseService.enrichTournamentResponses(List.of(resp));
+        return ResponseEntity.ok(resp);
     }
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")

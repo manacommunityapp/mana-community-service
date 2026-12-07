@@ -84,6 +84,7 @@ public class SportsController {
     private final SportsEventRegistrationRepository registrationRepo;
     private final AppUserRepository appUserRepository;
     private final FamilyMemberRepository familyMemberRepository;
+    private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
 
     @GetMapping("/meta")
     public ResponseEntity<List<SportsMetaResponse>> getAllSports(
@@ -223,7 +224,7 @@ public class SportsController {
             req.setCommunityId(ctx.communityId());
         }
         SportsEvent created = eventService.createEvent(req, ctx.userId());
-        return ResponseEntity.status(HttpStatus.CREATED).body(toEventResponse(created));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toEnrichedEventResponse(created));
     }
 
     @PutMapping("/events/{id}/status")
@@ -232,7 +233,7 @@ public class SportsController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
         log.info("Updating event status id={} status={}", id, status);
-        return ResponseEntity.ok(toEventResponse(eventService.updateStatus(id, status)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.updateStatus(id, status)));
     }
 
     @PutMapping("/events/batch/status")
@@ -242,7 +243,7 @@ public class SportsController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
         log.info("Batch updating event status count={} status={}", req.getEventIds().size(), req.getStatus());
         List<SportsEvent> updated = eventService.batchUpdateStatus(req.getEventIds(), req.getStatus());
-        return ResponseEntity.ok(updated.stream().map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(updated));
     }
 
     @PostMapping("/events/batch/status")
@@ -259,7 +260,7 @@ public class SportsController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_PLAYER_POOL, CREATE_EDIT_TEAMS_DASHBOARD, CREATE_EDIT_SPORTS_MAIN);
         log.info("Updating captain nominations eventId={} open={}", id, open);
-        return ResponseEntity.ok(toEventResponse(eventService.setCaptainNominationOpen(id, open)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.setCaptainNominationOpen(id, open)));
     }
 
     @PutMapping("/tournaments/{id}")
@@ -275,7 +276,7 @@ public class SportsController {
         SportsEvent mainEvent = (tournament.getSportsEvents() != null && !tournament.getSportsEvents().isEmpty())
                 ? tournament.getSportsEvents().get(0)
                 : null;
-        return ResponseEntity.ok(mainEvent != null ? toEventResponse(mainEvent) : null);
+        return ResponseEntity.ok(mainEvent != null ? toEnrichedEventResponse(mainEvent) : null);
     }
 
     @PutMapping("/events/{id}")
@@ -288,7 +289,7 @@ public class SportsController {
         if (!ctx.superAdmin()) {
             req.setCommunityId(ctx.communityId());
         }
-        return ResponseEntity.ok(toEventResponse(eventService.updateEvent(id, req)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.updateEvent(id, req)));
     }
 
     @DeleteMapping("/events/{id}")
@@ -334,7 +335,7 @@ public class SportsController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
         try {
-            return ResponseEntity.ok(toEventResponse(eventService.getEventById(id)));
+            return ResponseEntity.ok(toEnrichedEventResponse(eventService.getEventById(id)));
         } catch (ResourceNotFoundException e) {
             // Fallback: check if id is a tournament ID
             SportsTournament tournament = tournamentService.getTournamentById(id);
@@ -342,7 +343,7 @@ public class SportsController {
                     ? tournament.getSportsEvents().get(0)
                     : null;
             if (mainEvent != null) {
-                return ResponseEntity.ok(toEventResponse(mainEvent));
+                return ResponseEntity.ok(toEnrichedEventResponse(mainEvent));
             }
             throw e;
         }
@@ -355,17 +356,19 @@ public class SportsController {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
         try {
             SportsTournament tournament = tournamentService.getTournamentById(id);
-            return ResponseEntity.ok(toTournamentResponse(tournament));
+            SportsTournamentResponse tr = toTournamentResponse(tournament);
+            phaseService.enrichTournamentResponses(List.of(tr));
+            return ResponseEntity.ok(tr);
         } catch (ResourceNotFoundException e) {
             // Fallback for legacy calls that pass eventId to /tournaments/{id}
             SportsEvent event = eventService.getEventById(id);
-            return ResponseEntity.ok(toEventResponse(event));
+            return ResponseEntity.ok(toEnrichedEventResponse(event));
         }
     }
 
     @GetMapping("/events/by-uuid/{uuid}")
     public ResponseEntity<SportsEventResponse> getEventByUuid(@PathVariable java.util.UUID uuid) {
-        return ResponseEntity.ok(toEventResponse(eventService.getEventByUuid(uuid)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.getEventByUuid(uuid)));
     }
 
     @GetMapping({"/events/{uuidOrId}/registration-details", "/events/by-uuid/{uuidOrId}/registration-details"})
@@ -442,8 +445,7 @@ public class SportsController {
         if (targetCommunityId == null) {
             return ResponseEntity.ok(Collections.emptyList());
         }
-        return ResponseEntity.ok(eventService.getOpenEvents(targetCommunityId).stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getOpenEvents(targetCommunityId)));
     }
 
     @GetMapping({"/events/open-all", "/tournaments/open-all"})
@@ -455,11 +457,9 @@ public class SportsController {
             if (ctx.communityId() == null) {
                 return ResponseEntity.ok(Collections.emptyList());
             }
-            return ResponseEntity.ok(eventService.getOpenEvents(ctx.communityId()).stream()
-                    .map(this::toEventResponse).toList());
+            return ResponseEntity.ok(toEnrichedEventList(eventService.getOpenEvents(ctx.communityId())));
         }
-        return ResponseEntity.ok(eventService.getAllOpenEvents().stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getAllOpenEvents()));
     }
 
     @GetMapping({"/events/closed", "/tournaments/closed"})
@@ -471,11 +471,9 @@ public class SportsController {
             if (ctx.communityId() == null) {
                 return ResponseEntity.ok(Collections.emptyList());
             }
-            return ResponseEntity.ok(eventService.getClosedEvents(ctx.communityId()).stream()
-                    .map(this::toEventResponse).toList());
+            return ResponseEntity.ok(toEnrichedEventList(eventService.getClosedEvents(ctx.communityId())));
         }
-        return ResponseEntity.ok(eventService.getClosedEvents().stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getClosedEvents()));
     }
 
     @GetMapping({"/events/completed", "/tournaments/completed"})
@@ -487,11 +485,9 @@ public class SportsController {
             if (ctx.communityId() == null) {
                 return ResponseEntity.ok(Collections.emptyList());
             }
-            return ResponseEntity.ok(eventService.getCompletedEvents(ctx.communityId()).stream()
-                    .map(this::toEventResponse).toList());
+            return ResponseEntity.ok(toEnrichedEventList(eventService.getCompletedEvents(ctx.communityId())));
         }
-        return ResponseEntity.ok(eventService.getCompletedEvents().stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getCompletedEvents()));
     }
 
     @GetMapping({"/events/mine", "/tournaments/mine"})
@@ -499,8 +495,7 @@ public class SportsController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_EVENT_REGISTRATIONS);
         ResolvedUser ctx = loggedInUserService.resolveContext(principal);
-        return ResponseEntity.ok(eventService.getMyEvents(ctx.userId()).stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getMyEvents(ctx.userId())));
     }
 
     @GetMapping({"/events/all", "/tournaments/all", "/tournaments"})
@@ -523,7 +518,14 @@ public class SportsController {
         } else {
             eventPage = eventService.getAllEvents(pageable);
         }
-        return ResponseEntity.ok(PagedResponse.from(eventPage, this::toEventResponse));
+        List<SportsEventResponse> enriched = toEnrichedEventList(eventPage.getContent());
+        return ResponseEntity.ok(new PagedResponse<>(
+                enriched,
+                eventPage.getNumber(),
+                eventPage.getSize(),
+                eventPage.getTotalElements(),
+                eventPage.getTotalPages()
+        ));
     }
 
     @GetMapping({"/events/community", "/tournaments/community"})
@@ -540,7 +542,7 @@ public class SportsController {
         List<SportsEvent> events = includeInactive
                 ? eventService.getCommunityEventsIncludingInactive(targetCommunityId)
                 : eventService.getCommunityEvents(targetCommunityId);
-        return ResponseEntity.ok(events.stream().map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(events));
     }
 
     @GetMapping("/community-residents/{residentId}/family-members")
@@ -810,6 +812,21 @@ public class SportsController {
     }
 
     // ── Mappers ──────────────────────────────────────────────────────────────
+
+    private SportsEventResponse toEnrichedEventResponse(SportsEvent e) {
+        SportsEventResponse resp = toEventResponse(e);
+        if (resp != null) {
+            phaseService.enrichEventResponses(List.of(resp));
+        }
+        return resp;
+    }
+
+    private List<SportsEventResponse> toEnrichedEventList(List<SportsEvent> events) {
+        if (events == null || events.isEmpty()) return List.of();
+        List<SportsEventResponse> list = events.stream().map(this::toEventResponse).toList();
+        phaseService.enrichEventResponses(list);
+        return list;
+    }
 
     private SportsTournamentResponse toTournamentResponse(SportsTournament t) {
         List<SponsorDto> sponsorDtos = t.getSponsors() != null

@@ -216,4 +216,24 @@ class StompTenantSubscriptionSecurityTest {
 
         assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/auction/77"), channel)).isNotNull();
     }
+
+    @Test
+    @DisplayName("Dedicated /topic/sports-auction/{configId} enforces SportsAuctionConfig community even if legacy ID collides")
+    void dedicatedSportsAuctionTopicIgnoresOtherConfigIdCollision() {
+        SportsAuctionConfigRepository sportsAuctionRepo = org.mockito.Mockito.mock(SportsAuctionConfigRepository.class);
+        ReflectionTestUtils.setField(interceptor, "sportsAuctionConfigRepository", sportsAuctionRepo);
+
+        Community commA = Community.builder().name("Comm A").build();
+        commA.setId(100L);
+
+        com.manacommunity.api.sports.model.SportsAuctionConfig sportsAuction =
+                com.manacommunity.api.sports.model.SportsAuctionConfig.builder().id(45L).community(commA).build();
+
+        when(sportsAuctionRepo.findById(45L)).thenReturn(Optional.of(sportsAuction));
+        when(membershipService.isUserAuthorizedForCommunity(eq(10L), eq(100L))).thenReturn(true);
+        when(membershipService.isUserAuthorizedForCommunity(eq(20L), eq(100L))).thenReturn(false);
+
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/sports-auction/45"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(20L, "/topic/sports-auction/45"), channel)).isNull();
+    }
 }

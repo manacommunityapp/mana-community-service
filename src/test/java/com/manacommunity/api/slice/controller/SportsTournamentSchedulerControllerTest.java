@@ -54,6 +54,7 @@ class SportsTournamentSchedulerControllerTest extends BaseWebMvcTest {
     @MockitoBean SportsPlayoffScheduleGenerator    playoffGenerator;
     @MockitoBean com.manacommunity.api.sports.scheduler.SportsMatchResultService matchResultService;
     @MockitoBean com.manacommunity.api.sports.service.SportsFeedService feedService;
+    @MockitoBean SportsEventPhaseService phaseService;
 
 
     // ── GET /api/tournament/{configId}/matches ────────────────────────

@@ -271,9 +271,11 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
         if (players != null) {
             for (var player : players) {
                 if (player.getUser() != null && player.getUser().getId().equals(userId)) {
+                    long sold = player.getSoldPrice() != null ? player.getSoldPrice() : 0L;
                     player.setAssignedTeam(null);
                     player.setStatus(com.manacommunity.api.sports.model.SportsAuctionPlayer.PlayerStatus.QUEUED);
-                    team.setRemainingBudget(team.getRemainingBudget() + (player.getSoldPrice() != null ? player.getSoldPrice() : 0));
+                    team.setRemainingBudget(team.getRemainingBudget() + sold);
+                    team.setSpent(Math.max(0L, (team.getSpent() != null ? team.getSpent() : 0L) - sold));
                     player.setSoldPrice(null);
                 }
             }
