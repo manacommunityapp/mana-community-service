@@ -5,11 +5,13 @@ import com.manacommunity.api.model.Role;
 import com.manacommunity.api.user.dto.MenuItemRequest;
 import com.manacommunity.api.user.dto.MenuItemResponse;
 import com.manacommunity.api.user.dto.MenuRolePermissionResponse;
+import com.manacommunity.api.constants.ModuleConstants;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.MenuItem;
 import com.manacommunity.api.user.model.MenuRolePermission;
 import com.manacommunity.api.repository.CommunityRepository;
+import com.manacommunity.api.service.CommunityModuleService;
 import com.manacommunity.api.user.repository.MenuItemRepository;
 import com.manacommunity.api.user.repository.MenuRolePermissionRepository;
 import com.manacommunity.api.security.AuditAction;
@@ -34,6 +36,9 @@ public class MenuItemService {
     private final CommunityRepository communityRepo;
     private final AuditService auditService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CommunityModuleService communityModuleService;
+
     // ─── Read ────────────────────────────────────────────────────────────────
 
     /**
@@ -51,13 +56,16 @@ public class MenuItemService {
                 .map(p -> p.getMenuItem().getId())
                 .collect(Collectors.toSet());
 
+        List<String> enabledModules = resolveEnabledModules(communityId);
+
         List<MenuItem> roots = communityId != null
                 ? menuItemRepo.findActiveRootsByCommunity(communityId)
                 : menuItemRepo.findByParentIsNullAndIsActiveTrueOrderBySortOrderAsc();
 
         return roots.stream()
                 .filter(item -> viewableMenuIds.contains(item.getId()))
-                .map(item -> toResponse(item, viewableMenuIds))
+                .filter(item -> isMenuItemEnabled(item, communityId, enabledModules))
+                .map(item -> toResponse(item, viewableMenuIds, communityId, enabledModules))
                 .toList();
     }
 
@@ -77,13 +85,16 @@ public class MenuItemService {
                 .map(p -> p.getMenuItem().getId())
                 .collect(Collectors.toSet());
 
+        List<String> enabledModules = resolveEnabledModules(communityId);
+
         List<MenuItem> roots = communityId != null
                 ? menuItemRepo.findActiveRootsByCommunity(communityId)
                 : menuItemRepo.findByParentIsNullAndIsActiveTrueOrderBySortOrderAsc();
 
         return roots.stream()
                 .filter(item -> viewableMenuIds.contains(item.getId()))
-                .map(item -> toResponseWithPerms(item, viewableMenuIds, permMap))
+                .filter(item -> isMenuItemEnabled(item, communityId, enabledModules))
+                .map(item -> toResponseWithPerms(item, viewableMenuIds, permMap, communityId, enabledModules))
                 .toList();
     }
 
@@ -91,14 +102,14 @@ public class MenuItemService {
     public MenuItemResponse getById(Long id) {
         MenuItem item = menuItemRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("MenuItem", id));
-        return toResponse(item, null);
+        return toResponse(item, null, null, null);
     }
 
     @Transactional(readOnly = true)
     public MenuItemResponse getByMenuKey(String menuKey) {
         MenuItem item = menuItemRepo.findByMenuKey(menuKey)
                 .orElseThrow(() -> new ResourceNotFoundException("MenuItem", "menuKey", menuKey));
-        return toResponse(item, null);
+        return toResponse(item, null, null, null);
     }
 
     // ─── Create ──────────────────────────────────────────────────────────────
@@ -138,7 +149,7 @@ public class MenuItemService {
                 "MenuItem", String.valueOf(saved.getId()), null,
                 "key=" + saved.getMenuKey() + ", label=" + saved.getLabel());
 
-        return toResponse(saved, null);
+        return toResponse(saved, null, null, null);
     }
 
     // ─── Update ──────────────────────────────────────────────────────────────
@@ -185,7 +196,7 @@ public class MenuItemService {
         auditService.record(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
                 "MenuItem", String.valueOf(id), oldValue, newValue);
 
-        return toResponse(saved, null);
+        return toResponse(saved, null, null, null);
     }
 
     // ─── Delete ──────────────────────────────────────────────────────────────
@@ -217,13 +228,46 @@ public class MenuItemService {
 
     // ─── Mapping helpers ─────────────────────────────────────────────────────
 
-    private MenuItemResponse toResponse(MenuItem item, Set<Long> viewableMenuIds) {
+    private List<String> resolveEnabledModules(Long communityId) {
+        if (communityId == null || communityModuleService == null) {
+            return null;
+        }
+        return communityModuleService.getEnabledModuleKeys(communityId);
+    }
+
+    private boolean isMenuItemEnabled(MenuItem item, Long communityId, List<String> enabledModules) {
+        if (communityId == null || enabledModules == null) {
+            return true;
+        }
+        if (!ModuleConstants.isMenuEnabledForModules(item.getMenuKey(), enabledModules)) {
+            return false;
+        }
+        String permModule = item.getPermissionKey() != null
+                ? ModuleConstants.getModuleForPermission(item.getPermissionKey())
+                : null;
+        if (permModule != null) {
+            String canonicalTarget = ModuleConstants.resolveCanonicalKey(permModule);
+            boolean matched = enabledModules.stream()
+                    .filter(k -> k != null && !k.isBlank())
+                    .map(ModuleConstants::resolveCanonicalKey)
+                    .anyMatch(canonicalTarget::equals);
+            if (!matched) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private MenuItemResponse toResponse(
+            MenuItem item, Set<Long> viewableMenuIds,
+            Long communityId, List<String> enabledModules) {
         List<MenuItemResponse> childDtos = item.getChildren() == null
                 ? List.of()
                 : item.getChildren().stream()
                     .filter(MenuItem::getIsActive)
                     .filter(child -> viewableMenuIds == null || viewableMenuIds.contains(child.getId()))
-                    .map(child -> toResponse(child, viewableMenuIds))
+                    .filter(child -> isMenuItemEnabled(child, communityId, enabledModules))
+                    .map(child -> toResponse(child, viewableMenuIds, communityId, enabledModules))
                     .toList();
 
         return new MenuItemResponse(
@@ -237,7 +281,8 @@ public class MenuItemService {
 
     private MenuItemWithPermissionsResponse toResponseWithPerms(
             MenuItem item, Set<Long> viewableMenuIds,
-            java.util.Map<Long, MenuRolePermission> permMap) {
+            java.util.Map<Long, MenuRolePermission> permMap,
+            Long communityId, List<String> enabledModules) {
 
         MenuRolePermission perm = permMap.get(item.getId());
 
@@ -246,7 +291,8 @@ public class MenuItemService {
                 : item.getChildren().stream()
                     .filter(MenuItem::getIsActive)
                     .filter(child -> viewableMenuIds.contains(child.getId()))
-                    .map(child -> toResponseWithPerms(child, viewableMenuIds, permMap))
+                    .filter(child -> isMenuItemEnabled(child, communityId, enabledModules))
+                    .map(child -> toResponseWithPerms(child, viewableMenuIds, permMap, communityId, enabledModules))
                     .toList();
 
         return new MenuItemWithPermissionsResponse(

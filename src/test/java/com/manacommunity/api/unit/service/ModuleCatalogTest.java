@@ -128,4 +128,19 @@ class ModuleCatalogTest {
                 .andExpect(jsonPath("$.aliases.MOVIES").value("ENTERTAINMENT"))
                 .andExpect(jsonPath("$.aliases.PARKING_MGMT").value("PARKING"));
     }
+
+    @Test
+    @DisplayName("isMenuEnabledForModules blocks disabled module menus and allows enabled/unmapped ones")
+    void menuEnabledForModulesFiltering() {
+        List<String> enabled = List.of("COMMUNITY_FEED", "SPORTS", "JEWELLERY");
+
+        assertThat(ModuleConstants.isMenuEnabledForModules("sports", enabled)).isTrue();
+        assertThat(ModuleConstants.isMenuEnabledForModules("jewellery", enabled)).isTrue();
+        assertThat(ModuleConstants.isMenuEnabledForModules("education", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("surveys", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("academy", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("maintenance", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("sports", List.of())).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("privacy", List.of())).isTrue();
+    }
 }

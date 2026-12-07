@@ -136,10 +136,16 @@ public class MultiCommunityAuthController {
             cookieAuthHelper.setAuthCookies(httpRequest, httpResponse, accessToken, refreshToken, false);
         }
 
-        List<String> enabledModules = communityModuleRepository.findEnabledByCommunityId(targetCommunityId)
-                .stream()
-                .map(CommunityModule::getModuleKey)
-                .toList();
+        boolean isSuperAdmin = scopedRoles.contains("SUPER_ADMIN") || user.hasRole("SUPER_ADMIN");
+        List<String> enabledModules = isSuperAdmin
+                ? com.manacommunity.api.constants.ModuleConstants.ALL_MODULES.stream()
+                        .map(com.manacommunity.api.constants.ModuleConstants.ModuleDef::key)
+                        .toList()
+                : communityModuleRepository.findEnabledByCommunityId(targetCommunityId)
+                        .stream()
+                        .map(cm -> com.manacommunity.api.constants.ModuleConstants.resolveCanonicalKey(cm.getModuleKey()))
+                        .distinct()
+                        .toList();
 
         AuthResponse response = new AuthResponse(
                 String.valueOf(user.getId()),

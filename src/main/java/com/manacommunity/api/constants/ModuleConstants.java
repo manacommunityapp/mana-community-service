@@ -506,6 +506,7 @@ public final class ModuleConstants {
     public static final Map<String, ModuleCatalogDef> CATALOG_BY_KEY;
     public static final Map<String, String> MODULE_ALIASES;
     public static final Map<String, String> PERMISSION_TO_MODULE;
+    public static final Map<String, List<String>> MENU_KEY_TO_MODULES;
 
     static {
         Map<String, ModuleCatalogDef> catalogMap = new LinkedHashMap<>();
@@ -539,6 +540,75 @@ public final class ModuleConstants {
         FoodPermissions.ALL.forEach(p            -> map.put(p, MODULE_FOOD_OS));
         VendorPermissions.ALL.forEach(p          -> map.put(p, MODULE_VENDOR_MANAGEMENT));
         PERMISSION_TO_MODULE = Collections.unmodifiableMap(map);
+
+        Map<String, List<String>> menuMap = new HashMap<>();
+        menuMap.put("community-feed", List.of(MODULE_COMMUNITY_FEED));
+        menuMap.put("safety", List.of(MODULE_VISITORS, MODULE_SAFETY));
+        menuMap.put("smart-gates", List.of(MODULE_VISITORS, MODULE_SAFETY));
+        menuMap.put("emergency", List.of(MODULE_EMERGENCY));
+        menuMap.put("child-approvals", List.of(MODULE_EMERGENCY, MODULE_VISITORS, MODULE_SAFETY));
+        menuMap.put("commute", List.of(MODULE_TRIPS));
+        menuMap.put("calendar", List.of(MODULE_EVENTS));
+        menuMap.put("notices", List.of(MODULE_NOTICES));
+        menuMap.put("mana-pay", List.of(MODULE_FINANCE_MGMT, MODULE_PAYMENTS));
+        menuMap.put("recharge", List.of(MODULE_PAYMENTS, MODULE_FINANCE_MGMT));
+        menuMap.put("amenity-booking", List.of(MODULE_BOOKINGS));
+        menuMap.put("vehicle-care", List.of(MODULE_HOME_SERVICES));
+        menuMap.put("parking", List.of(MODULE_PARKING, MODULE_VISITORS));
+        menuMap.put("helpdesk", List.of(MODULE_HELPDESK));
+        menuMap.put("maintenance-dues", List.of(MODULE_FINANCE_MGMT));
+        menuMap.put("supplier-quotations", List.of(MODULE_VENDOR_MANAGEMENT, MODULE_COMMUNITY_MGMT));
+        menuMap.put("bills-autopay", List.of(MODULE_FINANCE_MGMT));
+        menuMap.put("my-money", List.of(MODULE_PERSONAL_FINANCE, MODULE_FINANCE_MGMT));
+        menuMap.put("cpos", List.of(MODULE_CPOS));
+        menuMap.put("visitors", List.of(MODULE_VISITORS));
+        menuMap.put("discover", List.of(MODULE_DISCOVER));
+        menuMap.put("health", List.of(MODULE_HEALTH));
+        menuMap.put("health-buddy", List.of(MODULE_HEALTH));
+        menuMap.put("healthguard", List.of(MODULE_HEALTH));
+        menuMap.put("insurance", List.of(MODULE_INSURANCE));
+        menuMap.put("sports", List.of(MODULE_SPORTS));
+        menuMap.put("events", List.of(MODULE_EVENTS));
+        menuMap.put("movies", List.of(MODULE_ENTERTAINMENT));
+        menuMap.put("trips", List.of(MODULE_TRIPS));
+        menuMap.put("kitty-party", List.of(MODULE_SOCIAL_CIRCLES));
+        menuMap.put("social-circles", List.of(MODULE_SOCIAL_CIRCLES));
+        menuMap.put("manakit-tools", List.of(MODULE_MANAKIT_TOOLS));
+        menuMap.put("split-bill", List.of(MODULE_FINANCE_MGMT, MODULE_PERSONAL_FINANCE));
+        menuMap.put("pets", List.of(MODULE_HOME_SERVICES));
+        menuMap.put("polls", List.of(MODULE_POLLS));
+        menuMap.put("surveys", List.of(MODULE_POLLS));
+        menuMap.put("property-listings", List.of(MODULE_CPOS, MODULE_MARKETPLACE));
+        menuMap.put("marketplace", List.of(MODULE_MARKETPLACE));
+        menuMap.put("deals", List.of(MODULE_COMMUNITY_OFFERS));
+        menuMap.put("food", List.of(MODULE_FOOD_OS));
+        menuMap.put("fresh-kitchen", List.of(MODULE_FOOD_OS));
+        menuMap.put("daily-basket", List.of(MODULE_FOOD_OS));
+        menuMap.put("wellness-basket", List.of(MODULE_FOOD_OS, MODULE_HEALTH));
+        menuMap.put("academy", List.of(MODULE_ACADEMY));
+        menuMap.put("education", List.of(MODULE_EDUCATION));
+        menuMap.put("group-buying", List.of(MODULE_GROUP_BUYING));
+        menuMap.put("home-services", List.of(MODULE_HOME_SERVICES));
+        menuMap.put("jobs", List.of(MODULE_JOBS));
+        menuMap.put("professional-network", List.of(MODULE_JOBS));
+        menuMap.put("governance", List.of(MODULE_GOVERNANCE));
+        menuMap.put("fixed-deposits", List.of(MODULE_FINANCE_MGMT, MODULE_PERSONAL_FINANCE));
+        menuMap.put("digital-gold", List.of(MODULE_FINANCE_MGMT, MODULE_PERSONAL_FINANCE));
+        menuMap.put("mutual-funds", List.of(MODULE_FINANCE_MGMT, MODULE_PERSONAL_FINANCE));
+        menuMap.put("loans", List.of(MODULE_FINANCE_MGMT, MODULE_PERSONAL_FINANCE));
+        menuMap.put("jewellery", List.of(MODULE_JEWELLERY));
+        menuMap.put("inventory", List.of(MODULE_COMMUNITY_MGMT));
+        menuMap.put("inventory-management", List.of(MODULE_COMMUNITY_MGMT));
+        menuMap.put("procurement", List.of(MODULE_COMMUNITY_MGMT));
+        menuMap.put("maintenance", List.of(MODULE_MAINTENANCE, MODULE_COMMUNITY_MGMT));
+        menuMap.put("audit", List.of(MODULE_COMMUNITY_MGMT));
+        menuMap.put("resource-booking", List.of(MODULE_BOOKINGS, MODULE_COMMUNITY_MGMT));
+        menuMap.put("expenses", List.of(MODULE_FINANCE_MGMT));
+        menuMap.put("invoices", List.of(MODULE_FINANCE_MGMT));
+        menuMap.put("budget", List.of(MODULE_FINANCE_MGMT));
+        menuMap.put("reports", List.of(MODULE_FINANCE_MGMT));
+        menuMap.put("admin", List.of(MODULE_ADMIN_HUB));
+        MENU_KEY_TO_MODULES = Collections.unmodifiableMap(menuMap);
     }
 
     public static String resolveCanonicalKey(String rawKey) {
@@ -551,5 +621,29 @@ public final class ModuleConstants {
 
     public static String getModuleForPermission(String permissionKey) {
         return PERMISSION_TO_MODULE.get(permissionKey);
+    }
+
+    /**
+     * Checks whether a UI menu key is permitted given the user's enabled canonical modules.
+     * Unmapped keys (e.g. account/privacy utilities) remain allowed.
+     */
+    public static boolean isMenuEnabledForModules(String menuKey, java.util.Collection<String> enabledModules) {
+        if (menuKey == null || menuKey.isBlank()) {
+            return true;
+        }
+        List<String> requiredModules = MENU_KEY_TO_MODULES.get(menuKey.trim().toLowerCase(Locale.ROOT));
+        if (requiredModules == null || requiredModules.isEmpty()) {
+            return true;
+        }
+        if (enabledModules == null || enabledModules.isEmpty()) {
+            return false;
+        }
+        java.util.Set<String> enabledCanonical = enabledModules.stream()
+                .filter(k -> k != null && !k.isBlank())
+                .map(ModuleConstants::resolveCanonicalKey)
+                .collect(java.util.stream.Collectors.toSet());
+        return requiredModules.stream()
+                .map(ModuleConstants::resolveCanonicalKey)
+                .anyMatch(enabledCanonical::contains);
     }
 }
