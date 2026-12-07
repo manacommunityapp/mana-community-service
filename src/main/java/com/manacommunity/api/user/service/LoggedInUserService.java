@@ -36,7 +36,7 @@ public class LoggedInUserService {
         if (principal.getUser() != null) {
             return principal.getUser();
         }
-        return userRepository.findById(principal.getId())
+        return userRepository.findByIdWithCommunity(principal.getId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", "id", principal.getId().toString()));
     }
 

@@ -141,7 +141,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private void authenticate(Long userId, String rawJwtToken, HttpServletRequest request) {
         if (userId == null) return;
-        AppUser user = userRepository.findById(userId).orElse(null);
+        AppUser user = userRepository.findByIdWithCommunity(userId).orElse(null);
         if (user == null || Boolean.FALSE.equals(user.getIsActive())) return;
         if (rawJwtToken != null && user.getTokenInvalidatedBefore() != null
                 && jwtTokenProvider.isIssuedBefore(rawJwtToken, user.getTokenInvalidatedBefore())) {

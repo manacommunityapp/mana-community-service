@@ -11,12 +11,16 @@ import com.manacommunity.api.serviceplatform.entity.enums.VerificationStatus;
 import com.manacommunity.api.serviceplatform.repository.ServiceProviderRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -26,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static com.manacommunity.api.constants.PermissionConstants.ROLE_SUPER_ADMIN;
 
@@ -39,6 +44,13 @@ import static com.manacommunity.api.constants.PermissionConstants.ROLE_SUPER_ADM
 @RequiredArgsConstructor
 public class CommunityMembershipService {
 
+    private static final String MEMBERSHIP_REDIS_PREFIX = "auth:membership:";
+    private static final String COMMUNITY_ORG_REDIS_PREFIX = "community:org:";
+    private static final long LOCAL_MEMBERSHIP_TTL_MS = 60_000L;   // 60 seconds L1
+    private static final long REDIS_MEMBERSHIP_TTL_MS = 120_000L;  // 2 minutes L2
+    private static final long ORG_ID_CACHE_TTL_MS = 600_000L;      // 10 minutes
+    private static final ObjectMapper CACHE_MAPPER = new ObjectMapper();
+
     private final AppUserRepository userRepository;
     private final FlatMembershipRepository flatMembershipRepository;
     private final CommunityRepository communityRepository;
@@ -49,12 +61,59 @@ public class CommunityMembershipService {
     @Autowired(required = false)
     private MarketSellerRepository marketSellerRepository;
 
+    private StringRedisTemplate redisTemplate;
+
+    @Value("${app.security.auth-cache.enabled:true}")
+    private boolean authCacheEnabled = true;
+
+    private record TimedMembershipSnapshot(long timestamp, MembershipSnapshot snapshot) {}
+    private record TimedOrgId(long timestamp, Long orgId) {}
+
+    public record FlatMembershipSummary(
+            Long flatId,
+            Long communityId,
+            String communityName,
+            String towerBlock,
+            String flatNumber,
+            String appAccessStatus,
+            Boolean isPrimaryResident,
+            String residentType
+    ) {}
+
+    public record CommunityRef(Long id, String name) {}
+
+    public record MembershipSnapshot(
+            List<FlatMembershipSummary> flats,
+            List<CommunityRef> providerCommunities,
+            List<CommunityRef> sellerCommunities
+    ) {}
+
+    private final ConcurrentHashMap<Long, TimedMembershipSnapshot> membershipCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, TimedOrgId> orgIdCache = new ConcurrentHashMap<>();
+
+    @Autowired(required = false)
+    public void setRedisTemplate(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
+
     public void setServiceProviderRepository(ServiceProviderRepository serviceProviderRepository) {
         this.serviceProviderRepository = serviceProviderRepository;
     }
 
     public void setMarketSellerRepository(MarketSellerRepository marketSellerRepository) {
         this.marketSellerRepository = marketSellerRepository;
+    }
+
+    public void evictUserCache(Long userId) {
+        if (userId == null) return;
+        membershipCache.remove(userId);
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.delete(MEMBERSHIP_REDIS_PREFIX + userId);
+            } catch (Exception e) {
+                log.debug("Redis delete failed for membership userId={}: {}", userId, e.getMessage());
+            }
+        }
     }
 
     public record CommunityRoleContext(
@@ -126,43 +185,17 @@ public class CommunityMembershipService {
         }
 
         if (user.getId() != null) {
-            // 2. Flat memberships (active / not REVOKED)
-            List<FlatMembership> memberships = flatMembershipRepository.findByUserId(user.getId());
-            if (memberships != null) {
-                for (FlatMembership fm : memberships) {
-                    if (!"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
-                            && fm.getFlat() != null
-                            && fm.getFlat().getCommunity() != null
-                            && fm.getFlat().getCommunity().getId() != null) {
-                        communityIds.add(fm.getFlat().getCommunity().getId());
-                    }
+            MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
+            for (FlatMembershipSummary fm : snapshot.flats()) {
+                if (!"REVOKED".equalsIgnoreCase(fm.appAccessStatus()) && fm.communityId() != null) {
+                    communityIds.add(fm.communityId());
                 }
             }
-
-            // 3. Service providers operating in a community (not REJECTED)
-            if (serviceProviderRepository != null) {
-                List<ServiceProvider> providers = serviceProviderRepository.findAllByUserId(user.getId());
-                if (providers != null) {
-                    for (ServiceProvider sp : providers) {
-                        if (sp.getVerificationStatus() != VerificationStatus.REJECTED
-                                && sp.getCommunity() != null
-                                && sp.getCommunity().getId() != null) {
-                            communityIds.add(sp.getCommunity().getId());
-                        }
-                    }
-                }
+            for (CommunityRef c : snapshot.providerCommunities()) {
+                if (c.id() != null) communityIds.add(c.id());
             }
-
-            // 4. Marketplace sellers operating in a community
-            if (marketSellerRepository != null) {
-                List<MarketSellerProfile> sellers = marketSellerRepository.findByUserIdAndIsActiveTrue(user.getId());
-                if (sellers != null) {
-                    for (MarketSellerProfile seller : sellers) {
-                        if (seller.getCommunity() != null && seller.getCommunity().getId() != null) {
-                            communityIds.add(seller.getCommunity().getId());
-                        }
-                    }
-                }
+            for (CommunityRef c : snapshot.sellerCommunities()) {
+                if (c.id() != null) communityIds.add(c.id());
             }
         }
 
@@ -196,45 +229,29 @@ public class CommunityMembershipService {
         }
 
         if (user.getId() != null) {
-            List<FlatMembership> memberships = flatMembershipRepository.findByUserId(user.getId());
-            if (memberships != null) {
-                for (FlatMembership fm : memberships) {
-                    if (!"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
-                            && fm.getFlat() != null
-                            && fm.getFlat().getCommunity() != null
-                            && targetCommunityId.equals(fm.getFlat().getCommunity().getId())) {
-                        if (fm.getResidentType() != null && !fm.getResidentType().isBlank()) {
-                            scoped.add(fm.getResidentType().trim().toUpperCase(Locale.ROOT));
-                        }
-                        scoped.add("RESIDENT");
+            MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
+            for (FlatMembershipSummary fm : snapshot.flats()) {
+                if (!"REVOKED".equalsIgnoreCase(fm.appAccessStatus())
+                        && targetCommunityId.equals(fm.communityId())) {
+                    if (fm.residentType() != null && !fm.residentType().isBlank()) {
+                        scoped.add(fm.residentType().trim().toUpperCase(Locale.ROOT));
                     }
+                    scoped.add("RESIDENT");
                 }
             }
 
-            if (serviceProviderRepository != null) {
-                List<ServiceProvider> providers = serviceProviderRepository.findAllByUserId(user.getId());
-                if (providers != null) {
-                    boolean hasProvider = providers.stream().anyMatch(sp ->
-                            sp.getVerificationStatus() != VerificationStatus.REJECTED
-                                    && sp.getCommunity() != null
-                                    && targetCommunityId.equals(sp.getCommunity().getId()));
-                    if (hasProvider) {
-                        scoped.add("SERVICE_PROVIDER");
-                        scoped.add("VENDOR");
-                    }
-                }
+            boolean hasProvider = snapshot.providerCommunities().stream()
+                    .anyMatch(c -> targetCommunityId.equals(c.id()));
+            if (hasProvider) {
+                scoped.add("SERVICE_PROVIDER");
+                scoped.add("VENDOR");
             }
 
-            if (marketSellerRepository != null) {
-                List<MarketSellerProfile> sellers = marketSellerRepository.findByUserIdAndIsActiveTrue(user.getId());
-                if (sellers != null) {
-                    boolean hasSeller = sellers.stream().anyMatch(s ->
-                            s.getCommunity() != null && targetCommunityId.equals(s.getCommunity().getId()));
-                    if (hasSeller) {
-                        scoped.add("MARKETPLACE_SELLER");
-                        scoped.add("VENDOR");
-                    }
-                }
+            boolean hasSeller = snapshot.sellerCommunities().stream()
+                    .anyMatch(c -> targetCommunityId.equals(c.id()));
+            if (hasSeller) {
+                scoped.add("MARKETPLACE_SELLER");
+                scoped.add("VENDOR");
             }
         }
 
@@ -258,40 +275,21 @@ public class CommunityMembershipService {
             namesById.put(user.getCommunity().getId(), user.getCommunity().getName());
         }
         if (user.getId() != null) {
-            List<FlatMembership> memberships = flatMembershipRepository.findByUserId(user.getId());
-            if (memberships != null) {
-                for (FlatMembership fm : memberships) {
-                    if (!"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
-                            && fm.getFlat() != null
-                            && fm.getFlat().getCommunity() != null) {
-                        Long cid = fm.getFlat().getCommunity().getId();
-                        namesById.putIfAbsent(cid, fm.getFlat().getCommunity().getName());
-                        if (fm.getFlat().getFlatNumber() != null) {
-                            flatsByCommunity.computeIfAbsent(cid, k -> new LinkedHashSet<>())
-                                    .add(fm.getFlat().getFlatNumber());
-                        }
+            MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
+            for (FlatMembershipSummary fm : snapshot.flats()) {
+                if (!"REVOKED".equalsIgnoreCase(fm.appAccessStatus()) && fm.communityId() != null) {
+                    namesById.putIfAbsent(fm.communityId(), fm.communityName());
+                    if (fm.flatNumber() != null) {
+                        flatsByCommunity.computeIfAbsent(fm.communityId(), k -> new LinkedHashSet<>())
+                                .add(fm.flatNumber());
                     }
                 }
             }
-            if (serviceProviderRepository != null) {
-                List<ServiceProvider> providers = serviceProviderRepository.findAllByUserId(user.getId());
-                if (providers != null) {
-                    for (ServiceProvider sp : providers) {
-                        if (sp.getVerificationStatus() != VerificationStatus.REJECTED && sp.getCommunity() != null) {
-                            namesById.putIfAbsent(sp.getCommunity().getId(), sp.getCommunity().getName());
-                        }
-                    }
-                }
+            for (CommunityRef c : snapshot.providerCommunities()) {
+                if (c.id() != null) namesById.putIfAbsent(c.id(), c.name());
             }
-            if (marketSellerRepository != null) {
-                List<MarketSellerProfile> sellers = marketSellerRepository.findByUserIdAndIsActiveTrue(user.getId());
-                if (sellers != null) {
-                    for (MarketSellerProfile seller : sellers) {
-                        if (seller.getCommunity() != null) {
-                            namesById.putIfAbsent(seller.getCommunity().getId(), seller.getCommunity().getName());
-                        }
-                    }
-                }
+            for (CommunityRef c : snapshot.sellerCommunities()) {
+                if (c.id() != null) namesById.putIfAbsent(c.id(), c.name());
             }
         }
 
@@ -366,6 +364,21 @@ public class CommunityMembershipService {
             return true;
         }
 
+        if (user.getId() == null) {
+            return false;
+        }
+
+        // Fast path: reuse already-cached membership snapshot without another DB round-trip
+        TimedMembershipSnapshot cached = authCacheEnabled ? membershipCache.get(user.getId()) : null;
+        if (cached != null && (System.currentTimeMillis() - cached.timestamp()) < LOCAL_MEMBERSHIP_TTL_MS) {
+            for (FlatMembershipSummary fm : cached.snapshot().flats()) {
+                if (flatId.equals(fm.flatId()) && !"REVOKED".equalsIgnoreCase(fm.appAccessStatus())) {
+                    return communityId == null || fm.communityId() == null || communityId.equals(fm.communityId());
+                }
+            }
+            return false;
+        }
+
         var membershipOpt = flatMembershipRepository.findByUserIdAndFlatId(user.getId(), flatId)
                 .filter(fm -> !"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus()));
         if (membershipOpt.isEmpty()) {
@@ -394,17 +407,13 @@ public class CommunityMembershipService {
             return true;
         }
         if (user.getId() != null) {
-            List<FlatMembership> memberships = flatMembershipRepository.findByUserId(user.getId());
-            if (memberships != null) {
-                for (FlatMembership fm : memberships) {
-                    if (!"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
-                            && fm.getFlat() != null
-                            && fm.getFlat().getCommunity() != null
-                            && communityId.equals(fm.getFlat().getCommunity().getId())) {
-                        Long flatTowerId = computeTowerId(communityId, fm.getFlat().getTowerBlock());
-                        if (towerId.equals(flatTowerId)) {
-                            return true;
-                        }
+            MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
+            for (FlatMembershipSummary fm : snapshot.flats()) {
+                if (!"REVOKED".equalsIgnoreCase(fm.appAccessStatus())
+                        && communityId.equals(fm.communityId())) {
+                    Long flatTowerId = computeTowerId(communityId, fm.towerBlock());
+                    if (towerId.equals(flatTowerId)) {
+                        return true;
                     }
                 }
             }
@@ -426,44 +435,39 @@ public class CommunityMembershipService {
             return null;
         }
         if (user.getId() != null) {
-            List<FlatMembership> memberships = flatMembershipRepository.findByUserId(user.getId());
-            if (memberships != null) {
-                FlatMembership primaryMatch = null;
-                FlatMembership flatNoMatch = null;
-                FlatMembership firstActive = null;
+            MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
+            FlatMembershipSummary primaryMatch = null;
+            FlatMembershipSummary flatNoMatch = null;
+            FlatMembershipSummary firstActive = null;
 
-                for (FlatMembership fm : memberships) {
-                    if ("REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
-                            || fm.getFlat() == null
-                            || fm.getFlat().getCommunity() == null
-                            || !communityId.equals(fm.getFlat().getCommunity().getId())) {
-                        continue;
-                    }
-                    if (firstActive == null) {
-                        firstActive = fm;
-                    }
-                    if (Boolean.TRUE.equals(fm.getIsPrimaryResident()) && primaryMatch == null) {
-                        primaryMatch = fm;
-                    }
-                    if (user.getFlatNo() != null
-                            && user.getFlatNo().equalsIgnoreCase(fm.getFlat().getFlatNumber())
-                            && flatNoMatch == null) {
-                        flatNoMatch = fm;
-                    }
+            for (FlatMembershipSummary fm : snapshot.flats()) {
+                if ("REVOKED".equalsIgnoreCase(fm.appAccessStatus())
+                        || !communityId.equals(fm.communityId())) {
+                    continue;
                 }
+                if (firstActive == null) {
+                    firstActive = fm;
+                }
+                if (Boolean.TRUE.equals(fm.isPrimaryResident()) && primaryMatch == null) {
+                    primaryMatch = fm;
+                }
+                if (user.getFlatNo() != null
+                        && user.getFlatNo().equalsIgnoreCase(fm.flatNumber())
+                        && flatNoMatch == null) {
+                    flatNoMatch = fm;
+                }
+            }
 
-                FlatMembership chosen = primaryMatch != null ? primaryMatch : (flatNoMatch != null ? flatNoMatch : firstActive);
-                if (chosen != null) {
-                    var flat = chosen.getFlat();
-                    return new ResidentUnitContext(
-                            communityId,
-                            computeTowerId(communityId, flat.getTowerBlock()),
-                            flat.getTowerBlock(),
-                            flat.getId(),
-                            flat.getFlatNumber(),
-                            Boolean.TRUE.equals(chosen.getIsPrimaryResident())
-                    );
-                }
+            FlatMembershipSummary chosen = primaryMatch != null ? primaryMatch : (flatNoMatch != null ? flatNoMatch : firstActive);
+            if (chosen != null) {
+                return new ResidentUnitContext(
+                        communityId,
+                        computeTowerId(communityId, chosen.towerBlock()),
+                        chosen.towerBlock(),
+                        chosen.flatId(),
+                        chosen.flatNumber(),
+                        Boolean.TRUE.equals(chosen.isPrimaryResident())
+                );
             }
         }
 
@@ -488,19 +492,22 @@ public class CommunityMembershipService {
         if (user == null || communityId == null || flatId == null || user.getId() == null) {
             return null;
         }
-        return flatMembershipRepository.findByUserIdAndFlatId(user.getId(), flatId)
-                .filter(fm -> !"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus()))
-                .filter(fm -> fm.getFlat() != null && fm.getFlat().getCommunity() != null
-                        && communityId.equals(fm.getFlat().getCommunity().getId()))
-                .map(fm -> new ResidentUnitContext(
+        MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
+        for (FlatMembershipSummary fm : snapshot.flats()) {
+            if (flatId.equals(fm.flatId())
+                    && !"REVOKED".equalsIgnoreCase(fm.appAccessStatus())
+                    && communityId.equals(fm.communityId())) {
+                return new ResidentUnitContext(
                         communityId,
-                        computeTowerId(communityId, fm.getFlat().getTowerBlock()),
-                        fm.getFlat().getTowerBlock(),
-                        fm.getFlat().getId(),
-                        fm.getFlat().getFlatNumber(),
-                        Boolean.TRUE.equals(fm.getIsPrimaryResident())
-                ))
-                .orElse(null);
+                        computeTowerId(communityId, fm.towerBlock()),
+                        fm.towerBlock(),
+                        fm.flatId(),
+                        fm.flatNumber(),
+                        Boolean.TRUE.equals(fm.isPrimaryResident())
+                );
+            }
+        }
+        return null;
     }
 
     /**
@@ -517,20 +524,18 @@ public class CommunityMembershipService {
         }
 
         if (user.getId() != null) {
-            List<FlatMembership> memberships = flatMembershipRepository.findByUserId(user.getId());
-            // Prefer primary resident membership
-            for (FlatMembership fm : memberships) {
-                if (Boolean.TRUE.equals(fm.getIsPrimaryResident())
-                        && !"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
-                        && fm.getFlat() != null && fm.getFlat().getCommunity() != null) {
-                    return fm.getFlat().getCommunity().getId();
+            MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
+            for (FlatMembershipSummary fm : snapshot.flats()) {
+                if (Boolean.TRUE.equals(fm.isPrimaryResident())
+                        && !"REVOKED".equalsIgnoreCase(fm.appAccessStatus())
+                        && fm.communityId() != null) {
+                    return fm.communityId();
                 }
             }
-            // Fallback to first non-revoked membership
-            for (FlatMembership fm : memberships) {
-                if (!"REVOKED".equalsIgnoreCase(fm.getAppAccessStatus())
-                        && fm.getFlat() != null && fm.getFlat().getCommunity() != null) {
-                    return fm.getFlat().getCommunity().getId();
+            for (FlatMembershipSummary fm : snapshot.flats()) {
+                if (!"REVOKED".equalsIgnoreCase(fm.appAccessStatus())
+                        && fm.communityId() != null) {
+                    return fm.communityId();
                 }
             }
         }
@@ -544,9 +549,9 @@ public class CommunityMembershipService {
     @Transactional(readOnly = true)
     public Long resolveOrganizationId(Long communityId, AppUser user) {
         if (communityId != null) {
-            Community community = communityRepository.findById(communityId).orElse(null);
-            if (community != null && community.getOrganizationId() != null) {
-                return community.getOrganizationId();
+            Long orgId = resolveCachedCommunityOrgId(communityId);
+            if (orgId != null) {
+                return orgId;
             }
         }
 
@@ -555,5 +560,137 @@ public class CommunityMembershipService {
         }
 
         return com.manacommunity.api.config.tenant.TenantContext.DEFAULT_ORG_ID;
+    }
+
+    private Long resolveCachedCommunityOrgId(Long communityId) {
+        if (authCacheEnabled) {
+            long now = System.currentTimeMillis();
+            TimedOrgId cached = orgIdCache.get(communityId);
+            if (cached != null && (now - cached.timestamp()) < ORG_ID_CACHE_TTL_MS) {
+                return cached.orgId();
+            }
+            if (redisTemplate != null) {
+                String key = COMMUNITY_ORG_REDIS_PREFIX + communityId;
+                try {
+                    String raw = redisTemplate.opsForValue().get(key);
+                    if (raw != null) {
+                        Long orgId = "NULL".equals(raw) ? null : Long.parseLong(raw);
+                        orgIdCache.put(communityId, new TimedOrgId(now, orgId));
+                        return orgId;
+                    }
+                } catch (Exception e) {
+                    log.debug("Redis read failed for {}: {}", key, e.getMessage());
+                }
+            }
+        }
+
+        Community community = communityRepository.findById(communityId).orElse(null);
+        Long orgId = community != null ? community.getOrganizationId() : null;
+
+        if (authCacheEnabled) {
+            long now = System.currentTimeMillis();
+            orgIdCache.put(communityId, new TimedOrgId(now, orgId));
+            if (redisTemplate != null) {
+                String key = COMMUNITY_ORG_REDIS_PREFIX + communityId;
+                try {
+                    redisTemplate.opsForValue().set(
+                            key,
+                            orgId != null ? String.valueOf(orgId) : "NULL",
+                            Duration.ofMillis(ORG_ID_CACHE_TTL_MS));
+                } catch (Exception e) {
+                    log.debug("Redis write failed for {}: {}", key, e.getMessage());
+                }
+            }
+        }
+        return orgId;
+    }
+
+    private MembershipSnapshot loadMembershipSnapshot(Long userId) {
+        if (authCacheEnabled) {
+            long now = System.currentTimeMillis();
+            TimedMembershipSnapshot local = membershipCache.get(userId);
+            if (local != null && (now - local.timestamp()) < LOCAL_MEMBERSHIP_TTL_MS) {
+                return local.snapshot();
+            }
+            if (redisTemplate != null) {
+                String redisKey = MEMBERSHIP_REDIS_PREFIX + userId;
+                try {
+                    String json = redisTemplate.opsForValue().get(redisKey);
+                    if (json != null && !json.isBlank()) {
+                        MembershipSnapshot parsed = CACHE_MAPPER.readValue(json, MembershipSnapshot.class);
+                        membershipCache.put(userId, new TimedMembershipSnapshot(now, parsed));
+                        return parsed;
+                    }
+                } catch (Exception e) {
+                    log.debug("Redis membership read failed for {}: {}", redisKey, e.getMessage());
+                }
+            }
+        }
+
+        List<FlatMembership> memberships = flatMembershipRepository.findByUserId(userId);
+        List<FlatMembershipSummary> flatSummaries = new ArrayList<>();
+        if (memberships != null) {
+            for (FlatMembership fm : memberships) {
+                var flat = fm.getFlat();
+                var comm = flat != null ? flat.getCommunity() : null;
+                flatSummaries.add(new FlatMembershipSummary(
+                        flat != null ? flat.getId() : null,
+                        comm != null ? comm.getId() : null,
+                        comm != null ? comm.getName() : null,
+                        flat != null ? flat.getTowerBlock() : null,
+                        flat != null ? flat.getFlatNumber() : null,
+                        fm.getAppAccessStatus(),
+                        fm.getIsPrimaryResident(),
+                        fm.getResidentType()
+                ));
+            }
+        }
+
+        List<CommunityRef> providerCommunities = new ArrayList<>();
+        if (serviceProviderRepository != null) {
+            List<ServiceProvider> providers = serviceProviderRepository.findAllByUserId(userId);
+            if (providers != null) {
+                for (ServiceProvider sp : providers) {
+                    if (sp.getVerificationStatus() != VerificationStatus.REJECTED && sp.getCommunity() != null) {
+                        providerCommunities.add(new CommunityRef(sp.getCommunity().getId(), sp.getCommunity().getName()));
+                    }
+                }
+            }
+        }
+
+        List<CommunityRef> sellerCommunities = new ArrayList<>();
+        if (marketSellerRepository != null) {
+            List<MarketSellerProfile> sellers = marketSellerRepository.findByUserIdAndIsActiveTrue(userId);
+            if (sellers != null) {
+                for (MarketSellerProfile seller : sellers) {
+                    if (seller.getCommunity() != null) {
+                        sellerCommunities.add(new CommunityRef(seller.getCommunity().getId(), seller.getCommunity().getName()));
+                    }
+                }
+            }
+        }
+
+        MembershipSnapshot snapshot = new MembershipSnapshot(
+                List.copyOf(flatSummaries),
+                List.copyOf(providerCommunities),
+                List.copyOf(sellerCommunities)
+        );
+
+        if (authCacheEnabled) {
+            long now = System.currentTimeMillis();
+            membershipCache.put(userId, new TimedMembershipSnapshot(now, snapshot));
+            if (redisTemplate != null) {
+                String redisKey = MEMBERSHIP_REDIS_PREFIX + userId;
+                try {
+                    redisTemplate.opsForValue().set(
+                            redisKey,
+                            CACHE_MAPPER.writeValueAsString(snapshot),
+                            Duration.ofMillis(REDIS_MEMBERSHIP_TTL_MS));
+                } catch (Exception e) {
+                    log.debug("Redis membership write failed for {}: {}", redisKey, e.getMessage());
+                }
+            }
+        }
+        return snapshot;
     }
 }

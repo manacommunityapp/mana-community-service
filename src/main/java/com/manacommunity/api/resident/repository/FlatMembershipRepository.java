@@ -1,6 +1,7 @@
 package com.manacommunity.api.resident.repository;
 
 import com.manacommunity.api.resident.model.FlatMembership;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -12,8 +13,10 @@ import java.util.Optional;
 @Repository
 public interface FlatMembershipRepository extends JpaRepository<FlatMembership, Long> {
 
+    @EntityGraph(attributePaths = {"flat", "flat.community"})
     Optional<FlatMembership> findByUserIdAndFlatId(Long userId, Long flatId);
 
+    @EntityGraph(attributePaths = {"flat", "flat.community"})
     List<FlatMembership> findByUserId(Long userId);
 
     /** Every membership of every flat in a community, with flat and user loaded. */

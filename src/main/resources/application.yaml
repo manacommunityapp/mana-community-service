@@ -70,7 +70,18 @@ spring:
       - org.springframework.ai.model.chat.observation.autoconfigure.ChatObservationAutoConfiguration
       - org.springframework.ai.model.embedding.observation.autoconfigure.EmbeddingObservationAutoConfiguration
 
-  # ── Redis (distributed rate limiting, WS session tracking) ───────────
+  # ── Database connection pool defaults (HikariCP) ──────────────────────
+  datasource:
+    hikari:
+      pool-name: ${DB_POOL_NAME:ManaHikariPool}
+      maximum-pool-size: ${DB_POOL_MAX:50}
+      minimum-idle: ${DB_POOL_MIN_IDLE:15}
+      idle-timeout: 300000
+      connection-timeout: 20000
+      max-lifetime: 1200000
+      leak-detection-threshold: 15000
+
+  # ── Redis (distributed rate limiting, auth caching, WS session tracking) ─
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -80,9 +91,10 @@ spring:
       connect-timeout: 500ms
       lettuce:
         pool:
-          max-active: 8
-          max-idle: 4
-          min-idle: 1
+          max-active: ${REDIS_POOL_MAX_ACTIVE:64}
+          max-idle: ${REDIS_POOL_MAX_IDLE:32}
+          min-idle: ${REDIS_POOL_MIN_IDLE:8}
+          max-wait: 2000ms
 
   # ── Flyway Database Migrations ─────────────────────────────────────────
   flyway:
@@ -102,12 +114,17 @@ spring:
     time-zone: Asia/Kolkata
     locale: en_IN
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: validate
     properties:
       hibernate:
         jdbc:
           time_zone: Asia/Kolkata
+          batch_size: 50
+          batch_versioned_data: true
+        order_inserts: true
+        order_updates: true
 
 
   # ── SMTP transport (used by JavaMailSender) ───────────────────────────
@@ -356,6 +373,8 @@ app:
       admin-multiplier: ${AI_RATE_LIMIT_ADMIN_MULTIPLIER:2}
 
   security:
+    auth-cache:
+      enabled: ${AUTH_CACHE_ENABLED:true}
     # ── JWT signing/verification ────────────────────────────────────────
     jwt:
       # MUST be overridden in production via the JWT_SECRET env var (>= 32 chars).
