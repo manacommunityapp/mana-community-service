@@ -104,7 +104,9 @@ public class SchoolBusController {
         Object busIdObj = body.get("busId");
         if (busIdObj != null) {
             Long busId = Long.parseLong(busIdObj.toString());
-            bus = busRepo.findById(busId).orElse(null);
+            bus = busRepo.findById(busId)
+                    .filter(b -> b.getCommunity() != null && community.getId().equals(b.getCommunity().getId()))
+                    .orElseThrow(() -> new ResourceNotFoundException("SchoolBus", busId));
         }
 
         RegisteredChild child = RegisteredChild.builder()

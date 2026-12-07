@@ -9,6 +9,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UriUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -40,8 +41,11 @@ public class ReadOnlyRoleFilter extends OncePerRequestFilter {
         if (context != null && !context.isEmpty() && path.startsWith(context)) {
             path = path.substring(context.length());
         }
+        // Match what the controller will see: percent-encoded letters and ";" parameters are not part of the name.
+        path = UriUtils.decode(path.replaceAll(";[^/]*", ""), StandardCharsets.UTF_8);
         boolean auditor = authorities.contains("ROLE_" + ReadOnlyPolicy.AUDITOR) && !authorities.contains("ROLE_" + ReadOnlyPolicy.VIEW_ONLY_ADMIN);
-        ReadOnlyPolicy.Verdict verdict = ReadOnlyPolicy.check(request.getMethod(), path, auditor);
+        String format = "GET".equalsIgnoreCase(request.getMethod()) ? request.getParameter("format") : null;
+        ReadOnlyPolicy.Verdict verdict = ReadOnlyPolicy.check(request.getMethod(), path, auditor, format);
         if (verdict.allowed()) {
             chain.doFilter(request, response);
             return;

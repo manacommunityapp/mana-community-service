@@ -50,6 +50,12 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     private static final Pattern EMERGENCY_TOPIC    = Pattern.compile("^/topic/emergency/(\\d+)(?:/.*)?$");
     private static final Pattern NOTICEBOARD_TOPIC  = Pattern.compile("^/topic/noticeboard/(\\d+)(?:/.*)?$");
 
+    /** Society channels that name people or show office figures: members are not enough. */
+    private static final Pattern OFFICE_TOPIC =
+            Pattern.compile("^/topic/community/(\\d+)/(?:timeguard|manager-dashboard)(?:/.*)?$");
+    private static final String[] OFFICE_ROLES = {"ADMIN", "SOCIETY_ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN",
+            "ESTATE_MANAGER", "FACILITY_MANAGER", "HR_ADMIN"};
+
     private final AppUserRepository userRepository;
     private final ConversationParticipantRepository participantRepository;
     private final SportsTournamentConfigRepository configRepository;
@@ -89,6 +95,18 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     }
 
     private boolean isAuthorized(Long userId, String destination) {
+        // A subscription names one address exactly; patterns are not accepted.
+        if (destination.indexOf('*') >= 0 || destination.indexOf('?') >= 0 || destination.indexOf('{') >= 0) {
+            return false;
+        }
+        // Private messages: the server maps this address to the subscriber's own session.
+        if (destination.startsWith("/user/queue/")) {
+            return true;
+        }
+        if (!destination.startsWith("/topic/")) {
+            return false;
+        }
+
         Matcher m;
 
         m = CHAT_USER_TOPIC.matcher(destination);
@@ -108,6 +126,12 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
             long conversationId = Long.parseLong(m.group(1));
             return participantRepository.findByConversationIdAndUserId(conversationId, userId)
                     .isPresent();
+        }
+
+        m = OFFICE_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long communityId = Long.parseLong(m.group(1));
+            return membershipService.isUserAuthorizedForCommunity(userId, communityId) && isOffice(userId);
         }
 
         m = COMMUNITY_TOPIC.matcher(destination);
@@ -166,13 +190,15 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
             return isUserInResourceCommunity(userId, gameRoomId, ResourceType.KITTY_GAME);
         }
 
-        // Default-deny for unrecognized topics under /topic/
-        if (destination.startsWith("/topic/")) {
-            log.warn("STOMP SUBSCRIBE rejected: unmapped topic {}", destination);
-            return false;
-        }
+        // Default-deny for unrecognized topics
+        log.warn("STOMP SUBSCRIBE rejected: unmapped topic {}", destination);
+        return false;
+    }
 
-        return true;
+    private boolean isOffice(Long userId) {
+        return userRepository.findById(userId)
+                .map(u -> java.util.Arrays.stream(OFFICE_ROLES).anyMatch(u::hasRole))
+                .orElse(false);
     }
 
     private boolean isUserInResourceCommunity(Long userId, long resourceId, ResourceType type) {
