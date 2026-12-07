@@ -22,6 +22,8 @@ public class BillingAutomationController {
     private final RecurringBillingService plans;
     private final SocietyDepositService deposits;
     private final PositionReportService position;
+    private final AgingReportService aging;
+    private final FlatStatementService statements;
     private final LoggedInUserService loggedInUserService;
 
     public record ActiveRequest(boolean active) {
@@ -71,6 +73,25 @@ public class BillingAutomationController {
     public SocietyDeposit refund(@PathVariable Long id, @RequestBody SocietyDepositService.Refund request,
                                  @AuthenticationPrincipal UserPrincipal principal) {
         return deposits.refund(loggedInUserService.resolve(principal), id, request);
+    }
+
+    /** One flat's account: bills, payments and deposits in date order, with a running balance. */
+    @GetMapping("/statement")
+    public FlatStatementService.Statement statement(
+            @RequestParam String flat,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return statements.forFlat(loggedInUserService.resolve(principal), flat, from, to);
+    }
+
+    /** Defaulters: what is owed, by how late it is. */
+    @GetMapping("/aging")
+    public AgingReportService.Aging aging(
+            @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate asOn,
+            @RequestParam(defaultValue = "true") boolean onlyOverdue,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return aging.aging(loggedInUserService.resolve(principal), asOn != null ? asOn : LocalDate.now(), onlyOverdue);
     }
 
     @GetMapping("/position")

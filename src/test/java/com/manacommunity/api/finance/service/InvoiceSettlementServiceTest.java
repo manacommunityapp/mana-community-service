@@ -122,4 +122,30 @@ class InvoiceSettlementServiceTest {
         assertThat(ArrearsReport.before(current, List.of(older, current, newer), Map.of(1L, new BigDecimal("400"))))
                 .isEqualByComparingTo("600");
     }
+
+    @Test
+    @DisplayName("every booked payment tells the resident what was received and what is still due")
+    void receiptNoticeFollowsEachPayment() {
+        PaymentReceiptNotifier notifier = mock(PaymentReceiptNotifier.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "receipts", notifier);
+        Invoice bill = invoice(5, "1000.00", LocalDate.now().plusDays(5));
+        when(invoices.lockForSettlement(5L)).thenReturn(Optional.of(bill));
+
+        service.record(bill, new BigDecimal("400.00"), PaymentGateway.MANUAL, 7L);
+        org.mockito.Mockito.verify(notifier).received(bill, new BigDecimal("400.00"), new BigDecimal("600.00"));
+
+        service.record(bill, new BigDecimal("600.00"), PaymentGateway.MANUAL, 7L);
+        org.mockito.Mockito.verify(notifier).received(bill, new BigDecimal("600.00"), new BigDecimal("0.00"));
+    }
+
+    @Test
+    @DisplayName("a notice that cannot be sent never undoes the payment")
+    void failedNoticeIsHarmless() {
+        PaymentReceiptNotifier notifier = new PaymentReceiptNotifier(mock(com.manacommunity.api.notification.orchestrator.UnifiedNotificationService.class));
+        Invoice bill = invoice(5, "1000.00", LocalDate.now().plusDays(5));
+        org.mockito.Mockito.doThrow(new IllegalStateException("push down")).when(
+                (com.manacommunity.api.notification.orchestrator.UnifiedNotificationService) org.springframework.test.util.ReflectionTestUtils.getField(notifier, "notifications"))
+                .orchestrate(any());
+        notifier.received(bill, new BigDecimal("100"), new BigDecimal("900"));
+    }
 }

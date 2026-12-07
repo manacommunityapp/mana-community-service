@@ -24,7 +24,9 @@ import static org.mockito.Mockito.when;
 class GroupInviteServiceTest {
 
     GroupInviteRepository repo = mock(GroupInviteRepository.class);
-    GroupInviteService service = new GroupInviteService(repo);
+    com.manacommunity.api.service.NotificationManagementService notifications =
+            mock(com.manacommunity.api.service.NotificationManagementService.class);
+    GroupInviteService service = new GroupInviteService(repo, notifications);
     GroupInvite invite;
 
     @BeforeEach
@@ -83,5 +85,18 @@ class GroupInviteServiceTest {
         invite.setStatus("CANCELLED");
         assertThatThrownBy(() -> service.checkInGuest(7L, 70L, "G", null, 5L))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("CANCELLED");
+    }
+
+    @Test
+    void theHostIsToldWhenAGuestArrives_andAFailedNoticeDoesNotBlockEntry() {
+        service.checkInGuest(7L, 70L, "Guard", null, 5L);
+        org.mockito.Mockito.verify(notifications).createNotification(
+                org.mockito.ArgumentMatchers.eq(1L), any(), any(), org.mockito.ArgumentMatchers.eq("Guest arrived"),
+                org.mockito.ArgumentMatchers.contains("Asha"), any(), any(), org.mockito.ArgumentMatchers.eq(7L), any(), any(),
+                org.mockito.ArgumentMatchers.eq(5L));
+
+        when(notifications.createNotification(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("push is down"));
+        assertThat(service.checkInGuest(7L, 71L, "Guard", null, 5L).getCheckedInCount()).isEqualTo(2);
     }
 }

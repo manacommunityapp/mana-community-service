@@ -83,9 +83,29 @@ public class ParkingSlotService {
             throw new InvalidInputException("Slot " + slot.getSlotNumber() + " is already occupied.");
         }
 
+        assertWithinFlatLimit(caller.getCommunity() != null ? caller.getCommunity().getParkingLimitPerFlat() : null,
+                slotRepository.findByCommunityIdAndStatusOrderBySlotNumberAsc(communityId, ParkingSlot.SlotStatus.OCCUPIED),
+                resident);
+
         slot.setAssignedTo(resident);
         slot.setStatus(ParkingSlot.SlotStatus.OCCUPIED);
         return toSlotResponse(slotRepository.save(slot));
+    }
+
+    /** A flat may hold only as many slots as the society allows, counting every resident of that flat. */
+    public static void assertWithinFlatLimit(Integer limit, List<ParkingSlot> occupied, AppUser resident) {
+        if (limit == null || resident.getFlatNo() == null || resident.getFlatNo().isBlank()) {
+            return;
+        }
+        String flat = resident.getFlatNo().trim();
+        long held = occupied.stream()
+                .filter(s -> s.getAssignedTo() != null && s.getAssignedTo().getFlatNo() != null
+                        && s.getAssignedTo().getFlatNo().trim().equalsIgnoreCase(flat))
+                .count();
+        if (held >= limit) {
+            throw new InvalidInputException("Flat " + flat + " already holds " + held + " parking slot" + (held == 1 ? "" : "s")
+                    + "; the society allows " + limit + " per flat.");
+        }
     }
 
     @Transactional

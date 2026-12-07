@@ -20,6 +20,7 @@ import java.util.UUID;
 public class GroupInviteService {
 
     private final GroupInviteRepository repo;
+    private final com.manacommunity.api.service.NotificationManagementService notifications;
 
     public List<GroupInvite> getMyInvites(AppUser user) {
         return repo.findByHostIdOrderByCreatedAtDesc(user.getId());
@@ -92,7 +93,30 @@ public class GroupInviteService {
         guest.setCheckedInBy(guardName);
         if (photo != null && !photo.isBlank()) guest.setEntryPhoto(photo);
         repo.save(invite);
+        tellHost(invite, guest);
         return view(invite);
+    }
+
+    /** The host hears that a guest has arrived; a failed notice never blocks the guard. */
+    private void tellHost(GroupInvite invite, GroupGuest guest) {
+        if (invite.getHost() == null || notifications == null) return;
+        try {
+            long arrived = invite.getGuests().stream().filter(g -> Boolean.TRUE.equals(g.getIsCheckedIn())).count();
+            notifications.createNotification(
+                    invite.getHost().getId(),
+                    com.manacommunity.api.model.NotificationType.VISITOR_CHECK_IN,
+                    com.manacommunity.api.model.NotificationCategory.COMMUNITY,
+                    "Guest arrived",
+                    guest.getName() + " has arrived for " + invite.getTitle() + " (" + arrived + " of " + invite.getGuests().size() + ").",
+                    "/visitors",
+                    com.manacommunity.api.model.ReferenceType.VISITOR_PASS,
+                    invite.getId(),
+                    com.manacommunity.api.model.NotificationPriority.NORMAL,
+                    null,
+                    invite.getCommunity() != null ? invite.getCommunity().getId() : null);
+        } catch (RuntimeException e) {
+            // the guard has already let the guest in; the host's notice is best effort
+        }
     }
 
     private void assertGateAccess(GroupInvite invite, Long gateCommunityId) {
