@@ -98,6 +98,10 @@ public class SportsEventServiceImpl implements SportsEventService {
     private com.manacommunity.api.sports.service.SportsDashboardCacheService dashboardCacheService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.sports.service.SportsAnalyticsCacheService analyticsCacheService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.repository.SportsTournamentConfigRepository scheduleConfigRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.repository.SportsTournamentMatchRepository scheduleMatchRepo;
 
     private void invalidateSportsCaches() {
         if (dashboardCacheService != null) dashboardCacheService.invalidateAll();
@@ -2226,9 +2230,47 @@ public class SportsEventServiceImpl implements SportsEventService {
         }
 
         notifyEventParticipants(saved, tournamentStatus);
+        syncScheduleConfigStatus(saved, tournamentStatus);
         invalidateSportsCaches();
 
         return saved;
+    }
+
+    private void syncScheduleConfigStatus(SportsEvent event, SportsEventStatus targetStatus) {
+        if (scheduleConfigRepo == null || event == null || event.getId() == null) {
+            return;
+        }
+        List<com.manacommunity.api.sports.scheduler.SportsTournamentConfig> configs =
+                scheduleConfigRepo.findByEventId(event.getId());
+        if (configs == null || configs.isEmpty()) {
+            return;
+        }
+        for (com.manacommunity.api.sports.scheduler.SportsTournamentConfig cfg : configs) {
+            com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus next = null;
+            if (targetStatus == SportsEventStatus.LIVE) {
+                if (cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.DRAFT
+                        || cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.ACTIVE) {
+                    next = com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.LIVE;
+                }
+            } else if (targetStatus == SportsEventStatus.COMPLETED) {
+                next = com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.COMPLETED;
+            } else if (targetStatus == SportsEventStatus.CANCELLED) {
+                next = com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.CANCELLED;
+            } else if (targetStatus == SportsEventStatus.REGISTRATION_CLOSED || targetStatus == SportsEventStatus.REGISTRATION_OPEN) {
+                if (cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.COMPLETED
+                        || cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.CANCELLED
+                        || cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.LIVE) {
+                    long matches = scheduleMatchRepo != null ? scheduleMatchRepo.countByConfigId(cfg.getId()) : 0L;
+                    next = matches > 0
+                            ? com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.ACTIVE
+                            : com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.DRAFT;
+                }
+            }
+            if (next != null && next != cfg.getStatus()) {
+                cfg.setStatus(next);
+                scheduleConfigRepo.save(cfg);
+            }
+        }
     }
 
     @Override
