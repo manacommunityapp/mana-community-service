@@ -69,9 +69,9 @@ public class StompSecurityChannelInterceptor implements ChannelInterceptor {
     }
 
     private Message<?> handleSend(Message<?> message, Long userId, String destination) {
-        // Block clients from sending directly to broker topics (they must use /app/)
-        if (destination != null && destination.startsWith("/topic/")) {
-            log.warn("STOMP SEND to /topic/ blocked: user={} destination={}", userId, destination);
+        // Clients send only to application handlers.
+        if (destination == null || !destination.startsWith("/app/")) {
+            log.warn("STOMP SEND blocked: user={} destination={}", userId, destination);
             return null;
         }
 
