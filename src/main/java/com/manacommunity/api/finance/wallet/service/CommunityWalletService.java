@@ -348,6 +348,16 @@ public class CommunityWalletService {
                 "INVOICE", invoiceId, "Maintenance invoice #" + invoiceId, "WALLET", null);
     }
 
+    /** Takes money from the resident's advance wallet to top up their prepaid meter. The caller adds it to the meter. */
+    @Transactional
+    public CommunityWalletTransaction payMeterRecharge(Long residentId, Long communityId, Long meterId, BigDecimal amount) {
+        requirePositiveAmount(amount);
+        CommunityResidentWallet wallet = getOrCreateWallet(residentId, communityId);
+        debit(wallet, amount, "METER_RECHARGE");
+        return recordLedger(wallet, "METER_RECHARGE", "DEBIT", amount,
+                "METER", meterId, "Prepaid meter recharge, meter " + meterId, "WALLET", null);
+    }
+
     @Transactional
     public CommunityWalletTransaction payBooking(Long residentId, Long communityId,
                                                   Long bookingId, BigDecimal amount) {

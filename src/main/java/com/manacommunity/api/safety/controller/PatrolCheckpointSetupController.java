@@ -40,6 +40,15 @@ public class PatrolCheckpointSetupController {
         return view(service.update(loggedInUserService.resolve(principal), id, input));
     }
 
+    /** The checkpoint's tag as a QR image, ready to print and fix at the post. */
+    @GetMapping(value = "/{id}/label", produces = org.springframework.http.MediaType.IMAGE_PNG_VALUE)
+    public byte[] label(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        PatrolCheckpoint checkpoint = service.list(loggedInUserService.resolve(principal)).stream()
+                .filter(c -> c.getId().equals(id)).findFirst()
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("Checkpoint", "id", String.valueOf(id)));
+        return com.manacommunity.api.finance.service.UpiQr.png(checkpoint.getQrCode(), 480);
+    }
+
     @PostMapping("/{id}/new-tag")
     public PatrolCheckpointResponse renewTag(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
         return view(service.renewTag(loggedInUserService.resolve(principal), id));
