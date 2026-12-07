@@ -11,9 +11,9 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
-/** The slots an amenity's manager has set by hand. */
+/** The slots an amenity's manager has set by hand. The bookable slots for a date are at {@code .../slots}. */
 @RestController
-@RequestMapping("/api/resource-booking/resources/{resourceId}/slots")
+@RequestMapping("/api/resource-booking/resources/{resourceId}/slot-settings")
 @RequiredArgsConstructor
 public class ResourceSlotController {
 
