@@ -195,7 +195,18 @@ public interface SportsTournamentMatchRepository extends JpaRepository<SportsTou
 
     @Transactional
     @Modifying(clearAutomatically = false)
-    @Query("UPDATE SportsTournamentMatch m SET m.status = :status WHERE m.config.id = :configId")
+    @Query("""
+        UPDATE SportsTournamentMatch m
+        SET m.status = :status
+        WHERE m.config.id = :configId
+          AND m.completedAt IS NULL
+          AND m.winner IS NULL
+          AND m.status IN (
+              com.manacommunity.api.sports.model.MatchStatus.DRAFT,
+              com.manacommunity.api.sports.model.MatchStatus.PUBLISHED,
+              com.manacommunity.api.sports.model.MatchStatus.SCHEDULED
+          )
+    """)
     int updateStatusByConfigId(@Param("configId") Long configId, @Param("status") MatchStatus status);
 
     @Query("SELECT COUNT(m) FROM SportsTournamentMatch m WHERE m.config.community.id = :communityId")
