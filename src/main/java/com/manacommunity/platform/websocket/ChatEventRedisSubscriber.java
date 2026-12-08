@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -23,7 +24,7 @@ public class ChatEventRedisSubscriber implements MessageListener {
     private final ObjectMapper objectMapper;
 
     public ChatEventRedisSubscriber(
-            @Autowired(required = false) SimpMessagingTemplate messagingTemplate,
+            @Lazy @Autowired(required = false) SimpMessagingTemplate messagingTemplate,
             ObjectMapper objectMapper) {
         this.messagingTemplate = messagingTemplate;
         this.objectMapper = objectMapper;

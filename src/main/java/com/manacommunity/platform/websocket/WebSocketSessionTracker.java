@@ -4,6 +4,7 @@ import com.manacommunity.api.service.ChatPresenceService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -36,6 +37,7 @@ public class WebSocketSessionTracker {
     private final String instanceId = UUID.randomUUID().toString();
     private final StringRedisTemplate redisTemplate;
 
+    @Lazy
     @Autowired(required = false)
     private ChatPresenceService chatPresenceService;
 

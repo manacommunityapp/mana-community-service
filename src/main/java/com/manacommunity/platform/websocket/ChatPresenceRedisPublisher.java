@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.dto.chat.ChatPresenceResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
@@ -26,7 +27,7 @@ public class ChatPresenceRedisPublisher {
 
     public ChatPresenceRedisPublisher(
             @Autowired(required = false) StringRedisTemplate redisTemplate,
-            @Autowired(required = false) SimpMessagingTemplate localMessagingTemplate,
+            @Lazy @Autowired(required = false) SimpMessagingTemplate localMessagingTemplate,
             ObjectMapper objectMapper) {
         this.redisTemplate = redisTemplate;
         this.localMessagingTemplate = localMessagingTemplate;

@@ -3,6 +3,7 @@ package com.manacommunity.platform.websocket;
 import com.manacommunity.api.service.ChatPresenceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -34,6 +35,7 @@ public class StompSecurityChannelInterceptor implements ChannelInterceptor {
     private final WebSocketSessionTracker sessionTracker;
     private final StringRedisTemplate redisTemplate;
 
+    @Lazy
     @Autowired(required = false)
     private ChatPresenceService chatPresenceService;
 

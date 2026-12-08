@@ -3,6 +3,7 @@ package com.manacommunity.platform.websocket;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
@@ -27,7 +28,7 @@ public class ChatEventRedisPublisher {
 
     public ChatEventRedisPublisher(
             @Autowired(required = false) StringRedisTemplate redisTemplate,
-            @Autowired(required = false) SimpMessagingTemplate localMessagingTemplate,
+            @Lazy @Autowired(required = false) SimpMessagingTemplate localMessagingTemplate,
             ObjectMapper objectMapper) {
         this.redisTemplate = redisTemplate;
         this.localMessagingTemplate = localMessagingTemplate;
