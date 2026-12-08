@@ -54,6 +54,38 @@ public class QrReplayGuardService {
     }
 
     /**
+     * Atomically claims a JTI using Redis SETNX ({@code setIfAbsent}) so concurrent scans
+     * across multiple guard tablets can never both pass the replay check.
+     *
+     * @param jti          the token's unique ID
+     * @param remainingTtl seconds until the token expires; clamped to MIN_TTL_SECONDS
+     * @return {@code true} if this caller won the claim (first scan); {@code false} if already used (replay)
+     */
+    public boolean tryClaim(String jti, long remainingTtl) {
+        if (jti == null) return false;
+        long ttl = Math.max(remainingTtl, MIN_TTL_SECONDS);
+        if (redisTemplate != null) {
+            try {
+                Boolean claimed = redisTemplate.opsForValue()
+                        .setIfAbsent(KEY_PREFIX + jti, "USED", Duration.ofSeconds(ttl));
+                return Boolean.TRUE.equals(claimed);
+            } catch (Exception ex) {
+                log.warn("Redis unavailable for atomic JTI claim, using local fallback: {}", ex.getMessage());
+            }
+        }
+        long nowSec = Instant.now().getEpochSecond();
+        final boolean[] claimed = {false};
+        localFallback.compute(jti, (k, existingExpiry) -> {
+            if (existingExpiry == null || nowSec > existingExpiry) {
+                claimed[0] = true;
+                return nowSec + ttl;
+            }
+            return existingExpiry;
+        });
+        return claimed[0];
+    }
+
+    /**
      * Marks a JTI as used. Must be called BEFORE performing check-in to
      * close the race window between the hasKey check and the actual scan.
      *

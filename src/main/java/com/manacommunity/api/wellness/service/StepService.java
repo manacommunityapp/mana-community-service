@@ -52,9 +52,17 @@ public class StepService {
 
     @Transactional
     public List<StepLogDto> syncFromHealthConnect(Long userId, List<StepLogDto> batch) {
+        return syncStepsFromProvider(userId, "HEALTH_CONNECT", batch);
+    }
+
+    @Transactional
+    public List<StepLogDto> syncStepsFromProvider(Long userId, String provider, List<StepLogDto> batch) {
+        String normalizedSource = (provider == null || provider.isBlank())
+                ? "HEALTH_CONNECT"
+                : provider.trim().toUpperCase(java.util.Locale.ROOT);
         return batch.stream()
                 .map(dto -> {
-                    dto.setSource("HEALTH_CONNECT");
+                    dto.setSource(normalizedSource);
                     return logSteps(userId, dto);
                 })
                 .collect(Collectors.toList());

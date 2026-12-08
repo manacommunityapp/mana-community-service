@@ -15,4 +15,6 @@ public interface KittyPartyExpenseShareRepository extends JpaRepository<KittyPar
     List<KittyPartyExpenseShare> findByUserIdAndSettlementStatus(Long userId, String settlementStatus);
 
     Optional<KittyPartyExpenseShare> findByExpenseIdAndUserId(Long expenseId, Long userId);
+
+    Optional<KittyPartyExpenseShare> findByIdempotencyKey(String idempotencyKey);
 }

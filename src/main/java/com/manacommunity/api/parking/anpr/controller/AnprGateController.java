@@ -41,13 +41,16 @@ public class AnprGateController {
     @org.springframework.beans.factory.annotation.Value("${mana.anpr.api-key:}")
     private String configuredApiKey;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.core.env.Environment environment;
+
     // ── Webhook (called by ANPR Python service) ───────────────────────────────
 
     /**
      * POST /api/parking/anpr/webhook
      *
      * Receives a plate recognition event from mana-community-anpr-services.
-     * Secured via X-ANPR-API-Key header (validated against configured secret).
+     * Secured via X-ANPR-API-Key header (validated against configured secret; fails closed in prod).
      *
      * Returns the barrier action decision (OPEN / HOLD / DENY) so the Python service
      * can forward it to the barrier controller.
@@ -58,8 +61,21 @@ public class AnprGateController {
             @RequestHeader(value = "X-Community-Id") Long communityId,
             @RequestBody AnprWebhookPayload payload
     ) {
-        if (configuredApiKey != null && !configuredApiKey.isBlank()) {
-            if (apiKey == null || !configuredApiKey.equals(apiKey)) {
+        boolean isProd = environment != null
+                && java.util.Arrays.stream(environment.getActiveProfiles())
+                        .anyMatch(p -> "prod".equalsIgnoreCase(p) || "production".equalsIgnoreCase(p));
+
+        if (configuredApiKey == null || configuredApiKey.isBlank()) {
+            if (isProd) {
+                log.error("ANPR webhook rejected: mana.anpr.api-key is not configured in production profile");
+                return ResponseEntity.status(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(java.util.Map.of("error", "ANPR webhook authentication is not configured"));
+            }
+        } else {
+            boolean matches = apiKey != null && java.security.MessageDigest.isEqual(
+                    configuredApiKey.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    apiKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (!matches) {
                 log.warn("Unauthorized ANPR webhook attempt: invalid or missing API key for gate={}", payload.gateId());
                 return ResponseEntity.status(org.springframework.http.HttpStatus.UNAUTHORIZED)
                         .body(java.util.Map.of("error", "Invalid or missing X-ANPR-API-Key"));

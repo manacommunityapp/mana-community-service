@@ -125,6 +125,7 @@ public class CanonicalLedgerPostingService {
             case FOOD_ORDER, FOOD_GROCERY_ORDER -> SourceModule.MANA_FRESH;
             case HOME_SERVICE, VENDOR_BOOKING -> SourceModule.HOME_SERVICES;
             case TRIP_SETTLEMENT -> SourceModule.TRIPS;
+            case KITTY_VENDOR_BOOKING, KITTY_EXPENSE_SHARE -> SourceModule.SOCIAL_CIRCLES;
             case HEALTH_BOOKING, BBPS_BILL, MANUAL -> SourceModule.PAYMENT;
         };
     }
@@ -302,6 +303,7 @@ public class CanonicalLedgerPostingService {
             case SPORTS -> resolveAccount(communityId, "4300", configuredIncomeAccountCode, "4001", "4100", "4000");
             case MARKETPLACE -> resolveAccount(communityId, "4400", configuredIncomeAccountCode, "4001", "4100", "4000");
             case RESOURCE_BOOKING -> resolveAccount(communityId, "4500", configuredIncomeAccountCode, "4001", "4100", "4000");
+            case SOCIAL_CIRCLES -> resolveAccount(communityId, "4600", configuredIncomeAccountCode, "4001", "4100", "4000");
             default -> resolveAccount(communityId, configuredIncomeAccountCode, "4001", "4100", "4000");
         };
     }
@@ -310,6 +312,7 @@ public class CanonicalLedgerPostingService {
         return switch (module) {
             case EVENTS -> resolveAccount(communityId, "5200", "5000", "6000");
             case SPORTS -> resolveAccount(communityId, "5300", "5000", "6000");
+            case SOCIAL_CIRCLES -> resolveAccount(communityId, "5400", "5000", "6000");
             default -> resolveAccount(communityId, "5000", "6000");
         };
     }

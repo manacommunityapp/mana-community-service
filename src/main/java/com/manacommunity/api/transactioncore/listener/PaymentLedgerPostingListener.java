@@ -43,6 +43,12 @@ public class PaymentLedgerPostingListener {
     @Autowired(required = false)
     private CanonicalLedgerPostingService canonicalPostingService;
 
+    @Autowired(required = false)
+    private com.manacommunity.api.socialcircle.repository.KittyPartyVendorBookingRepository kittyVendorBookingRepo;
+
+    @Autowired(required = false)
+    private com.manacommunity.api.socialcircle.repository.KittyPartyExpenseShareRepository kittyExpenseShareRepo;
+
     @Value("${app.cfbos.ledger.bank-account-code:1110}")
     private String bankAccountCode;
 
@@ -64,7 +70,7 @@ public class PaymentLedgerPostingListener {
                 SourceModule sourceModule = CanonicalLedgerPostingService.toSourceModule(order.getReferenceType());
                 boolean clearReceivable = order.getReferenceType() == PaymentReferenceType.MAINTENANCE_BILL;
 
-                canonicalPostingService.postOrSkipIfUninitialized(FinancialPostingCommand.builder()
+                var postedOpt = canonicalPostingService.postOrSkipIfUninitialized(FinancialPostingCommand.builder()
                         .communityId(order.getCommunityId())
                         .sourceModule(sourceModule)
                         .sourceDocumentType(event.getGateway().name() + "_ORDER")
@@ -79,6 +85,7 @@ public class PaymentLedgerPostingListener {
                         .narration(event.getNarration())
                         .clearReceivable(clearReceivable)
                         .build());
+                postedOpt.ifPresent(je -> linkJournalEntryToSocialCircle(order, je.getId()));
                 return;
             }
 
@@ -142,6 +149,20 @@ public class PaymentLedgerPostingListener {
             // Ledger failures are logged but must never affect payment status.
             log.error("[LEDGER] Failed to post journal for {} order={}: {}",
                     event.getGateway(), event.getGatewayOrderId(), e.getMessage(), e);
+        }
+    }
+
+    private void linkJournalEntryToSocialCircle(com.manacommunity.api.payments.entity.PaymentOrder order, Long journalEntryId) {
+        if (order.getReferenceType() == PaymentReferenceType.KITTY_VENDOR_BOOKING && kittyVendorBookingRepo != null) {
+            kittyVendorBookingRepo.findById(order.getReferenceId()).ifPresent(booking -> {
+                booking.setJournalEntryId(journalEntryId);
+                kittyVendorBookingRepo.save(booking);
+            });
+        } else if (order.getReferenceType() == PaymentReferenceType.KITTY_EXPENSE_SHARE && kittyExpenseShareRepo != null) {
+            kittyExpenseShareRepo.findById(order.getReferenceId()).ifPresent(share -> {
+                share.setJournalEntryId(journalEntryId);
+                kittyExpenseShareRepo.save(share);
+            });
         }
     }
 }

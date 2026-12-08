@@ -2,8 +2,20 @@ package com.manacommunity.api.iot.edge.service;
 
 import com.manacommunity.api.iot.edge.entity.PrepaidMeterAccount;
 import com.manacommunity.api.iot.edge.repository.PrepaidMeterAccountRepository;
+import com.manacommunity.api.model.NotificationCategory;
+import com.manacommunity.api.model.NotificationPriority;
+import com.manacommunity.api.model.NotificationType;
+import com.manacommunity.api.model.ReferenceType;
+import com.manacommunity.api.notification.orchestrator.NotificationDtos;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums;
+import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
+import com.manacommunity.api.service.NotificationManagementService;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.platform.websocket.IoTAlertsRedisPublisher;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.retry.annotation.Retryable;
@@ -14,7 +26,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -22,6 +36,18 @@ import java.util.List;
 public class PrepaidMeterDeductionService {
 
     private final PrepaidMeterAccountRepository accountRepository;
+
+    @Autowired(required = false)
+    private IoTAlertsRedisPublisher iotAlertsRedisPublisher;
+
+    @Autowired(required = false)
+    private AppUserRepository userRepository;
+
+    @Autowired(required = false)
+    private NotificationManagementService notificationManagementService;
+
+    @Autowired(required = false)
+    private UnifiedNotificationService unifiedNotificationService;
 
     private static final int MAX_RETRIES = 3;
 
@@ -102,6 +128,24 @@ public class PrepaidMeterDeductionService {
 
         accountRepository.save(account);
 
+        if (disconnectTriggered) {
+            dispatchMeterRelayCommand(account, "DISCONNECT_RELAY", "Prepaid balance exhausted");
+            notifyFlatResidents(account,
+                    "Prepaid Meter Disconnected",
+                    "Prepaid meter for unit " + account.getUnitNumber()
+                            + " has been disconnected (balance ₹" + newBalance.setScale(2, RoundingMode.HALF_UP)
+                            + "). Please recharge to restore supply.",
+                    true);
+        } else if (lowBalanceTriggered) {
+            dispatchMeterRelayCommand(account, "LOW_BALANCE_WARNING", "Balance below threshold");
+            notifyFlatResidents(account,
+                    "Low Prepaid Meter Balance",
+                    "Prepaid meter balance for unit " + account.getUnitNumber()
+                            + " is ₹" + newBalance.setScale(2, RoundingMode.HALF_UP)
+                            + " (below threshold ₹" + account.getLowBalanceThreshold() + "). Please top up soon.",
+                    false);
+        }
+
         String message = "Deducted " + cost + " for " + deltaConsumption + " units";
         if (lowBalanceTriggered) message += " [LOW BALANCE ALERT]";
         if (disconnectTriggered) message += " [DISCONNECTED]";
@@ -115,6 +159,7 @@ public class PrepaidMeterDeductionService {
         PrepaidMeterAccount account = accountRepository.findByMeterId(meterId)
                 .orElseThrow(() -> new IllegalArgumentException("No prepaid account for meter: " + meterId));
 
+        boolean wasDisconnected = Boolean.TRUE.equals(account.getIsDisconnected());
         account.setBalance(account.getBalance().add(amount));
 
         if (account.getBalance().compareTo(account.getLowBalanceThreshold()) > 0) {
@@ -124,7 +169,96 @@ public class PrepaidMeterDeductionService {
             account.setIsDisconnected(false);
         }
 
-        return accountRepository.save(account);
+        PrepaidMeterAccount saved = accountRepository.save(account);
+        if (wasDisconnected && !Boolean.TRUE.equals(saved.getIsDisconnected())) {
+            dispatchMeterRelayCommand(saved, "RECONNECT_RELAY", "Balance restored via recharge");
+            notifyFlatResidents(saved,
+                    "Prepaid Meter Reconnected",
+                    "Meter for unit " + saved.getUnitNumber()
+                            + " reconnected. New balance: ₹" + saved.getBalance().setScale(2, RoundingMode.HALF_UP) + ".",
+                    false);
+        }
+        return saved;
+    }
+
+    private void dispatchMeterRelayCommand(PrepaidMeterAccount account, String action, String reason) {
+        if (iotAlertsRedisPublisher == null || account.getCommunityId() == null) return;
+        try {
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("eventType", "PREPAID_METER_RELAY");
+            payload.put("action", action);
+            payload.put("meterId", account.getMeterId());
+            payload.put("unitNumber", account.getUnitNumber() != null ? account.getUnitNumber() : "");
+            payload.put("balance", account.getBalance());
+            payload.put("threshold", account.getLowBalanceThreshold());
+            payload.put("disconnected", Boolean.TRUE.equals(account.getIsDisconnected()));
+            payload.put("reason", reason);
+            payload.put("timestamp", Instant.now().toString());
+            iotAlertsRedisPublisher.publishAlert(account.getCommunityId(), payload);
+        } catch (Exception ex) {
+            log.warn("Failed to publish meter relay command {} for meter {}: {}", action, account.getMeterId(), ex.getMessage());
+        }
+    }
+
+    private void notifyFlatResidents(PrepaidMeterAccount account, String title, String body, boolean critical) {
+        if (userRepository == null || account.getCommunityId() == null
+                || account.getUnitNumber() == null || account.getUnitNumber().isBlank()) {
+            return;
+        }
+        try {
+            List<AppUser> residents = userRepository.findByCommunityIdAndFlatNoQuery(
+                    account.getCommunityId(), account.getUnitNumber().trim());
+            for (AppUser resident : residents) {
+                if (resident == null || resident.getId() == null) continue;
+                if (notificationManagementService != null) {
+                    try {
+                        notificationManagementService.createNotification(
+                                resident.getId(),
+                                NotificationType.GENERAL,
+                                NotificationCategory.COMMUNITY,
+                                title,
+                                body,
+                                "/meters",
+                                ReferenceType.COMMUNITY,
+                                account.getMeterId(),
+                                critical ? NotificationPriority.URGENT : NotificationPriority.HIGH,
+                                null,
+                                account.getCommunityId()
+                        );
+                    } catch (Exception ex) {
+                        log.warn("Failed to persist meter alert for user {}: {}", resident.getId(), ex.getMessage());
+                    }
+                }
+                if (unifiedNotificationService != null) {
+                    try {
+                        Map<String, Object> data = Map.of(
+                                "type", critical ? "METER_DISCONNECTED" : "METER_LOW_BALANCE",
+                                "meterId", account.getMeterId(),
+                                "unitNumber", account.getUnitNumber()
+                        );
+                        var req = NotificationDtos.UnifiedNotificationRequest.builder()
+                                .recipientUserId(resident.getId())
+                                .category(NotificationEnums.NotificationCategory.FINANCIAL_BILLING)
+                                .priority(critical ? NotificationEnums.NotificationPriority.CRITICAL
+                                        : NotificationEnums.NotificationPriority.HIGH)
+                                .strategy(NotificationEnums.DeliveryStrategy.PREFERENCE_BASED)
+                                .explicitChannels(List.of(
+                                        NotificationEnums.NotificationChannel.IN_APP,
+                                        NotificationEnums.NotificationChannel.PUSH))
+                                .title(title)
+                                .body(body)
+                                .data(data)
+                                .actionUrl("/meters")
+                                .build();
+                        unifiedNotificationService.orchestrate(req);
+                    } catch (Exception ex) {
+                        log.warn("Failed to push meter alert for user {}: {}", resident.getId(), ex.getMessage());
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to resolve residents for meter {} alert: {}", account.getMeterId(), ex.getMessage());
+        }
     }
 
     public List<PrepaidMeterAccount> getAccountsByCommunity(Long communityId) {

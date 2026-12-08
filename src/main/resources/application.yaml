@@ -52,6 +52,24 @@ mana:
     # secret (>= 32 bytes of entropy). If unset, no code is issued or accepted.
     # Rotating it invalidates codes already shown, which expire in minutes anyway.
     id-secret: ${MANA_GATE_ID_SECRET:}
+  health:
+    providers:
+      oauth-state-secret: ${WEARABLE_OAUTH_STATE_SECRET:}
+      fitbit:
+        client-id: ${FITBIT_CLIENT_ID:}
+        client-secret: ${FITBIT_CLIENT_SECRET:}
+        webhook-verification-secret: ${FITBIT_WEBHOOK_SECRET:}
+        auth-url: ${FITBIT_AUTH_URL:https://www.fitbit.com/oauth2/authorize}
+        token-url: ${FITBIT_TOKEN_URL:https://api.fitbit.com/oauth2/token}
+        api-base-url: ${FITBIT_API_BASE_URL:https://api.fitbit.com}
+        scopes: ${FITBIT_SCOPES:activity heartrate oxygen_saturation sleep}
+      google-fit:
+        client-id: ${GOOGLE_FIT_CLIENT_ID:}
+        client-secret: ${GOOGLE_FIT_CLIENT_SECRET:}
+        auth-url: ${GOOGLE_FIT_AUTH_URL:https://accounts.google.com/o/oauth2/v2/auth}
+        token-url: ${GOOGLE_FIT_TOKEN_URL:https://oauth2.googleapis.com/token}
+        api-base-url: ${GOOGLE_FIT_API_BASE_URL:https://www.googleapis.com/fitness/v1}
+        scopes: ${GOOGLE_FIT_SCOPES:https://www.googleapis.com/auth/fitness.activity.read https://www.googleapis.com/auth/fitness.heart_rate.read https://www.googleapis.com/auth/fitness.sleep.read}
 
 spring:
   application:

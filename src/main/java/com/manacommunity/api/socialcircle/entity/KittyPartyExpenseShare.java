@@ -42,6 +42,27 @@ public class KittyPartyExpenseShare {
     @Column(name = "settlement_ref", length = 150)
     private String settlementRef;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
+    @Column(name = "circle_id")
+    private Long circleId;
+
+    @Column(name = "kitty_event_id")
+    private Long kittyEventId;
+
+    @Column(name = "payment_order_id")
+    private Long paymentOrderId;
+
+    @Column(name = "journal_entry_id")
+    private Long journalEntryId;
+
+    @Column(name = "payment_mode", length = 30)
+    private String paymentMode;
+
+    @Column(name = "idempotency_key", length = 80)
+    private String idempotencyKey;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
