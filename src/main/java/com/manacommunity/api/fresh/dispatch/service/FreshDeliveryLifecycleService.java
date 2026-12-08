@@ -163,4 +163,37 @@ public class FreshDeliveryLifecycleService {
         }
         return count;
     }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getAttemptsForOrder(Long orderId) {
+        return attemptLogRepository.findByOrderIdOrderByCreatedAtDesc(orderId)
+                .stream()
+                .map(this::toAttemptMap)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getAllAttemptLogs() {
+        return attemptLogRepository.findAllByOrderByCreatedAtDesc()
+                .stream()
+                .map(this::toAttemptMap)
+                .toList();
+    }
+
+    private Map<String, Object> toAttemptMap(FreshDeliveryAttemptLog entry) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", entry.getId());
+        m.put("orderId", entry.getOrder() != null ? entry.getOrder().getId() : null);
+        m.put("orderNumber", entry.getOrder() != null ? entry.getOrder().getOrderNumber() : null);
+        m.put("fulfilmentGroupId", entry.getFulfilmentGroup() != null ? entry.getFulfilmentGroup().getId() : null);
+        m.put("isPerishable", entry.getIsPerishable());
+        m.put("callAttempts", entry.getCallAttempts());
+        m.put("doorWaitMinutes", entry.getDoorWaitMinutes());
+        m.put("status", entry.getStatus() != null ? entry.getStatus().name() : null);
+        m.put("failureReason", entry.getFailureReason());
+        m.put("failedAt", entry.getFailedAt() != null ? entry.getFailedAt().toString() : null);
+        m.put("nextRetryAt", entry.getNextRetryAt() != null ? entry.getNextRetryAt().toString() : null);
+        m.put("autoRefundTriggered", entry.getAutoRefundTriggered());
+        return m;
+    }
 }

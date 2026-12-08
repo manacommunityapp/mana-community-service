@@ -37,9 +37,12 @@ public class FreshSubstitutionController {
     }
 
     @PostMapping("/{offerRef}/respond")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<FreshSubstitutionOffer> respond(
             @PathVariable String offerRef,
-            @RequestBody Map<String, String> body) {
-        return ResponseEntity.ok(substitutionService.respondToOffer(offerRef, body.get("decision")));
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(substitutionService.respondToOffer(
+                offerRef, body.get("decision"), principal != null ? principal.getId() : null));
     }
 }

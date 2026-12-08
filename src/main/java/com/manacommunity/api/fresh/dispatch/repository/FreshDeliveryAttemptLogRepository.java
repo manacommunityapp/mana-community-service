@@ -9,5 +9,7 @@ import java.util.Optional;
 
 public interface FreshDeliveryAttemptLogRepository extends JpaRepository<FreshDeliveryAttemptLog, Long> {
     Optional<FreshDeliveryAttemptLog> findTopByOrderIdOrderByCreatedAtDesc(Long orderId);
+    List<FreshDeliveryAttemptLog> findByOrderIdOrderByCreatedAtDesc(Long orderId);
+    List<FreshDeliveryAttemptLog> findAllByOrderByCreatedAtDesc();
     List<FreshDeliveryAttemptLog> findByStatusAndFailedAtBefore(FreshDeliveryAttemptLog.AttemptStatus status, Instant cutoff);
 }

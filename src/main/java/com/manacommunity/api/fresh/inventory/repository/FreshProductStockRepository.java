@@ -35,6 +35,10 @@ public interface FreshProductStockRepository extends JpaRepository<FreshProductS
     @Query("UPDATE FreshProductStock s SET s.reservedQty = s.reservedQty - :qty, s.updatedAt = instant WHERE s.skuId = :skuId AND s.location.id = :locationId AND s.reservedQty >= :qty")
     int commitReservedAtomic(@Param("skuId") String skuId, @Param("locationId") Long locationId, @Param("qty") BigDecimal qty);
 
+    @Modifying
+    @Query("UPDATE FreshProductStock s SET s.availableQty = s.availableQty + :qty, s.updatedAt = instant WHERE s.skuId = :skuId AND s.location.id = :locationId")
+    int restoreAvailableAtomic(@Param("skuId") String skuId, @Param("locationId") Long locationId, @Param("qty") BigDecimal qty);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM FreshProductStock s WHERE s.vendorProduct.id = :vendorProductId AND s.location.id = :locationId")
     Optional<FreshProductStock> lockByProductAndLocation(@Param("vendorProductId") Long vendorProductId, @Param("locationId") Long locationId);

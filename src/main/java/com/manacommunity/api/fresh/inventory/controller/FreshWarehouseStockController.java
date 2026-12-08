@@ -32,6 +32,11 @@ public class FreshWarehouseStockController {
         return ResponseEntity.ok(stockService.getStockForSku(skuId));
     }
 
+    @GetMapping("/location/{locationId}")
+    public ResponseEntity<List<FreshProductStock>> getStockByLocation(@PathVariable Long locationId) {
+        return ResponseEntity.ok(stockService.getStockByLocation(locationId));
+    }
+
     @PostMapping("/upsert")
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
     public ResponseEntity<FreshProductStock> upsertStock(@RequestBody Map<String, Object> body) {

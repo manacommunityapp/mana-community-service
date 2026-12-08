@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -176,6 +177,89 @@ public class FreshCityService {
 
     public List<com.manacommunity.api.fresh.city.model.FreshSector> getSectorsByZone(Long zoneId) {
         return sectorRepository != null ? sectorRepository.findByZoneIdAndIsActiveTrue(zoneId) : List.of();
+    }
+
+    @Transactional(readOnly = true)
+    public List<java.util.Map<String, Object>> getFulfilmentLocations(Long cityId) {
+        if (locationRepository == null) return List.of();
+        var locs = cityId != null ? locationRepository.findByCityId(cityId) : locationRepository.findAll();
+        return locs.stream().map(this::mapLocation).toList();
+    }
+
+    @Transactional
+    public java.util.Map<String, Object> createFulfilmentLocation(
+            Long cityId, Long zoneId, String name, String locationTypeStr,
+            String addressLine1, String postalCode, Double latitude, Double longitude,
+            String contactPerson, String contactPhone) {
+        if (locationRepository == null) {
+            throw new IllegalStateException("Fulfilment location repository unavailable.");
+        }
+        FreshCity city = cityRepository.findById(cityId)
+                .orElseThrow(() -> new IllegalArgumentException("City not found: " + cityId));
+        FreshServiceZone zone = zoneId != null
+                ? zoneRepository.findById(zoneId).orElseThrow(() -> new IllegalArgumentException("ServiceZone not found: " + zoneId))
+                : null;
+        com.manacommunity.api.fresh.city.model.FulfilmentLocationType locType = locationTypeStr != null
+                ? com.manacommunity.api.fresh.city.model.FulfilmentLocationType.valueOf(locationTypeStr.toUpperCase())
+                : com.manacommunity.api.fresh.city.model.FulfilmentLocationType.MANA_HUB;
+
+        var loc = locationRepository.save(com.manacommunity.api.fresh.city.model.FreshFulfilmentLocation.builder()
+                .city(city)
+                .zone(zone)
+                .name(name)
+                .locationType(locType)
+                .addressLine1(addressLine1)
+                .postalCode(postalCode)
+                .latitude(latitude)
+                .longitude(longitude)
+                .contactPerson(contactPerson)
+                .contactPhone(contactPhone)
+                .isActive(true)
+                .build());
+        return mapLocation(loc);
+    }
+
+    @Transactional
+    public List<String> addPostalCodesToZone(Long zoneId, List<String> postalCodes) {
+        FreshServiceZone zone = zoneRepository.findById(zoneId)
+                .orElseThrow(() -> new IllegalArgumentException("ServiceZone not found: " + zoneId));
+        List<String> added = new java.util.ArrayList<>();
+        if (postalCodes == null) return added;
+        Set<String> existing = zone.getPostalCodes().stream()
+                .map(FreshServiceZonePostalCode::getPostalCode)
+                .collect(Collectors.toSet());
+        for (String code : postalCodes) {
+            if (code == null || code.isBlank()) continue;
+            String clean = code.trim();
+            if (existing.contains(clean)) continue;
+            FreshServiceZonePostalCode entry = postalCodeRepository.save(FreshServiceZonePostalCode.builder()
+                    .zone(zone)
+                    .postalCode(clean)
+                    .build());
+            zone.getPostalCodes().add(entry);
+            existing.add(clean);
+            added.add(clean);
+        }
+        return added;
+    }
+
+    private java.util.Map<String, Object> mapLocation(com.manacommunity.api.fresh.city.model.FreshFulfilmentLocation l) {
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("id", l.getId());
+        m.put("name", l.getName());
+        m.put("locationType", l.getLocationType() != null ? l.getLocationType().name() : null);
+        m.put("cityId", l.getCity() != null ? l.getCity().getId() : null);
+        m.put("cityName", l.getCity() != null ? l.getCity().getName() : null);
+        m.put("zoneId", l.getZone() != null ? l.getZone().getId() : null);
+        m.put("zoneName", l.getZone() != null ? l.getZone().getName() : null);
+        m.put("addressLine1", l.getAddressLine1());
+        m.put("postalCode", l.getPostalCode());
+        m.put("latitude", l.getLatitude());
+        m.put("longitude", l.getLongitude());
+        m.put("contactPerson", l.getContactPerson());
+        m.put("contactPhone", l.getContactPhone());
+        m.put("isActive", l.getIsActive());
+        return m;
     }
 
     @Transactional
