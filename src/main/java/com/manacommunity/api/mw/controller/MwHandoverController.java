@@ -25,7 +25,7 @@ public class MwHandoverController {
     private final LoggedInUserService loggedInUserService;
     private final HrEmployeeService employeeService;
 
-    @PostMapping("/orgs/{orgId}/handovers")
+    @PostMapping({"/orgs/{orgId}/handovers", "/{orgId}/handovers"})
     public ResponseEntity<?> createHandover(
             @PathVariable Long orgId,
             @RequestBody CreateHandoverRequest req,
@@ -35,7 +35,7 @@ public class MwHandoverController {
         return ResponseEntity.ok(handoverService.createHandover(orgId, req));
     }
 
-    @PutMapping("/orgs/{orgId}/handovers/{handoverId}/acknowledge")
+    @PutMapping({"/orgs/{orgId}/handovers/{handoverId}/acknowledge", "/{orgId}/handovers/{handoverId}/acknowledge"})
     public ResponseEntity<?> acknowledgeHandover(
             @PathVariable Long orgId,
             @PathVariable Long handoverId,
@@ -45,7 +45,7 @@ public class MwHandoverController {
         return ResponseEntity.ok(handoverService.acknowledgeHandover(orgId, handoverId));
     }
 
-    @GetMapping("/orgs/{orgId}/handovers")
+    @GetMapping({"/orgs/{orgId}/handovers", "/{orgId}/handovers"})
     public ResponseEntity<?> getHandovers(
             @PathVariable Long orgId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
@@ -55,7 +55,7 @@ public class MwHandoverController {
         return ResponseEntity.ok(handoverService.getHandovers(orgId, date));
     }
 
-    @GetMapping("/orgs/{orgId}/handovers/pending")
+    @GetMapping({"/orgs/{orgId}/handovers/pending", "/{orgId}/handovers/pending"})
     public ResponseEntity<?> getPendingAcknowledgements(
             @PathVariable Long orgId,
             @RequestParam Long employeeId,

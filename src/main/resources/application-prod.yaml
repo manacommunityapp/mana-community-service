@@ -160,3 +160,20 @@ app:
     rights-request:
       max-per-day: ${APP_RIGHTS_MAX_PER_DAY:5}
       window-hours: ${APP_RIGHTS_WINDOW_HOURS:24}
+
+  # ── Payment Gateways (override base application.yaml placeholders in prod) ──
+  razorpay:
+    enabled: ${RAZORPAY_ENABLED:false}
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+    currency: ${RAZORPAY_CURRENCY:INR}
+
+  cashfree:
+    enabled: ${CASHFREE_ENABLED:false}
+    app-id: ${CASHFREE_APP_ID:}
+    secret-key: ${CASHFREE_SECRET_KEY:}
+    webhook-secret: ${CASHFREE_WEBHOOK_SECRET:}
+    base-url: ${CASHFREE_BASE_URL:https://api.cashfree.com/pg}
+    api-version: ${CASHFREE_API_VERSION:2022-09-01}
+    currency: ${CASHFREE_CURRENCY:INR}
