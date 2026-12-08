@@ -19,8 +19,13 @@ import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.AuditService;
 import com.manacommunity.api.user.model.AppUser;
 import jakarta.transaction.Transactional;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -44,6 +49,9 @@ public class MarketBazaarService {
     private final ObjectProvider<CashfreePaymentService> cashfreePaymentService;
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     public List<EventResponse> listEvents(AppUser user, String query, String city, String category, int page, int size) {
         Long communityId = communityId(user);
@@ -238,6 +246,26 @@ public class MarketBazaarService {
         booking.getApplication().setStatus("CONFIRMED");
         booking.getStall().setStatus("BOOKED");
         auditService.record(AuditAction.MARKET_BOOKING_CONFIRMED, AuditModule.MARKETPLACE, "MarketBooking", String.valueOf(booking.getId()), "PAYMENT_PENDING", "CONFIRMED");
+        if (eventPublisher != null && booking.getAmount() != null && booking.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+            Long communityId = booking.getApplication() != null
+                    && booking.getApplication().getEvent() != null
+                    && booking.getApplication().getEvent().getEvent() != null
+                    && booking.getApplication().getEvent().getEvent().getCommunity() != null
+                    ? booking.getApplication().getEvent().getEvent().getCommunity().getId()
+                    : null;
+            if (communityId != null) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(SourceModule.MARKETPLACE)
+                        .sourceDocumentType("MARKET_STALL_BOOKING")
+                        .sourceDocumentId(booking.getId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .baseAmount(booking.getAmount())
+                        .entryDate(LocalDate.now())
+                        .narration("Market bazaar stall booking #" + booking.getId() + " confirmed")
+                        .build()));
+            }
+        }
     }
 
     private EventResponse eventResponse(CommunityMarketEvent market) {

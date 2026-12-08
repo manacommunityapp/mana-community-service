@@ -1,5 +1,8 @@
 package com.manacommunity.api.fresh.dispatch.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.fresh.dispatch.dto.*;
 import com.manacommunity.api.fresh.dispatch.model.*;
 import com.manacommunity.api.fresh.dispatch.repository.*;
@@ -17,6 +20,8 @@ import com.manacommunity.api.security.AuditAction;
 import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.AuditService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +50,15 @@ public class FreshDispatchSettlementService {
     private final AppUserRepository userRepository;
     private final AuditService auditService;
     private final com.manacommunity.api.fresh.vendor.repository.FreshCommissionStructureRepository commissionRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private com.manacommunity.api.commerce.core.repository.CommerceOrderRepository commerceOrderRepository;
+
+    @Autowired(required = false)
+    private com.manacommunity.api.finance.cod.CodCollectionService codCollectionService;
 
     // ----- Purchase Orders (Demand Aggregation) -----
 
@@ -184,6 +198,28 @@ public class FreshDispatchSettlementService {
         }
         if (req.getHandoverStatus() == HandoverStatus.DELIVERED) {
             item.setDeliveredAt(Instant.now());
+            if (item.getCommerceOrderId() != null && commerceOrderRepository != null) {
+                commerceOrderRepository.findById(item.getCommerceOrderId()).ifPresent(order -> {
+                    if ("COD".equalsIgnoreCase(order.getPaymentMethod())
+                            && !"PAID".equalsIgnoreCase(order.getPaymentStatus())) {
+                        order.setPaymentStatus("PAID");
+                        commerceOrderRepository.save(order);
+                        if (codCollectionService != null && order.getCommunity() != null) {
+                            FreshDeliveryBatch batch = item.getDeliveryBatch();
+                            AppUser runner = batch != null ? batch.getAssignedRunner() : null;
+                            codCollectionService.recordCodCollected(
+                                    order.getCommunity().getId(),
+                                    "FRESH",
+                                    order.getId(),
+                                    order.getOrderNumber(),
+                                    runner != null ? runner.getId() : null,
+                                    runner != null ? runner.getFullName() : null,
+                                    batch != null ? batch.getId() : null,
+                                    order.getTotalAmount());
+                        }
+                    }
+                });
+            }
         }
         deliveryItemRepository.save(item);
         return toDeliveryItemDto(item);
@@ -267,6 +303,8 @@ public class FreshDispatchSettlementService {
             auditService.record(AuditAction.FRESH_SETTLEMENT_APPROVED, AuditModule.FRESH_COMMERCE,
                     "FreshVendorSettlement", s.getSettlementReference(), SettlementStatus.PENDING.name(), SettlementStatus.APPROVED.name());
         }
+        publishFreshSettlementPosting(s, FinancialPostingCommand.PostingType.EXPENSE_INCURRED,
+                "FRESH_VENDOR_SETTLEMENT_APPROVED", "Fresh vendor settlement approved: " + s.getSettlementReference());
 
         return toSettlementDto(s);
     }
@@ -287,8 +325,35 @@ public class FreshDispatchSettlementService {
             auditService.record(AuditAction.FRESH_SETTLEMENT_PROCESSED, AuditModule.FRESH_COMMERCE,
                     "FreshVendorSettlement", s.getSettlementReference(), SettlementStatus.APPROVED.name(), SettlementStatus.PROCESSED.name());
         }
+        publishFreshSettlementPosting(s, FinancialPostingCommand.PostingType.EXPENSE_PAID,
+                "FRESH_VENDOR_SETTLEMENT_PAID",
+                "Fresh vendor settlement paid: " + s.getSettlementReference()
+                        + (req.getPayoutUtrReference() != null ? " (" + req.getPayoutUtrReference() + ")" : ""));
 
         return toSettlementDto(s);
+    }
+
+    private void publishFreshSettlementPosting(
+            FreshVendorSettlement s,
+            FinancialPostingCommand.PostingType postingType,
+            String docType,
+            String narration) {
+        Long communityId = (s.getVendor() != null && s.getVendor().getCommunity() != null)
+                ? s.getVendor().getCommunity().getId() : null;
+        if (eventPublisher == null || communityId == null || s.getId() == null
+                || s.getNetPayableAmount() == null || s.getNetPayableAmount().signum() <= 0) {
+            return;
+        }
+        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                .communityId(communityId)
+                .sourceModule(SourceModule.MANA_FRESH)
+                .sourceDocumentType(docType)
+                .sourceDocumentId(s.getId())
+                .postingType(postingType)
+                .baseAmount(s.getNetPayableAmount())
+                .entryDate(LocalDate.now())
+                .narration(narration)
+                .build()));
     }
 
     public List<VendorSettlementDto> getSettlementsByVendor(Long vendorId) {

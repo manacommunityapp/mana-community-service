@@ -2,8 +2,12 @@ package com.manacommunity.api.fresh.pilot.service;
 
 import com.manacommunity.api.fresh.catalog.model.*;
 import com.manacommunity.api.fresh.catalog.repository.*;
+import com.manacommunity.api.fresh.city.model.*;
+import com.manacommunity.api.fresh.city.repository.*;
 import com.manacommunity.api.fresh.dispatch.model.*;
 import com.manacommunity.api.fresh.dispatch.repository.*;
+import com.manacommunity.api.fresh.inventory.model.FreshProductStock;
+import com.manacommunity.api.fresh.inventory.repository.FreshProductStockRepository;
 import com.manacommunity.api.fresh.pilot.dto.FreshPilotMetricsDto;
 import com.manacommunity.api.fresh.processing.model.*;
 import com.manacommunity.api.fresh.processing.repository.*;
@@ -21,6 +25,7 @@ import com.manacommunity.api.vendor.entity.VmsVendor;
 import com.manacommunity.api.vendor.repository.VmsVendorRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,6 +60,13 @@ public class FreshPilotDataSeeder {
     private final FreshDeliveryBatchRepository deliveryBatchRepository;
     private final FreshDeliveryItemRepository deliveryItemRepository;
     private final FreshVendorSettlementRepository settlementRepository;
+
+    @Autowired(required = false) private FreshCityRepository cityRepository;
+    @Autowired(required = false) private FreshServiceZoneRepository serviceZoneRepository;
+    @Autowired(required = false) private FreshServiceZonePostalCodeRepository postalCodeRepository;
+    @Autowired(required = false) private FreshFulfilmentLocationRepository fulfilmentLocationRepository;
+    @Autowired(required = false) private FreshProductStockRepository productStockRepository;
+    @Autowired(required = false) private FreshVendorServiceAreaRepository vendorServiceAreaRepository;
 
     @Transactional
     public Map<String, Object> seedStage12PilotData() {
@@ -156,6 +168,17 @@ public class FreshPilotDataSeeder {
 
         // 15. Seed Weekly Settlement
         seedSettlement(vBatters, "SETTL-PILOT-2026-W44", new BigDecimal("14500.00"), new BigDecimal("1450.00"), new BigDecimal("13050.00"));
+
+        // 16. Seed City, Service Zone, Hubs, Service Areas & Initial Stock so Storefront & OrderRouter work end-to-end
+        seedCityZoneHubsAndStock(
+                List.of(comm1, comm2, comm3),
+                List.of(vProduce, vBatters, vCuts, vWellness, vDairy),
+                List.of(
+                        Map.entry(pIdly, varIdly),
+                        Map.entry(pMillet, varMillet),
+                        Map.entry(pCuts, varCuts),
+                        Map.entry(pSalad, varSalad)
+                ));
 
         log.info("✓ Mana Fresh Stage 12 Pilot Operations Seeding completed successfully!");
 
@@ -302,14 +325,138 @@ public class FreshPilotDataSeeder {
 
     private void seedCatalogProfile(VendorProduct product, FreshVendorCapabilityType type, int shelfLife, String storage, boolean organic) {
         if (catalogProfileRepository.findByVendorProductId(product.getId()).isEmpty()) {
+            FreshCategory freshCat = switch (type) {
+                case BATTER_MANUFACTURER -> FreshCategory.FRESH_BATTERS;
+                case FRESH_CUT_PROCESSOR -> FreshCategory.CUT_VEGETABLES;
+                case FRUIT_SUPPLIER -> FreshCategory.FRUITS;
+                case DAIRY_VENDOR -> FreshCategory.DAIRY;
+                default -> FreshCategory.VEGETABLES;
+            };
             FreshProductCatalogProfile profile = FreshProductCatalogProfile.builder()
                     .vendorProduct(product)
                     .capabilityType(type)
+                    .freshCategory(freshCat)
                     .shelfLifeHours(shelfLife)
                     .storageInstruction(storage)
                     .isOrganic(organic)
                     .build();
             catalogProfileRepository.save(profile);
+        }
+    }
+
+    private void seedCityZoneHubsAndStock(
+            List<Community> communities,
+            List<VmsVendor> vendors,
+            List<Map.Entry<VendorProduct, VendorProductVariant>> productVariants) {
+        if (cityRepository == null || serviceZoneRepository == null || fulfilmentLocationRepository == null) {
+            return;
+        }
+        FreshCity blr = cityRepository.findByCode("BLR").orElseGet(() -> cityRepository.save(FreshCity.builder()
+                .code("BLR")
+                .name("Bengaluru")
+                .state("Karnataka")
+                .operatingHours("06:00-23:00")
+                .defaultCutoffTime(java.time.LocalTime.of(22, 0))
+                .allowedPaymentMethods("WALLET,UPI,CARD,COD")
+                .isActive(true)
+                .build()));
+
+        FreshServiceZone eastZone = serviceZoneRepository.findByCityIdAndIsActiveTrue(blr.getId()).stream()
+                .filter(z -> "BLR-EAST".equalsIgnoreCase(z.getCode()))
+                .findFirst()
+                .orElseGet(() -> serviceZoneRepository.save(FreshServiceZone.builder()
+                        .city(blr)
+                        .name("Bengaluru East (Whitefield & Panathur)")
+                        .code("BLR-EAST")
+                        .deliveryCutoffTime(java.time.LocalTime.of(22, 0))
+                        .minOrderAmount(new BigDecimal("99.00"))
+                        .deliveryFee(new BigDecimal("25.00"))
+                        .freeDeliveryAbove(new BigDecimal("499.00"))
+                        .estimatedDeliveryMinutes(45)
+                        .isActive(true)
+                        .build()));
+
+        if (postalCodeRepository != null) {
+            for (String pin : List.of("560066", "560103", "560024")) {
+                if (postalCodeRepository.findByPostalCode(pin).stream()
+                        .noneMatch(p -> p.getZone() != null && Objects.equals(p.getZone().getId(), eastZone.getId()))) {
+                    postalCodeRepository.save(FreshServiceZonePostalCode.builder()
+                            .zone(eastZone)
+                            .postalCode(pin)
+                            .locality("Bengaluru Pilot Cluster")
+                            .build());
+                }
+            }
+        }
+
+        for (Community comm : communities) {
+            if (comm != null && comm.getServiceZone() == null) {
+                comm.setServiceZone(eastZone);
+                communityRepository.save(comm);
+            }
+            if (vendorServiceAreaRepository != null && comm != null) {
+                for (VmsVendor v : vendors) {
+                    if (v != null && v.getId() != null && comm.getId() != null) {
+                        boolean exists = vendorServiceAreaRepository.findByCommunityIdAndIsActiveTrue(comm.getId()).stream()
+                                .anyMatch(a -> a.getVendor() != null && Objects.equals(a.getVendor().getId(), v.getId()));
+                        if (!exists) {
+                            vendorServiceAreaRepository.save(FreshVendorServiceArea.builder()
+                                    .vendor(v)
+                                    .community(comm)
+                                    .isActive(true)
+                                    .build());
+                        }
+                    }
+                }
+            }
+        }
+
+        List<FreshFulfilmentLocation> existingLocs = fulfilmentLocationRepository.findByCityId(blr.getId());
+        FreshFulfilmentLocation darkStore = existingLocs.stream()
+                .filter(l -> "MANA Whitefield Dark Store".equalsIgnoreCase(l.getName()))
+                .findFirst()
+                .orElseGet(() -> fulfilmentLocationRepository.save(FreshFulfilmentLocation.builder()
+                        .city(blr)
+                        .zone(eastZone)
+                        .name("MANA Whitefield Dark Store")
+                        .locationType(FulfilmentLocationType.DARK_STORE)
+                        .addressLine1("Whitefield Main Road, Bengaluru")
+                        .postalCode("560066")
+                        .latitude(12.9698)
+                        .longitude(77.7500)
+                        .isActive(true)
+                        .build()));
+
+        if (existingLocs.stream().noneMatch(l -> "MANA Hebbal Hub".equalsIgnoreCase(l.getName()))) {
+            fulfilmentLocationRepository.save(FreshFulfilmentLocation.builder()
+                    .city(blr)
+                    .zone(eastZone)
+                    .name("MANA Hebbal Hub")
+                    .locationType(FulfilmentLocationType.MANA_HUB)
+                    .addressLine1("Bellary Road, Hebbal, Bengaluru")
+                    .postalCode("560024")
+                    .latitude(13.0358)
+                    .longitude(77.5970)
+                    .isActive(true)
+                    .build());
+        }
+
+        if (productStockRepository != null) {
+            for (Map.Entry<VendorProduct, VendorProductVariant> entry : productVariants) {
+                VendorProduct vp = entry.getKey();
+                VendorProductVariant vr = entry.getValue();
+                if (vp == null || vr == null || darkStore.getId() == null) continue;
+                if (productStockRepository.findBySkuIdAndLocationId(vr.getSku(), darkStore.getId()).isEmpty()) {
+                    productStockRepository.save(FreshProductStock.builder()
+                            .skuId(vr.getSku())
+                            .vendorProduct(vp)
+                            .location(darkStore)
+                            .availableQty(new BigDecimal("100.000"))
+                            .reservedQty(BigDecimal.ZERO)
+                            .damagedQty(BigDecimal.ZERO)
+                            .build());
+                }
+            }
         }
     }
 

@@ -2,6 +2,9 @@ package com.manacommunity.api.procurement.service;
 
 import com.manacommunity.api.accounting.dto.AccountingDtos;
 import com.manacommunity.api.accounting.service.StatutoryTaxRuleService;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.finance.entity.SocietyVendorBill;
 import com.manacommunity.api.finance.ledger.GeneralLedgerEntryService;
 import com.manacommunity.api.finance.repository.SocietyVendorBillRepository;
@@ -12,6 +15,7 @@ import com.manacommunity.api.service.BudgetService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,6 +52,9 @@ public class ThreeWayMatchingService {
 
     @Autowired(required = false)
     private SocietyVendorBillRepository vendorBillRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public MatchResult performThreeWayMatch(Long invoiceId) {
@@ -284,6 +291,20 @@ public class ThreeWayMatchingService {
                         "PROC-INV-" + invoice.getId(),
                         postDate);
             }
+        }
+        if (eventPublisher != null && invoice.getCommunityId() != null && invoice.getId() != null
+                && grossTotal.compareTo(BigDecimal.ZERO) > 0) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(invoice.getCommunityId())
+                    .sourceModule(SourceModule.VENDOR)
+                    .sourceDocumentType("PROCUREMENT_INVOICE")
+                    .sourceDocumentId(invoice.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYABLE_INVOICE_ISSUED)
+                    .baseAmount(baseAmount)
+                    .taxAmount(gstAmount)
+                    .entryDate(postDate)
+                    .narration("Procurement invoice approved: " + invoice.getInvoiceNumber())
+                    .build()));
         }
 
         if (vendorBillRepository != null && invoice.getCommunityId() != null) {

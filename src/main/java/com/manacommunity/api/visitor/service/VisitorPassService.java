@@ -69,6 +69,9 @@ public class VisitorPassService {
     @Autowired(required = false)
     private UnifiedNotificationService unifiedNotificationService;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.VisitorDecisionRedisPublisher visitorDecisionRedisPublisher;
+
     @Transactional(readOnly = true)
     public List<VisitorPassResponse> getCommunityPasses(Long communityId) {
         return repo.findByCommunityIdOrderByCreatedAtDesc(communityId)
@@ -277,35 +280,27 @@ public class VisitorPassService {
                 "Guard (" + (guard != null ? guard.getFullName() : "System") + ")",
                 "Walk-in visitor record created. Awaiting Resident approval.");
 
-        // 2. Publish VisitorArrived event via Transactional Outbox for async worker fanout
-        try {
-            Map<String, Object> arrivalPayload = Map.of(
-                    "passId", saved.getId(),
-                    "visitorName", saved.getVisitorName() != null ? saved.getVisitorName() : "",
-                    "flatNumber", saved.getFlatNumber() != null ? saved.getFlatNumber() : "",
-                    "purpose", saved.getPurpose() != null ? saved.getPurpose() : "",
-                    "gate", saved.getGateIn() != null ? saved.getGateIn() : ""
-            );
-            domainEventPublisher.publish("VISITOR_PASS", String.valueOf(saved.getId()),
-                    "VisitorArrived", arrivalPayload,
-                    saved.getCommunity() != null ? saved.getCommunity().getId() : null);
-        } catch (Exception ex) {
-            log.warn("Failed to publish VisitorArrived outbox event: {}", ex.getMessage());
-        }
+        // 2. Collect deduplicated flat resident IDs and fan out IN_APP DB + real-time STOMP/Push alerts
+        List<Long> targetUserIds = flatResidents.stream()
+                .filter(Objects::nonNull)
+                .map(AppUser::getId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
 
-        // 3. Fan out high-priority notification to ALL active residents of the flat (deduplicated)
-        Set<Long> notifiedUserIds = new LinkedHashSet<>();
-        for (AppUser target : flatResidents) {
-            if (target == null || target.getId() == null || !notifiedUserIds.add(target.getId())) {
-                continue;
-            }
+        boolean pushDispatched = false;
+        String approvalTitle = "Visitor Approval Request";
+        String approvalBody = saved.getVisitorName() + " wants to visit your flat (" + saved.getFlatNumber()
+                + "). Purpose: " + (saved.getPurpose() != null ? saved.getPurpose() : "Visit");
+
+        for (Long targetUserId : targetUserIds) {
             try {
                 notificationService.createNotification(
-                        target.getId(),
+                        targetUserId,
                         NotificationType.VISITOR_PENDING,
                         NotificationCategory.COMMUNITY,
-                        "Visitor Approval Request",
-                        saved.getVisitorName() + " wants to visit your flat (" + saved.getFlatNumber() + "). Purpose: " + saved.getPurpose(),
+                        approvalTitle,
+                        approvalBody,
                         "/visitors",
                         ReferenceType.VISITOR_PASS,
                         saved.getId(),
@@ -314,9 +309,60 @@ public class VisitorPassService {
                         saved.getCommunity() != null ? saved.getCommunity().getId() : null
                 );
             } catch (Exception e) {
-                log.error("Failed to send walk-in approval notification to resident {}: {}", target.getId(), e.getMessage());
+                log.error("Failed to create DB walk-in approval notification for resident {}: {}", targetUserId, e.getMessage());
+            }
+
+            if (unifiedNotificationService != null) {
+                try {
+                    Map<String, Object> pushData = new HashMap<>();
+                    pushData.put("type", "VISITOR_PENDING");
+                    pushData.put("passId", saved.getId());
+                    pushData.put("visitorName", saved.getVisitorName() != null ? saved.getVisitorName() : "");
+                    pushData.put("flatNumber", saved.getFlatNumber() != null ? saved.getFlatNumber() : "");
+                    pushData.put("purpose", saved.getPurpose() != null ? saved.getPurpose() : "");
+                    pushData.put("gate", saved.getGateIn() != null ? saved.getGateIn() : "");
+
+                    var notifReq = com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationRequest.builder()
+                            .recipientUserId(targetUserId)
+                            .category(com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory.GATE_ACCESS)
+                            .priority(com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationPriority.HIGH)
+                            .strategy(com.manacommunity.api.notification.orchestrator.NotificationEnums.DeliveryStrategy.PREFERENCE_BASED)
+                            .explicitChannels(List.of(
+                                    com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationChannel.IN_APP,
+                                    com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationChannel.PUSH
+                            ))
+                            .title(approvalTitle)
+                            .body(approvalBody)
+                            .data(pushData)
+                            .actionUrl("/visitors")
+                            .build();
+                    unifiedNotificationService.orchestrate(notifReq);
+                    pushDispatched = true;
+                } catch (Exception ex) {
+                    log.warn("Failed to dispatch real-time walk-in push/STOMP to resident {}: {}", targetUserId, ex.getMessage());
+                }
             }
         }
+
+        // 3. Publish VisitorArrived event via Transactional Outbox for async worker fanout & recovery
+        try {
+            Map<String, Object> arrivalPayload = new HashMap<>();
+            arrivalPayload.put("passId", saved.getId());
+            arrivalPayload.put("visitorName", saved.getVisitorName() != null ? saved.getVisitorName() : "");
+            arrivalPayload.put("flatNumber", saved.getFlatNumber() != null ? saved.getFlatNumber() : "");
+            arrivalPayload.put("purpose", saved.getPurpose() != null ? saved.getPurpose() : "");
+            arrivalPayload.put("gate", saved.getGateIn() != null ? saved.getGateIn() : "");
+            arrivalPayload.put("residentIds", targetUserIds);
+            arrivalPayload.put("pushDispatched", pushDispatched);
+            domainEventPublisher.publish("VISITOR_PASS", String.valueOf(saved.getId()),
+                    "VisitorArrived", arrivalPayload,
+                    saved.getCommunity() != null ? saved.getCommunity().getId() : null);
+        } catch (Exception ex) {
+            log.warn("Failed to publish VisitorArrived outbox event: {}", ex.getMessage());
+        }
+
+        // Broadcast new PENDING walk-in to guard consoles across all replicas
+        broadcastPassDecision(saved, toResponse(saved), guard != null ? "Guard (" + guard.getFullName() + ")" : "Guard");
 
         // 4. Auto-apply resident default "Leave at Gate" delivery preference if enabled
         if (saved.getPassType() == VisitorPass.PassType.DELIVERY
@@ -469,7 +515,8 @@ public class VisitorPassService {
     }
 
     private void broadcastPassDecision(VisitorPass pass, VisitorPassResponse response, String decidedBy) {
-        if (messagingTemplate == null || pass.getCommunity() == null) return;
+        if (pass.getCommunity() == null) return;
+        if (visitorDecisionRedisPublisher == null && messagingTemplate == null) return;
         try {
             Map<String, Object> event = Map.of(
                     "passId", pass.getId(),
@@ -478,7 +525,11 @@ public class VisitorPassService {
                     "decidedBy", decidedBy,
                     "pass", response
             );
-            messagingTemplate.convertAndSend("/topic/community." + pass.getCommunity().getId() + ".visitors", event);
+            if (visitorDecisionRedisPublisher != null) {
+                visitorDecisionRedisPublisher.publishDecision(pass.getCommunity().getId(), event);
+            } else {
+                messagingTemplate.convertAndSend("/topic/community." + pass.getCommunity().getId() + ".visitors", event);
+            }
         } catch (Exception ex) {
             log.warn("Failed to broadcast visitor decision STOMP event for pass {}: {}", pass.getId(), ex.getMessage());
         }
@@ -539,8 +590,9 @@ public class VisitorPassService {
                     .build();
         }
 
-        // 2. Replay check
-        if (qrReplayGuardService != null && qrReplayGuardService.isAlreadyUsed(verified.getJti())) {
+        // 2. Atomic claim (Redis SETNX) — eliminates the check-then-set race across concurrent guard tablets
+        long remainingTtl = verified.getExpiresAtEpochSec() - java.time.Instant.now().getEpochSecond();
+        if (qrReplayGuardService != null && !qrReplayGuardService.tryClaim(verified.getJti(), remainingTtl)) {
             Optional<VisitorPass> passOpt = repo.findByPassCode(verified.getPassCode());
             String firstCheckedIn = passOpt.map(p -> formatDt(p.getCheckedInAt())).orElse(null);
             String msg = "Already checked in" + (firstCheckedIn != null ? " at " + firstCheckedIn : "");
@@ -551,12 +603,6 @@ public class VisitorPassService {
                     .pass(passOpt.map(this::toResponse).orElse(null))
                     .firstCheckedInAt(firstCheckedIn)
                     .build();
-        }
-
-        // 3. Mark JTI as used BEFORE proceeding (closes concurrent-scan race)
-        long remainingTtl = verified.getExpiresAtEpochSec() - java.time.Instant.now().getEpochSecond();
-        if (qrReplayGuardService != null) {
-            qrReplayGuardService.markUsed(verified.getJti(), remainingTtl);
         }
 
         // 4. Perform check-in

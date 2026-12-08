@@ -10,12 +10,18 @@ import com.manacommunity.api.groupbuying.repository.GroupBuyOrderRepository;
 import com.manacommunity.api.groupbuying.repository.GroupDealRepository;
 import com.manacommunity.api.payments.entity.CashfreeOrder;
 import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -29,6 +35,9 @@ public class GroupBuyPaymentConfirmationService {
     private final CommerceOrderRepository commerceOrderRepository;
     private final CommercePaymentRepository commercePaymentRepository;
     private final CashfreeOrderRepository cashfreeOrderRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
     @Transactional
     public void confirmPayment(Long commerceOrderId, String cfOrderId, String cfPaymentId, String paymentMethod, BigDecimal amount) {
         if (commerceOrderId == null || cfOrderId == null || cfOrderId.isBlank()
@@ -158,6 +167,20 @@ public class GroupBuyPaymentConfirmationService {
         // 4. Trigger retroactive tier refunds if unlocked
         if (newTierPrice.compareTo(prevTierPrice) < 0) {
             processTierPriceDropRefunds(deal, prevTierPrice, newTierPrice);
+        }
+
+        if (eventPublisher != null && order.getCommunity() != null
+                && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(order.getCommunity().getId())
+                    .sourceModule(SourceModule.MARKETPLACE)
+                    .sourceDocumentType("GROUP_BUY_ORDER")
+                    .sourceDocumentId(order.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                    .baseAmount(order.getTotalAmount())
+                    .entryDate(LocalDate.now())
+                    .narration("Group buy payment confirmed for order " + order.getOrderNumber())
+                    .build()));
         }
 
         log.info("✓ Payment confirmed for Group Order {} (Deal: '{}', Qty: {}, Amount: ₹{})",

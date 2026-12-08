@@ -49,7 +49,8 @@ public class PayablePricing {
             PaymentReferenceType.EVENT_REGISTRATION, PaymentReferenceType.POOJA_BOOKING,
             PaymentReferenceType.AMENITY_BOOKING, PaymentReferenceType.HEALTH_BOOKING,
             PaymentReferenceType.FOOD_ORDER, PaymentReferenceType.FOOD_GROCERY_ORDER,
-            PaymentReferenceType.MARKETPLACE_ORDER, PaymentReferenceType.TRIP_SETTLEMENT);
+            PaymentReferenceType.MARKETPLACE_ORDER, PaymentReferenceType.TRIP_SETTLEMENT,
+            PaymentReferenceType.KITTY_VENDOR_BOOKING, PaymentReferenceType.KITTY_EXPENSE_SHARE);
 
     private final EventBookingRegistrationRepository eventRegistrations;
     private final ResourceBookingRepository resourceBookings;
@@ -61,6 +62,12 @@ public class PayablePricing {
     private final TripBookingRepository tripBookings;
     private final TripRepository trips;
     private final PaymentOrderRepository paymentOrders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.socialcircle.repository.KittyPartyVendorBookingRepository kittyVendorBookings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.socialcircle.repository.KittyPartyExpenseShareRepository kittyExpenseShares;
 
     /**
      * @param ownerId the member the record belongs to
@@ -135,6 +142,24 @@ public class PayablePricing {
                     .map(b -> new Payable(b.getUserId(), b.getTotalAmount(),
                             "PAID".equalsIgnoreCase(b.getPaymentStatus()),
                             "CANCELLED".equalsIgnoreCase(b.getStatus())));
+            case KITTY_VENDOR_BOOKING -> kittyVendorBookings == null ? Optional.empty()
+                    : kittyVendorBookings.findById(referenceId)
+                            .filter(b -> in(b.getCommunity(), communityId))
+                            .map(b -> new Payable(idOf(b.getBookedBy()), b.getTotalAmount(),
+                                    "PAID".equalsIgnoreCase(b.getPaymentStatus()),
+                                    "CANCELLED".equalsIgnoreCase(b.getStatus())
+                                            || "REFUNDED".equalsIgnoreCase(b.getStatus())));
+            case KITTY_EXPENSE_SHARE -> kittyExpenseShares == null ? Optional.empty()
+                    : kittyExpenseShares.findById(referenceId)
+                            .filter(s -> {
+                                Long commId = s.getCommunityId() != null ? s.getCommunityId()
+                                        : (s.getExpense() != null && s.getExpense().getCommunity() != null
+                                                ? s.getExpense().getCommunity().getId() : null);
+                                return communityId.equals(commId);
+                            })
+                            .map(s -> new Payable(idOf(s.getUser()), s.getShareAmount(),
+                                    "SETTLED".equalsIgnoreCase(s.getSettlementStatus()),
+                                    "WAIVED".equalsIgnoreCase(s.getSettlementStatus())));
             default -> Optional.empty();
         };
     }

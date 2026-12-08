@@ -73,6 +73,9 @@ import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
 import com.manacommunity.api.payments.service.CashfreePaymentService;
 import org.springframework.beans.factory.ObjectProvider;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationRequest;
 import com.manacommunity.api.notification.orchestrator.NotificationEnums.DeliveryStrategy;
 import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory;
@@ -80,6 +83,7 @@ import com.manacommunity.api.notification.orchestrator.NotificationEnums.Notific
 import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -123,6 +127,9 @@ public class InteriorMarketplaceService {
     private final ServiceProviderService providerService;
     private final ServiceRequestService requestService;
     private final ReviewService reviewService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Autowired(required = false)
     private UnifiedNotificationService notificationService;
@@ -796,6 +803,19 @@ public class InteriorMarketplaceService {
             milestone.setStatus("AUTHORIZED");
             savePaymentEvent(milestone,userId,"AUTHORIZED",gateway+":"+orderId);
             milestone = paymentMilestoneRepository.save(milestone);
+            if (eventPublisher != null && communityId != null && milestone.getId() != null
+                    && milestone.getAmount() != null && milestone.getAmount().signum() > 0) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(SourceModule.HOME_SERVICES)
+                        .sourceDocumentType("INTERIOR_MILESTONE_AUTHORIZED")
+                        .sourceDocumentId(milestone.getId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .baseAmount(milestone.getAmount())
+                        .entryDate(java.time.LocalDate.now())
+                        .narration("Interior milestone authorized: " + milestone.getTitle())
+                        .build()));
+            }
         }
         return toPaymentMilestone(milestone);
     }
@@ -820,6 +840,29 @@ public class InteriorMarketplaceService {
         milestone.setPayoutReference(payoutRef);
         savePaymentEvent(milestone,userId,"RELEASED",milestone.getPayoutReference());
         InteriorPaymentMilestone saved = paymentMilestoneRepository.save(milestone);
+        if (eventPublisher != null && communityId != null && saved.getId() != null
+                && saved.getAmount() != null && saved.getAmount().signum() > 0) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.HOME_SERVICES)
+                    .sourceDocumentType("INTERIOR_MILESTONE_PAYOUT_INCURRED")
+                    .sourceDocumentId(saved.getId())
+                    .postingType(FinancialPostingCommand.PostingType.EXPENSE_INCURRED)
+                    .baseAmount(saved.getAmount())
+                    .entryDate(java.time.LocalDate.now())
+                    .narration("Interior milestone payout incurred: " + saved.getTitle())
+                    .build()));
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.HOME_SERVICES)
+                    .sourceDocumentType("INTERIOR_MILESTONE_PAYOUT_PAID")
+                    .sourceDocumentId(saved.getId())
+                    .postingType(FinancialPostingCommand.PostingType.EXPENSE_PAID)
+                    .baseAmount(saved.getAmount())
+                    .entryDate(java.time.LocalDate.now())
+                    .narration("Interior milestone payout released: " + saved.getTitle() + " (" + payoutRef + ")")
+                    .build()));
+        }
         return toPaymentMilestone(saved);
     }
 

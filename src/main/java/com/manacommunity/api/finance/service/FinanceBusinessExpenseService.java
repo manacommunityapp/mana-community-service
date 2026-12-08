@@ -1,5 +1,8 @@
 package com.manacommunity.api.finance.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.finance.dto.FinanceBusinessExpenseDto;
 import com.manacommunity.api.finance.entity.FinanceBusinessExpense;
@@ -7,6 +10,8 @@ import com.manacommunity.api.finance.entity.FinanceLineItem;
 import com.manacommunity.api.finance.repository.FinanceBusinessExpenseRepository;
 import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,8 +26,12 @@ import java.util.List;
 public class FinanceBusinessExpenseService {
 
     private static final String CODE_PREFIX = "EXP";
+    private static final String STATUS_PAID = "Paid";
 
     private final FinanceBusinessExpenseRepository repo;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<FinanceBusinessExpenseDto> getAll(String status) {
@@ -83,6 +92,7 @@ public class FinanceBusinessExpenseService {
             saved.setCode(CODE_PREFIX + "/" + String.format("%03d", saved.getId()));
             saved = repo.save(saved);
         }
+        publishExpensePostings(saved);
         return toDto(saved);
     }
 
@@ -112,7 +122,47 @@ public class FinanceBusinessExpenseService {
         if (dto.getCode() != null && !dto.getCode().isBlank()) doc.setCode(dto.getCode());
         doc.getLines().clear();
         applyLines(doc, dto);
-        return toDto(repo.save(doc));
+        FinanceBusinessExpense saved = repo.save(doc);
+        publishExpensePostings(saved);
+        return toDto(saved);
+    }
+
+    private void publishExpensePostings(FinanceBusinessExpense saved) {
+        if (eventPublisher == null || saved.getCommunityId() == null || saved.getId() == null
+                || saved.getGrandTotal() == null || saved.getGrandTotal().signum() <= 0) {
+            return;
+        }
+        BigDecimal tax = saved.getTax() != null && saved.getTax().signum() > 0 ? saved.getTax() : BigDecimal.ZERO;
+        BigDecimal base = saved.getGrandTotal().subtract(tax);
+        if (base.signum() < 0) {
+            base = saved.getGrandTotal();
+            tax = BigDecimal.ZERO;
+        }
+        String label = saved.getCode() != null ? saved.getCode() : "EXP-" + saved.getId();
+        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                .communityId(saved.getCommunityId())
+                .sourceModule(SourceModule.EXPENSE)
+                .sourceDocumentType("FINANCE_BUSINESS_EXPENSE_INCURRED")
+                .sourceDocumentId(saved.getId())
+                .postingType(FinancialPostingCommand.PostingType.EXPENSE_INCURRED)
+                .baseAmount(base)
+                .taxAmount(tax)
+                .entryDate(saved.getDocDate() != null ? saved.getDocDate() : LocalDate.now())
+                .narration("Business expense recorded: " + label)
+                .build()));
+
+        if (STATUS_PAID.equalsIgnoreCase(saved.getStatus())) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(saved.getCommunityId())
+                    .sourceModule(SourceModule.EXPENSE)
+                    .sourceDocumentType("FINANCE_BUSINESS_EXPENSE_PAID")
+                    .sourceDocumentId(saved.getId())
+                    .postingType(FinancialPostingCommand.PostingType.EXPENSE_PAID)
+                    .baseAmount(saved.getGrandTotal())
+                    .entryDate(LocalDate.now())
+                    .narration("Business expense paid: " + label)
+                    .build()));
+        }
     }
 
     @Transactional

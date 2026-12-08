@@ -1,5 +1,8 @@
 package com.manacommunity.api.commerce.core.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.commerce.core.dto.CommerceOrderDto;
 import com.manacommunity.api.commerce.core.dto.CommercePaymentInitiateResponse;
 import com.manacommunity.api.commerce.core.dto.CommercePaymentVerifyRequest;
@@ -13,7 +16,9 @@ import com.manacommunity.api.commerce.core.repository.CommercePaymentRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -45,6 +50,9 @@ public class CommercePaymentService {
     private final CommerceCoreService coreService;
     private final CommerceInventoryService inventoryService;
     private final CommerceNotificationService notificationService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Value("${app.razorpay.key-id:}")
     private String razorpayKeyId;
@@ -156,6 +164,20 @@ public class CommercePaymentService {
         order.setStatus(CommerceOrderStatus.CONFIRMED);
         order.setPaymentStatus("PAID");
         orderRepository.save(order);
+
+        if (eventPublisher != null && order.getCommunity() != null
+                && order.getTotalAmount() != null && order.getTotalAmount().signum() > 0) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(order.getCommunity().getId())
+                    .sourceModule(SourceModule.MARKETPLACE)
+                    .sourceDocumentType("COMMERCE_ORDER_PAYMENT")
+                    .sourceDocumentId(order.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                    .baseAmount(order.getTotalAmount())
+                    .entryDate(java.time.LocalDate.now())
+                    .narration("Commerce order payment: " + orderNumber)
+                    .build()));
+        }
 
         // Phase 8: commit inventory stock on successful payment
         try {

@@ -52,6 +52,12 @@ public class ModulePaymentConfirmationListener {
     private final com.manacommunity.api.finance.service.InvoiceSettlementService invoiceSettlements;
     private final com.manacommunity.api.payments.service.PayablePricing pricing;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.socialcircle.repository.KittyPartyVendorBookingRepository kittyVendorBookingRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.socialcircle.repository.KittyPartyExpenseShareRepository kittyExpenseShareRepo;
+
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onPaymentCaptured(GatewayPaymentCapturedEvent event) {
@@ -140,6 +146,35 @@ public class ModulePaymentConfirmationListener {
                 case MAINTENANCE_BILL ->
                     // PAID only once the ledger covers the total; anything less is a part payment.
                     invoiceSettlements.refresh(order.getReferenceId());
+
+                case KITTY_VENDOR_BOOKING -> {
+                    if (kittyVendorBookingRepo != null) {
+                        kittyVendorBookingRepo.findById(order.getReferenceId()).ifPresent(booking -> {
+                            booking.setPaymentStatus("PAID");
+                            booking.setStatus("CONFIRMED");
+                            booking.setPaymentOrderId(order.getId());
+                            kittyVendorBookingRepo.save(booking);
+                            log.info("[ModuleConfirm] Kitty vendor booking {} confirmed via order {}",
+                                    order.getReferenceId(), order.getId());
+                        });
+                    }
+                }
+
+                case KITTY_EXPENSE_SHARE -> {
+                    if (kittyExpenseShareRepo != null) {
+                        kittyExpenseShareRepo.findById(order.getReferenceId()).ifPresent(share -> {
+                            share.setSettlementStatus("SETTLED");
+                            share.setSettledAt(java.time.LocalDateTime.now());
+                            share.setPaymentOrderId(order.getId());
+                            share.setPaymentMode(order.getGateway().name());
+                            share.setSettlementRef(event.getGatewayPaymentId() != null
+                                    ? event.getGatewayPaymentId() : order.getReceiptNumber());
+                            kittyExpenseShareRepo.save(share);
+                            log.info("[ModuleConfirm] Kitty expense share {} settled via order {}",
+                                    order.getReferenceId(), order.getId());
+                        });
+                    }
+                }
 
                 case BBPS_BILL ->
                     log.info("[ModuleConfirm] BBPS bill {} payment captured — bbps_bill_fetch updated via BbpsController callback",

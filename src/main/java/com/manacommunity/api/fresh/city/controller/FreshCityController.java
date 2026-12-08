@@ -73,4 +73,43 @@ public class FreshCityController {
         cityService.assignVendorServiceZones(vendorId, serviceZoneIds);
         return ResponseEntity.ok().build();
     }
+
+    @GetMapping("/locations")
+    public ResponseEntity<List<java.util.Map<String, Object>>> getFulfilmentLocations(
+            @RequestParam(required = false) Long cityId) {
+        return ResponseEntity.ok(cityService.getFulfilmentLocations(cityId));
+    }
+
+    @PostMapping("/locations")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    public ResponseEntity<java.util.Map<String, Object>> createFulfilmentLocation(
+            @RequestBody java.util.Map<String, Object> body) {
+        Long cityId = Long.valueOf(body.get("cityId").toString());
+        Long zoneId = body.get("zoneId") != null ? Long.valueOf(body.get("zoneId").toString()) : null;
+        Double lat = body.get("latitude") != null ? Double.valueOf(body.get("latitude").toString()) : null;
+        Double lng = body.get("longitude") != null ? Double.valueOf(body.get("longitude").toString()) : null;
+        return ResponseEntity.ok(cityService.createFulfilmentLocation(
+                cityId,
+                zoneId,
+                (String) body.get("name"),
+                (String) body.get("locationType"),
+                (String) body.get("addressLine1"),
+                (String) body.get("postalCode"),
+                lat,
+                lng,
+                (String) body.get("contactPerson"),
+                (String) body.get("contactPhone")
+        ));
+    }
+
+    @PostMapping("/service-zones/{zoneId}/postal-codes")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    public ResponseEntity<java.util.Map<String, Object>> addPostalCodesToZone(
+            @PathVariable Long zoneId,
+            @RequestBody List<String> postalCodes) {
+        return ResponseEntity.ok(java.util.Map.of(
+                "zoneId", zoneId,
+                "addedPostalCodes", cityService.addPostalCodesToZone(zoneId, postalCodes)
+        ));
+    }
 }

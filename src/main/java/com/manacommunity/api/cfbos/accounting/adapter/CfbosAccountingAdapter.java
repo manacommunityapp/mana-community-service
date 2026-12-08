@@ -26,6 +26,12 @@ import java.util.List;
  * the community's AccountingEngine falls back to global codes when
  * community-scoped codes are not found.
  */
+/**
+ * @deprecated Replaced by {@link com.manacommunity.api.cfbos.accounting.engine.CanonicalLedgerPostingService}
+ * and {@link com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent}.
+ * Kept only for backward compatibility until callers are fully retired.
+ */
+@Deprecated(forRemoval = false)
 @Slf4j
 @Service
 @RequiredArgsConstructor

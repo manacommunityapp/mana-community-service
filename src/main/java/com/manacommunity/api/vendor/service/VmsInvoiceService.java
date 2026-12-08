@@ -7,7 +7,12 @@ import com.manacommunity.api.vendor.dto.InvoiceRequest;
 import com.manacommunity.api.vendor.dto.InvoiceResponse;
 import com.manacommunity.api.vendor.entity.*;
 import com.manacommunity.api.vendor.repository.*;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -25,6 +30,9 @@ public class VmsInvoiceService {
     private final VmsInvoiceItemRepository itemRepo;
     private final VmsVendorRepository vendorRepo;
     private final VmsContractRepository contractRepo;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public Page<InvoiceResponse> listCommunity(Long communityId, Long vendorId, String status, Pageable pageable) {
@@ -93,14 +101,61 @@ public class VmsInvoiceService {
             throw new IllegalStateException("A paid invoice cannot be reopened through a status update");
         invoice.setStatus(next);
         if (next == VmsInvoice.InvoiceStatus.PAID) invoice.setPaidAmount(invoice.getTotalAmount());
-        return response(invoiceRepo.save(invoice));
+        VmsInvoice saved = invoiceRepo.save(invoice);
+        publishVmsLedgerPosting(saved, next, communityId);
+        return response(saved);
+    }
+
+    private void publishVmsLedgerPosting(VmsInvoice invoice, VmsInvoice.InvoiceStatus status, Long communityId) {
+        if (eventPublisher == null || communityId == null || invoice.getId() == null) {
+            return;
+        }
+        BigDecimal total = invoice.getTotalAmount() != null ? invoice.getTotalAmount() : BigDecimal.ZERO;
+        if (total.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        if (status == VmsInvoice.InvoiceStatus.SENT) {
+            BigDecimal discount = invoice.getDiscountAmount() != null ? invoice.getDiscountAmount() : BigDecimal.ZERO;
+            BigDecimal subtotal = invoice.getSubtotal() != null ? invoice.getSubtotal().subtract(discount).max(BigDecimal.ZERO) : BigDecimal.ZERO;
+            BigDecimal tax = invoice.getTaxAmount() != null ? invoice.getTaxAmount().max(BigDecimal.ZERO) : BigDecimal.ZERO;
+            BigDecimal base = subtotal.compareTo(BigDecimal.ZERO) > 0 ? subtotal : total;
+            if (subtotal.compareTo(BigDecimal.ZERO) <= 0) {
+                tax = BigDecimal.ZERO;
+            }
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.VENDOR)
+                    .sourceDocumentType("VMS_INVOICE")
+                    .sourceDocumentId(invoice.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYABLE_INVOICE_ISSUED)
+                    .baseAmount(base)
+                    .taxAmount(tax)
+                    .entryDate(invoice.getInvoiceDate() != null ? invoice.getInvoiceDate() : LocalDate.now())
+                    .narration("VMS invoice #" + invoice.getId() + " (" + status + ")")
+                    .build()));
+        } else if (status == VmsInvoice.InvoiceStatus.PAID) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.VENDOR)
+                    .sourceDocumentType("VMS_INVOICE_PAYMENT")
+                    .sourceDocumentId(invoice.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYABLE_INVOICE_PAID)
+                    .baseAmount(total)
+                    .entryDate(LocalDate.now())
+                    .narration("VMS invoice #" + invoice.getId() + " paid")
+                    .build()));
+        }
     }
 
     @Transactional
     public void send(Long id, Long communityId) {
         VmsInvoice invoice = invoiceRepo.findByIdAndCommunityId(id, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
-        if (invoice.getStatus() == VmsInvoice.InvoiceStatus.DRAFT) { invoice.setStatus(VmsInvoice.InvoiceStatus.SENT); invoiceRepo.save(invoice); }
+        if (invoice.getStatus() == VmsInvoice.InvoiceStatus.DRAFT) {
+            invoice.setStatus(VmsInvoice.InvoiceStatus.SENT);
+            VmsInvoice saved = invoiceRepo.save(invoice);
+            publishVmsLedgerPosting(saved, VmsInvoice.InvoiceStatus.SENT, communityId);
+        }
     }
 
     private InvoiceResponse response(VmsInvoice invoice) {

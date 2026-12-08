@@ -1,5 +1,8 @@
 package com.manacommunity.api.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.finance.service.CanonicalBillingHelper;
 import com.manacommunity.api.model.*;
 import com.manacommunity.api.repository.*;
@@ -8,6 +11,7 @@ import com.manacommunity.api.user.repository.AppUserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -38,6 +42,9 @@ public class IdempotentBillingService {
 
     @Autowired(required = false)
     private com.manacommunity.api.resident.repository.CommunityFlatRepository flatRepo;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     public IdempotentBillingService(BillingRunRepository billingRunRepo,
                                     BillingRunLineItemRepository lineItemRepo,
@@ -296,6 +303,21 @@ public class IdempotentBillingService {
                 lineItemRepo.save(line);
 
                 ledgerService.recordBillingEntry(run.getCommunity().getId(), invoice);
+                if (eventPublisher != null && total.compareTo(BigDecimal.ZERO) > 0) {
+                    BigDecimal tax = cgst.add(sgst);
+                    BigDecimal base = total.subtract(tax).max(BigDecimal.ZERO);
+                    eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                            .communityId(run.getCommunity().getId())
+                            .sourceModule(SourceModule.MAINTENANCE)
+                            .sourceDocumentType("MAINTENANCE_BILL_ISSUED")
+                            .sourceDocumentId(invoice.getId())
+                            .postingType(FinancialPostingCommand.PostingType.RECEIVABLE_INVOICE_ISSUED)
+                            .baseAmount(base)
+                            .taxAmount(tax)
+                            .entryDate(LocalDate.now())
+                            .narration("Maintenance invoice issued: " + invoice.getInvoiceNumber())
+                            .build()));
+                }
 
                 run.setProcessedFlats(run.getProcessedFlats() + 1);
                 run.setLastProcessedFlatId(resident.getId());

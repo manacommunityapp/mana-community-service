@@ -37,4 +37,14 @@ public class FreshDeliveryLifecycleController {
         String reason = (String) body.getOrDefault("reason", "Resident unreachable");
         return ResponseEntity.ok(lifecycleService.markDeliveryFailed(orderId, groupId, perishable, calls, waitMins, reason));
     }
+
+    @GetMapping("/orders/{orderId}/attempts")
+    public ResponseEntity<List<Map<String, Object>>> getOrderAttempts(@PathVariable Long orderId) {
+        return ResponseEntity.ok(lifecycleService.getAttemptsForOrder(orderId));
+    }
+
+    @GetMapping("/failed")
+    public ResponseEntity<List<Map<String, Object>>> getAllFailedAttempts() {
+        return ResponseEntity.ok(lifecycleService.getAllAttemptLogs());
+    }
 }
