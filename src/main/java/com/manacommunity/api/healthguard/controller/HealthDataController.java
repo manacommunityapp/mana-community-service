@@ -59,8 +59,9 @@ public class HealthDataController {
     public ResponseEntity<List<HealthObservationDto>> getObservations(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam OffsetDateTime from,
-            @RequestParam OffsetDateTime to) {
-        return ResponseEntity.ok(healthDataService.getObservations(principal.getId(), from, to));
+            @RequestParam OffsetDateTime to,
+            @RequestParam(required = false) String provider) {
+        return ResponseEntity.ok(healthDataService.getObservations(principal.getId(), from, to, provider));
     }
 
     @DeleteMapping("/observations")

@@ -287,6 +287,8 @@ public class SecurityConfig { // BUG FIX: was package-private
                         "/api/v1/partners/delivery/express-entry/batch").permitAll()
                 // Insurance partner webhooks: authenticity is enforced by HMAC signature in InsuranceWebhookService.
                 .requestMatchers("/api/insurance/webhooks/**").permitAll()
+                // Fitbit wearable subscriber webhook: authenticity enforced via X-Fitbit-Signature / verification code.
+                .requestMatchers("/api/healthguard/wearables/providers/fitbit/webhook").permitAll()
                 // Exotel status callbacks: authenticity enforced via X-Exotel-Token in ExotelWebhookController.
                 .requestMatchers("/api/v1/integrations/exotel/webhook/**").permitAll()
                 // CRM portal inbound webhook: authenticated by X-Portal-Key header in CposCrmController.
