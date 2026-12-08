@@ -1,5 +1,6 @@
 package com.manacommunity.platform.websocket;
 
+import com.manacommunity.api.service.ChatPresenceService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,9 @@ public class WebSocketSessionTracker {
 
     private final String instanceId = UUID.randomUUID().toString();
     private final StringRedisTemplate redisTemplate;
+
+    @Autowired(required = false)
+    private ChatPresenceService chatPresenceService;
 
     // In-memory fallback: userId → active session count
     private final ConcurrentHashMap<Long, AtomicInteger> localCounts = new ConcurrentHashMap<>();
@@ -203,6 +207,9 @@ public class WebSocketSessionTracker {
         Long userId = sessionUserMap.get(sessionId);
         if (userId != null) {
             unregisterSession(userId, sessionId);
+            if (chatPresenceService != null && getConnectionCount(userId) == 0) {
+                chatPresenceService.markOffline(userId);
+            }
             log.debug("WebSocket session disconnected: user={} session={}", userId, sessionId);
         }
     }

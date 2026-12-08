@@ -24,6 +24,7 @@ public final class TopicRegistry {
     static {
         // User-scoped topics
         register("/topic/chat-user/(\\d+)(?:/.*)?$",    TopicPermission.SELF_ONLY);
+        register("/topic/presence/(\\d+)$",              TopicPermission.COMMUNITY_MEMBER);
         register("/topic/notifications/(\\d+)(?:/.*)?$", TopicPermission.SELF_ONLY);
         register("/topic/user/(\\d+)(?:/.*)?$",          TopicPermission.SELF_ONLY);
         register("/queue/.*",                            TopicPermission.SELF_ONLY);
