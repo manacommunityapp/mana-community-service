@@ -94,6 +94,11 @@ public class WorkOrderService {
 
         if (newStatus == WorkOrderStatus.IN_PROGRESS && wo.getActualStart() == null) {
             wo.setActualStart(LocalDateTime.now());
+            if (wo.getServiceRequest() != null
+                    && wo.getServiceRequest().getStatus() == ServiceRequestStatus.ASSIGNED) {
+                wo.getServiceRequest().setStatus(ServiceRequestStatus.IN_PROGRESS);
+                requestRepository.save(wo.getServiceRequest());
+            }
         }
         if (newStatus == WorkOrderStatus.COMPLETED) {
             wo.setActualEnd(LocalDateTime.now());
@@ -102,6 +107,13 @@ public class WorkOrderService {
             if (wo.getServiceRequest() != null) {
                 wo.getServiceRequest().setStatus(ServiceRequestStatus.COMPLETED);
                 requestRepository.save(wo.getServiceRequest());
+            }
+            if (wo.getProvider() != null) {
+                int completed = wo.getProvider().getTotalJobsCompleted() != null
+                        ? wo.getProvider().getTotalJobsCompleted()
+                        : 0;
+                wo.getProvider().setTotalJobsCompleted(completed + 1);
+                providerRepository.save(wo.getProvider());
             }
         }
 

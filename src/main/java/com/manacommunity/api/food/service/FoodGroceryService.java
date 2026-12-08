@@ -35,6 +35,9 @@ public class FoodGroceryService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.vendor.commerce.repository.VendorProductInventoryRepository vendorInventoryRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.cod.CodCollectionService codCollectionService;
+
     // ---- Store ----
 
     @Transactional(readOnly = true)
@@ -332,8 +335,23 @@ public class FoodGroceryService {
                     && next == FoodGroceryOrder.GroceryOrderStatus.DELIVERED);
         if (!validTransition) throw new IllegalArgumentException("Invalid grocery order status transition.");
         order.setStatus(next);
-        if (next == FoodGroceryOrder.GroceryOrderStatus.DELIVERED) order.setDeliveredAt(LocalDateTime.now());
-        return toOrderResponse(orderRepo.save(order));
+        if (next == FoodGroceryOrder.GroceryOrderStatus.DELIVERED) {
+            order.setDeliveredAt(LocalDateTime.now());
+            if ("COD".equalsIgnoreCase(order.getPaymentMethod())
+                    && order.getPaymentStatus() != FoodGroceryOrder.PaymentStatus.PAID) {
+                order.setPaymentStatus(FoodGroceryOrder.PaymentStatus.PAID);
+            }
+        }
+        FoodGroceryOrder saved = orderRepo.save(order);
+        if (next == FoodGroceryOrder.GroceryOrderStatus.DELIVERED
+                && "COD".equalsIgnoreCase(saved.getPaymentMethod())
+                && codCollectionService != null) {
+            Long scopedCommunity = saved.getCommunity() != null ? saved.getCommunity().getId() : communityId;
+            codCollectionService.recordCodCollected(
+                    scopedCommunity, "FOOD_GROCERY", saved.getId(), saved.getOrderNumber(),
+                    null, null, null, saved.getTotalAmount());
+        }
+        return toOrderResponse(saved);
     }
 
     @Transactional(readOnly = true)
@@ -347,11 +365,25 @@ public class FoodGroceryService {
     public Map<String, Object> updateStatus(Long communityId, Long id, String status) {
         FoodGroceryOrder order = orderRepo.findByIdAndCommunityId(id, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("GroceryOrder", id));
-        order.setStatus(FoodGroceryOrder.GroceryOrderStatus.valueOf(status));
-        if ("DELIVERED".equals(status)) {
+        FoodGroceryOrder.GroceryOrderStatus next = FoodGroceryOrder.GroceryOrderStatus.valueOf(status);
+        order.setStatus(next);
+        if (next == FoodGroceryOrder.GroceryOrderStatus.DELIVERED) {
             order.setDeliveredAt(LocalDateTime.now());
+            if ("COD".equalsIgnoreCase(order.getPaymentMethod())
+                    && order.getPaymentStatus() != FoodGroceryOrder.PaymentStatus.PAID) {
+                order.setPaymentStatus(FoodGroceryOrder.PaymentStatus.PAID);
+            }
         }
-        return toOrderResponse(orderRepo.save(order));
+        FoodGroceryOrder saved = orderRepo.save(order);
+        if (next == FoodGroceryOrder.GroceryOrderStatus.DELIVERED
+                && "COD".equalsIgnoreCase(saved.getPaymentMethod())
+                && codCollectionService != null) {
+            Long scopedCommunity = saved.getCommunity() != null ? saved.getCommunity().getId() : communityId;
+            codCollectionService.recordCodCollected(
+                    scopedCommunity, "FOOD_GROCERY", saved.getId(), saved.getOrderNumber(),
+                    null, null, null, saved.getTotalAmount());
+        }
+        return toOrderResponse(saved);
     }
 
     // ---- Delivery Slots ----

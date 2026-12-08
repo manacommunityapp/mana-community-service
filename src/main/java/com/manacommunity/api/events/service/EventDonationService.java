@@ -1,5 +1,8 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.events.dto.EventDonationRequest;
 import com.manacommunity.api.events.dto.EventDonationResponse;
 import com.manacommunity.api.events.entity.EventCommunity;
@@ -12,6 +15,8 @@ import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,6 +25,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -32,6 +40,9 @@ public class EventDonationService {
     private final EventDonationRepository donationRepo;
     private final EventCommunityRepository eventRepo;
     private final PlatformTransactionManager txManager;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<EventDonationResponse> getByEvent(Long eventId) {
@@ -64,7 +75,9 @@ public class EventDonationService {
                 .community(community)
                 .recordedBy(user)
                 .build();
-        return toResponse(donationRepo.save(donation));
+        EventDonation saved = donationRepo.save(donation);
+        publishDonationPosting(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -80,7 +93,9 @@ public class EventDonationService {
         d.setTransactionRef(req.getTransactionRef());
         d.setNote(req.getNote());
         d.setAnonymous(req.isAnonymous());
-        return toResponse(donationRepo.save(d));
+        EventDonation saved = donationRepo.save(d);
+        publishDonationPosting(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -288,8 +303,32 @@ public class EventDonationService {
                 .community(community)
                 .recordedBy(user)
                 .build();
-        donationRepo.save(donation);
+        EventDonation savedDonation = donationRepo.save(donation);
+        publishDonationPosting(savedDonation);
         return null;
+    }
+
+    private void publishDonationPosting(EventDonation donation) {
+        Long communityId = donation.getCommunity() != null ? donation.getCommunity().getId()
+                : (donation.getEvent() != null && donation.getEvent().getCommunity() != null
+                        ? donation.getEvent().getCommunity().getId() : null);
+        if (eventPublisher == null || communityId == null || donation.getId() == null
+                || donation.getAmount() == null || donation.getAmount() <= 0) {
+            return;
+        }
+        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                .communityId(communityId)
+                .sourceModule(SourceModule.EVENTS)
+                .sourceDocumentType("EVENT_DONATION")
+                .sourceDocumentId(donation.getId())
+                .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                .paymentChannel(donation.getPaymentMethod() == EventDonation.PaymentMethod.CASH
+                        ? FinancialPostingCommand.PaymentChannel.CASH
+                        : FinancialPostingCommand.PaymentChannel.BANK)
+                .baseAmount(BigDecimal.valueOf(donation.getAmount()).setScale(2, RoundingMode.HALF_UP))
+                .entryDate(LocalDate.now())
+                .narration("Event donation from " + (donation.isAnonymous() ? "Anonymous" : donation.getDonorName()))
+                .build()));
     }
 
     private boolean isRowEmpty(Row row) {

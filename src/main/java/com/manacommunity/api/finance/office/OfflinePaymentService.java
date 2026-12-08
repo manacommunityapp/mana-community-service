@@ -1,5 +1,8 @@
 package com.manacommunity.api.finance.office;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.finance.service.InvoiceSettlementService;
@@ -8,6 +11,8 @@ import com.manacommunity.api.payments.model.PaymentGateway;
 import com.manacommunity.api.repository.InvoiceRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +33,9 @@ public class OfflinePaymentService {
     private final OfflinePaymentClaimRepository claims;
     private final InvoiceRepository invoices;
     private final InvoiceSettlementService settlement;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     public record Submission(Long invoiceId, String mode, BigDecimal amount, String referenceNo, String paidOn,
                              String proofUrl, String note) {
@@ -100,6 +108,25 @@ public class OfflinePaymentService {
                 throw new InvalidInputException("The invoice now owes less than this payment. Reject it or ask the resident to resubmit.");
             }
             settlement.record(invoice, claim.getAmount(), PaymentGateway.MANUAL, claim.getResidentId());
+            if (eventPublisher != null && claim.getAmount() != null && claim.getAmount().signum() > 0
+                    && claim.getId() != null) {
+                FinancialPostingCommand.PaymentChannel channel = "CASH".equalsIgnoreCase(claim.getMode())
+                        ? FinancialPostingCommand.PaymentChannel.CASH
+                        : FinancialPostingCommand.PaymentChannel.BANK;
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(SourceModule.MAINTENANCE)
+                        .sourceDocumentType("OFFLINE_PAYMENT_CLAIM")
+                        .sourceDocumentId(claim.getId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .paymentChannel(channel)
+                        .baseAmount(claim.getAmount())
+                        .entryDate(claim.getPaidOn() != null ? claim.getPaidOn() : LocalDate.now())
+                        .narration("Offline payment verified (" + (claim.getMode() != null ? claim.getMode() : "MANUAL")
+                                + ") claim #" + claim.getId() + " for invoice #" + claim.getInvoiceId())
+                        .clearReceivable(true)
+                        .build()));
+            }
         }
         claim.setStatus(approve ? OfflinePaymentClaim.Status.VERIFIED : OfflinePaymentClaim.Status.REJECTED);
         claim.setDecidedBy(office.getFullName());

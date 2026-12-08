@@ -28,6 +28,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * Non-custodial peer-to-peer ledger for Social Circles (Chit Funds Act, 1982).
+ *
+ * <p>Deliberately does NOT post member contributions or rotation payouts into
+ * society {@code AccountingEngine} books because Mana Community Hub never holds,
+ * collects, or disburses kitty party funds ({@code financialMode = "RECORD_ONLY"}).
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor

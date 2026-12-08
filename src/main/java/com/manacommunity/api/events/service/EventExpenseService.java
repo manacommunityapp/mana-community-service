@@ -1,5 +1,8 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.events.dto.EventExpenseRequest;
 import com.manacommunity.api.events.dto.EventExpenseResponse;
 import com.manacommunity.api.events.entity.EventCommunity;
@@ -10,9 +13,13 @@ import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -24,6 +31,9 @@ public class EventExpenseService {
 
     private final EventExpenseRepository expenseRepo;
     private final EventCommunityRepository eventRepo;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<EventExpenseResponse> getByEvent(Long eventId) {
@@ -54,7 +64,9 @@ public class EventExpenseService {
                 .community(community)
                 .createdBy(user)
                 .build();
-        return toResponse(expenseRepo.save(expense));
+        EventExpense saved = expenseRepo.save(expense);
+        publishExpensePostings(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -68,7 +80,50 @@ public class EventExpenseService {
         e.setReceiptUrl(req.getReceiptUrl());
         e.setExpenseDate(req.getExpenseDate() != null ? LocalDate.parse(req.getExpenseDate()) : null);
         e.setExpenseStatus(parseEnumOrDefault(EventExpense.ExpenseStatus.class, req.getStatus(), e.getExpenseStatus() != null ? e.getExpenseStatus() : EventExpense.ExpenseStatus.PENDING));
-        return toResponse(expenseRepo.save(e));
+        EventExpense saved = expenseRepo.save(e);
+        publishExpensePostings(saved);
+        return toResponse(saved);
+    }
+
+    private void publishExpensePostings(EventExpense e) {
+        Long communityId = e.getCommunity() != null ? e.getCommunity().getId()
+                : (e.getEvent() != null && e.getEvent().getCommunity() != null
+                        ? e.getEvent().getCommunity().getId() : null);
+        if (eventPublisher == null || communityId == null || e.getId() == null
+                || e.getAmount() == null || e.getAmount() <= 0) {
+            return;
+        }
+        EventExpense.ExpenseStatus st = e.getExpenseStatus();
+        if (st != EventExpense.ExpenseStatus.APPROVED && st != EventExpense.ExpenseStatus.PAID) {
+            return;
+        }
+        BigDecimal amount = BigDecimal.valueOf(e.getAmount()).setScale(2, RoundingMode.HALF_UP);
+        LocalDate entryDate = e.getExpenseDate() != null ? e.getExpenseDate() : LocalDate.now();
+        String desc = e.getDescription() != null ? e.getDescription() : ("Expense #" + e.getId());
+
+        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                .communityId(communityId)
+                .sourceModule(SourceModule.EVENTS)
+                .sourceDocumentType("EVENT_EXPENSE_APPROVED")
+                .sourceDocumentId(e.getId())
+                .postingType(FinancialPostingCommand.PostingType.EXPENSE_INCURRED)
+                .baseAmount(amount)
+                .entryDate(entryDate)
+                .narration("Event expense: " + desc)
+                .build()));
+
+        if (st == EventExpense.ExpenseStatus.PAID) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.EVENTS)
+                    .sourceDocumentType("EVENT_EXPENSE_PAID")
+                    .sourceDocumentId(e.getId())
+                    .postingType(FinancialPostingCommand.PostingType.EXPENSE_PAID)
+                    .baseAmount(amount)
+                    .entryDate(entryDate)
+                    .narration("Event expense paid: " + desc)
+                    .build()));
+        }
     }
 
     @Transactional

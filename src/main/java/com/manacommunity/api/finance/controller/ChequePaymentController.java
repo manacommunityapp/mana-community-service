@@ -1,7 +1,10 @@
 package com.manacommunity.api.finance.controller;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
 import com.manacommunity.api.cfbos.invoice.enums.InvoiceStatus;
 import com.manacommunity.api.cfbos.invoice.repository.CfbosInvoiceRepository;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.finance.entity.ChequePaymentRecord;
 import com.manacommunity.api.finance.ledger.GeneralLedgerEntryService;
 import com.manacommunity.api.finance.repository.ChequePaymentRecordRepository;
@@ -13,6 +16,7 @@ import com.manacommunity.api.service.LedgerService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -48,6 +52,9 @@ public class ChequePaymentController {
 
     @Autowired(required = false)
     private LedgerService ledgerService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @GetMapping
     @PreAuthorize("hasAuthority('View Admin') or hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT')")
@@ -163,6 +170,19 @@ public class ChequePaymentController {
                     "CHQ-" + saved.getId(),
                     clearDate);
         }
+        if (eventPublisher != null && saved.getAmount() != null && saved.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.MAINTENANCE)
+                    .sourceDocumentType("CHEQUE_CLEAR")
+                    .sourceDocumentId(saved.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                    .baseAmount(saved.getAmount())
+                    .entryDate(clearDate)
+                    .narration("Cheque cleared #" + saved.getChequeNumber() + " (" + saved.getBankName() + ")")
+                    .clearReceivable(true)
+                    .build()));
+        }
         return ResponseEntity.ok(saved);
     }
 
@@ -224,6 +244,33 @@ public class ChequePaymentController {
                         "CHEQUE_BOUNCE_FEE",
                         "CHQ-" + saved.getId(),
                         bounceDate);
+            }
+        }
+        if (eventPublisher != null) {
+            if (wasCleared && saved.getAmount() != null && saved.getAmount().compareTo(BigDecimal.ZERO) > 0) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(SourceModule.MAINTENANCE)
+                        .sourceDocumentType("CHEQUE_BOUNCE")
+                        .sourceDocumentId(saved.getId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_REVERSED)
+                        .baseAmount(saved.getAmount())
+                        .entryDate(bounceDate)
+                        .narration("Reversal on bounced cheque #" + saved.getChequeNumber())
+                        .clearReceivable(true)
+                        .build()));
+            }
+            if (bounceFee.compareTo(BigDecimal.ZERO) > 0) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(SourceModule.MAINTENANCE)
+                        .sourceDocumentType("CHEQUE_BOUNCE_FEE")
+                        .sourceDocumentId(saved.getId())
+                        .postingType(FinancialPostingCommand.PostingType.RECEIVABLE_INVOICE_ISSUED)
+                        .baseAmount(bounceFee)
+                        .entryDate(bounceDate)
+                        .narration("Cheque bounce fee #" + saved.getChequeNumber())
+                        .build()));
             }
         }
         return ResponseEntity.ok(saved);

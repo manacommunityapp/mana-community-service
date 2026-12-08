@@ -1,5 +1,8 @@
 package com.manacommunity.api.sports.controller;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.service.PermissionCheckService;
 import com.manacommunity.api.sports.model.SportsTournament;
 import com.manacommunity.api.sports.model.SportsTournamentPlayerPayment;
@@ -16,6 +19,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.ResponseEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -50,6 +55,9 @@ public class SportsTournamentPaymentController {
     private final AppUserRepository userRepo;
     private final FamilyMemberRepository familyMemberRepo;
     private final PermissionCheckService permissionCheckService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @GetMapping("/{tournamentId}/other-contacts")
     public ResponseEntity<Map<String, Object>> getOtherContacts(@PathVariable Long tournamentId,
@@ -151,6 +159,24 @@ public class SportsTournamentPaymentController {
             });
         }
         SportsTournamentPlayerPayment saved = paymentRepo.save(payment);
+        if (eventPublisher != null && saved.getId() != null
+                && saved.getPaymentStatus() == SportsTournamentPlayerPayment.PaymentStatus.PAID
+                && saved.getAmount() != null && saved.getAmount().signum() > 0
+                && tournament.getCommunity() != null) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(tournament.getCommunity().getId())
+                    .sourceModule(SourceModule.SPORTS)
+                    .sourceDocumentType("SPORTS_TOURNAMENT_PAYMENT")
+                    .sourceDocumentId(saved.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                    .paymentChannel(saved.getPaymentMode() == SportsTournamentPlayerPayment.PaymentMode.CASH
+                            ? FinancialPostingCommand.PaymentChannel.CASH
+                            : FinancialPostingCommand.PaymentChannel.BANK)
+                    .baseAmount(saved.getAmount())
+                    .entryDate(java.time.LocalDate.now())
+                    .narration("Tournament payment: " + tournament.getName() + " (" + saved.getPlayerName() + ")")
+                    .build()));
+        }
         log.info("Recorded payment for tournamentId={} playerKey={} markedBy={}", tournamentId, saved.getPlayerKey(), saved.getMarkedByUserName());
         return ResponseEntity.ok(toResponse(saved));
     }

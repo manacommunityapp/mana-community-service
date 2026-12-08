@@ -111,6 +111,9 @@ public class CashfreePaymentService {
     @Autowired(required = false)
     private com.manacommunity.api.mobility.service.MobilityPaymentCallbackService mobilityPaymentCallbackService;
 
+    @Autowired(required = false)
+    private com.manacommunity.api.serviceplatform.interiors.service.InteriorPaymentCallbackService interiorPaymentCallbackService;
+
     /** Returns a checkout order only to its payer, including its session credentials. */
     @Transactional(readOnly = true)
     public CashfreeOrderResponse getUserOrder(String manaOrderId, AppUser user) {
@@ -645,6 +648,13 @@ public class CashfreePaymentService {
             case "MARKET_STALL_BOOKING" -> {
                 if (order.getUser() != null) {
                     eventPublisher.publishEvent(new CashfreePaymentSucceededEvent(order.getReferenceType(), order.getReferenceId(), order.getUser().getId(), order.getAmount()));
+                }
+            }
+            case "INTERIORS_MILESTONE" -> {
+                if (interiorPaymentCallbackService != null) {
+                    interiorPaymentCallbackService.confirmPayment(
+                            order.getReferenceType(), order.getReferenceId(),
+                            order.getManaOrderId(), order.getCfPaymentId(), "CASHFREE");
                 }
             }
             default -> log.debug("No business confirmation handler for referenceType={}", order.getReferenceType());

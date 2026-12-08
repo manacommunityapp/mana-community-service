@@ -8,6 +8,7 @@ import com.manacommunity.api.constants.permissions.AdminPermissions;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.service.PermissionCheckService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -32,6 +33,30 @@ public class AccountingController {
     private final TrialBalanceService trialBalanceService;
     private final FinancialReportService financialReportService;
     private final PermissionCheckService permissionCheckService;
+
+    @Autowired(required = false)
+    private CfbosChartOfAccountsInitializer chartOfAccountsInitializer;
+
+    @Autowired(required = false)
+    private LedgerBackfillService ledgerBackfillService;
+
+    @PostMapping("/initialize")
+    public ResponseEntity<CfbosChartOfAccountsInitializer.InitializationResult> initializeCommunityBooks(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        Long scoped = com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(chartOfAccountsInitializer.ensureInitialized(scoped));
+    }
+
+    @PostMapping("/backfill-legacy")
+    public ResponseEntity<LedgerBackfillService.BackfillResult> backfillLegacyLedger(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        Long scoped = com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(ledgerBackfillService.backfillCommunityLegacyEntries(scoped));
+    }
 
     @GetMapping("/accounts")
     public ResponseEntity<List<AccountTreeNodeDto>> getAccountTree(

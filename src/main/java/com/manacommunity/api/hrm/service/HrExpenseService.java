@@ -3,7 +3,12 @@ package com.manacommunity.api.hrm.service;
 import com.manacommunity.api.hrm.entity.*;
 import com.manacommunity.api.hrm.repository.*;
 import jakarta.persistence.EntityNotFoundException;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.AccessDeniedException;
@@ -12,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -23,6 +29,9 @@ public class HrExpenseService {
     private final HrExpenseItemRepository itemRepository;
     private final HrTravelRequestRepository travelRepository;
     private final HrEmployeeRepository employeeRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public HrExpenseClaim createClaim(Long orgId, Long employeeId, HrExpenseClaim claim, List<HrExpenseItem> items) {
@@ -62,7 +71,21 @@ public class HrExpenseService {
         claim.setApprovedAmount(approvedAmount != null ? approvedAmount.setScale(2, RoundingMode.HALF_UP) : claim.getTotalAmount());
         claim.setApprovedBy(approvedBy);
         claim.setApprovedAt(LocalDateTime.now());
-        return claimRepository.save(claim);
+        HrExpenseClaim saved = claimRepository.save(claim);
+        if (eventPublisher != null && saved.getOrganizationId() != null
+                && saved.getApprovedAmount() != null && saved.getApprovedAmount().compareTo(BigDecimal.ZERO) > 0) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(saved.getOrganizationId())
+                    .sourceModule(SourceModule.EXPENSE)
+                    .sourceDocumentType("HR_EXPENSE_CLAIM")
+                    .sourceDocumentId(saved.getId())
+                    .postingType(FinancialPostingCommand.PostingType.EXPENSE_INCURRED)
+                    .baseAmount(saved.getApprovedAmount())
+                    .entryDate(saved.getClaimDate() != null ? saved.getClaimDate() : LocalDate.now())
+                    .narration("HR expense claim approved: " + saved.getClaimTitle())
+                    .build()));
+        }
+        return saved;
     }
 
     @Transactional

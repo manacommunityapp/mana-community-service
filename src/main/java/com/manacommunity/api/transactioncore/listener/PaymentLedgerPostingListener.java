@@ -1,13 +1,18 @@
 package com.manacommunity.api.transactioncore.listener;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
 import com.manacommunity.api.cfbos.accounting.dto.JournalEntryRequest;
 import com.manacommunity.api.cfbos.accounting.engine.AccountingEngine;
+import com.manacommunity.api.cfbos.accounting.engine.CanonicalLedgerPostingService;
 import com.manacommunity.api.cfbos.accounting.repository.AccountRepository;
 import com.manacommunity.api.cfbos.shared.enums.SourceModule;
+import com.manacommunity.api.payments.model.PaymentGateway;
+import com.manacommunity.api.payments.model.PaymentReferenceType;
 import com.manacommunity.api.payments.repository.PaymentOrderRepository;
 import com.manacommunity.api.transactioncore.event.GatewayPaymentCapturedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -35,7 +40,10 @@ public class PaymentLedgerPostingListener {
     private final AccountRepository accountRepository;
     private final PaymentOrderRepository paymentOrderRepository;
 
-    @Value("${app.cfbos.ledger.bank-account-code:1001}")
+    @Autowired(required = false)
+    private CanonicalLedgerPostingService canonicalPostingService;
+
+    @Value("${app.cfbos.ledger.bank-account-code:1110}")
     private String bankAccountCode;
 
     @Value("${app.cfbos.ledger.income-account-code:4001}")
@@ -47,7 +55,34 @@ public class PaymentLedgerPostingListener {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onPaymentCaptured(GatewayPaymentCapturedEvent event) {
         try {
-            // Skip silently if the chart of accounts has not been set up yet.
+            var orderOpt = paymentOrderRepository.findById(event.getInternalOrderId()).filter(event::refersTo);
+            if (orderOpt.isPresent() && canonicalPostingService != null && orderOpt.get().getCommunityId() != null) {
+                var order = orderOpt.get();
+                BigDecimal baseAmount = order.getAmount() != null ? order.getAmount() : event.getAmount();
+                BigDecimal convenienceFee = order.getConvenienceFeeAmount() != null
+                        ? order.getConvenienceFeeAmount() : BigDecimal.ZERO;
+                SourceModule sourceModule = CanonicalLedgerPostingService.toSourceModule(order.getReferenceType());
+                boolean clearReceivable = order.getReferenceType() == PaymentReferenceType.MAINTENANCE_BILL;
+
+                canonicalPostingService.postOrSkipIfUninitialized(FinancialPostingCommand.builder()
+                        .communityId(order.getCommunityId())
+                        .sourceModule(sourceModule)
+                        .sourceDocumentType(event.getGateway().name() + "_ORDER")
+                        .sourceDocumentId(event.getInternalOrderId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .paymentChannel(order.getGateway() == PaymentGateway.MANUAL
+                                ? FinancialPostingCommand.PaymentChannel.CASH
+                                : FinancialPostingCommand.PaymentChannel.BANK)
+                        .baseAmount(baseAmount)
+                        .feeAmount(convenienceFee)
+                        .entryDate(LocalDate.now())
+                        .narration(event.getNarration())
+                        .clearReceivable(clearReceivable)
+                        .build());
+                return;
+            }
+
+            // Legacy fallback when no matching PaymentOrder / communityId is present.
             if (accountRepository.findByCode(bankAccountCode).isEmpty()) {
                 log.warn("[LEDGER] Bank account code '{}' not found — skipping ledger posting for order {}",
                         bankAccountCode, event.getGatewayOrderId());
@@ -59,8 +94,6 @@ public class PaymentLedgerPostingListener {
                 return;
             }
 
-            // Fetch the stored order to get gross amount and convenience fee.
-            var orderOpt = paymentOrderRepository.findById(event.getInternalOrderId()).filter(event::refersTo);
             BigDecimal grossAmount = orderOpt.map(o -> o.getGrossAmount() != null
                     ? o.getGrossAmount() : o.getAmount()).orElse(event.getAmount());
             BigDecimal convenienceFee = orderOpt.map(o -> o.getConvenienceFeeAmount() != null

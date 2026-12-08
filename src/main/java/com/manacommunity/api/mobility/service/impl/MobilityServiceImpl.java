@@ -57,6 +57,9 @@ public class MobilityServiceImpl implements MobilityService {
     private MobilityDriverLocationCacheService   locationCacheService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsMessagePublisher sqsMessagePublisher;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -525,12 +528,31 @@ public class MobilityServiceImpl implements MobilityService {
                 BigDecimal fare = trip.getQuotedTotal() != null ? trip.getQuotedTotal() : BigDecimal.ZERO;
                 trip.setFinalFare(fare);
                 if ("CASH".equalsIgnoreCase(trip.getPaymentMethod()) && !"PAID".equalsIgnoreCase(trip.getPaymentStatus())) {
+                    BigDecimal cashFee = fare.multiply(new BigDecimal("0.10")).setScale(2, RoundingMode.HALF_UP);
                     trip.setPaymentStatus("PAID");
                     trip.setGateway("CASH");
                     trip.setPaidAt(Instant.now());
-                    trip.setPlatformFee(BigDecimal.ZERO);
-                    trip.setDriverPayout(fare);
+                    trip.setPlatformFee(cashFee);
+                    trip.setDriverPayout(fare.subtract(cashFee).max(BigDecimal.ZERO));
+                    // Passenger paid cash directly to driver, so the society does not owe an online driver payout.
+                    trip.setSettled(true);
+                    trip.setSettledAt(Instant.now());
                     trip.setReceiptNumber("MOB-RCP-" + trip.getTripRef());
+                    if (eventPublisher != null && trip.getCommunity() != null
+                            && cashFee.compareTo(BigDecimal.ZERO) > 0 && trip.getId() != null) {
+                        eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                                com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                                        .communityId(trip.getCommunity().getId())
+                                        .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.TRIPS)
+                                        .sourceDocumentType("MOBILITY_CASH_TRIP_COMMISSION")
+                                        .sourceDocumentId(trip.getId())
+                                        .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PARTNER_COMMISSION_ACCRUED)
+                                        .paymentChannel(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PaymentChannel.PARTNER_RECEIVABLE)
+                                        .baseAmount(cashFee)
+                                        .entryDate(LocalDate.now())
+                                        .narration("Cash trip " + trip.getTripRef() + " platform commission")
+                                        .build()));
+                    }
                 } else if (trip.getDriverPayout() == null || trip.getDriverPayout().compareTo(BigDecimal.ZERO) == 0) {
                     BigDecimal fee = fare.multiply(new BigDecimal("0.10")).setScale(2, RoundingMode.HALF_UP);
                     trip.setPlatformFee(fee);

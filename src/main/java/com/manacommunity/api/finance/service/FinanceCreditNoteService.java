@@ -1,5 +1,8 @@
 package com.manacommunity.api.finance.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.finance.dto.FinanceCreditNoteDto;
 import com.manacommunity.api.finance.entity.FinanceCreditNote;
@@ -13,6 +16,7 @@ import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.repository.InvoiceRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +46,9 @@ public class FinanceCreditNoteService {
 
     @Autowired(required = false)
     private AccountingFreezeChecker accountingFreezeChecker;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<FinanceCreditNoteDto> getAll(String status) {
@@ -166,8 +173,11 @@ public class FinanceCreditNoteService {
     }
 
     private void postCreditNoteReversalGl(Long communityId, FinanceCreditNote cn) {
-        if (generalLedgerEntryService != null && cn.getGrandTotal() != null
-                && cn.getGrandTotal().compareTo(BigDecimal.ZERO) > 0) {
+        if (cn.getGrandTotal() == null || cn.getGrandTotal().compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        LocalDate entryDate = cn.getDocDate() != null ? cn.getDocDate() : LocalDate.now();
+        if (generalLedgerEntryService != null) {
             generalLedgerEntryService.postDoubleEntry(
                     communityId,
                     "3100", "1100",
@@ -175,7 +185,19 @@ public class FinanceCreditNoteService {
                     "Credit Note " + cn.getCode() + " adjustment",
                     "CREDIT_NOTE",
                     "CN-" + cn.getId(),
-                    cn.getDocDate() != null ? cn.getDocDate() : LocalDate.now());
+                    entryDate);
+        }
+        if (eventPublisher != null && cn.getId() != null) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.BILLING)
+                    .sourceDocumentType("FINANCE_CREDIT_NOTE")
+                    .sourceDocumentId(cn.getId())
+                    .postingType(FinancialPostingCommand.PostingType.RECEIVABLE_CREDIT_NOTE)
+                    .baseAmount(cn.getGrandTotal())
+                    .entryDate(entryDate)
+                    .narration("Credit Note " + cn.getCode() + " adjustment")
+                    .build()));
         }
     }
 
