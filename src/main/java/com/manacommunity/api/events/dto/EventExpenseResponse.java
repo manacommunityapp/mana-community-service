@@ -18,6 +18,8 @@ public class EventExpenseResponse {
     private String receiptUrl;
     private String expenseDate;
     private String status;
+    private String fundingSource;
+    private Long kittyEventId;
     private String createdByName;
     private String createdAt;
 }

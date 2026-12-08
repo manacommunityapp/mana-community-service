@@ -150,6 +150,7 @@ class MultiCommunityPersonaAndSwitchTest {
                 .isActive(true).build();
 
         lenient().when(userRepository.findById(42L)).thenReturn(Optional.of(multiUser));
+        lenient().when(userRepository.findByIdWithCommunity(42L)).thenReturn(Optional.of(multiUser));
         lenient().when(flatMembershipRepository.findByUserId(42L)).thenReturn(List.of(ownerA, tenantB));
         lenient().when(serviceProviderRepository.findAllByUserId(42L)).thenReturn(List.of(vendorC));
         lenient().when(marketSellerRepository.findByUserIdAndIsActiveTrue(42L)).thenReturn(List.of(sellerC));
@@ -268,5 +269,19 @@ class MultiCommunityPersonaAndSwitchTest {
                 new MultiCommunityAuthController.SwitchCommunityRequest(999L),
                 new MockHttpServletResponse()
         )).isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    @DisplayName("GET /api/auth/communities eagerly fetches user community via findByIdWithCommunity")
+    void getMyCommunitiesUsesFindByIdWithCommunity() {
+        UserPrincipal initialPrincipal = new UserPrincipal(
+                42L, "karthik@example.com", "encoded",
+                List.of(new SimpleGrantedAuthority("ROLE_OWNER")), multiUser, 101L);
+
+        var resp = authController.getMyCommunities(initialPrincipal);
+        assertThat(resp.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(resp.getBody()).containsEntry("userId", 42L);
+        assertThat(resp.getBody()).containsEntry("activeCommunityId", 101L);
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.atLeastOnce()).findByIdWithCommunity(42L);
     }
 }

@@ -30,6 +30,9 @@ public class BankStatementReconciliationService {
     private final Camt053BankStatementParser camt053Parser;
     private final BankStatementTransactionRepository transactionRepository;
 
+    @Autowired
+    private com.manacommunity.api.cfbos.treasury.parser.CsvBankStatementParser csvParser = new com.manacommunity.api.cfbos.treasury.parser.CsvBankStatementParser();
+
     @Autowired(required = false)
     private InvoiceRepository invoiceRepository;
 
@@ -44,7 +47,38 @@ public class BankStatementReconciliationService {
         } else {
             parsed = mt940Parser.parse(content, community);
         }
+        return reconcile(parsed, community);
+    }
 
+    /** Reads a bank's CSV by the columns the office chose; lines already imported before are skipped. */
+    public BankStatementUploadResponse processCsv(String content, com.manacommunity.api.cfbos.treasury.parser.CsvBankStatementParser.Mapping mapping,
+                                                  Community community) {
+        List<BankStatementTransaction> parsed = csvParser.parse(content, mapping, community);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        if (community != null && community.getId() != null) {
+            for (BankStatementTransaction old : transactionRepository.findByCommunityId(community.getId())) {
+                seen.add(fingerprint(old));
+            }
+        }
+        List<BankStatementTransaction> fresh = new java.util.ArrayList<>();
+        for (BankStatementTransaction tx : parsed) {
+            if (seen.add(fingerprint(tx))) fresh.add(tx);
+        }
+        BankStatementUploadResponse response = reconcile(fresh, community);
+        int skipped = parsed.size() - fresh.size();
+        if (skipped > 0) {
+            response.getParsingNotes().add(skipped + " lines were already imported earlier and were skipped.");
+        }
+        return response;
+    }
+
+    private static String fingerprint(BankStatementTransaction tx) {
+        return tx.getTransactionDate() + "|" + tx.getEntryType() + "|" + (tx.getAmount() == null ? "" : tx.getAmount().stripTrailingZeros().toPlainString())
+                + "|" + (tx.getReferenceNumber() == null ? "" : tx.getReferenceNumber().trim().toUpperCase())
+                + "|" + (tx.getNarration() == null ? "" : tx.getNarration().trim().toUpperCase());
+    }
+
+    private BankStatementUploadResponse reconcile(List<BankStatementTransaction> parsed, Community community) {
         List<Invoice> communityInvoices = (invoiceRepository != null && community != null && community.getId() != null)
                 ? invoiceRepository.findByCommunityIdAndStatusOrderByGeneratedAtDesc(
                         community.getId(), "PAID", PageRequest.of(0, 1000)).getContent()

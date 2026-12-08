@@ -52,6 +52,24 @@ mana:
     # secret (>= 32 bytes of entropy). If unset, no code is issued or accepted.
     # Rotating it invalidates codes already shown, which expire in minutes anyway.
     id-secret: ${MANA_GATE_ID_SECRET:}
+  health:
+    providers:
+      oauth-state-secret: ${WEARABLE_OAUTH_STATE_SECRET:}
+      fitbit:
+        client-id: ${FITBIT_CLIENT_ID:}
+        client-secret: ${FITBIT_CLIENT_SECRET:}
+        webhook-verification-secret: ${FITBIT_WEBHOOK_SECRET:}
+        auth-url: ${FITBIT_AUTH_URL:https://www.fitbit.com/oauth2/authorize}
+        token-url: ${FITBIT_TOKEN_URL:https://api.fitbit.com/oauth2/token}
+        api-base-url: ${FITBIT_API_BASE_URL:https://api.fitbit.com}
+        scopes: ${FITBIT_SCOPES:activity heartrate oxygen_saturation sleep}
+      google-fit:
+        client-id: ${GOOGLE_FIT_CLIENT_ID:}
+        client-secret: ${GOOGLE_FIT_CLIENT_SECRET:}
+        auth-url: ${GOOGLE_FIT_AUTH_URL:https://accounts.google.com/o/oauth2/v2/auth}
+        token-url: ${GOOGLE_FIT_TOKEN_URL:https://oauth2.googleapis.com/token}
+        api-base-url: ${GOOGLE_FIT_API_BASE_URL:https://www.googleapis.com/fitness/v1}
+        scopes: ${GOOGLE_FIT_SCOPES:https://www.googleapis.com/auth/fitness.activity.read https://www.googleapis.com/auth/fitness.heart_rate.read https://www.googleapis.com/auth/fitness.sleep.read}
 
 spring:
   application:
@@ -70,7 +88,18 @@ spring:
       - org.springframework.ai.model.chat.observation.autoconfigure.ChatObservationAutoConfiguration
       - org.springframework.ai.model.embedding.observation.autoconfigure.EmbeddingObservationAutoConfiguration
 
-  # ── Redis (distributed rate limiting, WS session tracking) ───────────
+  # ── Database connection pool defaults (HikariCP) ──────────────────────
+  datasource:
+    hikari:
+      pool-name: ${DB_POOL_NAME:ManaHikariPool}
+      maximum-pool-size: ${DB_POOL_MAX:50}
+      minimum-idle: ${DB_POOL_MIN_IDLE:15}
+      idle-timeout: 300000
+      connection-timeout: 20000
+      max-lifetime: 1200000
+      leak-detection-threshold: 15000
+
+  # ── Redis (distributed rate limiting, auth caching, WS session tracking) ─
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -80,9 +109,10 @@ spring:
       connect-timeout: 500ms
       lettuce:
         pool:
-          max-active: 8
-          max-idle: 4
-          min-idle: 1
+          max-active: ${REDIS_POOL_MAX_ACTIVE:64}
+          max-idle: ${REDIS_POOL_MAX_IDLE:32}
+          min-idle: ${REDIS_POOL_MIN_IDLE:8}
+          max-wait: 2000ms
 
   # ── Flyway Database Migrations ─────────────────────────────────────────
   flyway:
@@ -102,12 +132,17 @@ spring:
     time-zone: Asia/Kolkata
     locale: en_IN
   jpa:
+    open-in-view: false
     hibernate:
       ddl-auto: validate
     properties:
       hibernate:
         jdbc:
           time_zone: Asia/Kolkata
+          batch_size: 50
+          batch_versioned_data: true
+        order_inserts: true
+        order_updates: true
 
 
   # ── SMTP transport (used by JavaMailSender) ───────────────────────────
@@ -187,7 +222,7 @@ app:
   audit:
     hmac-secret: ${APP_AUDIT_HMAC_SECRET:mana-audit-tamper-resistant-immutable-secret-key-2026}
   flyway:
-    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:true}
+    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:false}
     out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:true}
   insert-sample-data: ${INSERT_SAMPLE_DATA:false}
   insert-sports-sample-data: ${INSERT_SPORTS_SAMPLE_DATA:false}
@@ -356,6 +391,8 @@ app:
       admin-multiplier: ${AI_RATE_LIMIT_ADMIN_MULTIPLIER:2}
 
   security:
+    auth-cache:
+      enabled: ${AUTH_CACHE_ENABLED:true}
     # ── JWT signing/verification ────────────────────────────────────────
     jwt:
       # MUST be overridden in production via the JWT_SECRET env var (>= 32 chars).

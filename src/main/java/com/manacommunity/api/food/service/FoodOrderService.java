@@ -29,6 +29,9 @@ public class FoodOrderService {
     private final FoodOrderRefundRepository refundRepo;
     private final FoodOrderPricing pricing;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.cod.CodCollectionService codCollectionService;
+
     @Transactional
     public Map<String, Object> placeOrder(Long communityId, Map<String, Object> request, AppUser user) {
         Community community = user.getCommunity();
@@ -171,6 +174,10 @@ public class FoodOrderService {
             case DELIVERED:
                 order.setDeliveredAt(now);
                 order.setActualDelivery(now);
+                if ("COD".equalsIgnoreCase(order.getPaymentMethod())
+                        && order.getPaymentStatus() != FoodOrder.PaymentStatus.PAID) {
+                    order.setPaymentStatus(FoodOrder.PaymentStatus.PAID);
+                }
                 break;
             case CANCELLED:
                 order.setCancelledAt(now);
@@ -180,6 +187,14 @@ public class FoodOrderService {
         }
 
         FoodOrder saved = orderRepo.save(order);
+        if (newStatus == FoodOrder.OrderStatus.DELIVERED
+                && "COD".equalsIgnoreCase(saved.getPaymentMethod())
+                && codCollectionService != null) {
+            Long scopedCommunity = saved.getCommunity() != null ? saved.getCommunity().getId() : communityId;
+            codCollectionService.recordCodCollected(
+                    scopedCommunity, "FOOD_ORDER", saved.getId(), saved.getOrderNumber(),
+                    null, null, null, saved.getTotalAmount());
+        }
         return toResponse(saved);
     }
 

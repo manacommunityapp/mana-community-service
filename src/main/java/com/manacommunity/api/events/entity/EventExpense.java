@@ -70,6 +70,13 @@ public class EventExpense {
     @Column(name = "created_by_name", length = 200)
     private String createdByName;
 
+    @Column(name = "funding_source", nullable = false, length = 30)
+    @Builder.Default
+    private String fundingSource = "SOCIETY_FUNDED"; // SOCIETY_FUNDED, MEMBER_POOLED
+
+    @Column(name = "kitty_event_id")
+    private Long kittyEventId;
+
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

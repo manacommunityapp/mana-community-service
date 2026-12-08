@@ -158,4 +158,65 @@ class CommunityModuleServiceTest {
         assertThat(added).anyMatch(cm -> "PAYMENTS".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
         assertThat(added).anyMatch(cm -> "CPOS".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
     }
+
+    @Test
+    @DisplayName("initializeModulesForCommunity keeps COMMUNITY_PINS, SOCIAL_CIRCLES, MANAKIT_TOOLS and HRM disabled on backfill")
+    void initializeModulesDoesNotLeakOptionalStandaloneModules() {
+        Community community = TestDataBuilder.community();
+        when(communityModuleRepository.existsByCommunityId(1L)).thenReturn(true);
+        when(communityModuleRepository.findByCommunityIdOrderBySortOrderAsc(1L)).thenReturn(List.of(
+                CommunityModule.builder().moduleKey("COMMUNITY_FEED").isEnabled(true).build(),
+                CommunityModule.builder().moduleKey("EVENTS").isEnabled(true).build(),
+                CommunityModule.builder().moduleKey("ADMIN_HUB").isEnabled(true).build()
+        ));
+        when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
+
+        communityModuleService.initializeModulesForCommunity(1L);
+
+        ArgumentCaptor<List<CommunityModule>> listCaptor = ArgumentCaptor.forClass(List.class);
+        verify(communityModuleRepository).saveAll(listCaptor.capture());
+
+        List<CommunityModule> added = listCaptor.getValue();
+        assertThat(added).anyMatch(cm -> "COMMUNITY_PINS".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
+        assertThat(added).anyMatch(cm -> "SOCIAL_CIRCLES".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
+        assertThat(added).anyMatch(cm -> "MANAKIT_TOOLS".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
+        assertThat(added).anyMatch(cm -> "HRM".equals(cm.getModuleKey()) && Boolean.FALSE.equals(cm.getIsEnabled()));
+    }
+
+    @Test
+    @DisplayName("toggleModule disables legacy alias rows when canonical module is disabled")
+    void toggleModuleDisablesLegacyAliasRows() {
+        Community community = TestDataBuilder.community();
+        CommunityModule canonical = CommunityModule.builder()
+                .community(community).moduleKey("SOCIAL_CIRCLES").moduleLabel("Social Circles & Kitty Party").isEnabled(true).build();
+        CommunityModule legacyAlias = CommunityModule.builder()
+                .community(community).moduleKey("KITTY_PARTY").moduleLabel("Kitty Party").isEnabled(true).build();
+
+        when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
+        when(communityModuleRepository.findByCommunityIdAndModuleKey(1L, "SOCIAL_CIRCLES")).thenReturn(Optional.of(canonical));
+        when(communityModuleRepository.findByCommunityIdAndModuleKey(1L, "KITTY_PARTY")).thenReturn(Optional.of(legacyAlias));
+        when(communityModuleRepository.findByCommunityIdAndModuleKey(1L, "SOCIAL")).thenReturn(Optional.empty());
+        when(communityModuleRepository.save(any(CommunityModule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CommunityModuleResponse response = communityModuleService.toggleModule(1L, "SOCIAL_CIRCLES", false);
+
+        assertThat(response.isEnabled()).isFalse();
+        assertThat(canonical.getIsEnabled()).isFalse();
+        assertThat(legacyAlias.getIsEnabled()).isFalse();
+    }
+
+    @Test
+    @DisplayName("getEnabledModuleKeys returns distinct canonical keys")
+    void getEnabledModuleKeysReturnsCanonicalDistinct() {
+        when(communityModuleRepository.existsByCommunityId(1L)).thenReturn(true);
+        when(communityModuleRepository.findEnabledByCommunityId(1L)).thenReturn(List.of(
+                CommunityModule.builder().moduleKey("KITTY_PARTY").isEnabled(true).build(),
+                CommunityModule.builder().moduleKey("SOCIAL_CIRCLES").isEnabled(true).build(),
+                CommunityModule.builder().moduleKey("COMMUNITY_FEED").isEnabled(true).build()
+        ));
+
+        List<String> keys = communityModuleService.getEnabledModuleKeys(1L);
+
+        assertThat(keys).containsExactly("SOCIAL_CIRCLES", "COMMUNITY_FEED");
+    }
 }

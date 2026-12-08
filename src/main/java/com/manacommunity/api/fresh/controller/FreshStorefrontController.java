@@ -9,6 +9,7 @@ import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -54,5 +55,36 @@ public class FreshStorefrontController {
                     "substitutes", oos.getSubstitutes()
             ));
         }
+    }
+
+    @GetMapping("/orders")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<Map<String, Object>>> getMyOrders(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(orderRouterService.getMyFreshOrders(principal.getId()));
+    }
+
+    @GetMapping("/orders/{orderId}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> getOrderDetail(
+            @PathVariable Long orderId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        boolean isAdmin = isAdmin(principal);
+        return ResponseEntity.ok(orderRouterService.getFreshOrderDetail(orderId, principal.getId(), isAdmin));
+    }
+
+    @PostMapping("/orders/{orderId}/cancel")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> cancelOrder(
+            @PathVariable Long orderId,
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        String reason = body != null ? body.get("reason") : null;
+        return ResponseEntity.ok(orderRouterService.cancelFreshOrder(orderId, principal.getId(), isAdmin(principal), reason));
+    }
+
+    private boolean isAdmin(UserPrincipal principal) {
+        if (principal == null || principal.getAuthorities() == null) return false;
+        return principal.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
     }
 }

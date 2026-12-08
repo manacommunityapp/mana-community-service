@@ -1,5 +1,7 @@
 package com.manacommunity.api.pins.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.pins.dto.CommunityPinDto;
 import com.manacommunity.api.pins.dto.CreatePinRequest;
 import com.manacommunity.api.pins.service.CommunityPinService;
@@ -30,6 +32,7 @@ public class CommunityPinController {
 
     @Operation(summary = "Get active community pins", description = "Returns active non-expired pins for the given community")
     @GetMapping
+    @ModuleRequired(ModuleConstants.MODULE_COMMUNITY_PINS)
     public ResponseEntity<ApiResponse<List<CommunityPinDto>>> getPins(
             @PathVariable Long communityId,
             @RequestParam(required = false) String category,
@@ -41,6 +44,7 @@ public class CommunityPinController {
 
     @Operation(summary = "Create a community pin", description = "Creates a new ephemeral pin that auto-expires after a duration")
     @PostMapping
+    @ModuleRequired(ModuleConstants.MODULE_COMMUNITY_PINS)
     public ResponseEntity<ApiResponse<CommunityPinDto>> createPin(
             @PathVariable Long communityId,
             @Valid @RequestBody CreatePinRequest request,
@@ -52,6 +56,7 @@ public class CommunityPinController {
 
     @Operation(summary = "Close a community pin", description = "Marks a pin as closed early by author or admin")
     @PostMapping("/{pinId}/close")
+    @ModuleRequired(ModuleConstants.MODULE_COMMUNITY_PINS)
     public ResponseEntity<ApiResponse<CommunityPinDto>> closePin(
             @PathVariable Long communityId,
             @PathVariable Long pinId,
@@ -63,6 +68,7 @@ public class CommunityPinController {
 
     @Operation(summary = "Like a community pin", description = "Increments like count for the pin")
     @PostMapping("/{pinId}/like")
+    @ModuleRequired(ModuleConstants.MODULE_COMMUNITY_PINS)
     public ResponseEntity<ApiResponse<CommunityPinDto>> likePin(
             @PathVariable Long communityId,
             @PathVariable Long pinId,

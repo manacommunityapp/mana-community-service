@@ -89,7 +89,8 @@ public class SmtpEmailService implements EmailService {
         try {
             MimeMessage mime = sender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(
-                    mime, MimeMessageHelper.MULTIPART_MODE_NO, StandardCharsets.UTF_8.name());
+                    mime, message.attachments().isEmpty() ? MimeMessageHelper.MULTIPART_MODE_NO : MimeMessageHelper.MULTIPART_MODE_MIXED,
+                    StandardCharsets.UTF_8.name());
             
             InternetAddress from = (message.from() != null && !message.from().isBlank())
                     ? new InternetAddress(message.from().trim(), message.fromName() != null ? message.fromName().trim() : props.getFromName(), StandardCharsets.UTF_8.name())
@@ -99,6 +100,10 @@ public class SmtpEmailService implements EmailService {
             helper.setTo(effectiveTo);
             helper.setSubject(message.subject());
             helper.setText(message.htmlBody(), true);
+            for (EmailMessage.Attachment file : message.attachments()) {
+                helper.addAttachment(file.filename(), new org.springframework.core.io.ByteArrayResource(file.content()),
+                        file.contentType() != null ? file.contentType() : "application/octet-stream");
+            }
 
             if (props.getRecipientMode() == EmailProperties.RecipientMode.CC
                     && hasDefaultRecipient()

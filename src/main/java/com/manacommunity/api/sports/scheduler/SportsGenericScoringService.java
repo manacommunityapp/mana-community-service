@@ -47,7 +47,8 @@ public class SportsGenericScoringService {
     private final SportsMatchEventOutboxRelay outboxRelay;
 
     private static final Set<String> POINT_BASED_SPORTS = Set.of(
-            "BADMINTON", "VOLLEYBALL", "TABLE_TENNIS", "TENNIS",
+            "BADMINTON", "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL",
+            "TABLE_TENNIS", "TENNIS",
             "PICKLEBALL", "SQUASH", "CARROM", "FOOSBALL",
             "POOL", "BILLIARDS", "SNOOKER", "DART", "BOWLING", "TUG_OF_WAR", "CHESS"
     );
@@ -329,6 +330,61 @@ public class SportsGenericScoringService {
         return response;
     }
 
+    @Transactional
+    public List<SportsPeriodScoreResponse> replacePeriodScores(Long matchId, List<Map<String, Integer>> periodInputs) {
+        log.info("Replacing period scores matchId={} count={}", matchId, periodInputs != null ? periodInputs.size() : 0);
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+
+        ensureTeamsForMatch(match);
+
+        String sportType = resolveSportType(match);
+        List<SportsMatchPeriodScore> existing = periodScoreRepo.findByMatchIdOrderByPeriodNumber(matchId);
+        Map<Integer, SportsMatchPeriodScore> existingByNum = existing.stream()
+                .collect(Collectors.toMap(SportsMatchPeriodScore::getPeriodNumber, p -> p, (a, b) -> a));
+
+        Set<Integer> keepPeriods = new HashSet<>();
+        List<SportsMatchPeriodScore> savedPeriods = new ArrayList<>();
+        if (periodInputs != null) {
+            for (int i = 0; i < periodInputs.size(); i++) {
+                Map<String, Integer> entry = periodInputs.get(i);
+                if (entry == null) continue;
+                int periodNumber = entry.get("periodNumber") != null ? entry.get("periodNumber") : (i + 1);
+                int scoreA = entry.get("scoreA") != null ? entry.get("scoreA") : 0;
+                int scoreB = entry.get("scoreB") != null ? entry.get("scoreB") : 0;
+                if (periodNumber < 1 || scoreA < 0 || scoreB < 0) {
+                    throw new InvalidInputException("Invalid period number or score.");
+                }
+                keepPeriods.add(periodNumber);
+                String label = buildPeriodLabel(sportType, periodNumber);
+                SportsMatchPeriodScore period = existingByNum.getOrDefault(periodNumber,
+                        SportsMatchPeriodScore.builder()
+                                .match(match)
+                                .periodNumber(periodNumber)
+                                .periodLabel(label)
+                                .build());
+                period.setPeriodLabel(label);
+                period.setScoreTeamA(scoreA);
+                period.setScoreTeamB(scoreB);
+                savedPeriods.add(periodScoreRepo.save(period));
+            }
+        }
+
+        List<SportsMatchPeriodScore> toRemove = existing.stream()
+                .filter(p -> !keepPeriods.contains(p.getPeriodNumber()))
+                .toList();
+        if (!toRemove.isEmpty()) {
+            periodScoreRepo.deleteAll(toRemove);
+            periodScoreRepo.flush();
+        }
+
+        updateMatchScore(match, sportType);
+        return savedPeriods.stream()
+                .sorted(Comparator.comparing(SportsMatchPeriodScore::getPeriodNumber))
+                .map(p -> new SportsPeriodScoreResponse(p.getPeriodNumber(), p.getPeriodLabel(), p.getScoreTeamA(), p.getScoreTeamB()))
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public List<SportsPlayerMatchStatsResponse> getPlayerMatchStats(Long matchId) {
         List<SportsPlayerMatchStats> statsList = playerStatsRepo.findByMatchId(matchId);
@@ -439,7 +495,13 @@ public class SportsGenericScoringService {
 
     @Transactional
     public SportsScoringConfigResponse saveScoringConfig(SportsScoringConfigRequest req) {
-        log.info("Saving scoring config configId={} sportType={}", req.configId(), req.sportType());
+        return saveScoringConfig(req, false);
+    }
+
+    @Transactional
+    public SportsScoringConfigResponse saveScoringConfig(SportsScoringConfigRequest req, boolean clearMatchOverrides) {
+        log.info("Saving scoring config configId={} sportType={} clearMatchOverrides={}",
+                req.configId(), req.sportType(), clearMatchOverrides);
         SportsScoringConfig config;
         if (req.configId() != null) {
             config = scoringConfigRepo.findByConfigId(req.configId()).orElse(new SportsScoringConfig());
@@ -450,7 +512,7 @@ public class SportsGenericScoringService {
             config = new SportsScoringConfig();
         }
 
-        config.setSportType(req.sportType());
+        config.setSportType(normalizeSportType(req.sportType()));
         config.setPeriodsCount(req.periodsCount() != null ? req.periodsCount() : 2);
         config.setPointsToWinPeriod(req.pointsToWinPeriod());
         config.setMustWinByTwo(req.mustWinByTwo() != null ? req.mustWinByTwo() : false);
@@ -467,7 +529,27 @@ public class SportsGenericScoringService {
         config.setScoringRulesJson(req.scoringRulesJson());
 
         scoringConfigRepo.save(config);
+
+        if (clearMatchOverrides && req.configId() != null) {
+            List<SportsTournamentMatch> matches = matchRepo.findByConfigId(req.configId());
+            List<SportsTournamentMatch> overridden = matches.stream()
+                    .filter(m -> m.getMatchConfigOverrideJson() != null && !m.getMatchConfigOverrideJson().isBlank())
+                    .peek(m -> m.setMatchConfigOverrideJson(null))
+                    .toList();
+            if (!overridden.isEmpty()) {
+                matchRepo.saveAll(overridden);
+            }
+        }
+
         return toConfigResponse(config);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Long> getMatchIdsByConfigId(Long configId) {
+        if (configId == null) return Collections.emptyList();
+        return matchRepo.findByConfigId(configId).stream()
+                .map(SportsTournamentMatch::getId)
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -478,9 +560,10 @@ public class SportsGenericScoringService {
     }
 
     public SportsScoringConfigResponse getDefaultScoringConfig(String sportType) {
-        return switch (sportType.toUpperCase()) {
+        String normalized = normalizeSportType(sportType);
+        return switch (normalized) {
             case "CRICKET", "BOX_CRICKET", "GULLY_CRICKET" -> new SportsScoringConfigResponse(
-                    null, null, sportType.toUpperCase(), 2, null, false, null, null, false, false, null,
+                    null, null, normalized, 2, null, false, null, null, false, false, null,
                     20, 4, 6, 15, null, null
             );
             case "BADMINTON" -> new SportsScoringConfigResponse(
@@ -496,7 +579,7 @@ public class SportsGenericScoringService {
                     null, null, null, 5, null, null
             );
             case "FOOTBALL", "SOCCER" -> new SportsScoringConfigResponse(
-                    null, null, sportType.toUpperCase(), 2, null, false, null, 45, true, true, null,
+                    null, null, normalized, 2, null, false, null, 45, true, true, null,
                     null, null, null, 15, null, null
             );
             case "BASKETBALL" -> new SportsScoringConfigResponse(
@@ -504,7 +587,7 @@ public class SportsGenericScoringService {
                     null, null, null, 15, null, null
             );
             case "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL" -> new SportsScoringConfigResponse(
-                    null, null, sportType.toUpperCase(), 5, 25, true, 3, null, false, false, 15,
+                    null, null, normalized, 5, 25, true, 3, null, false, false, 15,
                     null, null, null, 5, null, null
             );
             case "TENNIS" -> new SportsScoringConfigResponse(
@@ -532,7 +615,7 @@ public class SportsGenericScoringService {
                     null, null, null, 5, 5, null
             );
             case "POOL", "BILLIARDS", "SNOOKER" -> new SportsScoringConfigResponse(
-                    null, null, sportType.toUpperCase(), 5, null, false, 3, null, false, false, null,
+                    null, null, normalized, 5, null, false, 3, null, false, false, null,
                     null, null, null, 5, null, null
             );
             case "DART" -> new SportsScoringConfigResponse(
@@ -548,7 +631,7 @@ public class SportsGenericScoringService {
                     null, null, null, 5, null, null
             );
             default -> new SportsScoringConfigResponse(
-                    null, null, sportType.toUpperCase(), 2, null, false, null, null, false, false, null,
+                    null, null, normalized, 2, null, false, null, null, false, false, null,
                     null, null, null, 10, null, null
             );
         };
@@ -670,13 +753,18 @@ public class SportsGenericScoringService {
                 .sum();
     }
 
+    private String normalizeSportType(String sportType) {
+        if (sportType == null || sportType.isBlank()) return "UNKNOWN";
+        return sportType.trim().toUpperCase(Locale.ROOT).replaceAll("[\\s-]+", "_");
+    }
+
     private String resolveSportType(SportsTournamentMatch match) {
         if (match.getConfig() != null && match.getConfig().getSport() != null) {
-            return match.getConfig().getSport().getName().toUpperCase().replace(" ", "_");
+            return normalizeSportType(match.getConfig().getSport().getName());
         }
         return scoringConfigRepo.findByConfigId(
                 match.getConfig() != null ? match.getConfig().getId() : -1L
-        ).map(SportsScoringConfig::getSportType).orElse("UNKNOWN");
+        ).map(cfg -> normalizeSportType(cfg.getSportType())).orElse("UNKNOWN");
     }
 
     private SportsScoringConfig resolveConfig(SportsTournamentMatch match, String sportType) {
@@ -765,7 +853,8 @@ public class SportsGenericScoringService {
     }
 
     private SportsScoringConfig buildDefaultConfig(String sportType) {
-        return switch (sportType.toUpperCase()) {
+        String normalized = normalizeSportType(sportType);
+        return switch (normalized) {
             case "BADMINTON" -> SportsScoringConfig.builder()
                     .sportType("BADMINTON").periodsCount(3).pointsToWinPeriod(21)
                     .mustWinByTwo(true).periodsToWin(2).tiebreakPointsToWin(30).build();
@@ -776,13 +865,13 @@ public class SportsGenericScoringService {
                     .sportType("SQUASH").periodsCount(5).pointsToWinPeriod(11)
                     .mustWinByTwo(true).periodsToWin(3).build();
             case "FOOTBALL", "SOCCER" -> SportsScoringConfig.builder()
-                    .sportType(sportType.toUpperCase()).periodsCount(2).periodDurationMinutes(45)
+                    .sportType(normalized).periodsCount(2).periodDurationMinutes(45)
                     .hasOvertime(true).hasPenaltyShootout(true).build();
             case "BASKETBALL" -> SportsScoringConfig.builder()
                     .sportType("BASKETBALL").periodsCount(4).periodDurationMinutes(12)
                     .hasOvertime(true).build();
             case "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL" -> SportsScoringConfig.builder()
-                    .sportType(sportType.toUpperCase()).periodsCount(5).pointsToWinPeriod(25)
+                    .sportType(normalized).periodsCount(5).pointsToWinPeriod(25)
                     .mustWinByTwo(true).periodsToWin(3).tiebreakPointsToWin(15).build();
             case "TENNIS" -> SportsScoringConfig.builder()
                     .sportType("TENNIS").periodsCount(3).pointsToWinPeriod(6)
@@ -800,7 +889,7 @@ public class SportsGenericScoringService {
             case "FOOSBALL" -> SportsScoringConfig.builder()
                     .sportType("FOOSBALL").periodsCount(5).pointsToWinPeriod(5).periodsToWin(3).build();
             case "POOL", "BILLIARDS", "SNOOKER" -> SportsScoringConfig.builder()
-                    .sportType(sportType.toUpperCase()).periodsCount(5).periodsToWin(3).build();
+                    .sportType(normalized).periodsCount(5).periodsToWin(3).build();
             case "DART" -> SportsScoringConfig.builder()
                     .sportType("DART").periodsCount(5).periodsToWin(3).build();
             case "BOWLING" -> SportsScoringConfig.builder()
@@ -808,12 +897,12 @@ public class SportsGenericScoringService {
             case "TUG_OF_WAR" -> SportsScoringConfig.builder()
                     .sportType("TUG_OF_WAR").periodsCount(3).periodsToWin(2).build();
             default -> SportsScoringConfig.builder()
-                    .sportType(sportType).periodsCount(2).build();
+                    .sportType(normalized).periodsCount(2).build();
         };
     }
 
     private String buildPeriodLabel(String sportType, int periodNumber) {
-        return switch (sportType.toUpperCase()) {
+        return switch (normalizeSportType(sportType)) {
             case "BADMINTON", "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL",
                  "TENNIS", "TABLE_TENNIS", "PICKLEBALL", "SQUASH", "THROWBALL" -> "Set " + periodNumber;
             case "FOOTBALL", "SOCCER", "KABADDI" -> periodNumber <= 2

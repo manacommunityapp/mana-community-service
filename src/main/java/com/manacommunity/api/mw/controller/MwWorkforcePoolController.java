@@ -80,7 +80,17 @@ public class MwWorkforcePoolController {
         return ResponseEntity.ok(poolService.respondToApplication(orgId, applicationId, req));
     }
 
-    @PostMapping("/orgs/{orgId}/contracts/{contractId}/complete")
+    @RequestMapping(value = {"/orgs/{orgId}/listings/{listingId}/applications/{applicationId}", "/{orgId}/listings/{listingId}/applications/{applicationId}"}, method = {RequestMethod.POST, RequestMethod.PUT})
+    public ResponseEntity<MwPoolApplication> respondToListingApplication(
+            @PathVariable Long orgId,
+            @PathVariable Long listingId,
+            @PathVariable Long applicationId,
+            @Valid @RequestBody RespondToApplicationRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return respondToApplication(orgId, applicationId, req, principal);
+    }
+
+    @PostMapping({"/orgs/{orgId}/contracts/{contractId}/complete", "/{orgId}/contracts/{contractId}/complete"})
     public ResponseEntity<MwEngagementContract> completeEngagement(
             @PathVariable Long orgId,
             @PathVariable Long contractId,

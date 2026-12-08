@@ -18,6 +18,8 @@ public class SportsAuctionTeamResponse {
     private String colorHex;
     private Long totalBudget;
     private Long remainingBudget;
+    private Long reservedBudget;
+    private Long availableBudget;
     private Long spent;
     private Boolean captainNomination;
     private Boolean captainConfirmation;

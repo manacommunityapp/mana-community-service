@@ -5,6 +5,7 @@ import com.manacommunity.api.sports.model.SportsAuctionConfig;
 import com.manacommunity.api.sports.model.SportsAuctionWatch;
 import com.manacommunity.api.sports.repository.SportsAuctionConfigRepository;
 import com.manacommunity.api.sports.repository.SportsAuctionWatchRepository;
+import com.manacommunity.api.sports.service.SportsAuctionService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -27,6 +28,7 @@ public class SportsAuctionWatchController {
 
     private final SportsAuctionWatchRepository watchRepository;
     private final SportsAuctionConfigRepository configRepository;
+    private final SportsAuctionService auctionService;
     private final LoggedInUserService loggedInUserService;
 
     /** GET /api/auction/watch — list all watched auctions for the current user. */
@@ -50,12 +52,13 @@ public class SportsAuctionWatchController {
     public ResponseEntity<Map<String, Object>> watchAuction(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, user);
         if (watchRepository.existsByUserIdAndConfigId(principal.getId(), configId)) {
             return ResponseEntity.ok(Map.of("message", "Already watching", "configId", configId));
         }
         SportsAuctionConfig config = configRepository.findById(configId)
                 .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionConfig", configId));
-        AppUser user = loggedInUserService.resolve(principal);
         SportsAuctionWatch watch = SportsAuctionWatch.builder()
                 .user(user)
                 .config(config)

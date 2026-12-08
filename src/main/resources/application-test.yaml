@@ -22,4 +22,7 @@ spring:
 app:
   insert-sample-data: false
   insert-sports-sample-data: false
+  security:
+    auth-cache:
+      enabled: false
 

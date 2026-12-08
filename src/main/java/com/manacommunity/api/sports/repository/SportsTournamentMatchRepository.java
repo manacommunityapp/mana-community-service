@@ -39,8 +39,10 @@ public interface SportsTournamentMatchRepository extends JpaRepository<SportsTou
     List<SportsTournamentMatch> findDueForReminder(@Param("now") LocalDateTime now,
                                              @Param("cutoff") LocalDateTime cutoff);
 
+    @EntityGraph(attributePaths = {"config", "teamA", "teamB", "venue", "court", "winner"})
     List<SportsTournamentMatch> findByConfigIdOrderByScheduledAt(Long configId);
 
+    @EntityGraph(attributePaths = {"config", "teamA", "teamB", "venue", "court", "winner"})
     List<SportsTournamentMatch> findByConfigId(Long configId);
 
     @Query("SELECT m FROM SportsTournamentMatch m WHERE m.config.id=:cid AND m.roundNumber=:rn ORDER BY m.matchNumber")
@@ -193,7 +195,18 @@ public interface SportsTournamentMatchRepository extends JpaRepository<SportsTou
 
     @Transactional
     @Modifying(clearAutomatically = false)
-    @Query("UPDATE SportsTournamentMatch m SET m.status = :status WHERE m.config.id = :configId")
+    @Query("""
+        UPDATE SportsTournamentMatch m
+        SET m.status = :status
+        WHERE m.config.id = :configId
+          AND m.completedAt IS NULL
+          AND m.winner IS NULL
+          AND m.status IN (
+              com.manacommunity.api.sports.model.MatchStatus.DRAFT,
+              com.manacommunity.api.sports.model.MatchStatus.PUBLISHED,
+              com.manacommunity.api.sports.model.MatchStatus.SCHEDULED
+          )
+    """)
     int updateStatusByConfigId(@Param("configId") Long configId, @Param("status") MatchStatus status);
 
     @Query("SELECT COUNT(m) FROM SportsTournamentMatch m WHERE m.config.community.id = :communityId")
@@ -203,4 +216,84 @@ public interface SportsTournamentMatchRepository extends JpaRepository<SportsTou
     long countByCommunityIdAndStatus(@Param("communityId") Long communityId, @Param("status") MatchStatus status);
 
     long countByStatus(MatchStatus status);
+
+    @Query("""
+           SELECT m.config.event.id,
+                  COUNT(m),
+                  SUM(CASE WHEN m.status = com.manacommunity.api.sports.model.MatchStatus.DRAFT THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.PUBLISHED,
+                      com.manacommunity.api.sports.model.MatchStatus.SCHEDULED,
+                      com.manacommunity.api.sports.model.MatchStatus.CONFIRMED,
+                      com.manacommunity.api.sports.model.MatchStatus.CHECK_IN_OPEN,
+                      com.manacommunity.api.sports.model.MatchStatus.POSTPONED,
+                      com.manacommunity.api.sports.model.MatchStatus.RESCHEDULED
+                  ) THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.LIVE,
+                      com.manacommunity.api.sports.model.MatchStatus.IN_PROGRESS,
+                      com.manacommunity.api.sports.model.MatchStatus.SUSPENDED,
+                      com.manacommunity.api.sports.model.MatchStatus.RESUMED
+                  ) THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.COMPLETED,
+                      com.manacommunity.api.sports.model.MatchStatus.FORFEITED,
+                      com.manacommunity.api.sports.model.MatchStatus.WALKOVER,
+                      com.manacommunity.api.sports.model.MatchStatus.BYE,
+                      com.manacommunity.api.sports.model.MatchStatus.AUTO_ADVANCED
+                  ) THEN 1 ELSE 0 END),
+                  MIN(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.DRAFT,
+                      com.manacommunity.api.sports.model.MatchStatus.PUBLISHED,
+                      com.manacommunity.api.sports.model.MatchStatus.SCHEDULED,
+                      com.manacommunity.api.sports.model.MatchStatus.CONFIRMED,
+                      com.manacommunity.api.sports.model.MatchStatus.CHECK_IN_OPEN,
+                      com.manacommunity.api.sports.model.MatchStatus.POSTPONED,
+                      com.manacommunity.api.sports.model.MatchStatus.RESCHEDULED
+                  ) THEN m.scheduledAt ELSE NULL END)
+           FROM SportsTournamentMatch m
+           WHERE m.config.event.id IN :eventIds
+           GROUP BY m.config.event.id
+           """)
+    List<Object[]> summarizeMatchesByEventIds(@Param("eventIds") java.util.Collection<Long> eventIds);
+
+    @Query("""
+           SELECT m.config.id,
+                  COUNT(m),
+                  SUM(CASE WHEN m.status = com.manacommunity.api.sports.model.MatchStatus.DRAFT THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.PUBLISHED,
+                      com.manacommunity.api.sports.model.MatchStatus.SCHEDULED,
+                      com.manacommunity.api.sports.model.MatchStatus.CONFIRMED,
+                      com.manacommunity.api.sports.model.MatchStatus.CHECK_IN_OPEN,
+                      com.manacommunity.api.sports.model.MatchStatus.POSTPONED,
+                      com.manacommunity.api.sports.model.MatchStatus.RESCHEDULED
+                  ) THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.LIVE,
+                      com.manacommunity.api.sports.model.MatchStatus.IN_PROGRESS,
+                      com.manacommunity.api.sports.model.MatchStatus.SUSPENDED,
+                      com.manacommunity.api.sports.model.MatchStatus.RESUMED
+                  ) THEN 1 ELSE 0 END),
+                  SUM(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.COMPLETED,
+                      com.manacommunity.api.sports.model.MatchStatus.FORFEITED,
+                      com.manacommunity.api.sports.model.MatchStatus.WALKOVER,
+                      com.manacommunity.api.sports.model.MatchStatus.BYE,
+                      com.manacommunity.api.sports.model.MatchStatus.AUTO_ADVANCED
+                  ) THEN 1 ELSE 0 END),
+                  MIN(CASE WHEN m.status IN (
+                      com.manacommunity.api.sports.model.MatchStatus.DRAFT,
+                      com.manacommunity.api.sports.model.MatchStatus.PUBLISHED,
+                      com.manacommunity.api.sports.model.MatchStatus.SCHEDULED,
+                      com.manacommunity.api.sports.model.MatchStatus.CONFIRMED,
+                      com.manacommunity.api.sports.model.MatchStatus.CHECK_IN_OPEN,
+                      com.manacommunity.api.sports.model.MatchStatus.POSTPONED,
+                      com.manacommunity.api.sports.model.MatchStatus.RESCHEDULED
+                  ) THEN m.scheduledAt ELSE NULL END)
+           FROM SportsTournamentMatch m
+           WHERE m.config.id IN :configIds
+           GROUP BY m.config.id
+           """)
+    List<Object[]> summarizeMatchesByConfigIds(@Param("configIds") java.util.Collection<Long> configIds);
 }

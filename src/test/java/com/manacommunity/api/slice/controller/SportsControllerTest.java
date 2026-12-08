@@ -56,6 +56,7 @@ class SportsControllerTest extends BaseWebMvcTest {
     @MockitoBean SportsEventCsvImportService csvImportService;
     @MockitoBean com.manacommunity.api.sports.repository.SportsEventRegistrationRepository registrationRepo;
     @MockitoBean com.manacommunity.api.user.repository.FamilyMemberRepository familyMemberRepository;
+    @MockitoBean SportsEventPhaseService phaseService;
 
     // ── GET /api/sports/meta ──────────────────────────────────────────
 

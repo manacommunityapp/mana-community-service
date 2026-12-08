@@ -24,4 +24,6 @@ public class EventExpenseRequest {
     private String expenseDate;
 
     private String status;
+    private String fundingSource; // SOCIETY_FUNDED (default) | MEMBER_POOLED
+    private Long kittyEventId;
 }

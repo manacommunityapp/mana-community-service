@@ -158,6 +158,9 @@ public class ResourceBookingService {
             amenityBlocks.requireNotBlocked(user, resource, LocalDate.now());
         }
         requireTermsAccepted(resource, req);
+        if (handSlots != null) {
+            handSlots.requireDefinedSlot(resource, bookingDate, startTime, endTime);
+        }
         requireCancellationAllowance(resource, user);
         if (flatLimits != null) {
             flatLimits.requireRoom(resource, user, bookingDate, bookingGroup.stream().map(Resource::getId).toList());
@@ -761,6 +764,14 @@ public class ResourceBookingService {
         ResourceSchedule schedule = scheduleRepo.findByResourceIdAndDayOfWeek(resourceId, date.getDayOfWeek())
                 .orElse(null);
 
+        // Slots the manager set by hand replace the equal slots from opening to closing.
+        if (handSlots != null && (schedule == null || schedule.isAvailable())) {
+            List<com.manacommunity.api.booking.entity.ResourceSlot> offered = handSlots.forDate(resourceId, date);
+            if (!offered.isEmpty()) {
+                return slotsFrom(resourceId, date, offered);
+            }
+        }
+
         // Determine open/close times
         LocalTime openTime;
         LocalTime closeTime;
@@ -859,6 +870,43 @@ public class ResourceBookingService {
         }
 
         return slots;
+    }
+
+    /** The hand-set slots of a day, each marked free or taken by an existing booking or a maintenance window. */
+    private List<SlotResponse> slotsFrom(Long resourceId, LocalDate date, List<com.manacommunity.api.booking.entity.ResourceSlot> offered) {
+        List<ResourceBooking> existing = bookingRepo.findByResourceIdAndBookingDateAndStatusInOrderByStartTimeAsc(
+                resourceId, date, ACTIVE_STATUSES);
+        List<ResourceMaintenance> maintenance = maintenanceRepo.findOverlapping(
+                resourceId, LocalDateTime.of(date, LocalTime.MIN), LocalDateTime.of(date, LocalTime.MAX));
+        List<SlotResponse> out = new ArrayList<>();
+        for (com.manacommunity.api.booking.entity.ResourceSlot slot : offered) {
+            boolean available = true;
+            Long bookingId = null;
+            String bookedBy = null;
+            for (ResourceBooking b : existing) {
+                if (slot.getStartTime().isBefore(b.getEndTime()) && slot.getEndTime().isAfter(b.getStartTime())) {
+                    available = false;
+                    bookingId = b.getId();
+                    bookedBy = b.getBookedBy() != null ? b.getBookedBy().getFullName() : null;
+                    break;
+                }
+            }
+            if (available) {
+                LocalDateTime from = LocalDateTime.of(date, slot.getStartTime());
+                LocalDateTime to = LocalDateTime.of(date, slot.getEndTime());
+                for (ResourceMaintenance m : maintenance) {
+                    if (from.isBefore(m.getEndDate()) && to.isAfter(m.getStartDate())) {
+                        available = false;
+                        break;
+                    }
+                }
+            }
+            out.add(SlotResponse.builder()
+                    .startTime(slot.getStartTime().format(DateTimeFormatter.ISO_LOCAL_TIME))
+                    .endTime(slot.getEndTime().format(DateTimeFormatter.ISO_LOCAL_TIME))
+                    .available(available).bookingId(bookingId).bookedByName(bookedBy).build());
+        }
+        return out;
     }
 
     @Transactional(readOnly = true)
@@ -1413,6 +1461,9 @@ public class ResourceBookingService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private FlatBookingLimitService flatLimits;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ResourceSlotService handSlots;
 
     @Autowired(required = false)
     private AmenityBlockService amenityBlocks;

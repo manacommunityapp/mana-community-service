@@ -128,4 +128,90 @@ class ModuleCatalogTest {
                 .andExpect(jsonPath("$.aliases.MOVIES").value("ENTERTAINMENT"))
                 .andExpect(jsonPath("$.aliases.PARKING_MGMT").value("PARKING"));
     }
+
+    @Test
+    @DisplayName("isMenuEnabledForModules blocks disabled module menus and allows enabled/unmapped ones")
+    void menuEnabledForModulesFiltering() {
+        List<String> enabled = List.of("COMMUNITY_FEED", "SPORTS", "JEWELLERY");
+
+        assertThat(ModuleConstants.isMenuEnabledForModules("sports", enabled)).isTrue();
+        assertThat(ModuleConstants.isMenuEnabledForModules("jewellery", enabled)).isTrue();
+        assertThat(ModuleConstants.isMenuEnabledForModules("education", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("surveys", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("academy", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("maintenance", enabled)).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("sports", List.of())).isFalse();
+        assertThat(ModuleConstants.isMenuEnabledForModules("privacy", List.of())).isTrue();
+    }
+
+    @Test
+    @DisplayName("Optional standalone modules must not auto-inherit enabled state from parent modules")
+    void optionalModulesDoNotAutoInherit() {
+        List<String> nonInheriting = List.of(
+                ModuleConstants.MODULE_COMMUNITY_PINS,
+                ModuleConstants.MODULE_SOCIAL_CIRCLES,
+                ModuleConstants.MODULE_MANAKIT_TOOLS,
+                ModuleConstants.MODULE_COMMUNITY_OFFERS,
+                ModuleConstants.MODULE_HRM,
+                ModuleConstants.MODULE_GOVERNANCE,
+                ModuleConstants.MODULE_CLUBHOUSE_POS,
+                ModuleConstants.MODULE_IOT_MGMT,
+                ModuleConstants.MODULE_BUILDER_HANDOVER
+        );
+
+        for (String key : nonInheriting) {
+            ModuleConstants.ModuleCatalogDef def = ModuleConstants.CATALOG_BY_KEY.get(key);
+            assertThat(def).as("Catalog definition for %s", key).isNotNull();
+            assertThat(def.inheritEnabledFrom())
+                    .as("Optional module %s should not auto-inherit on community backfill", key)
+                    .isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("CommunityPinController and KittyParty controllers enforce @ModuleRequired on endpoints")
+    void pinsAndSocialCircleEndpointsHaveModuleRequired() {
+        List<Class<?>> pinControllers = List.of(
+                com.manacommunity.api.pins.controller.CommunityPinController.class
+        );
+        for (Class<?> controller : pinControllers) {
+            long guarded = java.util.Arrays.stream(controller.getDeclaredMethods())
+                    .filter(m -> java.lang.reflect.Modifier.isPublic(m.getModifiers())
+                            && !m.getName().contains("$"))
+                    .filter(m -> {
+                        var ann = m.getAnnotation(com.manacommunity.api.module.ModuleRequired.class);
+                        return ann != null && java.util.Arrays.asList(ann.value()).contains(ModuleConstants.MODULE_COMMUNITY_PINS);
+                    })
+                    .count();
+            assertThat(guarded).as("Guarded methods on %s", controller.getSimpleName()).isGreaterThanOrEqualTo(4);
+        }
+
+        List<Class<?>> socialCircleControllers = List.of(
+                com.manacommunity.api.socialcircle.controller.KittyPartyCircleController.class,
+                com.manacommunity.api.socialcircle.controller.KittyPartyEventController.class,
+                com.manacommunity.api.socialcircle.controller.KittyPartyExpenseController.class,
+                com.manacommunity.api.socialcircle.controller.KittyPartyHousieController.class,
+                com.manacommunity.api.socialcircle.controller.KittyPartyLedgerController.class,
+                com.manacommunity.api.socialcircle.controller.KittyPartyPostController.class,
+                com.manacommunity.api.socialcircle.controller.KittyPartyVendorPackageController.class
+        );
+        for (Class<?> controller : socialCircleControllers) {
+            long publicEndpoints = java.util.Arrays.stream(controller.getDeclaredMethods())
+                    .filter(m -> java.lang.reflect.Modifier.isPublic(m.getModifiers())
+                            && !m.getName().contains("$"))
+                    .count();
+            long guarded = java.util.Arrays.stream(controller.getDeclaredMethods())
+                    .filter(m -> java.lang.reflect.Modifier.isPublic(m.getModifiers())
+                            && !m.getName().contains("$"))
+                    .filter(m -> {
+                        var ann = m.getAnnotation(com.manacommunity.api.module.ModuleRequired.class);
+                        return ann != null && java.util.Arrays.asList(ann.value()).contains(ModuleConstants.MODULE_SOCIAL_CIRCLES);
+                    })
+                    .count();
+            assertThat(guarded)
+                    .as("All public endpoints on %s must require SOCIAL_CIRCLES", controller.getSimpleName())
+                    .isEqualTo(publicEndpoints)
+                    .isGreaterThan(0);
+        }
+    }
 }

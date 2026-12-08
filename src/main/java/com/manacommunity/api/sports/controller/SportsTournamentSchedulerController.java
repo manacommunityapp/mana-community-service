@@ -23,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
 import java.util.Collections;
@@ -50,6 +51,7 @@ public class SportsTournamentSchedulerController {
     private final com.manacommunity.api.sports.scheduler.SportsPlayoffScheduleGenerator playoffGenerator;
     private final com.manacommunity.api.sports.scheduler.SportsMatchResultService matchResultService;
     private final com.manacommunity.api.sports.service.SportsFeedService feedService;
+    private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.messaging.simp.SimpMessagingTemplate messagingTemplate;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -168,6 +170,7 @@ public class SportsTournamentSchedulerController {
      * Draft configs are only returned to admins and sports admins.
      */
     @GetMapping("/configs")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentConfigResponse>> getConfigs(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -184,6 +187,7 @@ public class SportsTournamentSchedulerController {
      * Returns all participating teams for a tournament config.
      */
     @GetMapping("/{configId}/teams")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getConfigTeams(@PathVariable Long configId) {
         log.info("Fetching teams for tournament configId={}", configId);
         return ResponseEntity.ok(schedulerService.getConfigTeams(configId));
@@ -217,6 +221,12 @@ public class SportsTournamentSchedulerController {
             events = Collections.emptyList();
         }
 
+        List<Long> eventIds = events.stream()
+                .map(SportsEvent::getId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        Map<Long, SportsEventResponse.ScheduleSummary> scheduleSummaries = phaseService.summarizeByEventIds(eventIds);
+
         List<Map<String, Object>> result = events.stream().map(e -> {
             com.manacommunity.api.sports.model.SportsAuctionConfig ac = null;
             try {
@@ -234,6 +244,21 @@ public class SportsTournamentSchedulerController {
                 if (e.getVenue().getMapLink() != null) venueStr += " (" + e.getVenue().getMapLink() + ")";
             }
 
+            String effectiveStatus = e.getStatus() != null
+                    ? e.getStatus().name()
+                    : (e.getTournament() != null && e.getTournament().getRegistrationStatus() != null
+                        ? e.getTournament().getRegistrationStatus().name() : "");
+            SportsEventResponse.ScheduleSummary summary = scheduleSummaries.getOrDefault(
+                    e.getId(),
+                    SportsEventResponse.ScheduleSummary.builder().scheduleConfigured(false).build()
+            );
+            String opPhase = phaseService.computeOperationalPhase(
+                    effectiveStatus,
+                    e.getAuctionEnabled(),
+                    e.getAuctionStatus() != null ? e.getAuctionStatus().name() : null,
+                    summary
+            );
+
             Map<String, Object> map = new java.util.LinkedHashMap<>();
             map.put("id", e.getId());
             map.put("name", e.getName() != null ? e.getName() : "");
@@ -245,7 +270,18 @@ public class SportsTournamentSchedulerController {
             map.put("communityName", e.getCommunity() != null ? e.getCommunity().getName() : "");
             map.put("eventDateStart", e.getEventDateStart() != null ? e.getEventDateStart().toString() : "");
             map.put("eventDateEnd", e.getEventDateEnd() != null ? e.getEventDateEnd().toString() : "");
-            map.put("status", e.getTournament() != null && e.getTournament().getRegistrationStatus() != null ? e.getTournament().getRegistrationStatus().name() : "");
+            map.put("status", effectiveStatus);
+            map.put("scheduleConfigured", summary.isScheduleConfigured());
+            map.put("scheduleConfigId", summary.getConfigId());
+            map.put("scheduleStatus", summary.getConfigStatus());
+            map.put("totalMatches", summary.getTotalMatches());
+            map.put("draftMatches", summary.getDraftMatches());
+            map.put("scheduledMatches", summary.getScheduledMatches());
+            map.put("liveMatches", summary.getLiveMatches());
+            map.put("completedMatches", summary.getCompletedMatches());
+            map.put("nextMatchAt", summary.getNextMatchAt() != null ? summary.getNextMatchAt().toString() : null);
+            map.put("operationalPhase", opPhase);
+            map.put("scheduleSummary", summary);
             map.put("totalTeams", totalTeams);
             map.put("venueId", e.getVenue() != null ? e.getVenue().getId() : 0L);
             map.put("venueName", venueStr);
@@ -285,6 +321,7 @@ public class SportsTournamentSchedulerController {
      * Returns all tournaments for the current community for dropdown selection.
      */
     @GetMapping("/tournaments")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getTournamentsForDropdown(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -368,6 +405,7 @@ public class SportsTournamentSchedulerController {
      * Draft schedules are not exposed to non-admin players.
      */
     @GetMapping("/{configId}/schedule")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsTournamentScheduleResponse> getSchedule(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -391,6 +429,7 @@ public class SportsTournamentSchedulerController {
      * Draft tournaments are filtered out for non-admin residents.
      */
     @GetMapping
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentConfig>> list(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -479,6 +518,7 @@ public class SportsTournamentSchedulerController {
      */
     @PostMapping("/{configId}/swiss/next-round")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<List<SportsMatchResponse>> nextSwissRound(@PathVariable Long configId) {
         log.info("Generating next Swiss round configId={}", configId);
         return ResponseEntity.ok(
@@ -491,6 +531,7 @@ public class SportsTournamentSchedulerController {
      */
     @PutMapping("/match/{matchId}/reschedule")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<SportsMatchResponse> rescheduleMatch(
             @PathVariable Long matchId,
             @Valid @RequestBody SportsRescheduleRequest req) {
@@ -565,6 +606,7 @@ public class SportsTournamentSchedulerController {
      */
     @PostMapping("/{configId}/manual/matches")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<SportsMatchResponse> scheduleManualMatch(
             @PathVariable Long configId,
             @Valid @RequestBody SportsMatchScheduleRequest req) {
@@ -591,6 +633,7 @@ public class SportsTournamentSchedulerController {
      * Draft fixtures are hidden from non-admin players.
      */
     @GetMapping("/{configId}/matches")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsMatchResponse>> getMatches(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -695,6 +738,9 @@ public class SportsTournamentSchedulerController {
             @AuthenticationPrincipal UserPrincipal principal) {
         log.info("Recording detailed match result");
         SportsMatchDetailResponse response = matchResultService.recordDetailedResult(req);
+        if (analyticsCacheService != null) {
+            analyticsCacheService.invalidateAll();
+        }
         if (feedService != null) {
             feedService.broadcastLiveFeedUpdate();
         }

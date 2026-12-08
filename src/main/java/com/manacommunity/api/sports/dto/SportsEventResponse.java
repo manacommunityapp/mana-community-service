@@ -68,6 +68,8 @@ public class SportsEventResponse {
     private java.util.List<Long> disputeCommitteeIds;
 
     private TournamentRef tournament;
+    private ScheduleSummary scheduleSummary;
+    private String operationalPhase;
 
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -132,5 +134,19 @@ public class SportsEventResponse {
     public static class FormatRef {
         private Long id;
         private String format;
+    }
+
+    @Data
+    @Builder
+    public static class ScheduleSummary {
+        private boolean scheduleConfigured;
+        private Long configId;
+        private String configStatus;
+        private long totalMatches;
+        private long draftMatches;
+        private long scheduledMatches;
+        private long liveMatches;
+        private long completedMatches;
+        private LocalDateTime nextMatchAt;
     }
 }

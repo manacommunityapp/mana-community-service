@@ -7,6 +7,7 @@ import com.manacommunity.api.socialcircle.repository.KittyPartyGameRoomRepositor
 import com.manacommunity.api.sports.repository.SportsAuctionConfigRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentConfigRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,10 +38,12 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
-    private static final Pattern CONVERSATION_TOPIC = Pattern.compile("^/topic/conversation/(\\d+)$");
+    private static final Pattern CONVERSATION_TOPIC = Pattern.compile("^/topic/conversation/(\\d+)(?:/typing)?$");
     private static final Pattern CHAT_USER_TOPIC    = Pattern.compile("^/topic/chat-user/(\\d+)$");
+    private static final Pattern PRESENCE_TOPIC     = Pattern.compile("^/topic/presence/(\\d+)$");
     private static final Pattern NOTIFICATION_TOPIC = Pattern.compile("^/topic/notifications/(\\d+)$");
     private static final Pattern AUCTION_TOPIC      = Pattern.compile("^/topic/auction/(\\d+)$");
+    private static final Pattern SPORTS_AUCTION_TOPIC = Pattern.compile("^/topic/sports-auction/(\\d+)$");
     private static final Pattern MATCH_TOPIC        = Pattern.compile("^/topic/match(?:es)?/(\\d+)(?:/.*)?$");
     private static final Pattern SPORTS_LIVE_TOPIC  = Pattern.compile("^/topic/sports/live(?:/.*)?$");
     private static final Pattern KITTY_GAME_TOPIC   = Pattern.compile("^/topic/kitty-games/(\\d+)$");
@@ -48,6 +51,12 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     private static final Pattern BROADCAST_TOPIC    = Pattern.compile("^/topic/broadcast/(\\d+)(?:/.*)?$");
     private static final Pattern EMERGENCY_TOPIC    = Pattern.compile("^/topic/emergency/(\\d+)(?:/.*)?$");
     private static final Pattern NOTICEBOARD_TOPIC  = Pattern.compile("^/topic/noticeboard/(\\d+)(?:/.*)?$");
+
+    /** Society channels that name people or show office figures: members are not enough. */
+    private static final Pattern OFFICE_TOPIC =
+            Pattern.compile("^/topic/community/(\\d+)/(?:timeguard|manager-dashboard)(?:/.*)?$");
+    private static final String[] OFFICE_ROLES = {"ADMIN", "SOCIETY_ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN",
+            "ESTATE_MANAGER", "FACILITY_MANAGER", "HR_ADMIN"};
 
     private final AppUserRepository userRepository;
     private final ConversationParticipantRepository participantRepository;
@@ -88,12 +97,36 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     }
 
     private boolean isAuthorized(Long userId, String destination) {
+        // A subscription names one address exactly; patterns are not accepted.
+        if (destination.indexOf('*') >= 0 || destination.indexOf('?') >= 0 || destination.indexOf('{') >= 0) {
+            return false;
+        }
+        // Private messages: the server maps this address to the subscriber's own session.
+        if (destination.startsWith("/user/queue/")) {
+            return true;
+        }
+        if (!destination.startsWith("/topic/")) {
+            return false;
+        }
+
         Matcher m;
 
         m = CHAT_USER_TOPIC.matcher(destination);
         if (m.matches()) {
             long targetUserId = Long.parseLong(m.group(1));
             return userId.equals(targetUserId);
+        }
+
+        m = PRESENCE_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long targetUserId = Long.parseLong(m.group(1));
+            if (userId.equals(targetUserId)) {
+                return true;
+            }
+            return userRepository.findById(targetUserId)
+                    .map(AppUser::getCommunity)
+                    .map(c -> c != null && membershipService.isUserAuthorizedForCommunity(userId, c.getId()))
+                    .orElse(false);
         }
 
         m = NOTIFICATION_TOPIC.matcher(destination);
@@ -107,6 +140,12 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
             long conversationId = Long.parseLong(m.group(1));
             return participantRepository.findByConversationIdAndUserId(conversationId, userId)
                     .isPresent();
+        }
+
+        m = OFFICE_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long communityId = Long.parseLong(m.group(1));
+            return membershipService.isUserAuthorizedForCommunity(userId, communityId) && isOffice(userId);
         }
 
         m = COMMUNITY_TOPIC.matcher(destination);
@@ -133,10 +172,17 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
             return membershipService.isUserAuthorizedForCommunity(userId, communityId);
         }
 
+        m = SPORTS_AUCTION_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long configId = Long.parseLong(m.group(1));
+            Long communityId = resolveSportsAuctionCommunityId(configId);
+            return communityId != null && membershipService.isUserAuthorizedForCommunity(userId, communityId);
+        }
+
         m = AUCTION_TOPIC.matcher(destination);
         if (m.matches()) {
             long configId = Long.parseLong(m.group(1));
-            return isUserInResourceCommunity(userId, configId, ResourceType.AUCTION_CONFIG);
+            return isAuthorizedForLegacyAuctionTopic(userId, configId);
         }
 
         m = MATCH_TOPIC.matcher(destination);
@@ -158,13 +204,15 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
             return isUserInResourceCommunity(userId, gameRoomId, ResourceType.KITTY_GAME);
         }
 
-        // Default-deny for unrecognized topics under /topic/
-        if (destination.startsWith("/topic/")) {
-            log.warn("STOMP SUBSCRIBE rejected: unmapped topic {}", destination);
-            return false;
-        }
+        // Default-deny for unrecognized topics
+        log.warn("STOMP SUBSCRIBE rejected: unmapped topic {}", destination);
+        return false;
+    }
 
-        return true;
+    private boolean isOffice(Long userId) {
+        return userRepository.findById(userId)
+                .map(u -> java.util.Arrays.stream(OFFICE_ROLES).anyMatch(u::hasRole))
+                .orElse(false);
     }
 
     private boolean isUserInResourceCommunity(Long userId, long resourceId, ResourceType type) {
@@ -182,6 +230,45 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
         if (resourceCommunityId == null) return false;
 
         return membershipService.isUserAuthorizedForCommunity(userId, resourceCommunityId);
+    }
+
+    private Long resolveSportsAuctionCommunityId(long configId) {
+        if (sportsAuctionConfigRepository == null) return null;
+        return sportsAuctionConfigRepository.findById(configId)
+                .map(c -> {
+                    if (c.getCommunity() != null) return c.getCommunity().getId();
+                    if (c.getEvent() != null && c.getEvent().getCommunity() != null) return c.getEvent().getCommunity().getId();
+                    if (c.getCreatedBy() != null && c.getCreatedBy().getCommunity() != null) return c.getCreatedBy().getCommunity().getId();
+                    return null;
+                })
+                .orElse(null);
+    }
+
+    /**
+     * Legacy shared topic {@code /topic/auction/{id}} can collide across
+     * SportsTournamentConfig, SportsAuctionConfig, and EventAuctionItem tables.
+     * Check every matching entity rather than short-circuiting on the first table.
+     */
+    private boolean isAuthorizedForLegacyAuctionTopic(Long userId, long resourceId) {
+        Long tournamentCommId = configRepository.findById(resourceId)
+                .map(c -> c.getCommunity() != null ? c.getCommunity().getId() : null)
+                .orElse(null);
+        if (tournamentCommId != null && membershipService.isUserAuthorizedForCommunity(userId, tournamentCommId)) {
+            return true;
+        }
+        Long sportsAuctionCommId = resolveSportsAuctionCommunityId(resourceId);
+        if (sportsAuctionCommId != null && membershipService.isUserAuthorizedForCommunity(userId, sportsAuctionCommId)) {
+            return true;
+        }
+        if (eventAuctionItemRepository != null) {
+            Long eventItemCommId = eventAuctionItemRepository.findById(resourceId)
+                    .map(item -> item.getCommunity() != null ? item.getCommunity().getId() : null)
+                    .orElse(null);
+            if (eventItemCommId != null && membershipService.isUserAuthorizedForCommunity(userId, eventItemCommId)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Long resolveAuctionCommunityId(long resourceId) {

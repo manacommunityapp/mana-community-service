@@ -45,6 +45,9 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
     private final AppUserRepository userRepository;
     private final CommerceCommissionService commissionService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.cod.CodCollectionService codCollectionService;
+
     /**
      * Handover OTPs are a bearer credential for physically collecting goods at
      * the gate, so they MUST come from a CSPRNG. java.util.Random is a 48-bit
@@ -557,9 +560,26 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
             throw new IllegalStateException("Cannot mark as delivered from status: " + order.getStatus());
         }
 
+        boolean recordCod = "COD".equalsIgnoreCase(order.getPaymentMethod())
+                && !"PAID".equalsIgnoreCase(order.getPaymentStatus());
+        if (recordCod) {
+            order.setPaymentStatus("PAID");
+        }
         order.setStatus(CommerceOrderStatus.DELIVERED);
         order.setActualDeliveryAt(LocalDateTime.now());
         CommerceOrder saved = orderRepository.save(order);
+        if (recordCod && codCollectionService != null && saved.getCommunity() != null) {
+            String domain = saved.getChannel() == CommerceChannel.FOOD_DELIVERY ? "FOOD_ORDER" : "COMMERCE";
+            codCollectionService.recordCodCollected(
+                    saved.getCommunity().getId(),
+                    domain,
+                    saved.getId(),
+                    saved.getOrderNumber(),
+                    null,
+                    null,
+                    null,
+                    saved.getTotalAmount());
+        }
         notificationService.notifyOrderDelivered(saved);
         return toDto(saved);
     }

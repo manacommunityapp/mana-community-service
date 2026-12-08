@@ -72,6 +72,20 @@ class ReadOnlyRoleTest {
     }
 
     @Test
+    @DisplayName("files handed out by plainly named addresses are downloads too")
+    void unnamedDownloads() throws Exception {
+        for (String uri : new String[] {"/api/finance/maintenance/bills/statement", "/api/calendar/ics",
+                "/api/vendor/documents/4/file", "/api/events/reports/jobs/abc", "/api/residents/%65xport",
+                "/api/residents/export;v=1"}) {
+            assertThat(run("GET", uri, "ROLE_VIEW_ONLY_ADMIN").getStatus()).as(uri).isEqualTo(403);
+        }
+        assertThat(run("GET", "/api/finance/maintenance/bills/statement", "ROLE_AUDITOR").getStatus()).isEqualTo(200);
+        assertThat(ReadOnlyPolicy.check("GET", "/api/v1/kitty-ledger/cycles/1/statement", false, "CSV").allowed()).isFalse();
+        assertThat(ReadOnlyPolicy.check("GET", "/api/v1/kitty-ledger/cycles/1/statement", false, "json").allowed()).isTrue();
+        assertThat(run("GET", "/api/files/12", "ROLE_VIEW_ONLY_ADMIN").getStatus()).isEqualTo(200);
+    }
+
+    @Test
     @DisplayName("other roles are untouched, and a super admin is never held to a read-only role")
     void othersPass() throws Exception {
         assertThat(run("POST", "/api/notices", "ROLE_COMMUNITY_ADMIN").getStatus()).isEqualTo(200);

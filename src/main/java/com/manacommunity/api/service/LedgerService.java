@@ -13,6 +13,11 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
 
+/**
+ * @deprecated Legacy Society ERP ledger; new postings route through
+ * {@link com.manacommunity.api.cfbos.accounting.engine.CanonicalLedgerPostingService}.
+ */
+@Deprecated(forRemoval = false)
 @Service
 public class LedgerService {
 

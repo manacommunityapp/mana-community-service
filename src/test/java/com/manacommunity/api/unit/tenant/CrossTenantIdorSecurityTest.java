@@ -27,6 +27,8 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -177,6 +179,28 @@ class CrossTenantIdorSecurityTest {
 
             assertThat(membershipService.isUserAuthorizedForCommunity(admin, 999L)).isTrue();
             assertThat(membershipService.isUserAuthorizedForProperty(admin, 888L)).isTrue();
+        }
+
+        @Test
+        @DisplayName("Caches membership snapshot across calls and supports explicit eviction")
+        void cachesMembershipSnapshotAndEvicts() {
+            Community c2 = Community.builder().name("Oak Crest").build();
+            c2.setId(102L);
+            AppUser user = AppUser.builder().id(55L).role("USER").build();
+            CommunityFlat flat = CommunityFlat.builder().community(c2).flatNumber("C-301").build();
+            flat.setId(401L);
+            FlatMembership fm = FlatMembership.builder().user(user).flat(flat).appAccessStatus("FULL_ACCESS").build();
+
+            when(flatMembershipRepository.findByUserId(55L)).thenReturn(List.of(fm));
+
+            assertThat(membershipService.isUserAuthorizedForCommunity(user, 102L)).isTrue();
+            assertThat(membershipService.resolveRolesForCommunity(user, 102L)).contains("RESIDENT");
+            assertThat(membershipService.resolveDefaultCommunityId(user)).isEqualTo(102L);
+            verify(flatMembershipRepository, times(1)).findByUserId(55L);
+
+            membershipService.evictUserCache(55L);
+            assertThat(membershipService.isUserAuthorizedForCommunity(user, 102L)).isTrue();
+            verify(flatMembershipRepository, times(2)).findByUserId(55L);
         }
     }
 }

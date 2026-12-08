@@ -28,6 +28,7 @@ public class InteriorPaymentMilestone {
     @Column(name="payout_reference",length=120) private String payoutReference;
     @Column(name="invoice_reference",length=120) private String invoiceReference;
     @Column(name="invoice_url",columnDefinition="TEXT") private String invoiceUrl;
+    @Column(name="work_milestone_id",length=64) private String workMilestoneId;
     @Column(name="created_at",nullable=false,updatable=false) private LocalDateTime createdAt;
     @Column(name="updated_at",nullable=false) private LocalDateTime updatedAt;
     @PrePersist void onCreate(){createdAt=LocalDateTime.now();updatedAt=createdAt;}

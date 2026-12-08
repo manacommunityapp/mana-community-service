@@ -15,4 +15,7 @@ public interface InteriorPaymentMilestoneRepository extends JpaRepository<Interi
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from InteriorPaymentMilestone m where m.id=:id and m.serviceRequest.id=:requestId")
     Optional<InteriorPaymentMilestone> lockByIdAndServiceRequestId(@Param("id") Long id,@Param("requestId") Long requestId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from InteriorPaymentMilestone m where m.id=:id")
+    Optional<InteriorPaymentMilestone> lockById(@Param("id") Long id);
 }

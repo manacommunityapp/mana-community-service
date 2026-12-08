@@ -132,10 +132,10 @@ class InvoiceSettlementServiceTest {
         when(invoices.lockForSettlement(5L)).thenReturn(Optional.of(bill));
 
         service.record(bill, new BigDecimal("400.00"), PaymentGateway.MANUAL, 7L);
-        org.mockito.Mockito.verify(notifier).received(bill, new BigDecimal("400.00"), new BigDecimal("600.00"));
+        org.mockito.Mockito.verify(notifier).received(bill, new BigDecimal("400.00"), new BigDecimal("600.00"), new BigDecimal("400.00"), "MANUAL");
 
         service.record(bill, new BigDecimal("600.00"), PaymentGateway.MANUAL, 7L);
-        org.mockito.Mockito.verify(notifier).received(bill, new BigDecimal("600.00"), new BigDecimal("0.00"));
+        org.mockito.Mockito.verify(notifier).received(bill, new BigDecimal("600.00"), new BigDecimal("0.00"), new BigDecimal("1000.00"), "MANUAL");
     }
 
     @Test

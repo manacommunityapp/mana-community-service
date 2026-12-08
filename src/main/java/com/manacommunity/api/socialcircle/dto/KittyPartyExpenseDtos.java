@@ -23,6 +23,8 @@ public class KittyPartyExpenseDtos {
         private List<Long> participantUserIds;
 
         private BigDecimal customShareAmount; // if null, divided equally
+        private Long circleId;
+        private Long kittyEventId;
     }
 
     @Data
@@ -49,5 +51,10 @@ public class KittyPartyExpenseDtos {
         private String settlementStatus;
         private LocalDateTime settledAt;
         private String settlementRef;
+        private Long circleId;
+        private Long kittyEventId;
+        private Long paymentOrderId;
+        private Long journalEntryId;
+        private String paymentMode;
     }
 }

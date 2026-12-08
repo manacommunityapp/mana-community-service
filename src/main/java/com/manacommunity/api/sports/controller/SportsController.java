@@ -50,6 +50,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Collections;
@@ -84,8 +85,10 @@ public class SportsController {
     private final SportsEventRegistrationRepository registrationRepo;
     private final AppUserRepository appUserRepository;
     private final FamilyMemberRepository familyMemberRepository;
+    private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
 
     @GetMapping("/meta")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsMetaResponse>> getAllSports(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
@@ -213,6 +216,7 @@ public class SportsController {
     }
 
     @PostMapping("/events")
+    @Transactional
     public ResponseEntity<SportsEventResponse> createSportsEvent(
             @Valid @RequestBody SportsEventRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -223,29 +227,32 @@ public class SportsController {
             req.setCommunityId(ctx.communityId());
         }
         SportsEvent created = eventService.createEvent(req, ctx.userId());
-        return ResponseEntity.status(HttpStatus.CREATED).body(toEventResponse(created));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toEnrichedEventResponse(created));
     }
 
     @PutMapping("/events/{id}/status")
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateStatus(
             @PathVariable Long id, @RequestParam String status,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
         log.info("Updating event status id={} status={}", id, status);
-        return ResponseEntity.ok(toEventResponse(eventService.updateStatus(id, status)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.updateStatus(id, status)));
     }
 
     @PutMapping("/events/batch/status")
+    @Transactional
     public ResponseEntity<List<SportsEventResponse>> batchUpdateStatus(
             @Valid @RequestBody SportsBatchStatusRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
         log.info("Batch updating event status count={} status={}", req.getEventIds().size(), req.getStatus());
         List<SportsEvent> updated = eventService.batchUpdateStatus(req.getEventIds(), req.getStatus());
-        return ResponseEntity.ok(updated.stream().map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(updated));
     }
 
     @PostMapping("/events/batch/status")
+    @Transactional
     public ResponseEntity<List<SportsEventResponse>> batchUpdateStatusPost(
             @Valid @RequestBody SportsBatchStatusRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -253,16 +260,18 @@ public class SportsController {
     }
 
     @PutMapping("/events/{id}/captain-nominations")
+    @Transactional
     public ResponseEntity<SportsEventResponse> toggleCaptainNominations(
             @PathVariable Long id,
             @RequestParam boolean open,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_PLAYER_POOL, CREATE_EDIT_TEAMS_DASHBOARD, CREATE_EDIT_SPORTS_MAIN);
         log.info("Updating captain nominations eventId={} open={}", id, open);
-        return ResponseEntity.ok(toEventResponse(eventService.setCaptainNominationOpen(id, open)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.setCaptainNominationOpen(id, open)));
     }
 
     @PutMapping("/tournaments/{id}")
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateTournament(
             @PathVariable Long id, @RequestBody SportsTournamentRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -275,10 +284,11 @@ public class SportsController {
         SportsEvent mainEvent = (tournament.getSportsEvents() != null && !tournament.getSportsEvents().isEmpty())
                 ? tournament.getSportsEvents().get(0)
                 : null;
-        return ResponseEntity.ok(mainEvent != null ? toEventResponse(mainEvent) : null);
+        return ResponseEntity.ok(mainEvent != null ? toEnrichedEventResponse(mainEvent) : null);
     }
 
     @PutMapping("/events/{id}")
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateSportsEvent(
             @PathVariable Long id, @Valid @RequestBody SportsEventRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -288,7 +298,7 @@ public class SportsController {
         if (!ctx.superAdmin()) {
             req.setCommunityId(ctx.communityId());
         }
-        return ResponseEntity.ok(toEventResponse(eventService.updateEvent(id, req)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.updateEvent(id, req)));
     }
 
     @DeleteMapping("/events/{id}")
@@ -329,12 +339,13 @@ public class SportsController {
     }
 
     @GetMapping("/events/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsEventResponse> getEventById(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
         try {
-            return ResponseEntity.ok(toEventResponse(eventService.getEventById(id)));
+            return ResponseEntity.ok(toEnrichedEventResponse(eventService.getEventById(id)));
         } catch (ResourceNotFoundException e) {
             // Fallback: check if id is a tournament ID
             SportsTournament tournament = tournamentService.getTournamentById(id);
@@ -342,33 +353,38 @@ public class SportsController {
                     ? tournament.getSportsEvents().get(0)
                     : null;
             if (mainEvent != null) {
-                return ResponseEntity.ok(toEventResponse(mainEvent));
+                return ResponseEntity.ok(toEnrichedEventResponse(mainEvent));
             }
             throw e;
         }
     }
 
     @GetMapping("/tournaments/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<?> getTournamentById(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
         try {
             SportsTournament tournament = tournamentService.getTournamentById(id);
-            return ResponseEntity.ok(toTournamentResponse(tournament));
+            SportsTournamentResponse tr = toTournamentResponse(tournament);
+            phaseService.enrichTournamentResponses(List.of(tr));
+            return ResponseEntity.ok(tr);
         } catch (ResourceNotFoundException e) {
             // Fallback for legacy calls that pass eventId to /tournaments/{id}
             SportsEvent event = eventService.getEventById(id);
-            return ResponseEntity.ok(toEventResponse(event));
+            return ResponseEntity.ok(toEnrichedEventResponse(event));
         }
     }
 
     @GetMapping("/events/by-uuid/{uuid}")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsEventResponse> getEventByUuid(@PathVariable java.util.UUID uuid) {
-        return ResponseEntity.ok(toEventResponse(eventService.getEventByUuid(uuid)));
+        return ResponseEntity.ok(toEnrichedEventResponse(eventService.getEventByUuid(uuid)));
     }
 
     @GetMapping({"/events/{uuidOrId}/registration-details", "/events/by-uuid/{uuidOrId}/registration-details"})
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsEventRegistrationDetailsResponse> getRegistrationDetails(
             @PathVariable String uuidOrId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -414,6 +430,7 @@ public class SportsController {
     }
 
     @PutMapping({"/events/{id}/committee", "/tournaments/{id}/committee"})
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateCommittee(
             @PathVariable Long id,
             @RequestBody List<Long> committeeIds,
@@ -424,6 +441,7 @@ public class SportsController {
     }
 
     @GetMapping({"/event-list-map", "/tournament-list-map"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getTournamentMap(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -433,6 +451,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/open", "/tournaments/open"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getOpenTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -442,11 +461,11 @@ public class SportsController {
         if (targetCommunityId == null) {
             return ResponseEntity.ok(Collections.emptyList());
         }
-        return ResponseEntity.ok(eventService.getOpenEvents(targetCommunityId).stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getOpenEvents(targetCommunityId)));
     }
 
     @GetMapping({"/events/open-all", "/tournaments/open-all"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getAllOpenTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
@@ -455,14 +474,13 @@ public class SportsController {
             if (ctx.communityId() == null) {
                 return ResponseEntity.ok(Collections.emptyList());
             }
-            return ResponseEntity.ok(eventService.getOpenEvents(ctx.communityId()).stream()
-                    .map(this::toEventResponse).toList());
+            return ResponseEntity.ok(toEnrichedEventList(eventService.getOpenEvents(ctx.communityId())));
         }
-        return ResponseEntity.ok(eventService.getAllOpenEvents().stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getAllOpenEvents()));
     }
 
     @GetMapping({"/events/closed", "/tournaments/closed"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getClosedTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
@@ -471,14 +489,13 @@ public class SportsController {
             if (ctx.communityId() == null) {
                 return ResponseEntity.ok(Collections.emptyList());
             }
-            return ResponseEntity.ok(eventService.getClosedEvents(ctx.communityId()).stream()
-                    .map(this::toEventResponse).toList());
+            return ResponseEntity.ok(toEnrichedEventList(eventService.getClosedEvents(ctx.communityId())));
         }
-        return ResponseEntity.ok(eventService.getClosedEvents().stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getClosedEvents()));
     }
 
     @GetMapping({"/events/completed", "/tournaments/completed"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getCompletedTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
@@ -487,23 +504,22 @@ public class SportsController {
             if (ctx.communityId() == null) {
                 return ResponseEntity.ok(Collections.emptyList());
             }
-            return ResponseEntity.ok(eventService.getCompletedEvents(ctx.communityId()).stream()
-                    .map(this::toEventResponse).toList());
+            return ResponseEntity.ok(toEnrichedEventList(eventService.getCompletedEvents(ctx.communityId())));
         }
-        return ResponseEntity.ok(eventService.getCompletedEvents().stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getCompletedEvents()));
     }
 
     @GetMapping({"/events/mine", "/tournaments/mine"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getMyTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_EVENT_REGISTRATIONS);
         ResolvedUser ctx = loggedInUserService.resolveContext(principal);
-        return ResponseEntity.ok(eventService.getMyEvents(ctx.userId()).stream()
-                .map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(eventService.getMyEvents(ctx.userId())));
     }
 
     @GetMapping({"/events/all", "/tournaments/all", "/tournaments"})
+    @Transactional(readOnly = true)
     public ResponseEntity<PagedResponse<SportsEventResponse>> getAllTournaments(
             @RequestParam(required = false) String sport,
             @RequestParam(required = false) String status,
@@ -523,10 +539,18 @@ public class SportsController {
         } else {
             eventPage = eventService.getAllEvents(pageable);
         }
-        return ResponseEntity.ok(PagedResponse.from(eventPage, this::toEventResponse));
+        List<SportsEventResponse> enriched = toEnrichedEventList(eventPage.getContent());
+        return ResponseEntity.ok(new PagedResponse<>(
+                enriched,
+                eventPage.getNumber(),
+                eventPage.getSize(),
+                eventPage.getTotalElements(),
+                eventPage.getTotalPages()
+        ));
     }
 
     @GetMapping({"/events/community", "/tournaments/community"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getCommunityTournaments(
             @RequestParam(required = false, defaultValue = "false") boolean includeInactive,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -540,10 +564,11 @@ public class SportsController {
         List<SportsEvent> events = includeInactive
                 ? eventService.getCommunityEventsIncludingInactive(targetCommunityId)
                 : eventService.getCommunityEvents(targetCommunityId);
-        return ResponseEntity.ok(events.stream().map(this::toEventResponse).toList());
+        return ResponseEntity.ok(toEnrichedEventList(events));
     }
 
     @GetMapping("/community-residents/{residentId}/family-members")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsCommunityFamilyMemberResponse>> getCommunityResidentFamilyMembers(
             @PathVariable Long residentId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -576,6 +601,7 @@ public class SportsController {
     }
 
     @PostMapping("/register")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> register(
             @Valid @RequestBody RegistrationRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -592,6 +618,7 @@ public class SportsController {
     }
 
     @PostMapping("/register-others")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> registerOthers(
             @Valid @RequestBody RegistrationRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -603,6 +630,7 @@ public class SportsController {
     }
 
     @PostMapping("/register-team")
+    @Transactional
     public ResponseEntity<List<SportsRegistrationResponse>> registerTeam(
             @Valid @RequestBody TeamRegistrationRequest teamReq,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -652,6 +680,7 @@ public class SportsController {
     }
 
     @GetMapping("/events/{eventId}/registration-status")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getMyRegistrationStatus(
             @PathVariable Long eventId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -673,6 +702,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/{eventId}/registrations", "/tournaments/{eventId}/registrations"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getTournamentRegistrations(
             @PathVariable Long eventId,
             @RequestParam(required = false, defaultValue = "false") boolean latestOnly,
@@ -686,6 +716,7 @@ public class SportsController {
     }
 
     @GetMapping({"/tournaments/{tournamentId}/all-registrations", "/events/registrations/batch"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getAllTournamentRegistrations(
             @PathVariable(required = false) Long tournamentId,
             @RequestParam(required = false) List<Long> eventIds,
@@ -704,6 +735,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/{eventId}/registrations/{registrationId}/history", "/tournaments/{eventId}/registrations/{registrationId}/history"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getRegistrationHistory(
             @PathVariable Long eventId,
             @PathVariable Long registrationId,
@@ -714,6 +746,7 @@ public class SportsController {
     }
 
     @GetMapping("/registrations/mine")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getMyRegistrations(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_EVENT_REGISTRATIONS);
@@ -723,6 +756,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/confirm")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> confirmRegistration(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -732,6 +766,7 @@ public class SportsController {
     }
 
     @PatchMapping("/registrations/{id}/seed")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> setRegistrationSeed(
             @PathVariable Long id,
             @RequestParam(required = false) Integer seed,
@@ -742,6 +777,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/reject")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> rejectRegistration(
             @PathVariable Long id,
             @RequestParam(required = false) String reason,
@@ -752,6 +788,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/nominate")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> nominateCaptain(
             @PathVariable Long id,
             @RequestParam boolean nominate,
@@ -765,6 +802,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/confirm-captain")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> confirmCaptain(
             @PathVariable Long id,
             @RequestParam boolean confirm,
@@ -775,6 +813,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/partner-confirm")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> respondToPartnerInvitation(
             @PathVariable Long id,
             @RequestParam boolean accept,
@@ -787,6 +826,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/nominate-partner")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> nominatePartner(
             @PathVariable Long id,
             @RequestParam(required = false) Long partnerUserId,
@@ -800,6 +840,7 @@ public class SportsController {
     }
 
     @GetMapping("/registrations/partner-invitations")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getPartnerInvitations(
             @RequestParam(required = false) SportsEventRegistration.PartnerConfirmationStatus status,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -810,6 +851,21 @@ public class SportsController {
     }
 
     // ── Mappers ──────────────────────────────────────────────────────────────
+
+    private SportsEventResponse toEnrichedEventResponse(SportsEvent e) {
+        SportsEventResponse resp = toEventResponse(e);
+        if (resp != null) {
+            phaseService.enrichEventResponses(List.of(resp));
+        }
+        return resp;
+    }
+
+    private List<SportsEventResponse> toEnrichedEventList(List<SportsEvent> events) {
+        if (events == null || events.isEmpty()) return List.of();
+        List<SportsEventResponse> list = events.stream().map(this::toEventResponse).toList();
+        phaseService.enrichEventResponses(list);
+        return list;
+    }
 
     private SportsTournamentResponse toTournamentResponse(SportsTournament t) {
         List<SponsorDto> sponsorDtos = t.getSponsors() != null

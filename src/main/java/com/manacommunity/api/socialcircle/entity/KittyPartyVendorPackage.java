@@ -41,6 +41,24 @@ public class KittyPartyVendorPackage {
     @Column(name = "price_range", length = 100)
     private String priceRange;
 
+    @Column(name = "unit_price", precision = 14, scale = 2)
+    private BigDecimal unitPrice;
+
+    @Column(name = "pricing_unit", nullable = false, length = 20)
+    @Builder.Default
+    private String pricingUnit = "FIXED"; // FIXED, PER_GUEST
+
+    @Column(name = "gst_rate", nullable = false, precision = 5, scale = 2)
+    @Builder.Default
+    private BigDecimal gstRate = BigDecimal.ZERO;
+
+    @Column(name = "platform_fee_percent", nullable = false, precision = 5, scale = 2)
+    @Builder.Default
+    private BigDecimal platformFeePercent = BigDecimal.ZERO;
+
+    @Column(name = "hsn_sac_code", length = 20)
+    private String hsnSacCode;
+
     @Column(name = "contact_person", length = 100)
     private String contactPerson;
 

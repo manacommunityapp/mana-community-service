@@ -45,7 +45,21 @@ public class ServiceQuote {
 
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
-    private String status = "SUBMITTED"; // SUBMITTED, ACCEPTED, REJECTED, EXPIRED
+    private String status = "SUBMITTED"; // SUBMITTED, REVISION_REQUESTED, ACCEPTED, REJECTED, EXPIRED
+
+    @Column(name = "version_number", nullable = false)
+    @Builder.Default
+    private Integer versionNumber = 1;
+
+    @Column(name = "revision_requested", nullable = false)
+    @Builder.Default
+    private boolean revisionRequested = false;
+
+    @Column(name = "revision_note", columnDefinition = "TEXT")
+    private String revisionNote;
+
+    @Column(name = "revision_requested_at")
+    private LocalDateTime revisionRequestedAt;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;

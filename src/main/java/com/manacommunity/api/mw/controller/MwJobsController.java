@@ -35,7 +35,7 @@ public class MwJobsController {
 
     // ── Employer: manage org listings ────────────────────────────────────────
 
-    @GetMapping("/orgs/{orgId}/listings")
+    @GetMapping({"/orgs/{orgId}/listings", "/{orgId}/listings"})
     public ResponseEntity<?> getOrgListings(
             @PathVariable Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -44,7 +44,7 @@ public class MwJobsController {
         return ResponseEntity.ok(jobsService.getOrgListings(orgId));
     }
 
-    @PostMapping("/orgs/{orgId}/listings")
+    @PostMapping({"/orgs/{orgId}/listings", "/{orgId}/listings"})
     public ResponseEntity<?> createListing(
             @PathVariable Long orgId,
             @Valid @RequestBody CreateJobListingRequest req,
@@ -54,7 +54,7 @@ public class MwJobsController {
         return ResponseEntity.ok(jobsService.createJobListing(orgId, user.getId(), req));
     }
 
-    @PatchMapping("/orgs/{orgId}/listings/{jobId}/pause")
+    @RequestMapping(value = {"/orgs/{orgId}/listings/{jobId}/pause", "/{orgId}/listings/{jobId}/pause"}, method = {RequestMethod.PATCH, RequestMethod.PUT})
     public ResponseEntity<?> pauseListing(
             @PathVariable Long orgId,
             @PathVariable Long jobId,
@@ -64,7 +64,7 @@ public class MwJobsController {
         return ResponseEntity.ok(jobsService.pauseListing(orgId, jobId));
     }
 
-    @PatchMapping("/orgs/{orgId}/listings/{jobId}/close")
+    @RequestMapping(value = {"/orgs/{orgId}/listings/{jobId}/close", "/{orgId}/listings/{jobId}/close"}, method = {RequestMethod.PATCH, RequestMethod.PUT})
     public ResponseEntity<?> closeListing(
             @PathVariable Long orgId,
             @PathVariable Long jobId,
@@ -74,7 +74,7 @@ public class MwJobsController {
         return ResponseEntity.ok(jobsService.closeListing(orgId, jobId));
     }
 
-    @GetMapping("/orgs/{orgId}/listings/{jobId}/applications")
+    @GetMapping({"/orgs/{orgId}/listings/{jobId}/applications", "/{orgId}/listings/{jobId}/applications"})
     public ResponseEntity<?> getApplications(
             @PathVariable Long orgId,
             @PathVariable Long jobId,
@@ -84,7 +84,7 @@ public class MwJobsController {
         return ResponseEntity.ok(jobsService.getJobApplications(orgId, jobId));
     }
 
-    @PostMapping("/orgs/{orgId}/listings/{jobId}/applications/{appId}/respond")
+    @RequestMapping(value = {"/orgs/{orgId}/listings/{jobId}/applications/{appId}/respond", "/{orgId}/listings/{jobId}/applications/{appId}"}, method = {RequestMethod.POST, RequestMethod.PUT})
     public ResponseEntity<?> respondToApplication(
             @PathVariable Long orgId,
             @PathVariable Long jobId,

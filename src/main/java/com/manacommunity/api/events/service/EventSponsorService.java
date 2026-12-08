@@ -1,5 +1,8 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.events.dto.EventSponsorRequest;
 import com.manacommunity.api.events.dto.EventSponsorResponse;
 import com.manacommunity.api.events.entity.EventCommunity;
@@ -10,8 +13,14 @@ import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -23,6 +32,9 @@ public class EventSponsorService {
 
     private final EventSponsorRepository sponsorRepo;
     private final EventCommunityRepository eventRepo;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<EventSponsorResponse> getByEvent(Long eventId) {
@@ -55,7 +67,9 @@ public class EventSponsorService {
                 .community(community)
                 .createdBy(user)
                 .build();
-        return toResponse(sponsorRepo.save(sponsor));
+        EventSponsor saved = sponsorRepo.save(sponsor);
+        publishSponsorPosting(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -71,7 +85,30 @@ public class EventSponsorService {
         s.setContactPhone(req.getContactPhone());
         s.setContactEmail(req.getContactEmail());
         s.setSponsorStatus(parseEnumOrDefault(EventSponsor.SponsorStatus.class, req.getStatus(), s.getSponsorStatus()));
-        return toResponse(sponsorRepo.save(s));
+        EventSponsor saved = sponsorRepo.save(s);
+        publishSponsorPosting(saved);
+        return toResponse(saved);
+    }
+
+    private void publishSponsorPosting(EventSponsor sponsor) {
+        Long communityId = sponsor.getCommunity() != null ? sponsor.getCommunity().getId()
+                : (sponsor.getEvent() != null && sponsor.getEvent().getCommunity() != null
+                        ? sponsor.getEvent().getCommunity().getId() : null);
+        if (eventPublisher == null || communityId == null || sponsor.getId() == null
+                || sponsor.getAmountReceived() == null || sponsor.getAmountReceived() <= 0
+                || sponsor.getSponsorStatus() == EventSponsor.SponsorStatus.DECLINED) {
+            return;
+        }
+        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                .communityId(communityId)
+                .sourceModule(SourceModule.EVENTS)
+                .sourceDocumentType("EVENT_SPONSOR_RECEIVED")
+                .sourceDocumentId(sponsor.getId())
+                .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                .baseAmount(BigDecimal.valueOf(sponsor.getAmountReceived()).setScale(2, RoundingMode.HALF_UP))
+                .entryDate(LocalDate.now())
+                .narration("Event sponsorship received: " + sponsor.getName())
+                .build()));
     }
 
     @Transactional

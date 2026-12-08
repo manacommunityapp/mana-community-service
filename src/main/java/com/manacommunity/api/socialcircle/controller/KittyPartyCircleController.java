@@ -1,5 +1,7 @@
 package com.manacommunity.api.socialcircle.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyCircleDtos.*;
 import com.manacommunity.api.socialcircle.service.KittyPartyCircleService;
 import com.manacommunity.api.user.model.AppUser;
@@ -27,6 +29,7 @@ public class KittyPartyCircleController {
     private final LoggedInUserService loggedInUserService;
 
     @PostMapping
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CircleResponse> createCircle(
             @Valid @RequestBody CreateCircleRequest request,
             @AuthenticationPrincipal UserPrincipal principal
@@ -37,6 +40,7 @@ public class KittyPartyCircleController {
     }
 
     @GetMapping("/my")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Page<CircleResponse>> getMyCircles(
             @AuthenticationPrincipal UserPrincipal principal,
             @PageableDefault(size = 20) Pageable pageable
@@ -46,6 +50,7 @@ public class KittyPartyCircleController {
     }
 
     @GetMapping("/discover")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Page<CircleResponse>> discoverCircles(
             @RequestParam(required = false) String categoryCode,
             @AuthenticationPrincipal UserPrincipal principal,
@@ -57,6 +62,7 @@ public class KittyPartyCircleController {
     }
 
     @GetMapping("/{circleId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CircleResponse> getCircleDetails(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -66,11 +72,13 @@ public class KittyPartyCircleController {
     }
 
     @GetMapping("/{circleId}/members")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<MemberResponse>> getCircleMembers(@PathVariable Long circleId) {
         return ResponseEntity.ok(circleService.getCircleMembers(circleId));
     }
 
     @PostMapping("/{circleId}/join")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> requestToJoin(
             @PathVariable Long circleId,
             @RequestBody(required = false) JoinRequestPayload payload,
@@ -82,6 +90,7 @@ public class KittyPartyCircleController {
     }
 
     @GetMapping("/{circleId}/join-requests")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<JoinRequestResponse>> getPendingJoinRequests(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -91,6 +100,7 @@ public class KittyPartyCircleController {
     }
 
     @PostMapping("/{circleId}/join-requests/{requestId}/approve")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> approveJoinRequest(
             @PathVariable Long circleId,
             @PathVariable Long requestId,
@@ -102,6 +112,7 @@ public class KittyPartyCircleController {
     }
 
     @PostMapping("/{circleId}/invitations")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> inviteMember(
             @PathVariable Long circleId,
             @RequestBody InviteRequest request,
@@ -113,6 +124,7 @@ public class KittyPartyCircleController {
     }
 
     @PostMapping("/invitations/accept")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> acceptInvitation(
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal

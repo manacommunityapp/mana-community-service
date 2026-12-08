@@ -48,6 +48,7 @@ public class SportsAuctionLiveController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
         return ResponseEntity.ok(auctionService.getCurrentPlayer(configId));
     }
 
@@ -55,8 +56,9 @@ public class SportsAuctionLiveController {
     public ResponseEntity<PlayerWithBidResponse> pickRandomPlayer(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
         return ResponseEntity.ok(auctionService.pickRandomPlayer(configId));
     }
 
@@ -67,6 +69,7 @@ public class SportsAuctionLiveController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
         log.info("Placing bid playerId={} teamId={}", req.playerId(), req.teamId());
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(req.configId(), loggedInUser);
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(toBidResponse(auctionService.placeBid(req, loggedInUser.getId())));
     }
@@ -76,8 +79,9 @@ public class SportsAuctionLiveController {
             @Valid @RequestBody SoldPlayerRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
-        log.info("Marking player as sold playerId={}", req.playerId());
+        log.info("Marking player as sold playerId={} rtmUsed={}", req.playerId(), req.rtmUsed());
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(req.playerId(), loggedInUser);
         SportsAuctionPlayer player = auctionService.soldPlayer(req, loggedInUser.getId());
         return ResponseEntity.ok(SportsAuctionPlayerController.toResponse(player));
     }
@@ -89,8 +93,20 @@ public class SportsAuctionLiveController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
         log.info("Passing player playerId={}", playerId);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(playerId, loggedInUser);
         SportsAuctionPlayer player = auctionService.passPlayer(playerId, loggedInUser.getId());
         return ResponseEntity.ok(SportsAuctionPlayerController.toResponse(player));
+    }
+
+    @PostMapping("/{configId}/requeue-unsold")
+    public ResponseEntity<java.util.Map<String, Object>> requeueUnsold(
+            @PathVariable Long configId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
+        int count = auctionService.requeueUnsoldPlayers(configId, loggedInUser.getId());
+        return ResponseEntity.ok(java.util.Map.of("requeuedCount", count));
     }
 
     @GetMapping("/bids/{playerId}")
@@ -99,6 +115,7 @@ public class SportsAuctionLiveController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(playerId, loggedInUser);
         return ResponseEntity.ok(auctionService.getBidHistory(playerId).stream()
                 .map(this::toBidResponse).toList());
     }
@@ -109,6 +126,7 @@ public class SportsAuctionLiveController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
         return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream()
                 .map(this::toTeamResponse).toList());
     }
@@ -121,6 +139,7 @@ public class SportsAuctionLiveController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
         return ResponseEntity.ok(auctionService.getPlayers(configId, category, status).stream()
                 .map(SportsAuctionPlayerController::toResponse).toList());
     }
@@ -152,6 +171,8 @@ public class SportsAuctionLiveController {
                 .colorHex(t.getColorHex())
                 .totalBudget(t.getTotalBudget())
                 .remainingBudget(t.getRemainingBudget())
+                .reservedBudget(t.getReservedBudget())
+                .availableBudget(t.getAvailableBudget())
                 .spent(t.getSpent())
                 .captainNomination(t.getCaptainNomination())
                 .captainConfirmation(t.getCaptainConfirmation())

@@ -75,6 +75,11 @@ public class UserController {
     }
 
     private java.util.List<com.manacommunity.api.user.dto.MenuRolePermissionResponse> getMenuPermissions(AppUser user) {
+        return getMenuPermissions(user, null);
+    }
+
+    private java.util.List<com.manacommunity.api.user.dto.MenuRolePermissionResponse> getMenuPermissions(
+            AppUser user, Long activeCommunityId) {
         if (user.hasRole(ROLE_SUPER_ADMIN)) {
             return java.util.Collections.emptyList();
         }
@@ -82,7 +87,11 @@ public class UserController {
         if (roleEntity == null) {
             return java.util.Collections.emptyList();
         }
-        return menuRolePermissionService.getViewableMenus(roleEntity.getId());
+        java.util.List<String> enabledModules = getEnabledModules(user, activeCommunityId);
+        return menuRolePermissionService.getViewableMenus(roleEntity.getId()).stream()
+                .filter(p -> com.manacommunity.api.constants.ModuleConstants.isMenuEnabledForModules(
+                        p.menuKey(), enabledModules))
+                .toList();
     }
 
     private java.util.List<String> getEnabledModules(AppUser user) {
@@ -109,6 +118,7 @@ public class UserController {
         if (principal != null && principal.getCommunityId() != null) {
             response.setCommunityId(principal.getCommunityId());
             response.setEnabledModules(getEnabledModules(user, principal.getCommunityId()));
+            response.setMenuPermissions(getMenuPermissions(user, principal.getCommunityId()));
         }
         return ResponseEntity.ok(response);
     }
@@ -393,8 +403,8 @@ public class UserController {
                 .residentType(u.getResidentType())
                 .userType(u.getOccupancyStatus() != null ? u.getOccupancyStatus() : "Owner")
                 .permissions(getPermissionsForUser(u))
-                .enabledModules(getEnabledModules(u))
-                .menuPermissions(getMenuPermissions(u))
+                .enabledModules(getEnabledModules(u, resolvedCommunityId))
+                .menuPermissions(getMenuPermissions(u, resolvedCommunityId))
                 .roleChangedAt(u.getRoleChangedAt())
                 .roleChangedBy(u.getRoleChangedBy())
                 .createdAt(u.getCreatedAt())

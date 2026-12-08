@@ -129,6 +129,13 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
             @Param("from") OffsetDateTime from,
             @Param("to") OffsetDateTime to);
 
+    @Query("SELECT p.referenceType, COALESCE(SUM(p.amount - p.refundedAmount), 0) FROM PaymentOrder p " +
+           "WHERE p.communityId = :communityId " +
+           "AND p.status IN (com.manacommunity.api.payments.model.PaymentOrderStatus.SUCCESS, " +
+           "com.manacommunity.api.payments.model.PaymentOrderStatus.PARTIALLY_REFUNDED) " +
+           "GROUP BY p.referenceType")
+    List<Object[]> sumSuccessfulAmountByCommunityGroupedByReferenceType(@Param("communityId") Long communityId);
+
     @Query(value =
            "SELECT DATE(created_at) AS day, COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total " +
            "FROM payment_order " +

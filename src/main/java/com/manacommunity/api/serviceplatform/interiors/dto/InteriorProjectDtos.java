@@ -69,11 +69,14 @@ public final class InteriorProjectDtos {
             @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(5) Integer behaviorRating,
             @Size(max = 2000) String comment) {}
 
+    public record QuoteRevisionRequest(@NotBlank @Size(max = 2000) String note) {}
+
     public record QuoteResponse(
             Long id, Long projectId, Long providerId, String providerName,
             BigDecimal quotedAmount, Integer estimatedDurationDays,
             BigDecimal materialAllowance, BigDecimal laborAmount, BigDecimal taxAmount,
-            String notes, String status, LocalDateTime createdAt, List<QuoteLineItemResponse> lineItems) {}
+            String notes, String status, LocalDateTime createdAt, List<QuoteLineItemResponse> lineItems,
+            Integer versionNumber, boolean revisionRequested, String revisionNote, LocalDateTime revisionRequestedAt) {}
 
     public record ReviewResponse(
             Long id, Long workOrderId, Long providerId, String providerName, Long reviewerId,
@@ -85,13 +88,33 @@ public final class InteriorProjectDtos {
 
     public record AttachmentRef(String mediaId, String fileName, String contentType, Long sizeBytes) {}
 
+    public record SiteVisitRequest(
+            @NotNull Long providerId,
+            @NotNull LocalDate scheduledDate,
+            @Size(max = 40) String timeSlot,
+            @Size(max = 2000) String visitNotes) {}
+
+    public record SiteVisitUpdate(
+            @NotBlank String status,
+            LocalDate scheduledDate,
+            @Size(max = 40) String timeSlot,
+            @Size(max = 2000) String visitNotes,
+            @Size(max = 4000) String measurementsSummary) {}
+
+    public record SiteVisitResponse(
+            Long id, Long projectId, Long providerId, String providerName, Long requestedBy,
+            LocalDate scheduledDate, String timeSlot, String status, String visitNotes,
+            String measurementsSummary, LocalDateTime confirmedAt, LocalDateTime completedAt,
+            LocalDateTime createdAt) {}
+
     public record ProjectResponse(
             Long id, String title, String status, String propertyType, String homeSize,
             String locality, String stylePreference, List<String> focusAreas,
             BigDecimal budgetMin, BigDecimal budgetMax, String projectScope,
             LocalDate preferredStart, LocalDateTime createdAt, List<Long> invitedDesignerIds,
             List<QuoteResponse> quotes, WorkOrderResponse workOrder, ReviewResponse review,
-            List<AttachmentRef> attachments, List<String> milestoneApprovals, List<CommerceOrderDto> materialOrders) {}
+            List<AttachmentRef> attachments, List<String> milestoneApprovals, List<CommerceOrderDto> materialOrders,
+            List<SiteVisitResponse> siteVisits) {}
 
     public record InspirationRequest(
             Long projectId, @NotBlank @Size(max=2000) String sourceUrl, @Size(max=2000) String imageUrl,
@@ -109,16 +132,17 @@ public final class InteriorProjectDtos {
 
     public record PaymentMilestoneCreate(@NotBlank @Size(max=180) String title, @Size(max=2000) String description,
             @NotNull @DecimalMin("1.00") BigDecimal amount, LocalDate dueDate,
-            @Size(max=120) String invoiceReference, @Size(max=2000) String invoiceUrl) {}
+            @Size(max=120) String invoiceReference, @Size(max=2000) String invoiceUrl,
+            @Size(max=64) String workMilestoneId) {}
     public record PaymentInvoiceLink(@NotBlank @Size(max=120) String invoiceReference, @Size(max=2000) String invoiceUrl) {}
     public record PaymentRelease(@Size(max=120) String payoutReference) {}
     public record PaymentMilestoneResponse(Long id, Long projectId, Long providerId, String title, String description,
             BigDecimal amount, LocalDate dueDate, String status, String paymentGateway, String razorpayOrderId, String razorpayPaymentId, String cashfreeManaOrderId,
             LocalDateTime authorizedAt, LocalDateTime releasedAt, String payoutReference,
-            String invoiceReference, String invoiceUrl) {}
+            String invoiceReference, String invoiceUrl, String workMilestoneId) {}
     public record PaymentCheckoutResponse(String gateway, String orderId, BigDecimal amount, String currency,
             String paymentSessionId, String appId, String razorpayKeyId) {}
-    public record MilestonePaymentAuthorization(@NotBlank String gateway, @NotBlank String orderId, String paymentId) {}
+    public record MilestonePaymentAuthorization(@NotBlank String gateway, @NotBlank String orderId, String paymentId, String signature) {}
 
     public record CredentialCreate(@NotBlank @Size(max=80) String credentialType,
             @NotBlank @Size(max=40) String credentialLevel, @Size(max=180) String issuer,

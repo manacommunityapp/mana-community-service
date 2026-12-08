@@ -98,6 +98,10 @@ public class SportsEventServiceImpl implements SportsEventService {
     private com.manacommunity.api.sports.service.SportsDashboardCacheService dashboardCacheService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.sports.service.SportsAnalyticsCacheService analyticsCacheService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.repository.SportsTournamentConfigRepository scheduleConfigRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.repository.SportsTournamentMatchRepository scheduleMatchRepo;
 
     private void invalidateSportsCaches() {
         if (dashboardCacheService != null) dashboardCacheService.invalidateAll();
@@ -1090,7 +1094,9 @@ public class SportsEventServiceImpl implements SportsEventService {
             });
         }
 
+        AppUser previousPartner = reg.getPartner();
         reg.setStatus(SportsEventRegistration.RegistrationStatus.WITHDRAWN);
+        clearPartnerFields(reg);
         regRepo.save(reg);
 
         String eventName = event != null ? event.getName() : "the event";
@@ -1112,10 +1118,10 @@ public class SportsEventServiceImpl implements SportsEventService {
                         NotificationPriority.NORMAL, null, null);
             }
             // Doubles partner: let them know so they can pick a new partner
-            if (reg.getPartner() != null && reg.getPartner().getId() != null
-                    && (reg.getUser() == null || !reg.getPartner().getId().equals(reg.getUser().getId()))) {
+            if (previousPartner != null && previousPartner.getId() != null
+                    && (reg.getUser() == null || !previousPartner.getId().equals(reg.getUser().getId()))) {
                 notificationService.createNotification(
-                        reg.getPartner().getId(), NotificationType.REGISTRATION_WITHDRAWN, NotificationCategory.SPORTS,
+                        previousPartner.getId(), NotificationType.REGISTRATION_WITHDRAWN, NotificationCategory.SPORTS,
                         "Partner Withdrew",
                         who + " has withdrawn from " + eventName + ". You may need to nominate a new partner.",
                         null, ReferenceType.SPORTS_EVENT, eventId,
@@ -1362,6 +1368,7 @@ public class SportsEventServiceImpl implements SportsEventService {
         reg.setStatus(SportsEventRegistration.RegistrationStatus.REJECTED);
         reg.setRejectReason(reason);
         reg.setReviewedAt(LocalDateTime.now());
+        clearPartnerFields(reg);
         SportsEventRegistration saved = regRepo.save(reg);
 
         // Registration process — the entry was not approved (optional reason).
@@ -1816,6 +1823,48 @@ public class SportsEventServiceImpl implements SportsEventService {
         return regRepo.findPartnerInvitationsForUser(partnerUserId, status);
     }
 
+    private void clearPartnerFields(SportsEventRegistration reg) {
+        reg.setPartner(null);
+        reg.setPartnerFamilyMember(null);
+        reg.setPartnerConfirmationStatus(null);
+        reg.setPartnerConfirmedAt(null);
+        reg.setPartnerDeclineReason(null);
+    }
+
+    /** Clears active or stale partner links in the same event/format pointing to targetReg. */
+    private void clearReciprocalPartnerLinks(SportsEventRegistration targetReg) {
+        SportsEvent event = targetReg.getEvent();
+        if (event == null || event.getId() == null) {
+            return;
+        }
+        Long targetFamId = targetReg.getFamilyMember() != null ? targetReg.getFamilyMember().getId() : null;
+        Long targetUserId = targetReg.getUser() != null ? targetReg.getUser().getId() : null;
+        if (targetFamId == null && targetUserId == null) {
+            return;
+        }
+        List<SportsEventRegistration> eventRegs = regRepo.findByEventId(event.getId());
+        if (eventRegs == null || eventRegs.isEmpty()) {
+            return;
+        }
+        for (SportsEventRegistration other : eventRegs) {
+            if (other.getId() == null || other.getId().equals(targetReg.getId())) {
+                continue;
+            }
+            if (targetReg.getMatchType() != null && other.getMatchType() != null
+                    && targetReg.getMatchType() != other.getMatchType()) {
+                continue;
+            }
+            Long otherPartnerFamId = other.getPartnerFamilyMember() != null ? other.getPartnerFamilyMember().getId() : null;
+            Long otherPartnerUserId = other.getPartner() != null ? other.getPartner().getId() : null;
+            boolean matches = (targetFamId != null && targetFamId.equals(otherPartnerFamId))
+                    || (targetFamId == null && otherPartnerFamId == null && targetUserId != null && targetUserId.equals(otherPartnerUserId));
+            if (matches) {
+                clearPartnerFields(other);
+                regRepo.save(other);
+            }
+        }
+    }
+
     @Override
     @Transactional
     public SportsEventRegistration nominatePartner(Long registrationId, Long requestingUserId, Long partnerUserId, Long partnerFamilyMemberId) {
@@ -1860,13 +1909,9 @@ public class SportsEventServiceImpl implements SportsEventService {
 
         // Case 1: Switching to Open Pairing Pool (no partner specified)
         if (partnerUserId == null && partnerFamilyMemberId == null) {
-            reg.setPartner(null);
-            reg.setPartnerFamilyMember(null);
-            reg.setPartnerConfirmationStatus(null);
-            reg.setPartnerConfirmedAt(null);
-            reg.setPartnerDeclineReason(null);
-
+            clearPartnerFields(reg);
             SportsEventRegistration saved = regRepo.save(reg);
+            clearReciprocalPartnerLinks(saved);
             auditService.record(
                     AuditAction.PARTNER_NOMINATED,
                     AuditModule.SPORTS,
@@ -2226,9 +2271,47 @@ public class SportsEventServiceImpl implements SportsEventService {
         }
 
         notifyEventParticipants(saved, tournamentStatus);
+        syncScheduleConfigStatus(saved, tournamentStatus);
         invalidateSportsCaches();
 
         return saved;
+    }
+
+    private void syncScheduleConfigStatus(SportsEvent event, SportsEventStatus targetStatus) {
+        if (scheduleConfigRepo == null || event == null || event.getId() == null) {
+            return;
+        }
+        List<com.manacommunity.api.sports.scheduler.SportsTournamentConfig> configs =
+                scheduleConfigRepo.findByEventId(event.getId());
+        if (configs == null || configs.isEmpty()) {
+            return;
+        }
+        for (com.manacommunity.api.sports.scheduler.SportsTournamentConfig cfg : configs) {
+            com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus next = null;
+            if (targetStatus == SportsEventStatus.LIVE) {
+                if (cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.DRAFT
+                        || cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.ACTIVE) {
+                    next = com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.LIVE;
+                }
+            } else if (targetStatus == SportsEventStatus.COMPLETED) {
+                next = com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.COMPLETED;
+            } else if (targetStatus == SportsEventStatus.CANCELLED) {
+                next = com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.CANCELLED;
+            } else if (targetStatus == SportsEventStatus.REGISTRATION_CLOSED || targetStatus == SportsEventStatus.REGISTRATION_OPEN) {
+                if (cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.COMPLETED
+                        || cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.CANCELLED
+                        || cfg.getStatus() == com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.LIVE) {
+                    long matches = scheduleMatchRepo != null ? scheduleMatchRepo.countByConfigId(cfg.getId()) : 0L;
+                    next = matches > 0
+                            ? com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.ACTIVE
+                            : com.manacommunity.api.sports.scheduler.SportsTournamentConfig.TournamentStatus.DRAFT;
+                }
+            }
+            if (next != null && next != cfg.getStatus()) {
+                cfg.setStatus(next);
+                scheduleConfigRepo.save(cfg);
+            }
+        }
     }
 
     @Override

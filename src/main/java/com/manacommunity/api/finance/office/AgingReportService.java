@@ -93,6 +93,38 @@ public class AgingReportService {
         return new Aging(asOn, totals[0], totals[1], totals[2], totals[3], totals[4], grand, rows);
     }
 
+    public record Bill(Long id, String invoiceNumber, String flat, String resident, LocalDate dueDate, long daysLate,
+                       BigDecimal total, BigDecimal paid, BigDecimal owed, String status) {
+    }
+
+    public record Bills(BigDecimal totalOwed, int count, List<Bill> bills) {
+    }
+
+    /** Every unpaid bill, one per line: oldest due first, optionally only those due in one month. */
+    @Transactional(readOnly = true)
+    public Bills openBills(AppUser office, java.time.YearMonth dueIn, LocalDate asOn) {
+        Long communityId = FinanceOffice.require(office);
+        List<Invoice> open = invoices.findByCommunityId(communityId).stream()
+                .filter(i -> i.getStatus() != null && OPEN.contains(i.getStatus()))
+                .filter(i -> dueIn == null || (i.getDueDate() != null && java.time.YearMonth.from(i.getDueDate()).equals(dueIn)))
+                .toList();
+        Map<Long, BigDecimal> paid = settlement.paidFor(open);
+        List<Bill> bills = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        for (Invoice invoice : open) {
+            BigDecimal received = paid.getOrDefault(invoice.getId(), BigDecimal.ZERO);
+            BigDecimal owed = InvoiceSettlementService.owed(invoice, received);
+            if (owed.signum() <= 0) continue;
+            long late = invoice.getDueDate() == null ? 0 : Math.max(0, ChronoUnit.DAYS.between(invoice.getDueDate(), asOn));
+            bills.add(new Bill(invoice.getId(), invoice.getInvoiceNumber(), flatOf(invoice.getResident()),
+                    invoice.getResident() != null ? invoice.getResident().getFullName() : null, invoice.getDueDate(), late,
+                    invoice.getTotalAmount() == null ? BigDecimal.ZERO : invoice.getTotalAmount(), received, owed, invoice.getStatus()));
+            total = total.add(owed);
+        }
+        bills.sort(Comparator.comparing(Bill::dueDate, Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(Bill::flat));
+        return new Bills(total, bills.size(), bills);
+    }
+
     private static BigDecimal[] zeros() {
         return new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO};
     }

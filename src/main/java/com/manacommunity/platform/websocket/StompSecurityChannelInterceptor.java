@@ -1,7 +1,9 @@
 package com.manacommunity.platform.websocket;
 
+import com.manacommunity.api.service.ChatPresenceService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
@@ -24,11 +26,18 @@ import java.time.Duration;
 public class StompSecurityChannelInterceptor implements ChannelInterceptor {
 
     private static final int MSG_RATE_LIMIT = 60;       // messages per window
+    private static final int HEARTBEAT_RATE_LIMIT = 60; // presence pings per window (5s/device)
     private static final Duration MSG_WINDOW = Duration.ofMinutes(1);
     private static final String MSG_RATE_KEY_PREFIX = "ws:msg:";
+    private static final String HEARTBEAT_RATE_KEY_PREFIX = "ws:hb:";
+    private static final String PRESENCE_HEARTBEAT_DEST = "/app/chat/presence/heartbeat";
 
     private final WebSocketSessionTracker sessionTracker;
     private final StringRedisTemplate redisTemplate;
+
+    @Lazy
+    @Autowired(required = false)
+    private ChatPresenceService chatPresenceService;
 
     public StompSecurityChannelInterceptor(WebSocketSessionTracker sessionTracker,
                                            @Autowired(required = false) StringRedisTemplate redisTemplate) {
@@ -65,34 +74,45 @@ public class StompSecurityChannelInterceptor implements ChannelInterceptor {
             return null; // reject CONNECT frame
         }
         sessionTracker.registerSession(userId, sessionId != null ? sessionId : "unknown");
+        if (chatPresenceService != null) {
+            chatPresenceService.recordHeartbeat(userId);
+        }
         return message;
     }
 
     private Message<?> handleSend(Message<?> message, Long userId, String destination) {
-        // Block clients from sending directly to broker topics (they must use /app/)
-        if (destination != null && destination.startsWith("/topic/")) {
-            log.warn("STOMP SEND to /topic/ blocked: user={} destination={}", userId, destination);
+        // Clients send only to application handlers.
+        if (destination == null || !destination.startsWith("/app/")) {
+            log.warn("STOMP SEND blocked: user={} destination={}", userId, destination);
             return null;
         }
 
-        // Message rate limit for authenticated users
-        if (userId != null && !isWithinMessageRateLimit(userId)) {
-            log.warn("WebSocket message rate limit exceeded: user={}", userId);
-            return null;
+        // Separate rate-limit bucket for 5s presence heartbeats so they don't consume chat message quota
+        if (userId != null) {
+            if (PRESENCE_HEARTBEAT_DEST.equals(destination)) {
+                if (!isWithinRateLimit(HEARTBEAT_RATE_KEY_PREFIX + userId, HEARTBEAT_RATE_LIMIT)) {
+                    log.debug("WebSocket presence heartbeat rate limit exceeded: user={}", userId);
+                    return null;
+                }
+                return message;
+            }
+            if (!isWithinRateLimit(MSG_RATE_KEY_PREFIX + userId, MSG_RATE_LIMIT)) {
+                log.warn("WebSocket message rate limit exceeded: user={}", userId);
+                return null;
+            }
         }
 
         return message;
     }
 
-    private boolean isWithinMessageRateLimit(Long userId) {
+    private boolean isWithinRateLimit(String key, int limit) {
         if (redisTemplate == null) return true;
-        String key = MSG_RATE_KEY_PREFIX + userId;
         try {
             Long count = redisTemplate.opsForValue().increment(key);
             if (count == 1) {
                 redisTemplate.expire(key, MSG_WINDOW);
             }
-            return count != null && count <= MSG_RATE_LIMIT;
+            return count != null && count <= limit;
         } catch (Exception e) {
             log.debug("Redis unavailable for WS rate limit, allowing message: {}", e.getMessage());
             return true; // fail-open for message rate when Redis is down

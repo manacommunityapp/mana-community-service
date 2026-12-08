@@ -95,10 +95,10 @@ public class TimeGuardEvaluatorService {
         HrTimeGuardAnomaly saved = anomalyRepository.save(anomaly);
         log.info("AI TimeGuard flagged anomaly: {} [{}] for {}", type, severity, personName);
 
-        if (messagingTemplate != null) {
+        // The alert names a person, so it goes only to the society it happened in.
+        if (messagingTemplate != null && commId != null) {
             try {
-                messagingTemplate.convertAndSend("/topic/admin", saved);
-                messagingTemplate.convertAndSend("/topic/community/" + (commId != null ? commId : 1L) + "/timeguard", saved);
+                messagingTemplate.convertAndSend("/topic/community/" + commId + "/timeguard", saved);
             } catch (Exception ex) {
                 log.debug("Could not push live TimeGuard anomaly alert via WebSocket: {}", ex.getMessage());
             }

@@ -50,6 +50,12 @@ public record SportsTournamentConfigResponse(
     java.util.Map<String, String> playoffRoundDates,
     java.util.Map<String, String> playoffRoundTimes,
     java.util.Map<String, String> playoffRoundDurations,
-    java.util.Map<String, String> playoffRoundModes
+    java.util.Map<String, String> playoffRoundModes,
+    int     draftMatches,
+    int     scheduledMatches,
+    int     liveMatches,
+    int     completedMatches,
+    LocalDateTime nextMatchAt,
+    String  operationalPhase
 ) {}
 

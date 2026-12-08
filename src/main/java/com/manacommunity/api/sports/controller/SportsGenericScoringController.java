@@ -93,6 +93,17 @@ public class SportsGenericScoringController {
         return ResponseEntity.ok(response);
     }
 
+    @PutMapping("/{matchId}/periods")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public ResponseEntity<List<SportsPeriodScoreResponse>> replacePeriodScores(
+            @PathVariable Long matchId,
+            @RequestBody List<Map<String, Integer>> periods) {
+        log.info("Replacing period scores matchId={} count={}", matchId, periods != null ? periods.size() : 0);
+        List<SportsPeriodScoreResponse> response = scoringService.replacePeriodScores(matchId, periods);
+        broadcastState(matchId);
+        return ResponseEntity.ok(response);
+    }
+
     @GetMapping("/{matchId}/player-stats")
     public ResponseEntity<List<SportsPlayerMatchStatsResponse>> getPlayerMatchStats(@PathVariable Long matchId) {
         return ResponseEntity.ok(scoringService.getPlayerMatchStats(matchId));
@@ -100,9 +111,17 @@ public class SportsGenericScoringController {
 
     @PostMapping("/scoring-config")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
-    public ResponseEntity<SportsScoringConfigResponse> saveScoringConfig(@Valid @RequestBody SportsScoringConfigRequest request) {
-        log.info("Saving scoring config");
-        return ResponseEntity.ok(scoringService.saveScoringConfig(request));
+    public ResponseEntity<SportsScoringConfigResponse> saveScoringConfig(
+            @Valid @RequestBody SportsScoringConfigRequest request,
+            @RequestParam(defaultValue = "false") boolean clearMatchOverrides) {
+        log.info("Saving scoring config configId={} clearMatchOverrides={}", request.configId(), clearMatchOverrides);
+        SportsScoringConfigResponse saved = scoringService.saveScoringConfig(request, clearMatchOverrides);
+        if (request.configId() != null) {
+            for (Long mid : scoringService.getMatchIdsByConfigId(request.configId())) {
+                liveScoreCacheService.invalidateGeneric(mid);
+            }
+        }
+        return ResponseEntity.ok(saved);
     }
 
     @GetMapping("/scoring-config/{configId}")

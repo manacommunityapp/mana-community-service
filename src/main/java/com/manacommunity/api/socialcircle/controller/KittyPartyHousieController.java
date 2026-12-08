@@ -1,5 +1,7 @@
 package com.manacommunity.api.socialcircle.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyHousieDtos.*;
 import com.manacommunity.api.socialcircle.dto.KittyPartyLeaderboardDtos.CircleLeaderboardResponse;
 import com.manacommunity.api.socialcircle.service.KittyPartyHousieEngine;
@@ -25,6 +27,7 @@ public class KittyPartyHousieController {
     private final LoggedInUserService loggedInUserService;
 
     @PostMapping("/circles/{circleId}/rooms")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<GameRoomResponse> createRoom(
             @PathVariable Long circleId,
             @Valid @RequestBody CreateRoomRequest request,
@@ -36,16 +39,19 @@ public class KittyPartyHousieController {
     }
 
     @GetMapping("/circles/{circleId}/rooms")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<GameRoomResponse>> getCircleRooms(@PathVariable Long circleId) {
         return ResponseEntity.ok(housieEngine.getCircleRooms(circleId));
     }
 
     @GetMapping("/rooms/{roomId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<GameRoomResponse> getRoomDetails(@PathVariable Long roomId) {
         return ResponseEntity.ok(housieEngine.getRoomDetails(roomId));
     }
 
     @PostMapping("/rooms/{roomId}/join")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> joinRoom(
             @PathVariable Long roomId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -56,6 +62,7 @@ public class KittyPartyHousieController {
     }
 
     @PostMapping("/rooms/join-by-code")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<GameRoomResponse> joinByCode(
             @Valid @RequestBody JoinByCodeRequest request,
             @AuthenticationPrincipal UserPrincipal principal
@@ -66,6 +73,7 @@ public class KittyPartyHousieController {
     }
 
     @PostMapping("/rooms/{roomId}/tickets")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<TicketResponse> generateTicket(
             @PathVariable Long roomId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -76,6 +84,7 @@ public class KittyPartyHousieController {
     }
 
     @GetMapping("/rooms/{roomId}/my-tickets")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<TicketResponse>> getMyTickets(
             @PathVariable Long roomId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -85,6 +94,7 @@ public class KittyPartyHousieController {
     }
 
     @PostMapping("/rooms/{roomId}/start")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> startGame(
             @PathVariable Long roomId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -95,6 +105,7 @@ public class KittyPartyHousieController {
     }
 
     @PostMapping("/rooms/{roomId}/call-number")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CallNumberResponse> callNextNumber(
             @PathVariable Long roomId,
             @AuthenticationPrincipal UserPrincipal principal
@@ -104,6 +115,7 @@ public class KittyPartyHousieController {
     }
 
     @PostMapping("/rooms/{roomId}/claim")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<WinnerClaimResponse> claimPrize(
             @PathVariable Long roomId,
             @Valid @RequestBody ClaimPrizeRequest request,
@@ -114,6 +126,7 @@ public class KittyPartyHousieController {
     }
 
     @GetMapping("/circles/{circleId}/leaderboard")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CircleLeaderboardResponse> getCircleLeaderboard(@PathVariable Long circleId) {
         return ResponseEntity.ok(housieEngine.getCircleLeaderboard(circleId));
     }

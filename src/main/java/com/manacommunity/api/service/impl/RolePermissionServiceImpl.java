@@ -16,21 +16,41 @@ import com.manacommunity.api.repository.RolePermissionRepository;
 import com.manacommunity.api.repository.RoleRepository;
 import com.manacommunity.api.service.RolePermissionService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RolePermissionServiceImpl implements RolePermissionService {
+
+    private static final String USER_OVERRIDES_REDIS_PREFIX = "auth:user_overrides:";
+    private static final String NONE_SENTINEL = "__NONE__";
 
     private final RoleRepository roleRepo;
     private final RolePermissionRepository rolePermissionRepo;
     private final AppUserRepository appUserRepo;
     private final com.manacommunity.api.security.AuditService auditService;
+
+    private StringRedisTemplate redisTemplate;
+
+    @Value("${app.security.auth-cache.enabled:true}")
+    private boolean authCacheEnabled = true;
+
+    @Autowired(required = false)
+    public void setRedisTemplate(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
 
 
     @Override
@@ -96,7 +116,9 @@ public class RolePermissionServiceImpl implements RolePermissionService {
 
     private static final long ROLE_PERMS_CACHE_TTL_MS = 300_000L; // 5 minutes
     private record CachedRolePermissions(long timestamp, Map<String, List<String>> permissions) {}
+    private record CachedUserOverrides(long timestamp, List<String> permissions) {}
     private final java.util.concurrent.ConcurrentHashMap<Long, CachedRolePermissions> rolePermsCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<Long, CachedUserOverrides> userOverridesCache = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Override
     @Transactional(readOnly = true)
@@ -200,6 +222,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
 
         roleRepo.save(role);
         rolePermsCache.clear();
+        userOverridesCache.clear();
 
         auditService.record(
                 AuditAction.PERMISSION_CHANGED,
@@ -242,6 +265,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
 
         rolePermissionRepo.saveAll(entities);
         rolePermsCache.clear();
+        evictUserOverridesCache(userId);
         auditService.record(
                 com.manacommunity.api.security.AuditAction.PERMISSION_CHANGED,
                 com.manacommunity.api.security.AuditModule.ADMIN,
@@ -274,13 +298,10 @@ public class RolePermissionServiceImpl implements RolePermissionService {
             return java.util.Collections.emptyList();
         }
 
-        // 1. User-specific override rows take highest priority
-        List<RolePermission> userOverrides = rolePermissionRepo.findByUserId(user.getId());
+        // 1. User-specific override rows take highest priority (cached L1 + optional Redis)
+        List<String> userOverrides = resolveCachedUserOverrides(user.getId());
         if (!userOverrides.isEmpty()) {
-            return userOverrides.stream()
-                    .map(RolePermission::getPermissionKey)
-                    .distinct()
-                    .toList();
+            return userOverrides;
         }
 
         // 2. Resolve community-scoped permissions for the active community (fallback to user's home community)
@@ -323,5 +344,64 @@ public class RolePermissionServiceImpl implements RolePermissionService {
         }
 
         return java.util.List.copyOf(effective);
+    }
+
+    private List<String> resolveCachedUserOverrides(Long userId) {
+        if (authCacheEnabled) {
+            long now = System.currentTimeMillis();
+            CachedUserOverrides local = userOverridesCache.get(userId);
+            if (local != null && (now - local.timestamp()) < ROLE_PERMS_CACHE_TTL_MS) {
+                return local.permissions();
+            }
+
+            if (redisTemplate != null) {
+                String redisKey = USER_OVERRIDES_REDIS_PREFIX + userId;
+                try {
+                    String raw = redisTemplate.opsForValue().get(redisKey);
+                    if (raw != null) {
+                        List<String> parsed = NONE_SENTINEL.equals(raw) || raw.isEmpty()
+                                ? List.of()
+                                : Arrays.asList(raw.split(","));
+                        userOverridesCache.put(userId, new CachedUserOverrides(now, parsed));
+                        return parsed;
+                    }
+                } catch (Exception e) {
+                    log.debug("Redis read failed for {}: {}", redisKey, e.getMessage());
+                }
+            }
+        }
+
+        List<String> dbOverrides = rolePermissionRepo.findByUserId(userId).stream()
+                .map(RolePermission::getPermissionKey)
+                .filter(k -> k != null && !k.isBlank())
+                .distinct()
+                .toList();
+
+        if (authCacheEnabled) {
+            long now = System.currentTimeMillis();
+            userOverridesCache.put(userId, new CachedUserOverrides(now, dbOverrides));
+            if (redisTemplate != null) {
+                String redisKey = USER_OVERRIDES_REDIS_PREFIX + userId;
+                try {
+                    String serialized = dbOverrides.isEmpty() ? NONE_SENTINEL : String.join(",", dbOverrides);
+                    redisTemplate.opsForValue().set(redisKey, serialized, Duration.ofMillis(ROLE_PERMS_CACHE_TTL_MS));
+                } catch (Exception e) {
+                    log.debug("Redis write failed for {}: {}", redisKey, e.getMessage());
+                }
+            }
+        }
+        return dbOverrides;
+    }
+
+    private void evictUserOverridesCache(Long userId) {
+        if (userId == null) return;
+        userOverridesCache.remove(userId);
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.delete(USER_OVERRIDES_REDIS_PREFIX + userId);
+            } catch (Exception e) {
+                log.debug("Redis delete failed for userOverrides userId={}: {}", userId, e.getMessage());
+            }
+        }
     }
 }

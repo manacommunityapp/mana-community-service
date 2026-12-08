@@ -1,5 +1,8 @@
 package com.manacommunity.api.marketplace.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.marketplace.dto.MarketHandoverPassDto;
 import com.manacommunity.api.marketplace.dto.MarketOrderRequest;
@@ -14,12 +17,16 @@ import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -39,6 +46,9 @@ public class MarketOrderService {
     private final MarketHandoverSecurityService handoverSecurityService;
     private final MarketInventoryEngine inventoryEngine;
     private final MarketplaceSettlementService settlementService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     public Page<MarketOrderResponse> getMyPurchases(Long buyerId, Pageable pageable) {
         return orderRepository.findByBuyerId(buyerId, pageable).map(this::toResponse);
@@ -129,13 +139,15 @@ public class MarketOrderService {
         // Commit stock reservations upon order placement
         inventoryEngine.commitReservation(savedOrder.getOrderNumber());
 
-        // Create settlement escrow entry
-        settlementService.createSettlementEntry(
-                savedOrder.getId(),
-                savedOrder.getOrderNumber(),
-                seller.getId(),
-                savedOrder.getTotalAmount()
-        );
+        // Create wallet settlement escrow entry only for online/prepaid orders; CASH_ON_HANDOVER is settled buyer->seller directly.
+        if (!cod) {
+            settlementService.createSettlementEntry(
+                    savedOrder.getId(),
+                    savedOrder.getOrderNumber(),
+                    seller.getId(),
+                    savedOrder.getTotalAmount()
+            );
+        }
 
         // Generate Security Gate Handover Pass
         MarketHandoverPassDto passDto = handoverSecurityService.generatePassForOrder(savedOrder);
@@ -154,7 +166,32 @@ public class MarketOrderService {
         order.setStatus(status);
 
         if (status == MarketOrder.OrderStatus.DELIVERED || status == MarketOrder.OrderStatus.COMPLETED) {
-            settlementService.releaseSettlementToSeller(order.getOrderNumber());
+            boolean cod = order.getPaymentMethod() == MarketOrder.PaymentMethod.CASH_ON_HANDOVER;
+            if (!cod) {
+                settlementService.releaseSettlementToSeller(order.getOrderNumber());
+            } else {
+                if (order.getPaymentStatus() != MarketOrder.PaymentStatus.PAID) {
+                    order.setPaymentStatus(MarketOrder.PaymentStatus.PAID);
+                }
+                if (eventPublisher != null && order.getCommunity() != null
+                        && order.getTotalAmount() != null && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    BigDecimal commission = order.getTotalAmount()
+                            .multiply(new BigDecimal("0.02")).setScale(2, RoundingMode.HALF_UP);
+                    if (commission.compareTo(BigDecimal.ZERO) > 0) {
+                        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                                .communityId(order.getCommunity().getId())
+                                .sourceModule(SourceModule.MARKETPLACE)
+                                .sourceDocumentType("MARKET_COD_COMMISSION")
+                                .sourceDocumentId(order.getId())
+                                .postingType(FinancialPostingCommand.PostingType.PARTNER_COMMISSION_ACCRUED)
+                                .paymentChannel(FinancialPostingCommand.PaymentChannel.PARTNER_RECEIVABLE)
+                                .baseAmount(commission)
+                                .entryDate(LocalDate.now())
+                                .narration("Marketplace cash-on-handover commission for order " + order.getOrderNumber())
+                                .build()));
+                    }
+                }
+            }
         } else if (status == MarketOrder.OrderStatus.CANCELLED) {
             inventoryEngine.releaseReservation(order.getOrderNumber());
         }

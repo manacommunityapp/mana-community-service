@@ -109,4 +109,21 @@ public class ChatController {
         chatService.removeGroupMember(currentUser, id, userId);
         return ResponseEntity.noContent().build();
     }
+
+    /** GET /api/chat/presence/{userId} — current online/lastSeen state for a chat peer. */
+    @GetMapping("/presence/{userId}")
+    public ResponseEntity<ChatPresenceResponse> getPresence(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long userId) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(chatService.getUserPresence(currentUser, userId));
+    }
+
+    /** POST /api/chat/presence/heartbeat — REST fallback to refresh online TTL. */
+    @PostMapping("/presence/heartbeat")
+    public ResponseEntity<ChatPresenceResponse> heartbeat(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(chatService.recordHeartbeat(currentUser.getId()));
+    }
 }

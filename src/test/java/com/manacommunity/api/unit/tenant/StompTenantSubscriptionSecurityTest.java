@@ -14,6 +14,9 @@ import com.manacommunity.api.sports.repository.SportsTournamentConfigRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.platform.websocket.StompSecurityChannelInterceptor;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -215,5 +218,97 @@ class StompTenantSubscriptionSecurityTest {
         when(membershipService.isUserAuthorizedForCommunity(eq(10L), eq(100L))).thenReturn(true);
 
         assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/auction/77"), channel)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Dedicated /topic/sports-auction/{configId} enforces SportsAuctionConfig community even if legacy ID collides")
+    void dedicatedSportsAuctionTopicIgnoresOtherConfigIdCollision() {
+        SportsAuctionConfigRepository sportsAuctionRepo = org.mockito.Mockito.mock(SportsAuctionConfigRepository.class);
+        ReflectionTestUtils.setField(interceptor, "sportsAuctionConfigRepository", sportsAuctionRepo);
+
+        Community commA = Community.builder().name("Comm A").build();
+        commA.setId(100L);
+
+        com.manacommunity.api.sports.model.SportsAuctionConfig sportsAuction =
+                com.manacommunity.api.sports.model.SportsAuctionConfig.builder().id(45L).community(commA).build();
+
+        when(sportsAuctionRepo.findById(45L)).thenReturn(Optional.of(sportsAuction));
+        when(membershipService.isUserAuthorizedForCommunity(eq(10L), eq(100L))).thenReturn(true);
+        when(membershipService.isUserAuthorizedForCommunity(eq(20L), eq(100L))).thenReturn(false);
+
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/sports-auction/45"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(20L, "/topic/sports-auction/45"), channel)).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/queue/**", "/queue/notifications-userabc", "/topic*/**", "/topic/**",
+            "/topic/community/100/*", "/user/queue/**", "/user/42/queue/notifications", "/**"})
+    @DisplayName("Only exact topic and own-queue addresses can be subscribed to")
+    void otherAddressFormsAreRefused(String destination) {
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, destination), channel)).isNull();
+    }
+
+    @Test
+    @DisplayName("A signed-in user still receives their own private messages")
+    void ownPrivateQueueIsAllowed() {
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/user/queue/notifications"), channel)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Attendance alerts reach office staff of the society, not every resident")
+    void officeTopicNeedsAnOfficeRole() {
+        when(membershipService.isUserAuthorizedForCommunity(eq(10L), eq(100L))).thenReturn(true);
+        AppUser user = new AppUser();
+        user.setRole("RESIDENT");
+        when(userRepository.findById(10L)).thenReturn(Optional.of(user));
+
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/community/100/timeguard"), channel)).isNull();
+
+        user.setRole("ESTATE_MANAGER");
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/community/100/timeguard"), channel)).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/topic/community/100", "/queue/notifications-userabc", "/user/42/queue/notifications"})
+    @DisplayName("Clients send only to application handlers")
+    void clientsCanOnlySendToApplicationHandlers(String destination) {
+        StompSecurityChannelInterceptor sendGuard = new StompSecurityChannelInterceptor(null, null);
+        StompHeaderAccessor send = StompHeaderAccessor.create(StompCommand.SEND);
+        send.setDestination(destination);
+
+        assertThat(sendGuard.preSend(MessageBuilder.createMessage(new byte[0], send.getMessageHeaders()), channel)).isNull();
+
+        StompHeaderAccessor allowed = StompHeaderAccessor.create(StompCommand.SEND);
+        allowed.setDestination("/app/chat/typing");
+        assertThat(sendGuard.preSend(MessageBuilder.createMessage(new byte[0], allowed.getMessageHeaders()), channel)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("Presence topic allows own user or same-community member, rejects cross-tenant user")
+    void presenceTopicEnforcesCommunityIsolation() {
+        Community commA = Community.builder().name("Palm Grove").build();
+        commA.setId(100L);
+        AppUser peer = new AppUser();
+        peer.setId(20L);
+        peer.setCommunity(commA);
+        when(userRepository.findById(20L)).thenReturn(Optional.of(peer));
+        when(membershipService.isUserAuthorizedForCommunity(eq(10L), eq(100L))).thenReturn(true);
+        when(membershipService.isUserAuthorizedForCommunity(eq(99L), eq(100L))).thenReturn(false);
+
+        assertThat(interceptor.preSend(createSubscribeMessage(20L, "/topic/presence/20"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/presence/20"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(99L, "/topic/presence/20"), channel)).isNull();
+    }
+
+    @Test
+    @DisplayName("Typing topic under /topic/conversation/{id}/typing requires conversation membership")
+    void conversationTypingTopicRequiresMembership() {
+        when(participantRepository.findByConversationIdAndUserId(50L, 10L))
+                .thenReturn(Optional.of(new com.manacommunity.api.model.ConversationParticipant()));
+        when(participantRepository.findByConversationIdAndUserId(50L, 99L))
+                .thenReturn(Optional.empty());
+
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/conversation/50/typing"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(99L, "/topic/conversation/50/typing"), channel)).isNull();
     }
 }

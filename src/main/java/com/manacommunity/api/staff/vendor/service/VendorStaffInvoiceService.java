@@ -6,12 +6,18 @@ import com.manacommunity.api.staff.vendor.entity.VendorStaffContract;
 import com.manacommunity.api.staff.vendor.repository.VendorAttendanceInvoiceLineRepository;
 import com.manacommunity.api.staff.vendor.repository.VendorAttendanceInvoiceRepository;
 import com.manacommunity.api.staff.vendor.repository.VendorStaffContractRepository;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.staff.enums.BillingType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
@@ -25,6 +31,9 @@ public class VendorStaffInvoiceService {
     private final VendorStaffContractRepository contractRepository;
     private final VendorAttendanceInvoiceRepository invoiceRepository;
     private final VendorAttendanceInvoiceLineRepository lineRepository;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public VendorAttendanceInvoice generateInvoice(Long contractId, YearMonth invoiceMonth,
@@ -102,7 +111,23 @@ public class VendorStaffInvoiceService {
             inv.setStatus("PENDING_APPROVAL");
             inv.setApprovedAt(LocalDateTime.now());
             inv.setApprovedBy(approvedBy);
-            invoiceRepository.save(inv);
+            VendorAttendanceInvoice saved = invoiceRepository.save(inv);
+            BigDecimal amount = saved.getNetPayable() != null && saved.getNetPayable().compareTo(BigDecimal.ZERO) > 0
+                    ? saved.getNetPayable()
+                    : saved.getTotalAmount();
+            if (eventPublisher != null && saved.getCommunityId() != null
+                    && amount != null && amount.compareTo(BigDecimal.ZERO) > 0) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(saved.getCommunityId())
+                        .sourceModule(SourceModule.VENDOR)
+                        .sourceDocumentType("VENDOR_STAFF_INVOICE")
+                        .sourceDocumentId(saved.getId())
+                        .postingType(FinancialPostingCommand.PostingType.EXPENSE_INCURRED)
+                        .baseAmount(amount)
+                        .entryDate(LocalDate.now())
+                        .narration("Vendor staff invoice #" + saved.getId() + " (" + saved.getInvoiceMonth() + ")")
+                        .build()));
+            }
         });
     }
 

@@ -58,7 +58,13 @@ public class CentralFinanceSummaryResponse {
     private BigDecimal societyApprovedExpenses;
     private long societyPendingApprovals;
 
-    // ── Finance module invoices (global — not community-scoped) ──────────────
+    // ── Finance module invoices ───────────────────────────────────────────────
     private BigDecimal financeInvoicesOutstanding;
     private long financeInvoiceCount;
+
+    // ── Additional unified ledger modules ─────────────────────────────────────
+    private BigDecimal manaFreshTotalCollected;
+    private BigDecimal homeServicesTotalCollected;
+    private BigDecimal moduleLedgerExpenses;
+    private long ledgerPostedEntriesCount;
 }

@@ -128,5 +128,37 @@ class RolePermissionServiceTest {
                     service.updateUserPermissions(user.getId(), "MEMBER", List.of("VIEW_SPORTS_MAIN"), 999L))
                     .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
         }
+
+        @Test
+        @DisplayName("caches user permission overrides across repeated lookups and evicts on update")
+        void cachesAndEvictsUserOverrides() {
+            AppUser user = TestDataBuilder.memberUser();
+            RolePermission override = RolePermission.builder()
+                    .role("MEMBER")
+                    .permissionKey("VIEW_SPORTS_MAIN")
+                    .user(user)
+                    .build();
+            when(rolePermissionRepo.findByUserId(user.getId())).thenReturn(List.of(override));
+            when(appUserRepo.findById(user.getId())).thenReturn(Optional.of(user));
+
+            List<String> first = service.getEffectivePermissionsForUser(user, 1L);
+            List<String> second = service.getEffectivePermissionsForUser(user, 1L);
+
+            assertThat(first).containsExactly("VIEW_SPORTS_MAIN");
+            assertThat(second).containsExactly("VIEW_SPORTS_MAIN");
+            verify(rolePermissionRepo, times(1)).findByUserId(user.getId());
+
+            service.updateUserPermissions(user.getId(), "MEMBER", List.of("VIEW_EVENTS"), 1L);
+            RolePermission updatedOverride = RolePermission.builder()
+                    .role("MEMBER")
+                    .permissionKey("VIEW_EVENTS")
+                    .user(user)
+                    .build();
+            when(rolePermissionRepo.findByUserId(user.getId())).thenReturn(List.of(updatedOverride));
+
+            List<String> afterUpdate = service.getEffectivePermissionsForUser(user, 1L);
+            assertThat(afterUpdate).containsExactly("VIEW_EVENTS");
+            verify(rolePermissionRepo, times(2)).findByUserId(user.getId());
+        }
     }
 }

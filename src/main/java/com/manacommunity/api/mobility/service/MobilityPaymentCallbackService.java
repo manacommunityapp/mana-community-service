@@ -7,15 +7,21 @@ import com.manacommunity.api.mobility.repository.MobilityTripRepository;
 import com.manacommunity.api.payments.entity.PaymentReceipt;
 import com.manacommunity.api.payments.service.CashfreePaymentService;
 import com.manacommunity.api.payments.service.PaymentReceiptService;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Locale;
 
 /**
@@ -33,6 +39,9 @@ public class MobilityPaymentCallbackService {
     private final MobilityCarpoolBookingRepository bookingRepository;
     private final PaymentReceiptService paymentReceiptService;
     private final ObjectProvider<CashfreePaymentService> cashfreePaymentServiceProvider;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional
     public void confirmPayment(String referenceType, Long referenceId,
@@ -91,6 +100,19 @@ public class MobilityPaymentCallbackService {
                     log.warn("Could not store PaymentReceipt for trip {}: {}", tripId, e.getMessage());
                 }
             }
+            if (eventPublisher != null && trip.getCommunity() != null && amount.compareTo(BigDecimal.ZERO) > 0) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(trip.getCommunity().getId())
+                        .sourceModule(SourceModule.TRIPS)
+                        .sourceDocumentType("MOBILITY_TRIP")
+                        .sourceDocumentId(trip.getId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .baseAmount(payout)
+                        .feeAmount(fee)
+                        .entryDate(LocalDate.now())
+                        .narration("Mobility trip " + trip.getTripRef() + " payment confirmed (" + trip.getGateway() + ")")
+                        .build()));
+            }
             log.info("Mobility trip {} marked PAID orderId={} gateway={} amount={}",
                     tripId, orderId, gateway, amount);
         });
@@ -104,6 +126,23 @@ public class MobilityPaymentCallbackService {
             booking.setPaymentOrderId(orderId);
             booking.setPaymentRef(paymentRef);
             bookingRepository.save(booking);
+            Long communityId = booking.getOffer() != null && booking.getOffer().getCommunity() != null
+                    ? booking.getOffer().getCommunity().getId()
+                    : null;
+            BigDecimal total = booking.getTotalAmount();
+            if (eventPublisher != null && communityId != null
+                    && total != null && total.compareTo(BigDecimal.ZERO) > 0) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(SourceModule.TRIPS)
+                        .sourceDocumentType("MOBILITY_CARPOOL")
+                        .sourceDocumentId(booking.getId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .baseAmount(total)
+                        .entryDate(LocalDate.now())
+                        .narration("Mobility carpool booking #" + booking.getId() + " payment confirmed")
+                        .build()));
+            }
             log.info("Mobility carpool booking {} marked PAID orderId={}", bookingId, orderId);
         });
     }

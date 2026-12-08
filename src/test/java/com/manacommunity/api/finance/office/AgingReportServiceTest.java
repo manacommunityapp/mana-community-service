@@ -76,4 +76,23 @@ class AgingReportServiceTest {
         assertThat(overdue.rows()).extracting(AgingReportService.Row::flat).containsExactly("A-1", "B-2");
         assertThat(overdue.total()).isEqualByComparingTo("4500");
     }
+
+    @Test
+    void openBillsAreListedOldestFirstWithWhatIsOwedOnEach_andCanBeLimitedToAMonth() {
+        Invoice november = bill(1, "A-1", "1000", LocalDate.of(2026, 11, 15), "OVERDUE");
+        Invoice december = bill(2, "B-2", "500", LocalDate.of(2026, 12, 20), "UNPAID");
+        Invoice paid = bill(3, "C-3", "900", LocalDate.of(2026, 11, 1), "PAID");
+        when(invoices.findByCommunityId(5L)).thenReturn(List.of(december, november, paid));
+        when(settlement.paidFor(any())).thenReturn(Map.of(1L, new BigDecimal("400")));
+
+        AgingReportService.Bills all = report.openBills(office(), null, today);
+        assertThat(all.bills()).extracting(AgingReportService.Bill::flat).containsExactly("A-1", "B-2");
+        assertThat(all.bills().get(0).owed()).isEqualByComparingTo("600");
+        assertThat(all.bills().get(0).daysLate()).isEqualTo(22);
+        assertThat(all.bills().get(1).daysLate()).isZero();
+        assertThat(all.totalOwed()).isEqualByComparingTo("1100");
+
+        AgingReportService.Bills onlyNovember = report.openBills(office(), java.time.YearMonth.of(2026, 11), today);
+        assertThat(onlyNovember.bills()).extracting(AgingReportService.Bill::flat).containsExactly("A-1");
+    }
 }

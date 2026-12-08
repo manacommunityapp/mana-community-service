@@ -4,6 +4,7 @@ import com.manacommunity.api.dto.push.ExpoPushMessage;
 import com.manacommunity.api.dto.push.ExpoPushResponse;
 import com.manacommunity.api.model.PushToken;
 import com.manacommunity.api.repository.PushTokenRepository;
+import com.manacommunity.api.resilience.GatewayCircuitBreaker;
 import com.manacommunity.api.service.ExpoPushService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,8 +14,11 @@ import org.springframework.http.*;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -43,6 +47,8 @@ public class ExpoPushServiceImpl implements ExpoPushService {
 
     private final PushTokenRepository tokenRepo;
     private final RestTemplate         restTemplate;
+    private final GatewayCircuitBreaker expoCircuitBreaker = new GatewayCircuitBreaker(
+            "expo-push", 10, 50.0, Duration.ofSeconds(30), 2, Clock.systemUTC());
 
     @Value("${app.push.enabled:true}")
     private boolean pushEnabled;
@@ -238,19 +244,25 @@ public class ExpoPushServiceImpl implements ExpoPushService {
     @Transactional
     protected void sendBatch(List<ExpoPushMessage> batch) {
         try {
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            headers.set("Accept", "application/json");
-            headers.set("Accept-Encoding", "gzip, deflate");
+            ResponseEntity<ExpoPushResponse> response = expoCircuitBreaker.execute(() -> {
+                try {
+                    HttpHeaders headers = new HttpHeaders();
+                    headers.setContentType(MediaType.APPLICATION_JSON);
+                    headers.set("Accept", "application/json");
+                    headers.set("Accept-Encoding", "gzip, deflate");
 
-            HttpEntity<List<ExpoPushMessage>> request = new HttpEntity<>(batch, headers);
+                    HttpEntity<List<ExpoPushMessage>> request = new HttpEntity<>(batch, headers);
 
-            ResponseEntity<ExpoPushResponse> response = restTemplate.exchange(
-                EXPO_PUSH_URL,
-                HttpMethod.POST,
-                request,
-                ExpoPushResponse.class
-            );
+                    return restTemplate.exchange(
+                        EXPO_PUSH_URL,
+                        HttpMethod.POST,
+                        request,
+                        ExpoPushResponse.class
+                    );
+                } catch (HttpClientErrorException ex) {
+                    throw new GatewayCircuitBreaker.ClientBusinessException(ex.getMessage());
+                }
+            });
 
             if (response.getBody() != null && response.getBody().getData() != null) {
                 processTickets(batch, response.getBody().getData());
@@ -259,6 +271,8 @@ public class ExpoPushServiceImpl implements ExpoPushService {
             NOTIF_LOG.info("Push batch sent: count={} status={}",
                            batch.size(), response.getStatusCode());
 
+        } catch (GatewayCircuitBreaker.CircuitOpenException ex) {
+            NOTIF_LOG.warn("Expo Push circuit breaker OPEN — skipping batch count={}", batch.size());
         } catch (Exception ex) {
             // Never let a push failure break the calling business operation
             NOTIF_LOG.error("Push batch failed: count={} error={}", batch.size(), ex.getMessage());

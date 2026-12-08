@@ -13,8 +13,11 @@ import com.manacommunity.api.mobility.model.MobilityTripStatus;
 import com.manacommunity.api.mobility.repository.MobilityCarpoolBookingRepository;
 import com.manacommunity.api.mobility.repository.MobilityTripRepository;
 import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
+import com.manacommunity.api.serviceplatform.interiors.entity.InteriorPaymentMilestone;
+import com.manacommunity.api.serviceplatform.interiors.repository.InteriorPaymentMilestoneRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -82,6 +85,9 @@ public class PaymentAmountResolver {
     private final MobilityTripRepository mobilityTripRepository;
     private final MobilityCarpoolBookingRepository mobilityCarpoolBookingRepository;
 
+    @Autowired(required = false)
+    private InteriorPaymentMilestoneRepository interiorPaymentMilestoneRepository;
+
     /**
      * The outcome of a resolution.
      *
@@ -131,10 +137,11 @@ public class PaymentAmountResolver {
         rejectIfAlreadyCollected(referenceType, type, referenceId, callerUserId);
 
         BigDecimal serverAmount = switch (type) {
-            case "GROUP_BUY_ORDER"  -> groupBuyOrderAmount(referenceId, callerCommunityId, callerUserId);
-            case "COMMERCE_ORDER"   -> commerceOrderAmount(referenceId, callerCommunityId, callerUserId);
-            case "MOBILITY_TRIP"    -> mobilityTripAmount(referenceId, callerCommunityId, callerUserId);
-            case "MOBILITY_CARPOOL" -> mobilityCarpoolAmount(referenceId, callerCommunityId, callerUserId);
+            case "GROUP_BUY_ORDER"     -> groupBuyOrderAmount(referenceId, callerCommunityId, callerUserId);
+            case "COMMERCE_ORDER"      -> commerceOrderAmount(referenceId, callerCommunityId, callerUserId);
+            case "MOBILITY_TRIP"       -> mobilityTripAmount(referenceId, callerCommunityId, callerUserId);
+            case "MOBILITY_CARPOOL"    -> mobilityCarpoolAmount(referenceId, callerCommunityId, callerUserId);
+            case "INTERIORS_MILESTONE" -> interiorsMilestoneAmount(referenceId, callerCommunityId, callerUserId);
             default -> null;
         };
 
@@ -262,6 +269,30 @@ public class PaymentAmountResolver {
         }
 
         return requirePayable("MOBILITY_CARPOOL", referenceId, booking.getTotalAmount());
+    }
+
+    private BigDecimal interiorsMilestoneAmount(Long referenceId, Long callerCommunityId, Long callerUserId) {
+        if (interiorPaymentMilestoneRepository == null) {
+            throw new IllegalStateException("Interiors milestone payment resolver is unavailable.");
+        }
+        InteriorPaymentMilestone milestone = interiorPaymentMilestoneRepository.findById(referenceId)
+                .orElseThrow(() -> new ResourceNotFoundException("Interior payment milestone", referenceId));
+
+        Long ownerUserId = milestone.getServiceRequest() != null && milestone.getServiceRequest().getRequester() != null
+                ? milestone.getServiceRequest().getRequester().getId()
+                : null;
+        Long ownerCommunityId = milestone.getServiceRequest() != null && milestone.getServiceRequest().getCommunity() != null
+                ? milestone.getServiceRequest().getCommunity().getId()
+                : null;
+        requireOwnership("INTERIORS_MILESTONE", referenceId, ownerUserId, ownerCommunityId, callerUserId, callerCommunityId);
+
+        if (!"SCHEDULED".equalsIgnoreCase(milestone.getStatus())
+                && !"PAYMENT_PENDING".equalsIgnoreCase(milestone.getStatus())) {
+            throw new IllegalStateException(
+                    "Interior milestone " + referenceId + " is " + milestone.getStatus() + " and cannot be paid.");
+        }
+
+        return requirePayable("INTERIORS_MILESTONE", referenceId, milestone.getAmount());
     }
 
     // ─── Shared guards ────────────────────────────────────────────────────────

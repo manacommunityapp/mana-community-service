@@ -16,8 +16,8 @@ spring:
     password: ${DB_PASSWORD:ENC(Tr9sRxR/C/HdqotCyVnS+Mbf/4d5V/gcZacjzmj/CrQGp3sAiazk5ZHqH2FLV4znHRATSWvfqqp4)}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: ${DB_POOL_MAX:25}
-      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      maximum-pool-size: ${DB_POOL_MAX:50}
+      minimum-idle: ${DB_POOL_MIN_IDLE:15}
       connection-timeout: 5000
       idle-timeout: 300000
       max-lifetime: 1800000
@@ -71,11 +71,11 @@ server:
 
 app:
   audit:
-    hmac-secret: ${APP_AUDIT_HMAC_SECRET:mana-audit-tamper-resistant-immutable-secret-key-2026}
+    hmac-secret: ${APP_AUDIT_HMAC_SECRET}
   rsa:
     key-store-path: ${APP_RSA_KEY_STORE_PATH:}
   flyway:
-    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:true}
+    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:false}
     out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:true}
   # AI/Ollama integration — temporarily OFF (no Ollama server on the EC2 host).
   # Set AI_ENABLED=true only once a reachable Ollama endpoint is configured.
@@ -160,3 +160,20 @@ app:
     rights-request:
       max-per-day: ${APP_RIGHTS_MAX_PER_DAY:5}
       window-hours: ${APP_RIGHTS_WINDOW_HOURS:24}
+
+  # ── Payment Gateways (override base application.yaml placeholders in prod) ──
+  razorpay:
+    enabled: ${RAZORPAY_ENABLED:false}
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+    currency: ${RAZORPAY_CURRENCY:INR}
+
+  cashfree:
+    enabled: ${CASHFREE_ENABLED:false}
+    app-id: ${CASHFREE_APP_ID:}
+    secret-key: ${CASHFREE_SECRET_KEY:}
+    webhook-secret: ${CASHFREE_WEBHOOK_SECRET:}
+    base-url: ${CASHFREE_BASE_URL:https://api.cashfree.com/pg}
+    api-version: ${CASHFREE_API_VERSION:2022-09-01}
+    currency: ${CASHFREE_CURRENCY:INR}

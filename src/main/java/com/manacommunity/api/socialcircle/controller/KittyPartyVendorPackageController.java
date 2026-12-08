@@ -1,5 +1,7 @@
 package com.manacommunity.api.socialcircle.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyVendorPackageDtos.*;
 import com.manacommunity.api.socialcircle.service.KittyPartyAuthorizationService;
 import com.manacommunity.api.socialcircle.service.KittyPartyVendorPackageService;
@@ -26,6 +28,7 @@ public class KittyPartyVendorPackageController {
     private final LoggedInUserService loggedInUserService;
 
     @GetMapping("/{circleId}/vendor-packages")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<VendorPackageResponse>> getPackages(
             @PathVariable Long circleId,
             @RequestParam(required = false) String category,
@@ -37,11 +40,45 @@ public class KittyPartyVendorPackageController {
     }
 
     @PostMapping("/vendor-packages/inquire")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> inquirePackage(
             @Valid @RequestBody InquireVendorPackageRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(packageService.inquirePackage(user, request));
+    }
+
+    @PostMapping("/{circleId}/vendor-packages/{packageId}/book")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<VendorBookingResponse> bookPackage(
+            @PathVariable Long circleId,
+            @PathVariable Long packageId,
+            @Valid @RequestBody(required = false) CreateVendorBookingRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(packageService.createBooking(circleId, packageId, user, request));
+    }
+
+    @GetMapping("/{circleId}/vendor-bookings")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<List<VendorBookingResponse>> getCircleBookings(
+            @PathVariable Long circleId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(packageService.getBookingsForCircle(circleId, user));
+    }
+
+    @GetMapping("/vendor-bookings/{bookingId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<VendorBookingResponse> getBooking(
+            @PathVariable Long bookingId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(packageService.getBooking(bookingId, user));
     }
 }

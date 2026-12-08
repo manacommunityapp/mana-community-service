@@ -30,6 +30,39 @@ class ScorecardController {
     private final LoggedInUserService loggedInUserService;
     private final org.springframework.context.ApplicationEventPublisher events;
 
+    /** GET /api/sports/matches/{matchId}/participants — match roster / race entrants for scorer pickers */
+    @GetMapping("/participants")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<Map<String, Object>>> getMatchParticipants(@PathVariable Long matchId) {
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = em.createNativeQuery(
+            "SELECT DISTINCT p.id, p.user_id, COALESCE(u.full_name, p.player_name, 'Player') AS player_name, " +
+            "p.assigned_team_id, COALESCE(t.team_name, '') AS team_name " +
+            "FROM sports_tournament_match stm " +
+            "JOIN sports_auction_player p ON (" +
+            "  p.assigned_team_id IN (stm.team_a_id, stm.team_b_id) " +
+            "  OR (stm.team_a_id IS NULL AND stm.team_b_id IS NULL AND p.config_id = stm.config_id)" +
+            ") " +
+            "LEFT JOIN sports_auction_team t ON t.id = p.assigned_team_id " +
+            "LEFT JOIN app_user u ON u.id = p.user_id " +
+            "WHERE stm.id = :matchId " +
+            "ORDER BY team_name ASC, player_name ASC")
+            .setParameter("matchId", matchId)
+            .getResultList();
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object[] row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("playerId", ((Number) row[0]).longValue());
+            item.put("userId", row[1] instanceof Number n ? n.longValue() : null);
+            item.put("playerName", row[2] != null ? row[2].toString() : "Player");
+            item.put("teamId", row[3] instanceof Number n ? n.longValue() : null);
+            item.put("teamName", row[4] != null ? row[4].toString() : "");
+            result.add(item);
+        }
+        return ResponseEntity.ok(result);
+    }
+
     /** GET /api/sports/matches/{matchId}/scorecard */
     @GetMapping("/scorecard")
     public ResponseEntity<Map<String, Object>> getScorecard(@PathVariable Long matchId) {
@@ -59,7 +92,10 @@ class ScorecardController {
         Long momPlayerId = mom != null && mom.get("playerId") != null
             ? Long.parseLong(mom.get("playerId").toString()) : null;
         String momPlayerName = mom != null && mom.get("playerName") != null
-            ? mom.get("playerName").toString() : (mom != null && mom.get("name") != null ? mom.get("name").toString() : null);
+            ? mom.get("playerName").toString()
+            : (mom != null && mom.get("name") != null
+                ? mom.get("name").toString()
+                : (body.get("manOfMatchName") != null ? body.get("manOfMatchName").toString() : null));
         String momContribution = mom != null && mom.get("contribution") != null
             ? mom.get("contribution").toString() : (mom != null && mom.get("performance") != null ? mom.get("performance").toString() : null);
 
