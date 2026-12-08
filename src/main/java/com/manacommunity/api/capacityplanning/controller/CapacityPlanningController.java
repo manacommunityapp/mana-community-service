@@ -4,11 +4,13 @@ import com.manacommunity.api.capacityplanning.service.CapacityPlanningService;
 import com.manacommunity.api.capacityplanning.service.CapacityPlanningService.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/v1/capacity")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER')")
 public class CapacityPlanningController {
 
     private final CapacityPlanningService capacityService;

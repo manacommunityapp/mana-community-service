@@ -46,6 +46,30 @@ public class DiagnosticsSlaService {
         return repo.findByCommunityIdAndBreach(communityId, true);
     }
 
+    public List<DiagnosticsSla> getByPatient(Long communityId, Long patientUserId) {
+        return repo.findByCommunityIdAndPatientUserIdOrderByReportDueAtDesc(communityId, patientUserId);
+    }
+
+    @Transactional
+    public DiagnosticsSla updateStatus(Long id, String status, String resultsUrlOrNotes) {
+        if ("DELIVERED".equalsIgnoreCase(status) || "RESULTS_READY".equalsIgnoreCase(status)) {
+            DiagnosticsSla sla = markReportDelivered(id);
+            if (resultsUrlOrNotes != null && !resultsUrlOrNotes.isBlank()) {
+                sla.setNotes(resultsUrlOrNotes);
+                return repo.save(sla);
+            }
+            return sla;
+        }
+        if ("DELAYED".equalsIgnoreCase(status) || "ESCALATED".equalsIgnoreCase(status)) {
+            return escalate(id, resultsUrlOrNotes);
+        }
+        DiagnosticsSla sla = repo.findById(id).orElseThrow();
+        if (resultsUrlOrNotes != null && !resultsUrlOrNotes.isBlank()) {
+            sla.setNotes(resultsUrlOrNotes);
+        }
+        return repo.save(sla);
+    }
+
     /** Runs every 15 minutes — detects and logs SLA breaches. */
     @Scheduled(fixedDelay = 900_000)
     @Transactional

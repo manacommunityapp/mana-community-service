@@ -88,18 +88,18 @@ public class FoodSubscriptionController {
         return ResponseEntity.ok(subscriptionService.getMySubscriptions(communityId, user.getId()));
     }
 
-    @PostMapping("/{id}/pause")
+    @RequestMapping(value = "/{id}/pause", method = {RequestMethod.POST, RequestMethod.PATCH, RequestMethod.PUT})
     @PreAuthorize("hasAuthority('Manage Food Subscriptions')")
     public ResponseEntity<?> pause(
             @PathVariable Long id,
-            @Valid @RequestBody Map<String, Object> request,
+            @RequestBody(required = false) Map<String, Object> request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
-        return ResponseEntity.ok(subscriptionService.pause(communityId, id, request));
+        return ResponseEntity.ok(subscriptionService.pause(communityId, id, request != null ? request : Map.of()));
     }
 
-    @PostMapping("/{id}/resume")
+    @RequestMapping(value = "/{id}/resume", method = {RequestMethod.POST, RequestMethod.PATCH, RequestMethod.PUT})
     @PreAuthorize("hasAuthority('Manage Food Subscriptions')")
     public ResponseEntity<?> resume(
             @PathVariable Long id,
@@ -109,15 +109,15 @@ public class FoodSubscriptionController {
         return ResponseEntity.ok(subscriptionService.resume(communityId, id));
     }
 
-    @PostMapping("/{id}/cancel")
+    @RequestMapping(value = "/{id}/cancel", method = {RequestMethod.POST, RequestMethod.PATCH, RequestMethod.PUT})
     @PreAuthorize("hasAuthority('Manage Food Subscriptions')")
     public ResponseEntity<?> cancel(
             @PathVariable Long id,
-            @Valid @RequestBody Map<String, Object> request,
+            @RequestBody(required = false) Map<String, Object> request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
-        return ResponseEntity.ok(subscriptionService.cancel(communityId, id, request));
+        return ResponseEntity.ok(subscriptionService.cancel(communityId, id, request != null ? request : Map.of()));
     }
 
     @GetMapping("/{id}/deliveries")

@@ -95,6 +95,21 @@ public class RechargeController {
         private String createdAt;
     }
 
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class MobileOperatorDto {
+        private String id;
+        private String name;
+        private String shortName;
+        private String icon;
+        private String logoColor;
+        private List<String> circles;
+    }
+
+    @GetMapping("/operators")
+    public ResponseEntity<List<MobileOperatorDto>> getOperators() {
+        return ResponseEntity.ok(rechargeService.getOperators());
+    }
+
     @GetMapping("/plans")
     public ResponseEntity<List<RechargePlanDto>> getPlans(
             @RequestParam(required = false) String operatorId,

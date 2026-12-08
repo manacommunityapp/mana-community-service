@@ -142,6 +142,36 @@ public class EventScheduledNotificationService {
         notificationRepo.save(notif);
     }
 
+    @Transactional
+    public int pauseAll(Long eventId) {
+        List<EventScheduledNotification> targets = notificationRepo.findAllByEventId(eventId).stream()
+                .filter(n -> "scheduled".equalsIgnoreCase(n.getStatus()))
+                .peek(n -> n.setStatus("paused"))
+                .toList();
+        notificationRepo.saveAll(targets);
+        return targets.size();
+    }
+
+    @Transactional
+    public int resumeAll(Long eventId) {
+        List<EventScheduledNotification> targets = notificationRepo.findAllByEventId(eventId).stream()
+                .filter(n -> "paused".equalsIgnoreCase(n.getStatus()))
+                .peek(n -> n.setStatus("scheduled"))
+                .toList();
+        notificationRepo.saveAll(targets);
+        return targets.size();
+    }
+
+    @Transactional
+    public int cancelAll(Long eventId) {
+        List<EventScheduledNotification> targets = notificationRepo.findAllByEventId(eventId).stream()
+                .filter(n -> "scheduled".equalsIgnoreCase(n.getStatus()) || "paused".equalsIgnoreCase(n.getStatus()))
+                .peek(n -> n.setStatus("cancelled"))
+                .toList();
+        notificationRepo.saveAll(targets);
+        return targets.size();
+    }
+
     @Transactional(readOnly = true)
     public NotificationStatsResponse getStats(Long eventId) {
         List<EventScheduledNotification> all = notificationRepo.findAllByEventId(eventId);

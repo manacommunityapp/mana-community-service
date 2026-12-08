@@ -1236,7 +1236,7 @@ class SportsEventServiceRegistrationTest {
         assertThatThrownBy(() -> service.registerUser(req, 2L))
                 .isInstanceOf(com.manacommunity.api.exception.AgeMismatchException.class)
                 .hasMessageContaining("Under 14 Boys")
-                .hasMessageContaining("25 yrs");
+                .hasMessageContaining("Required age: 6");
     }
 
     @Test

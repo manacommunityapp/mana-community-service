@@ -5,6 +5,7 @@ import com.manacommunity.api.food.entity.DeliveryBatchOrder;
 import com.manacommunity.api.food.service.DeliveryBatchService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -13,6 +14,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/food/batches")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FOOD_OS_ADMIN','VENDOR','VENDOR_MANAGEMENT_ADMIN','STAFF')")
 public class DeliveryBatchController {
 
     private final DeliveryBatchService batchService;
@@ -25,6 +27,7 @@ public class DeliveryBatchController {
     }
 
     @GetMapping("/slot/{slotId}")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<DeliveryBatch>> getBatches(@PathVariable Long slotId) {
         return ResponseEntity.ok(batchService.getBatchesForSlot(slotId));
     }

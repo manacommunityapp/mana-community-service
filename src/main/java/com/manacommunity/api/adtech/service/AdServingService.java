@@ -72,6 +72,7 @@ public class AdServingService {
             return Optional.of(new AdResponseDto(
                     impressionId.toString(),
                     cid,
+                    campaign.getObjective() != null ? campaign.getObjective() : "AWARENESS",
                     toCreativeDto(selected, campaign.getBrandName()),
                     "/api/adtech/impression",
                     "/api/adtech/click",
@@ -108,6 +109,7 @@ public class AdServingService {
         entity.setPlacementId(event.placementId() != null ? event.placementId() : "default");
         entity.setCostPaise(costPaise);
         entity.setFiredAt(parseInstantOrNow(event.firedAt()));
+        entity.setViewable(!Boolean.FALSE.equals(event.viewable()));
         impressionRepository.save(entity);
 
         if (campaign != null && costPaise > 0) {
@@ -234,6 +236,7 @@ public class AdServingService {
                 .toList();
         return new AdCampaignDto(
                 entity.getCampaignId().toString(),
+                entity.getAdvertiserId() != null ? entity.getAdvertiserId().toString() : null,
                 entity.getBrandId(),
                 entity.getBrandName(),
                 entity.getName(),
@@ -243,6 +246,8 @@ public class AdServingService {
                 entity.getStartAt().toString(),
                 entity.getEndAt().toString(),
                 entity.getStatus(),
+                entity.getObjective() != null ? entity.getObjective() : "AWARENESS",
+                entity.getBriefSummary(),
                 entity.getDailyCapPaise(),
                 entity.getFreqCapPerDay(),
                 entity.getTargeting(),

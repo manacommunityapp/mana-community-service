@@ -45,8 +45,7 @@ public class SecurityIncidentController {
                 .body(service.createIncident(communityId, request, user));
     }
 
-    @PatchMapping("/{id}/status")
-    @PutMapping("/{id}/status")
+    @RequestMapping(value = "/{id}/status", method = {RequestMethod.PATCH, RequestMethod.PUT})
     public ResponseEntity<SecurityIncidentResponse> updateStatus(
             @PathVariable Long id,
             @RequestBody Map<String, String> body,

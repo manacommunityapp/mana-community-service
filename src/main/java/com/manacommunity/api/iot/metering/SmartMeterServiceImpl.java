@@ -277,6 +277,42 @@ public class SmartMeterServiceImpl implements SmartMeterService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<UtilityConsumptionSummaryDto> getConsumptionSummary(Long communityId, LocalDate from, LocalDate to) {
+        LocalDate effectiveFrom = from != null ? from : LocalDate.now().withDayOfMonth(1);
+        LocalDate effectiveTo = to != null ? to : LocalDate.now();
+        LocalDateTime start = effectiveFrom.atStartOfDay();
+        LocalDateTime end = effectiveTo.plusDays(1).atStartOfDay().minusNanos(1);
+
+        List<SmartMeter> meters = meterRepository.findByCommunityId(communityId);
+        Map<MeterType, List<SmartMeter>> byType = meters.stream()
+                .collect(Collectors.groupingBy(SmartMeter::getMeterType));
+
+        List<UtilityConsumptionSummaryDto> summaries = new ArrayList<>();
+        for (Map.Entry<MeterType, List<SmartMeter>> entry : byType.entrySet()) {
+            BigDecimal totalUnits = BigDecimal.ZERO;
+            long readingCount = 0L;
+            for (SmartMeter meter : entry.getValue()) {
+                List<MeterTelemetryReading> readings = readingRepository
+                        .findByMeterIdAndTimestampBetweenOrderByTimestampAsc(meter.getId(), start, end);
+                readingCount += readings.size();
+                for (MeterTelemetryReading r : readings) {
+                    if (r.getDeltaConsumption() != null) {
+                        totalUnits = totalUnits.add(r.getDeltaConsumption());
+                    }
+                }
+            }
+            summaries.add(UtilityConsumptionSummaryDto.builder()
+                    .meterType(entry.getKey())
+                    .totalUnits(totalUnits)
+                    .readingCount(readingCount)
+                    .meterCount(entry.getValue().size())
+                    .build());
+        }
+        return summaries;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Long resolveMeterCommunityId(Long meterId) {
         SmartMeter meter = meterRepository.findById(meterId)
                 .orElseThrow(() -> new ResourceNotFoundException("SmartMeter", meterId));

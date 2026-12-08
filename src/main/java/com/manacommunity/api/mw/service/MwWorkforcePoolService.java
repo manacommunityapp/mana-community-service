@@ -170,6 +170,20 @@ public class MwWorkforcePoolService {
         return contractRepo.save(contract);
     }
 
+    @Transactional
+    public MwEngagementContract consentToContractByApplication(Long manaUserId, Long applicationId) {
+        MwEngagementContract contract = contractRepo.findByApplicationId(applicationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Contract not found for application: " + applicationId));
+
+        if (!contract.getApplication().getManaUserId().equals(manaUserId)) {
+            throw new AccessDeniedException("Not your contract");
+        }
+
+        contract.setWorkerConsented(true);
+        contract.setConsentedAt(LocalDateTime.now());
+        return contractRepo.save(contract);
+    }
+
     // ── Employer: complete engagement ─────────────────────────────────────────
 
     @Transactional

@@ -5,6 +5,7 @@ import com.manacommunity.api.finops.service.CostAwareDeliveryRouterService;
 import com.manacommunity.api.finops.service.FinOpsStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -12,6 +13,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/finops")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','TREASURER','ACCOUNTANT','ESTATE_MANAGER')")
 public class FinOpsController {
 
     private final CostAwareDeliveryRouterService deliveryRouterService;

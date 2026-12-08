@@ -276,6 +276,16 @@ public class JewelleryController {
         return ResponseEntity.ok(jewelleryService.addToWishlist(user, req.getProductId()));
     }
 
+    @PostMapping("/wishlist/{productId}")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<JewelleryDto.WishlistItemResponse> addToWishlistByPath(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long productId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(jewelleryService.addToWishlist(user, productId));
+    }
+
     @DeleteMapping("/wishlist/{productId}")
     @PreAuthorize("isAuthenticated()")
     @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)

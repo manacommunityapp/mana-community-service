@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/healthcare/caregiver-consents")
+@RequestMapping({"/api/healthcare/caregiver-consents", "/api/healthcare/caregiver-consent"})
 @RequiredArgsConstructor
 public class CaregiverConsentController {
 
@@ -24,11 +24,21 @@ public class CaregiverConsentController {
         return ResponseEntity.status(201).body(consentService.grantConsent(consent));
     }
 
-    @PutMapping("/{id}/revoke")
+    @RequestMapping(value = {"/{id}/revoke", "/{id}"}, method = {RequestMethod.PUT, RequestMethod.DELETE})
     public ResponseEntity<CaregiverConsent> revoke(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(consentService.revokeConsent(id, principal.getUserId()));
+    }
+
+    @GetMapping
+    public ResponseEntity<List<CaregiverConsent>> listConsents(
+            @RequestParam(required = false) Long patientId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (patientId != null) {
+            return ResponseEntity.ok(consentService.getActiveConsentsForPatient(principal.getCommunityId(), patientId));
+        }
+        return ResponseEntity.ok(consentService.getActiveConsentsForCaregiver(principal.getCommunityId(), principal.getUserId()));
     }
 
     @GetMapping("/patient/{patientUserId}")

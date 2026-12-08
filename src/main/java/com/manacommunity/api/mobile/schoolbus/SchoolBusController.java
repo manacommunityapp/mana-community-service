@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
  * Mobile-facing School Bus tracking API.
  */
 @RestController
-@RequestMapping("/api/school-bus")
+@RequestMapping({"/api/school-bus", "/api/mobility/school-bus"})
 @PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class SchoolBusController {
@@ -29,6 +29,7 @@ public class SchoolBusController {
     private final SchoolBusRepository busRepo;
     private final RegisteredChildRepository childRepo;
     private final BusTripLogRepository tripRepo;
+    private final SchoolBusGeofenceConfigRepository geofenceRepo;
     private final LoggedInUserService loggedInUserService;
 
     /** GET /api/school-bus/my-children */
@@ -155,6 +156,175 @@ public class SchoolBusController {
                 .map(t -> ResponseEntity.ok(toTripResponse(t)))
                 .orElse(ResponseEntity.notFound().build());
     }
+
+    /** GET /api/mobility/school-bus/routes */
+    @GetMapping("/routes")
+    public ResponseEntity<List<Map<String, Object>>> getRoutes(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) String schoolName) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = resolveCommunityId(user);
+        List<SchoolBus> buses = schoolName != null && !schoolName.isBlank()
+                ? busRepo.findByCommunityIdAndSchoolNameContainingIgnoreCase(communityId, schoolName)
+                : busRepo.findByCommunityIdOrderBySchoolName(communityId);
+        return ResponseEntity.ok(buses.stream().map(this::toRouteResponse).collect(Collectors.toList()));
+    }
+
+    /** GET /api/mobility/school-bus/routes/{routeId} */
+    @GetMapping("/routes/{routeId}")
+    public ResponseEntity<Map<String, Object>> getRoute(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long routeId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        SchoolBus bus = requireCommunityBus(user, routeId);
+        return ResponseEntity.ok(toRouteResponse(bus));
+    }
+
+    /** GET /api/mobility/school-bus/routes/{routeId}/passengers */
+    @GetMapping("/routes/{routeId}/passengers")
+    public ResponseEntity<List<Map<String, Object>>> getRoutePassengers(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long routeId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        SchoolBus bus = requireCommunityBus(user, routeId);
+        List<Map<String, Object>> passengers = childRepo.findByBusIdAndActiveTrue(bus.getId())
+                .stream()
+                .map(c -> toPassengerResponse(c, bus.getId()))
+                .collect(Collectors.toList());
+        return ResponseEntity.ok(passengers);
+    }
+
+    /** GET /api/mobility/school-bus/routes/{routeId}/geofence */
+    @GetMapping("/routes/{routeId}/geofence")
+    public ResponseEntity<Map<String, Object>> getRouteGeofenceConfig(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long routeId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        SchoolBus bus = requireCommunityBus(user, routeId);
+        return ResponseEntity.ok(geofenceRepo.findByBusIdAndUserId(bus.getId(), user.getId())
+                .map(this::toGeofenceResponse)
+                .orElseGet(() -> defaultGeofenceResponse()));
+    }
+
+    /** PUT /api/mobility/school-bus/routes/{routeId}/geofence */
+    @PutMapping("/routes/{routeId}/geofence")
+    public ResponseEntity<Map<String, Object>> updateRouteGeofenceConfig(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long routeId,
+            @RequestBody GeofenceConfigRequest body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        SchoolBus bus = requireCommunityBus(user, routeId);
+        int proximity = body.proximityMeters() != null ? body.proximityMeters() : 500;
+        if (proximity < 50 || proximity > 50_000) {
+            throw new IllegalArgumentException("proximityMeters must be between 50 and 50000");
+        }
+        SchoolBusGeofenceConfig cfg = geofenceRepo.findByBusIdAndUserId(bus.getId(), user.getId())
+                .orElseGet(() -> SchoolBusGeofenceConfig.builder()
+                        .community(bus.getCommunity())
+                        .bus(bus)
+                        .user(user)
+                        .build());
+        cfg.setProximityMeters(proximity);
+        cfg.setNotifyOnSchoolDeparture(Boolean.TRUE.equals(body.notifyOnSchoolDeparture()));
+        cfg.setNotifyOnGateArrival(Boolean.TRUE.equals(body.notifyOnGateArrival()));
+        cfg.setSmsNotifications(Boolean.TRUE.equals(body.smsNotifications()));
+        cfg.setPushNotifications(Boolean.TRUE.equals(body.pushNotifications()));
+        return ResponseEntity.ok(toGeofenceResponse(geofenceRepo.save(cfg)));
+    }
+
+    private SchoolBus requireCommunityBus(AppUser user, Long busId) {
+        Long communityId = resolveCommunityId(user);
+        SchoolBus bus = busRepo.findById(busId)
+                .orElseThrow(() -> new ResourceNotFoundException("SchoolBus", busId));
+        if (bus.getCommunity() == null || !communityId.equals(bus.getCommunity().getId())) {
+            throw new UnauthorizedActionException("You cannot view or modify a bus in another community.");
+        }
+        return bus;
+    }
+
+    private Map<String, Object> toRouteResponse(SchoolBus b) {
+        int occupancy = childRepo.findByBusIdAndActiveTrue(b.getId()).size();
+        Map<String, Object> coords = new LinkedHashMap<>();
+        coords.put("lat", b.getCurrentLat() != null ? b.getCurrentLat().doubleValue() : 0.0);
+        coords.put("lng", b.getCurrentLng() != null ? b.getCurrentLng().doubleValue() : 0.0);
+        coords.put("progressPercent", b.getProgressPercent() != null ? b.getProgressPercent() : 0);
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", b.getId());
+        m.put("routeNumber", b.getRouteNumber() != null ? b.getRouteNumber() : "SB-" + String.format("%02d", b.getId()));
+        m.put("routeName", b.getRouteName());
+        m.put("schoolName", b.getSchoolName());
+        m.put("driverName", b.getDriverName());
+        m.put("driverPhone", b.getDriverPhone() != null ? b.getDriverPhone() : "");
+        m.put("attendantName", b.getAttendantName() != null ? b.getAttendantName() : "");
+        m.put("attendantPhone", b.getAttendantPhone() != null ? b.getAttendantPhone() : "");
+        m.put("busNumber", b.getBusNumber());
+        m.put("capacity", b.getCapacity() != null ? b.getCapacity() : 36);
+        m.put("occupancy", occupancy);
+        m.put("status", normalizeRouteStatus(b.getStatus()));
+        m.put("etaMinutes", b.getEtaMinutes() != null ? b.getEtaMinutes() : 0);
+        m.put("speedKmph", b.getSpeedKmph() != null ? b.getSpeedKmph() : 0);
+        m.put("currentStop", b.getCurrentStop() != null ? b.getCurrentStop() : "");
+        m.put("nextStop", b.getNextStop() != null ? b.getNextStop() : "");
+        m.put("morningPickupTime", b.getMorningPickupTime() != null ? b.getMorningPickupTime() : "07:15 AM");
+        m.put("afternoonDropTime", b.getAfternoonDropTime() != null ? b.getAfternoonDropTime() : "03:45 PM");
+        m.put("liveCoordinates", coords);
+        return m;
+    }
+
+    private String normalizeRouteStatus(String raw) {
+        if (raw == null) return "IDLE";
+        return switch (raw.toUpperCase(Locale.ROOT)) {
+            case "EN_ROUTE", "EN_ROUTE_HOME", "EN_ROUTE_SCHOOL", "ACTIVE" -> "ON_TIME";
+            case "ON_TIME", "DELAYED", "AT_GATE", "COMPLETED", "IDLE" -> raw.toUpperCase(Locale.ROOT);
+            default -> "IDLE";
+        };
+    }
+
+    private Map<String, Object> toPassengerResponse(RegisteredChild c, Long routeId) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", c.getId());
+        m.put("routeId", routeId);
+        m.put("studentName", c.getName());
+        m.put("gradeClass", c.getGrade());
+        m.put("parentName", c.getUser() != null && c.getUser().getFullName() != null ? c.getUser().getFullName() : "");
+        m.put("parentPhone", c.getUser() != null && c.getUser().getPhone() != null ? c.getUser().getPhone() : "");
+        m.put("unitNumber", c.getUser() != null && c.getUser().getFlatNo() != null ? c.getUser().getFlatNo() : "");
+        m.put("stopName", c.getStopName() != null ? c.getStopName() : "");
+        m.put("rfidCardNumber", c.getRfidCardNumber() != null ? c.getRfidCardNumber() : "RFID-" + c.getId());
+        m.put("boardingStatus", c.getBoardingStatus() != null ? c.getBoardingStatus() : "EXPECTED");
+        m.put("lastScanTimestamp", c.getLastScanTimestamp());
+        m.put("temperature", c.getTemperature());
+        return m;
+    }
+
+    private Map<String, Object> toGeofenceResponse(SchoolBusGeofenceConfig c) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("proximityMeters", c.getProximityMeters());
+        m.put("notifyOnSchoolDeparture", c.isNotifyOnSchoolDeparture());
+        m.put("notifyOnGateArrival", c.isNotifyOnGateArrival());
+        m.put("smsNotifications", c.isSmsNotifications());
+        m.put("pushNotifications", c.isPushNotifications());
+        return m;
+    }
+
+    private Map<String, Object> defaultGeofenceResponse() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("proximityMeters", 500);
+        m.put("notifyOnSchoolDeparture", true);
+        m.put("notifyOnGateArrival", true);
+        m.put("smsNotifications", false);
+        m.put("pushNotifications", true);
+        return m;
+    }
+
+    public record GeofenceConfigRequest(
+            Integer proximityMeters,
+            Boolean notifyOnSchoolDeparture,
+            Boolean notifyOnGateArrival,
+            Boolean smsNotifications,
+            Boolean pushNotifications
+    ) {}
 
     private Long resolveCommunityId(AppUser user) {
         if (user.getCommunity() == null) {

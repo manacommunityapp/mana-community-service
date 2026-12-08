@@ -7,6 +7,7 @@ import com.manacommunity.api.release.service.GateChaosGameDayService;
 import com.manacommunity.api.release.service.TenantCanaryRolloutService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -17,6 +18,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/release")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
 public class ReleaseSafetyAndChaosController {
 
     private final TenantCanaryRolloutService rolloutService;

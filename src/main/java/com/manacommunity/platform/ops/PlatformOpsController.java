@@ -3,7 +3,9 @@ package com.manacommunity.platform.ops;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import com.manacommunity.api.user.security.UserPrincipal;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -52,7 +54,7 @@ public class PlatformOpsController {
         return ResponseEntity.ok(service.getStorageStats());
     }
 
-    @GetMapping("/security")
+    @GetMapping({"/security", "/security/incidents"})
     public ResponseEntity<List<PlatformOpsSnapshot.SecurityIncidentSummary>> security(
             @RequestParam(defaultValue = "24") int hours) {
         return ResponseEntity.ok(service.getSecurityIncidents(hours));
@@ -70,10 +72,13 @@ public class PlatformOpsController {
         return ResponseEntity.ok(service.getOpenAlerts());
     }
 
-    @PostMapping("/alerts/{alertId}/resolve")
-    public ResponseEntity<Void> resolveAlert(@PathVariable Long alertId,
-            @RequestParam Long resolvedBy) {
-        service.resolveAlert(alertId, resolvedBy);
+    @RequestMapping(value = "/alerts/{alertId}/resolve", method = {RequestMethod.POST, RequestMethod.PUT})
+    public ResponseEntity<Void> resolveAlert(
+            @PathVariable Long alertId,
+            @RequestParam(required = false) Long resolvedBy,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long actorId = resolvedBy != null ? resolvedBy : (principal != null ? principal.getId() : 0L);
+        service.resolveAlert(alertId, actorId);
         return ResponseEntity.ok().build();
     }
 
@@ -97,6 +102,13 @@ public class PlatformOpsController {
     @GetMapping("/metrics/{type}/history")
     public ResponseEntity<List<PlatformMetricsHistory>> metricHistory(
             @PathVariable String type,
+            @RequestParam(defaultValue = "24") int hours) {
+        return ResponseEntity.ok(service.getMetricHistory(type, hours));
+    }
+
+    @GetMapping("/metrics/history")
+    public ResponseEntity<List<PlatformMetricsHistory>> metricHistoryByQuery(
+            @RequestParam String type,
             @RequestParam(defaultValue = "24") int hours) {
         return ResponseEntity.ok(service.getMetricHistory(type, hours));
     }

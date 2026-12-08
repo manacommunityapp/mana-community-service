@@ -2,6 +2,7 @@ package com.manacommunity.api.unit.marketplace;
 
 import com.manacommunity.api.cfbos.wallet.engine.WalletEngine;
 import com.manacommunity.api.cfbos.wallet.enums.WalletTransactionType;
+import com.manacommunity.api.kyc.service.KycIdNumberProtector;
 import com.manacommunity.api.marketplace.dto.MarketSellerDtos.*;
 import com.manacommunity.api.marketplace.entity.*;
 import com.manacommunity.api.marketplace.repository.*;
@@ -30,6 +31,9 @@ class MarketplaceFullLifecycleTest {
 
     @Mock
     private MarketSellerRepository sellerRepository;
+
+    @Mock
+    private KycIdNumberProtector idNumberProtector;
 
     @Mock
     private MarketInventoryReservationRepository reservationRepository;
@@ -110,11 +114,15 @@ class MarketplaceFullLifecycleTest {
 
         SellerKycSubmitRequest kycReq = SellerKycSubmitRequest.builder()
                 .fssaiLicenseNumber("FSSAI-123456789")
-                .panNumber("ABCDE1234F")
+                .panNumberHash("a".repeat(64))
+                .panNumberLast4("234F")
                 .bankAccountNumber("987654321012")
                 .bankIfscCode("HDFC0001234")
                 .bankAccountHolderName("Mary Baker")
                 .build();
+
+        when(idNumberProtector.protectForStorage(anyString(), eq("panNumberHash"))).thenReturn("peppered-hash");
+        when(idNumberProtector.requireLast4(anyString(), eq("panNumberLast4"))).thenReturn("234F");
 
         SellerProfileResponse kycResponse = sellerService.submitKyc(sellerUser, kycReq);
         assertThat(kycResponse.getKycStatus()).isEqualTo(MarketSellerProfile.KycStatus.SUBMITTED);

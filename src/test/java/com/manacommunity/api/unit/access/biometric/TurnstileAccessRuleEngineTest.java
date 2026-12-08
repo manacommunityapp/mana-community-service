@@ -36,7 +36,7 @@ public class TurnstileAccessRuleEngineTest {
                 .enrollmentStatus(EnrollmentStatus.ENROLLED)
                 .build();
 
-        var result = engine.evaluate(turnstile, Optional.of(enrollment), new BigDecimal("0.96"), LocalDateTime.now());
+        var result = engine.evaluate(turnstile, Optional.of(enrollment), new BigDecimal("0.96"), new BigDecimal("0.92"), LocalDateTime.now());
 
         assertEquals(AccessDecision.GRANTED_OPEN, result.decision());
         assertTrue(result.unlockRelay());
@@ -61,7 +61,7 @@ public class TurnstileAccessRuleEngineTest {
         // 21:30 PM (after 18:00)
         LocalDateTime lateNight = LocalDateTime.of(2026, 10, 2, 21, 30);
 
-        var result = engine.evaluate(turnstile, Optional.of(staff), new BigDecimal("0.94"), lateNight);
+        var result = engine.evaluate(turnstile, Optional.of(staff), new BigDecimal("0.94"), new BigDecimal("0.92"), lateNight);
 
         assertEquals(AccessDecision.DENIED_OUTSIDE_HOURS, result.decision());
         assertFalse(result.unlockRelay());
@@ -85,11 +85,11 @@ public class TurnstileAccessRuleEngineTest {
                 .enrollmentStatus(EnrollmentStatus.ENROLLED)
                 .build();
 
-        var resResult = engine.evaluate(turnstile, Optional.of(resident), new BigDecimal("0.95"), LocalDateTime.now());
+        var resResult = engine.evaluate(turnstile, Optional.of(resident), new BigDecimal("0.95"), new BigDecimal("0.92"), LocalDateTime.now());
         assertEquals(AccessDecision.DENIED_LOCKDOWN, resResult.decision());
         assertFalse(resResult.unlockRelay());
 
-        var guardResult = engine.evaluate(turnstile, Optional.of(guard), new BigDecimal("0.95"), LocalDateTime.now());
+        var guardResult = engine.evaluate(turnstile, Optional.of(guard), new BigDecimal("0.95"), new BigDecimal("0.92"), LocalDateTime.now());
         assertEquals(AccessDecision.GRANTED_OPEN, guardResult.decision());
         assertTrue(guardResult.unlockRelay());
     }

@@ -1,9 +1,11 @@
 package com.manacommunity.api.unit.storage;
 
+import com.manacommunity.api.platform.audit.AuditJournalService;
 import com.manacommunity.api.storage.FileStorageService;
 import com.manacommunity.api.storage.impl.PostgresFileStorageService;
 import com.manacommunity.api.storage.impl.S3FileStorageService;
 import com.manacommunity.api.storage.repository.StoredFileRepository;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -16,6 +18,8 @@ class FileStorageServiceBeanTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
             .withBean(StoredFileRepository.class, () -> mock(StoredFileRepository.class))
+            .withBean(AppUserRepository.class, () -> mock(AppUserRepository.class))
+            .withBean(AuditJournalService.class, () -> mock(AuditJournalService.class))
             .withUserConfiguration(PostgresFileStorageService.class, S3FileStorageService.class);
 
     @Test

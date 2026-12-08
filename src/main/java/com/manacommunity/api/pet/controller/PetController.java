@@ -2,14 +2,19 @@ package com.manacommunity.api.pet.controller;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.pet.dto.PetDto;
+import com.manacommunity.api.pet.dto.PetServiceDtos.PetBookingDto;
+import com.manacommunity.api.pet.dto.PetServiceDtos.PetBookingRequest;
+import com.manacommunity.api.pet.dto.PetServiceDtos.PetServiceProviderDto;
 import com.manacommunity.api.pet.entity.Pet;
 import com.manacommunity.api.pet.repository.PetRepository;
+import com.manacommunity.api.pet.service.PetServiceMarketplaceService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -19,10 +24,12 @@ import java.util.Map;
 
 @RestController
 @RequestMapping({"/api/pets", "/pets"})
+@PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
 public class PetController {
 
     private final PetRepository petRepo;
+    private final PetServiceMarketplaceService petServiceMarketplaceService;
     private final LoggedInUserService loggedInUserService;
 
     @GetMapping
@@ -47,6 +54,31 @@ public class PetController {
         return ResponseEntity.ok(
                 petRepo.findByOwnerIdOrderByCreatedAtDesc(user.getId())
                         .stream().map(this::toDto).toList());
+    }
+
+    @GetMapping("/services")
+    public ResponseEntity<List<PetServiceProviderDto>> getPetServices(
+            @RequestParam(required = false) String type,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(petServiceMarketplaceService.listProviders(user, type));
+    }
+
+    @PostMapping("/services/{providerId}/book")
+    public ResponseEntity<PetBookingDto> bookPetService(
+            @PathVariable Long providerId,
+            @RequestBody PetBookingRequest body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(petServiceMarketplaceService.bookService(user, providerId, body));
+    }
+
+    @GetMapping("/bookings/mine")
+    public ResponseEntity<List<PetBookingDto>> getMyPetBookings(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(petServiceMarketplaceService.getMyBookings(user));
     }
 
     @GetMapping("/{id}")

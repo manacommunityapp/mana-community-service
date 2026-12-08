@@ -15,14 +15,14 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/notifications/preferences")
+@RequestMapping({"/api/v1/notifications/preferences", "/api/notifications/preferences"})
 @RequiredArgsConstructor
 public class NotificationPreferenceController {
 
     private final NotificationPreferenceService preferenceService;
     private final LoggedInUserService loggedInUserService;
 
-    @GetMapping("/{userId}")
+    @GetMapping({"/{userId}", "/user/{userId}"})
     public ResponseEntity<List<NotificationPreferenceDto>> getPreferences(
             @PathVariable Long userId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -31,7 +31,7 @@ public class NotificationPreferenceController {
         return ResponseEntity.ok(prefs);
     }
 
-    @PutMapping("/{userId}")
+    @PutMapping({"/{userId}", "/user/{userId}"})
     public ResponseEntity<NotificationPreferenceDto> updatePreference(
             @PathVariable Long userId,
             @Valid @RequestBody NotificationPreferenceUpdateRequest request,
@@ -39,6 +39,15 @@ public class NotificationPreferenceController {
         assertUserAccess(userId, principal);
         NotificationPreferenceDto updated = preferenceService.updatePreference(userId, request);
         return ResponseEntity.ok(updated);
+    }
+
+    @PutMapping({"/{userId}/bulk", "/user/{userId}/bulk"})
+    public ResponseEntity<List<NotificationPreferenceDto>> bulkUpdatePreferences(
+            @PathVariable Long userId,
+            @Valid @RequestBody List<NotificationPreferenceUpdateRequest> requests,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertUserAccess(userId, principal);
+        return ResponseEntity.ok(preferenceService.bulkUpdatePreferences(userId, requests));
     }
 
     private void assertUserAccess(Long userId, UserPrincipal principal) {

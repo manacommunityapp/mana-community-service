@@ -184,7 +184,10 @@ public class HrLeaveController {
         return ResponseEntity.ok(leaveService.getLeaveRequestsByEmployee(orgId, employeeId));
     }
 
-    @GetMapping("/organizations/{orgId}/employees/{employeeId}/balances")
+    @GetMapping({
+            "/organizations/{orgId}/employees/{employeeId}/balances",
+            "/organizations/{orgId}/employees/{employeeId}/balance"
+    })
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<LeaveBalanceResponse>> getEmployeeLeaveBalances(
             @PathVariable Long orgId,

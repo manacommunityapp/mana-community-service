@@ -7,6 +7,7 @@ import com.manacommunity.api.serviceplatform.pricing.entity.ServiceQuote;
 import com.manacommunity.api.serviceplatform.pricing.service.PricingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -15,6 +16,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/service-platform/pricing")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class PricingController {
 
     private final PricingService pricingService;
@@ -25,6 +27,7 @@ public class PricingController {
     }
 
     @PostMapping("/quotes")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','VENDOR','STAFF','MANAGER')")
     public ResponseEntity<ServiceQuote> submitQuote(
             @RequestParam Long serviceRequestId,
             @RequestParam Long providerId,
@@ -40,6 +43,7 @@ public class PricingController {
     }
 
     @PostMapping("/coupons")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','MARKETPLACE_ADMIN')")
     public ResponseEntity<ServiceCoupon> createCoupon(@RequestBody ServiceCoupon coupon) {
         return ResponseEntity.ok(pricingService.saveCoupon(coupon));
     }

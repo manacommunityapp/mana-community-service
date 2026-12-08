@@ -41,6 +41,30 @@ public class ProviderCredentialService {
         return repo.findByCommunityIdOrderByExpiryDateAsc(communityId);
     }
 
+    public List<ProviderCredential> getExpiring(Long communityId, int days) {
+        LocalDate cutoff = LocalDate.now().plusDays(Math.max(0, days));
+        return repo.findByCommunityIdOrderByExpiryDateAsc(communityId).stream()
+                .filter(c -> c.getExpiryDate() != null && !c.getExpiryDate().isAfter(cutoff))
+                .toList();
+    }
+
+    @Transactional
+    public ProviderCredential updateCredential(Long id, Long communityId, ProviderCredential patch) {
+        ProviderCredential cred = repo.findById(id)
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("ProviderCredential", id));
+        if (communityId != null && cred.getCommunityId() != null && !communityId.equals(cred.getCommunityId())) {
+            throw new com.manacommunity.api.exception.UnauthorizedActionException("Credential belongs to another community");
+        }
+        if (patch.getCredentialType() != null) cred.setCredentialType(patch.getCredentialType());
+        if (patch.getCredentialNumber() != null) cred.setCredentialNumber(patch.getCredentialNumber());
+        if (patch.getIssuedBy() != null) cred.setIssuedBy(patch.getIssuedBy());
+        if (patch.getIssuedDate() != null) cred.setIssuedDate(patch.getIssuedDate());
+        if (patch.getExpiryDate() != null) cred.setExpiryDate(patch.getExpiryDate());
+        if (patch.getDocumentUrl() != null) cred.setDocumentUrl(patch.getDocumentUrl());
+        cred.setUpdatedAt(Instant.now());
+        return repo.save(cred);
+    }
+
     /** Runs daily at 8am — marks alert flags on expiring credentials. */
     @Scheduled(cron = "0 0 8 * * *")
     @Transactional

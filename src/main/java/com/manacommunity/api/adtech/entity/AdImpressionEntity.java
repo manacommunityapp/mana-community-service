@@ -38,6 +38,9 @@ public class AdImpressionEntity {
     @Column(name = "fired_at", nullable = false)
     private Instant firedAt;
 
+    @Column(name = "viewable", nullable = false)
+    private boolean viewable = true;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 }

@@ -45,6 +45,15 @@ public class VmsGoodsReceipt extends BaseAuditEntity {
     @Column(length = 1000)
     private String notes;
 
+    @Column(name = "vehicle_number", length = 40)
+    private String vehicleNumber;
+
+    @Column(name = "challan_number", length = 60)
+    private String challanNumber;
+
+    @Column(name = "invoice_number", length = 60)
+    private String invoiceNumber;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id", nullable = false)
     private Community community;

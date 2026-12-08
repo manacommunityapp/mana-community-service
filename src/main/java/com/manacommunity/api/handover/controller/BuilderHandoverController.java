@@ -11,6 +11,7 @@ import com.manacommunity.api.config.DemoEndpointGuard;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -22,6 +23,7 @@ import java.util.Map;
 @RequestMapping("/api/builder-handover")
 @CrossOrigin(origins = "*")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','FINANCE_MGMT_ADMIN','TREASURER','SECRETARY','PRESIDENT','ACCOUNTANT','MANAGER','STAFF')")
 public class BuilderHandoverController {
 
     private final SnagResolutionService snagService;
@@ -35,11 +37,13 @@ public class BuilderHandoverController {
     // ─── Snag Endpoints ───
 
     @GetMapping("/snags/dashboard")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> getSnagDashboard() {
         return ResponseEntity.ok(snagService.getDashboard());
     }
 
     @PostMapping("/snags/log")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> logSnag(@RequestBody Map<String, Object> req) {
         return ResponseEntity.ok(snagService.logSnag(
                 (String) req.get("flatNumber"), (String) req.get("towerName"),

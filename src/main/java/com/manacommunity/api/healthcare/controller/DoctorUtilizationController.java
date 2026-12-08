@@ -67,4 +67,16 @@ public class DoctorUtilizationController {
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(utilizationService.getForDate(principal.getCommunityId(), date));
     }
+
+    @GetMapping("/summary")
+    public ResponseEntity<Map<String, Object>> summary(
+            @RequestParam(required = false) Long communityId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long scopedCid = (principal != null && principal.getCommunityId() != null)
+                ? principal.getCommunityId()
+                : communityId;
+        return ResponseEntity.ok(utilizationService.getSummary(scopedCid, from, to));
+    }
 }

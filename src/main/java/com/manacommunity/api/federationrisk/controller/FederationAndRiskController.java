@@ -9,6 +9,7 @@ import com.manacommunity.api.federationrisk.service.PrivacyPreservingRiskNetwork
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -17,6 +18,7 @@ import java.util.Map;
 
 @RestController
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','GUARD','STAFF')")
 public class FederationAndRiskController {
 
     private final FederationGateRoutingService federationRoutingService;
@@ -72,6 +74,7 @@ public class FederationAndRiskController {
     }
 
     @PostMapping("/api/v1/risk-network/appeal-revoke")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<Map<String, Object>> revokeOnAppeal(@RequestBody Map<String, Object> body) {
         int updated = riskNetworkService.revokeSubjectOnAppeal(
                 body.get("cityCode").toString(),

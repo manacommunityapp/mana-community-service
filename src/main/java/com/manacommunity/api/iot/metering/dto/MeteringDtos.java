@@ -104,6 +104,18 @@ public class MeteringDtos {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class UtilityConsumptionSummaryDto {
+        private MeterType meterType;
+        private BigDecimal totalUnits;
+        private long readingCount;
+        private long meterCount;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class RegisterMeterRequest {
         @NotBlank(message = "Serial number is required")
         private String meterSerialNumber;

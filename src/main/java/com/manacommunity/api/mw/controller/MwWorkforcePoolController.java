@@ -156,6 +156,16 @@ public class MwWorkforcePoolController {
         return ResponseEntity.ok(poolService.consentToContract(user.getId(), contractId));
     }
 
+    @RequestMapping(value = "/my-applications/{appId}/consent", method = {RequestMethod.PUT, RequestMethod.POST})
+    public ResponseEntity<MwEngagementContract> consentToApplicationContract(
+            @PathVariable Long appId,
+            @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        idempotencyService.checkAndRegister(idempotencyKey);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(poolService.consentToContractByApplication(user.getId(), appId));
+    }
+
     @GetMapping("/applications/{applicationId}/contract")
     public ResponseEntity<MwEngagementContract> getContractByApplication(
             @PathVariable Long applicationId,

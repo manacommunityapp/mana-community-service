@@ -147,6 +147,7 @@ class HelpdeskClosedLoopWorkflowTest {
                 .community(community)
                 .slaDueAt(LocalDateTime.now().plusHours(2))
                 .reopenCount(0)
+                .closureOtp("FIX-9901")
                 .comments(new ArrayList<>())
                 .build();
 
@@ -163,7 +164,7 @@ class HelpdeskClosedLoopWorkflowTest {
         assertEquals("RESOLVED", resolvedTicket.getStatus());
         assertEquals("Replaced faulty MCB switch and insulated exposed wiring", resolvedTicket.getResolutionNotes());
         assertEquals("https://storage.mana.community/proofs/mcb-fix.jpg", resolvedTicket.getResolutionProofUrl());
-        assertEquals("FIX-9901", resolvedTicket.getResolutionCode());
+        assertNull(resolvedTicket.getResolutionCode());
         assertFalse(resolvedTicket.isResidentSignoff());
 
         // 3. Resident rejects resolution (closed-loop signoff = false)
@@ -182,7 +183,13 @@ class HelpdeskClosedLoopWorkflowTest {
         acceptFeedback.setSignOffConfirmed(true);
         acceptFeedback.setFeedbackRemarks("Fixed properly now, tested and working safely");
         acceptFeedback.setSatisfactionRating(5);
-        ticketService.resolveTicket(1001L, resReq, technician);
+        TicketResolutionRequest reFixReq = new TicketResolutionRequest(
+                resReq.resolutionNotes(),
+                resReq.resolutionProofUrl(),
+                existingTicket.getClosureOtp(),
+                resReq.remarks()
+        );
+        ticketService.resolveTicket(1001L, reFixReq, technician);
         acceptFeedback.setClosureOtp(existingTicket.getClosureOtp());
 
         TicketResponse closedTicket = ticketService.submitResidentFeedback(1001L, acceptFeedback, resident);

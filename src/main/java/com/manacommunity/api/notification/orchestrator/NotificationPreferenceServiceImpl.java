@@ -63,6 +63,18 @@ public class NotificationPreferenceServiceImpl implements NotificationPreference
         return mapToDto(saved);
     }
 
+    @Override
+    @Transactional
+    public List<NotificationPreferenceDto> bulkUpdatePreferences(
+            Long userId, List<NotificationPreferenceUpdateRequest> requests) {
+        if (requests == null || requests.isEmpty()) {
+            return getPreferencesForUser(userId);
+        }
+        return requests.stream()
+                .map(req -> updatePreference(userId, req))
+                .collect(Collectors.toList());
+    }
+
     private NotificationPreferenceDto mapToDto(NotificationPreference pref) {
         return NotificationPreferenceDto.builder()
                 .id(pref.getId())

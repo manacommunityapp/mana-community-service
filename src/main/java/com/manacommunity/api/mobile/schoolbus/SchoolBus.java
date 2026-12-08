@@ -45,6 +45,35 @@ public class SchoolBus {
     @Builder.Default
     private String routeName = "Main Route";
 
+    @Column(name = "route_number", length = 40)
+    private String routeNumber;
+
+    @Column(name = "capacity", nullable = false)
+    @Builder.Default
+    private Integer capacity = 36;
+
+    @Column(name = "eta_minutes")
+    private Integer etaMinutes;
+
+    @Column(name = "speed_kmph")
+    private Integer speedKmph;
+
+    @Column(name = "current_stop", length = 150)
+    private String currentStop;
+
+    @Column(name = "next_stop", length = 150)
+    private String nextStop;
+
+    @Column(name = "morning_pickup_time", length = 20)
+    private String morningPickupTime;
+
+    @Column(name = "afternoon_drop_time", length = 20)
+    private String afternoonDropTime;
+
+    @Column(name = "progress_percent", nullable = false)
+    @Builder.Default
+    private Integer progressPercent = 0;
+
     @Column(nullable = false, length = 30)
     @Builder.Default
     private String status = "IDLE";

@@ -46,6 +46,19 @@ public class RegisteredChild {
     @Column(name = "photo_url", columnDefinition = "TEXT")
     private String photoUrl;
 
+    @Column(name = "rfid_card_number", length = 60)
+    private String rfidCardNumber;
+
+    @Column(name = "boarding_status", nullable = false, length = 30)
+    @Builder.Default
+    private String boardingStatus = "EXPECTED";
+
+    @Column(name = "last_scan_timestamp", length = 80)
+    private String lastScanTimestamp;
+
+    @Column(name = "temperature", precision = 5, scale = 2)
+    private java.math.BigDecimal temperature;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private boolean active = true;

@@ -15,6 +15,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/hr/organizations")
@@ -126,5 +127,27 @@ public class HrOrganizationController {
         AppUser user = loggedInUserService.resolve(principal);
         employeeService.resolveAndVerifyMembership(id, user.getId());
         return ResponseEntity.ok(organizationService.listDesignations(id));
+    }
+
+    @GetMapping("/{id}/holidays")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<Map<String, Object>>> listHolidays(
+            @PathVariable Long id,
+            @RequestParam(required = false) Integer year,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.resolveAndVerifyMembership(id, user.getId());
+        return ResponseEntity.ok(organizationService.listHolidays(id, year));
+    }
+
+    @PostMapping("/{id}/holidays")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> createHoliday(
+            @PathVariable Long id,
+            @Valid @RequestBody CreateHolidayRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(organizationService.createHoliday(id, communityId, request));
     }
 }

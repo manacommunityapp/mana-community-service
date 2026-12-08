@@ -26,23 +26,24 @@ public class ReferralController {
         return ResponseEntity.status(201).body(referralService.create(referral));
     }
 
-    @PutMapping("/{id}/appointment-booked")
+    @PutMapping({"/{id}/appointment-booked", "/{id}/accept"})
     public ResponseEntity<Referral> bookAppointment(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
-        LocalDate date = body.containsKey("appointmentDate") ? LocalDate.parse(body.get("appointmentDate")) : null;
+            @RequestBody(required = false) Map<String, String> body) {
+        LocalDate date = (body != null && body.get("appointmentDate") != null)
+                ? LocalDate.parse(body.get("appointmentDate"))
+                : LocalDate.now();
         return ResponseEntity.ok(referralService.markAppointmentBooked(id, date));
     }
 
-    @PutMapping("/{id}/outcome")
+    @PutMapping({"/{id}/outcome", "/{id}/complete"})
     public ResponseEntity<Referral> updateOutcome(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
-        return ResponseEntity.ok(referralService.updateOutcome(id,
-            body.get("outcomeNotes"),
-            body.get("feedbackToReferrer"),
-            body.getOrDefault("status", "COMPLETED")
-        ));
+            @RequestBody(required = false) Map<String, String> body) {
+        String outcomeNotes = body != null ? body.get("outcomeNotes") : null;
+        String feedback = body != null ? body.get("feedbackToReferrer") : null;
+        String status = body != null ? body.getOrDefault("status", "COMPLETED") : "COMPLETED";
+        return ResponseEntity.ok(referralService.updateOutcome(id, outcomeNotes, feedback, status));
     }
 
     @GetMapping

@@ -7,7 +7,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -17,6 +19,7 @@ public class HrOrganizationService {
     private final HrBranchRepository branchRepository;
     private final HrDepartmentRepository departmentRepository;
     private final HrDesignationRepository designationRepository;
+    private final HrHolidayRepository holidayRepository;
 
     @Transactional
     public OrganizationResponse createOrganization(Long communityId, CreateOrganizationRequest request) {
@@ -116,6 +119,39 @@ public class HrOrganizationService {
     @Transactional(readOnly = true)
     public List<HrDesignation> listDesignations(Long orgId) {
         return designationRepository.findByOrganizationId(orgId);
+    }
+
+    @Transactional
+    public Map<String, Object> createHoliday(Long orgId, Long communityId, CreateHolidayRequest request) {
+        HrOrganization org = organizationRepository.findByIdAndCommunityId(orgId, communityId)
+                .orElseThrow(() -> new IllegalArgumentException("Organization not found"));
+        HrHoliday holiday = HrHoliday.builder()
+                .organization(org)
+                .holidayName(request.getHolidayName())
+                .holidayDate(request.getHolidayDate())
+                .isOptional(Boolean.TRUE.equals(request.getIsOptional()))
+                .build();
+        holiday = holidayRepository.save(holiday);
+        return toHolidayMap(holiday);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> listHolidays(Long orgId, Integer year) {
+        int resolvedYear = year != null ? year : LocalDate.now().getYear();
+        LocalDate from = LocalDate.of(resolvedYear, 1, 1);
+        LocalDate to = LocalDate.of(resolvedYear, 12, 31);
+        return holidayRepository.findByOrganizationIdAndHolidayDateBetween(orgId, from, to).stream()
+                .map(this::toHolidayMap)
+                .toList();
+    }
+
+    private Map<String, Object> toHolidayMap(HrHoliday holiday) {
+        return Map.of(
+                "id", holiday.getId(),
+                "holidayName", holiday.getHolidayName(),
+                "holidayDate", holiday.getHolidayDate().toString(),
+                "isOptional", Boolean.TRUE.equals(holiday.getIsOptional())
+        );
     }
 
     public HrOrganization findByIdAndCommunityId(Long orgId, Long communityId) {

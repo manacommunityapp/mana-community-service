@@ -42,4 +42,24 @@ public class ProviderCredentialController {
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(credentialService.getByProvider(principal.getCommunityId(), providerId));
     }
+
+    @GetMapping("/expiring")
+    public ResponseEntity<List<ProviderCredential>> expiring(
+            @RequestParam(required = false) Long communityId,
+            @RequestParam(defaultValue = "30") int days,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long scopedCid = (principal != null && principal.getCommunityId() != null)
+                ? principal.getCommunityId()
+                : communityId;
+        return ResponseEntity.ok(credentialService.getExpiring(scopedCid, days));
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<ProviderCredential> update(
+            @PathVariable Long id,
+            @RequestBody ProviderCredential patch,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long cid = principal != null ? principal.getCommunityId() : null;
+        return ResponseEntity.ok(credentialService.updateCredential(id, cid, patch));
+    }
 }

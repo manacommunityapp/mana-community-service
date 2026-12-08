@@ -7,6 +7,7 @@ import com.manacommunity.api.serviceplatform.scheduling.service.SchedulingServic
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -15,6 +16,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/service-platform/scheduling")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class SchedulingController {
 
     private final SchedulingService schedulingService;
@@ -32,11 +34,13 @@ public class SchedulingController {
     }
 
     @PostMapping("/schedule")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','VENDOR','STAFF','MANAGER','FACILITY_MANAGER')")
     public ResponseEntity<ProviderScheduleDto> saveSchedule(@RequestBody ProviderScheduleDto dto) {
         return ResponseEntity.ok(schedulingService.setSchedule(dto));
     }
 
     @PostMapping("/time-off")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','VENDOR','STAFF','MANAGER','FACILITY_MANAGER')")
     public ResponseEntity<ProviderTimeOff> recordTimeOff(@RequestBody ProviderTimeOff timeOff) {
         return ResponseEntity.ok(schedulingService.recordTimeOff(timeOff));
     }

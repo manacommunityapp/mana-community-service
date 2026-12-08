@@ -6,6 +6,7 @@ import com.manacommunity.api.edgehardware.service.BarrierRelaySafetyService.*;
 import com.manacommunity.api.edgehardware.service.EdgeOtaWatchdogService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -14,6 +15,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/edge")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','STAFF')")
 public class EdgeHardwareController {
 
     private final BarrierRelaySafetyService relaySafetyService;
