@@ -166,6 +166,46 @@ public class InteriorMarketplaceController {
         return ResponseEntity.ok(interiorsService.listDesignerLeads(principal.getId()));
     }
 
+    @GetMapping("/providers/me/site-visits")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<SiteVisitResponse>> providerSiteVisits(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(interiorsService.listProviderSiteVisits(principal.getId()));
+    }
+
+    @GetMapping("/projects/{projectId}/site-visits")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<SiteVisitResponse>> siteVisits(
+            @PathVariable Long projectId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(interiorsService.listSiteVisits(projectId, principal.getId(), communityId));
+    }
+
+    @PostMapping("/projects/{projectId}/site-visits")
+    @PreAuthorize("hasAuthority('Create Service Request')")
+    public ResponseEntity<SiteVisitResponse> requestSiteVisit(
+            @PathVariable Long projectId,
+            @Valid @RequestBody SiteVisitRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(interiorsService.requestSiteVisit(projectId, principal.getId(), communityId, request));
+    }
+
+    @PatchMapping("/projects/{projectId}/site-visits/{visitId}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<SiteVisitResponse> updateSiteVisit(
+            @PathVariable Long projectId,
+            @PathVariable Long visitId,
+            @Valid @RequestBody SiteVisitUpdate request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(interiorsService.updateSiteVisit(projectId, visitId, principal.getId(), communityId, request));
+    }
+
     @PostMapping("/projects/{projectId}/quotes")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<QuoteResponse> submitQuote(
@@ -174,6 +214,18 @@ public class InteriorMarketplaceController {
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(interiorsService.submitQuote(projectId, principal.getId(), request));
+    }
+
+    @PostMapping("/projects/{projectId}/quotes/{quoteId}/request-revision")
+    @PreAuthorize("hasAuthority('Create Service Request')")
+    public ResponseEntity<QuoteResponse> requestQuoteRevision(
+            @PathVariable Long projectId,
+            @PathVariable Long quoteId,
+            @Valid @RequestBody QuoteRevisionRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(interiorsService.requestQuoteRevision(projectId, quoteId, principal.getId(), communityId, request));
     }
 
     @PostMapping("/projects/{projectId}/quotes/{quoteId}/accept")
@@ -250,7 +302,7 @@ public class InteriorMarketplaceController {
     public ResponseEntity<PaymentMilestoneResponse> authorizeMilestone(@PathVariable Long projectId,@PathVariable Long milestoneId,
             @Valid @RequestBody MilestonePaymentAuthorization request,@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user=loggedInUserService.resolve(principal); Long communityId=user.getCommunity()!=null?user.getCommunity().getId():null;
-        return ResponseEntity.ok(interiorsService.authorizeMilestone(projectId,milestoneId,request.gateway(),request.orderId(),request.paymentId(),principal.getId(),communityId));
+        return ResponseEntity.ok(interiorsService.authorizeMilestone(projectId,milestoneId,request.gateway(),request.orderId(),request.paymentId(),request.signature(),principal.getId(),communityId));
     }
 
     @PostMapping("/projects/{projectId}/payment-schedule/{milestoneId}/release")

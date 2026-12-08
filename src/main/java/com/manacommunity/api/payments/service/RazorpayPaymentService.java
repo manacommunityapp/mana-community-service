@@ -84,6 +84,9 @@ public class RazorpayPaymentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.mobility.service.MobilityPaymentCallbackService mobilityPaymentCallbackService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.serviceplatform.interiors.service.InteriorPaymentCallbackService interiorPaymentCallbackService;
+
     // ─── Order Creation ──────────────────────────────────────────────────────
 
     /**
@@ -283,6 +286,11 @@ public class RazorpayPaymentService {
                     saved.getReferenceType(), saved.getReferenceId(),
                     saved.getRazorpayOrderId(), saved.getRazorpayPaymentId(), "RAZORPAY");
         }
+        if (interiorPaymentCallbackService != null) {
+            interiorPaymentCallbackService.confirmPayment(
+                    saved.getReferenceType(), saved.getReferenceId(),
+                    saved.getRazorpayOrderId(), saved.getRazorpayPaymentId(), "RAZORPAY");
+        }
         if (unifiedOrders != null) {
             unifiedOrders.settleFromGateway(com.manacommunity.api.payments.model.PaymentGateway.RAZORPAY,
                     saved.getRazorpayOrderId(), saved.getRazorpayPaymentId());
@@ -378,6 +386,11 @@ public class RazorpayPaymentService {
 
                 if (mobilityPaymentCallbackService != null) {
                     mobilityPaymentCallbackService.confirmPayment(
+                            order.getReferenceType(), order.getReferenceId(),
+                            order.getRazorpayOrderId(), razorpayPaymentId, "RAZORPAY");
+                }
+                if (interiorPaymentCallbackService != null) {
+                    interiorPaymentCallbackService.confirmPayment(
                             order.getReferenceType(), order.getReferenceId(),
                             order.getRazorpayOrderId(), razorpayPaymentId, "RAZORPAY");
                 }

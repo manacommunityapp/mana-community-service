@@ -36,6 +36,7 @@ import com.manacommunity.api.serviceplatform.interiors.entity.InteriorPaymentEve
 import com.manacommunity.api.serviceplatform.interiors.entity.ServiceProviderCredential;
 import com.manacommunity.api.serviceplatform.interiors.entity.ServiceProviderCredentialAudit;
 import com.manacommunity.api.serviceplatform.interiors.entity.InteriorQuoteLineItem;
+import com.manacommunity.api.serviceplatform.interiors.entity.InteriorSiteVisit;
 import com.manacommunity.api.serviceplatform.interiors.repository.InteriorProjectInvitationRepository;
 import com.manacommunity.api.serviceplatform.interiors.repository.InteriorSavedDesignerRepository;
 import com.manacommunity.api.serviceplatform.interiors.repository.InteriorSavedInspirationRepository;
@@ -45,6 +46,7 @@ import com.manacommunity.api.serviceplatform.interiors.repository.InteriorPaymen
 import com.manacommunity.api.serviceplatform.interiors.repository.ServiceProviderCredentialRepository;
 import com.manacommunity.api.serviceplatform.interiors.repository.ServiceProviderCredentialAuditRepository;
 import com.manacommunity.api.serviceplatform.interiors.repository.InteriorQuoteLineItemRepository;
+import com.manacommunity.api.serviceplatform.interiors.repository.InteriorSiteVisitRepository;
 import com.manacommunity.api.serviceplatform.pricing.entity.ServiceQuote;
 import com.manacommunity.api.serviceplatform.pricing.repository.ServiceQuoteRepository;
 import com.manacommunity.api.serviceplatform.repository.ProviderServiceOfferingRepository;
@@ -60,6 +62,7 @@ import com.manacommunity.api.serviceplatform.service.ServiceRequestService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.payments.dto.CreateOrderRequest;
 import com.manacommunity.api.payments.dto.PaymentOrderResponse;
+import com.manacommunity.api.payments.dto.VerifyPaymentRequest;
 import com.manacommunity.api.payments.entity.RazorpayOrder;
 import com.manacommunity.api.payments.repository.RazorpayOrderRepository;
 import com.manacommunity.api.payments.service.RazorpayPaymentService;
@@ -70,7 +73,13 @@ import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
 import com.manacommunity.api.payments.service.CashfreePaymentService;
 import org.springframework.beans.factory.ObjectProvider;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationRequest;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.DeliveryStrategy;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationPriority;
+import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -103,6 +112,7 @@ public class InteriorMarketplaceService {
     private final InteriorPaymentEventRepository paymentEventRepository;
     private final ServiceProviderCredentialRepository credentialRepository;
     private final ServiceProviderCredentialAuditRepository credentialAuditRepository;
+    private final InteriorSiteVisitRepository siteVisitRepository;
     private final CommerceProductRepository productRepository;
     private final RazorpayOrderRepository razorpayOrderRepository;
     private final ObjectProvider<RazorpayPaymentService> razorpayPaymentService;
@@ -113,6 +123,9 @@ public class InteriorMarketplaceService {
     private final ServiceProviderService providerService;
     private final ServiceRequestService requestService;
     private final ReviewService reviewService;
+
+    @Autowired(required = false)
+    private UnifiedNotificationService notificationService;
 
     @Transactional(readOnly = true)
     public List<DesignerProfile> listDesigners(Long communityId, String area, String query) {
@@ -167,6 +180,12 @@ public class InteriorMarketplaceService {
         review.setBehaviorRating(request.behaviorRating());
         review.setComment(request.comment());
         var result = reviewService.createReview(review);
+        if (workOrder.getProvider() != null && workOrder.getProvider().getUser() != null) {
+            notifyUser(workOrder.getProvider().getUser().getId(),
+                    "New interior project review",
+                    "You received a " + request.rating() + "-star review on project #" + requestId + ".",
+                    requestId, "INTERIORS_REVIEW_SUBMITTED");
+        }
         return new ReviewResponse(result.getId(), result.getWorkOrderId(), result.getProviderId(), result.getProviderName(),
                 result.getReviewerId(), result.getReviewerName(), result.getRating(), result.getQualityRating(),
                 result.getPunctualityRating(), result.getBehaviorRating(), result.getComment(),
@@ -214,11 +233,20 @@ public class InteriorMarketplaceService {
         if (!requestedIds.isEmpty() && selected.size() != requestedIds.size()) {
             throw new IllegalArgumentException("One or more selected designers are not available for this community");
         }
-        selected.forEach(profile -> invitationRepository.save(InteriorProjectInvitation.builder()
-                .serviceRequest(request)
-                .provider(providerRepository.findById(profile.id()).orElseThrow())
-                .status("INVITED")
-                .build()));
+        selected.forEach(profile -> {
+            ServiceProvider invited = providerRepository.findById(profile.id()).orElseThrow();
+            invitationRepository.save(InteriorProjectInvitation.builder()
+                    .serviceRequest(request)
+                    .provider(invited)
+                    .status("INVITED")
+                    .build());
+            if (invited.getUser() != null) {
+                notifyUser(invited.getUser().getId(),
+                        "New interior project invitation",
+                        "You were invited to quote \"" + request.getTitle() + "\".",
+                        request.getId(), "INTERIORS_PROJECT_INVITED");
+            }
+        });
         return toProject(request, null);
     }
 
@@ -310,7 +338,13 @@ public class InteriorMarketplaceService {
                 }).reduce(BigDecimal.ZERO, BigDecimal::add);
 
         ServiceQuote quote = quoteRepository.findByServiceRequestIdAndProviderId(requestId, provider.getId())
-                .orElseGet(() -> ServiceQuote.builder().serviceRequest(request).provider(provider).status("SUBMITTED").build());
+                .orElseGet(() -> ServiceQuote.builder().serviceRequest(request).provider(provider).status("SUBMITTED").versionNumber(0).build());
+        if ("ACCEPTED".equals(quote.getStatus()) || "REJECTED".equals(quote.getStatus())) {
+            throw new IllegalStateException("This quote has already been finalized and cannot be revised");
+        }
+        int nextVersion = (quote.getVersionNumber() == null ? 0 : quote.getVersionNumber()) + 1;
+        quote.setVersionNumber(nextVersion);
+        quote.setRevisionRequested(false);
         quote.setQuotedAmount(hasLineItems ? calculatedTotal : quoteRequest.quotedAmount());
         quote.setEstimatedDurationDays(quoteRequest.estimatedDurationDays());
         quote.setEstimatedDurationMinutes(Math.multiplyExact(quoteRequest.estimatedDurationDays(), 1440));
@@ -321,6 +355,7 @@ public class InteriorMarketplaceService {
         quote.setStatus("SUBMITTED");
         quote = quoteRepository.save(quote);
         quoteLineItemRepository.deleteByQuoteId(quote.getId());
+        quoteLineItemRepository.flush();
         if (hasLineItems) {
             ServiceQuote savedQuote = quote;
             lineItems.forEach(item -> item.setQuote(savedQuote));
@@ -328,7 +363,153 @@ public class InteriorMarketplaceService {
         }
         invitation.setStatus("QUOTED");
         invitationRepository.save(invitation);
+        if (request.getRequester() != null) {
+            notifyUser(request.getRequester().getId(),
+                    nextVersion > 1 ? "Revised interior quotation received" : "New interior quotation received",
+                    (provider.getBusinessName() != null ? provider.getBusinessName() : "A designer")
+                            + " submitted quotation v" + nextVersion + " for \"" + request.getTitle() + "\".",
+                    requestId, "INTERIORS_QUOTE_SUBMITTED");
+        }
         return toQuote(quote);
+    }
+
+    @Transactional
+    public QuoteResponse requestQuoteRevision(Long requestId, Long quoteId, Long userId, Long communityId, QuoteRevisionRequest input) {
+        ServiceRequest project = ownedProject(requestId, userId, communityId);
+        ServiceQuote quote = quoteRepository.findById(quoteId)
+                .orElseThrow(() -> new ResourceNotFoundException("InteriorQuote", quoteId));
+        if (!Objects.equals(quote.getServiceRequest().getId(), requestId)) {
+            throw new IllegalArgumentException("This quote does not belong to this project");
+        }
+        if (!Set.of("SUBMITTED", "REVISION_REQUESTED").contains(quote.getStatus())) {
+            throw new IllegalStateException("Only submitted quotes can be sent back for revision");
+        }
+        quote.setStatus("REVISION_REQUESTED");
+        quote.setRevisionRequested(true);
+        quote.setRevisionNote(input.note().trim());
+        quote.setRevisionRequestedAt(java.time.LocalDateTime.now());
+        ServiceQuote saved = quoteRepository.save(quote);
+        if (quote.getProvider() != null && quote.getProvider().getUser() != null) {
+            notifyUser(quote.getProvider().getUser().getId(),
+                    "Quotation revision requested",
+                    "The client requested a revision on \"" + project.getTitle() + "\": " + saved.getRevisionNote(),
+                    requestId, "INTERIORS_QUOTE_REVISION_REQUESTED");
+        }
+        return toQuote(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<SiteVisitResponse> listSiteVisits(Long requestId, Long userId, Long communityId) {
+        participantProject(requestId, userId, communityId);
+        return siteVisitRepository.findByServiceRequestIdOrderByScheduledDateAscIdAsc(requestId).stream()
+                .map(this::toSiteVisit)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<SiteVisitResponse> listProviderSiteVisits(Long userId) {
+        List<Long> providerIds = resolveProvidersForUser(userId).stream().map(ServiceProvider::getId).toList();
+        if (providerIds.isEmpty()) return List.of();
+        return siteVisitRepository.findByProviderIdInOrderByScheduledDateAscIdAsc(providerIds).stream()
+                .map(this::toSiteVisit)
+                .toList();
+    }
+
+    @Transactional
+    public SiteVisitResponse requestSiteVisit(Long requestId, Long userId, Long communityId, SiteVisitRequest input) {
+        ServiceRequest project = ownedProject(requestId, userId, communityId);
+        if (input.scheduledDate().isBefore(java.time.LocalDate.now())) {
+            throw new IllegalArgumentException("Site visit date cannot be in the past");
+        }
+        ServiceProvider provider = providerRepository.findById(input.providerId())
+                .orElseThrow(() -> new ResourceNotFoundException("InteriorDesigner", input.providerId()));
+        boolean isAssigned = project.getAssignedProvider() != null
+                && Objects.equals(project.getAssignedProvider().getId(), provider.getId());
+        boolean isInvited = invitationRepository.findByServiceRequestIdAndProviderId(requestId, provider.getId()).isPresent();
+        if (!isAssigned && !isInvited) {
+            throw new UnauthorizedActionException("You can only schedule site visits with invited or assigned designers");
+        }
+        InteriorSiteVisit visit = InteriorSiteVisit.builder()
+                .serviceRequest(project)
+                .provider(provider)
+                .requestedBy(userId)
+                .scheduledDate(input.scheduledDate())
+                .timeSlot(input.timeSlot() != null ? input.timeSlot().trim() : null)
+                .status("REQUESTED")
+                .visitNotes(input.visitNotes() != null ? input.visitNotes().trim() : null)
+                .build();
+        InteriorSiteVisit saved = siteVisitRepository.save(visit);
+        if (provider.getUser() != null) {
+            notifyUser(provider.getUser().getId(),
+                    "Site visit requested",
+                    "A client requested a site visit on " + saved.getScheduledDate() + " for \"" + project.getTitle() + "\".",
+                    requestId, "INTERIORS_SITE_VISIT_REQUESTED");
+        }
+        return toSiteVisit(saved);
+    }
+
+    @Transactional
+    public SiteVisitResponse updateSiteVisit(Long requestId, Long visitId, Long userId, Long communityId, SiteVisitUpdate input) {
+        ServiceRequest project = participantProject(requestId, userId, communityId);
+        InteriorSiteVisit visit = siteVisitRepository.lockByIdAndServiceRequestId(visitId, requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("InteriorSiteVisit", visitId));
+
+        boolean isOwner = project.getRequester() != null && Objects.equals(project.getRequester().getId(), userId);
+        boolean isVisitDesigner = visit.getProvider() != null && visit.getProvider().getUser() != null
+                && Objects.equals(visit.getProvider().getUser().getId(), userId);
+        if (!isOwner && !isVisitDesigner) {
+            throw new UnauthorizedActionException("You cannot update this site visit");
+        }
+        if (Set.of("COMPLETED", "CANCELLED").contains(visit.getStatus())) {
+            throw new IllegalStateException("This site visit is already " + visit.getStatus());
+        }
+
+        String next = input.status().trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("CONFIRMED", "RESCHEDULED", "COMPLETED", "CANCELLED").contains(next)) {
+            throw new IllegalArgumentException("Invalid site visit status: " + input.status());
+        }
+        if ((("CONFIRMED".equals(next) || "COMPLETED".equals(next)) && !isVisitDesigner)) {
+            throw new UnauthorizedActionException("Only the designer can confirm or complete a site visit");
+        }
+        if ("RESCHEDULED".equals(next)) {
+            if (input.scheduledDate() == null) {
+                throw new IllegalArgumentException("A new scheduledDate is required to reschedule a site visit");
+            }
+            if (input.scheduledDate().isBefore(java.time.LocalDate.now())) {
+                throw new IllegalArgumentException("Site visit date cannot be in the past");
+            }
+            visit.setScheduledDate(input.scheduledDate());
+            if (input.timeSlot() != null) {
+                visit.setTimeSlot(input.timeSlot().trim());
+            }
+            visit.setConfirmedBy(null);
+            visit.setConfirmedAt(null);
+        }
+        if ("CONFIRMED".equals(next)) {
+            visit.setConfirmedBy(userId);
+            visit.setConfirmedAt(java.time.LocalDateTime.now());
+        }
+        if ("COMPLETED".equals(next)) {
+            visit.setCompletedAt(java.time.LocalDateTime.now());
+        }
+        if (input.visitNotes() != null) {
+            visit.setVisitNotes(input.visitNotes().trim());
+        }
+        if (input.measurementsSummary() != null) {
+            visit.setMeasurementsSummary(input.measurementsSummary().trim());
+        }
+        visit.setStatus(next);
+        InteriorSiteVisit saved = siteVisitRepository.save(visit);
+        Long targetUserId = isOwner
+                ? (visit.getProvider() != null && visit.getProvider().getUser() != null ? visit.getProvider().getUser().getId() : null)
+                : (project.getRequester() != null ? project.getRequester().getId() : null);
+        if (targetUserId != null) {
+            notifyUser(targetUserId,
+                    "Site visit " + next.toLowerCase(Locale.ROOT),
+                    "Site visit for \"" + project.getTitle() + "\" on " + saved.getScheduledDate() + " is now " + next + ".",
+                    requestId, "INTERIORS_SITE_VISIT_" + next);
+        }
+        return toSiteVisit(saved);
     }
 
     @Transactional
@@ -346,6 +527,25 @@ public class InteriorMarketplaceService {
         request = requestRepository.findById(requestId).orElseThrow();
         request.setEstimatedCost(accepted.getQuotedAmount());
         requestRepository.save(request);
+
+        if (request.getPreferredDate() != null && accepted.getEstimatedDurationDays() != null) {
+            final ServiceRequest finalReq = request;
+            workOrderRepository.findByServiceRequestId(requestId).ifPresent(order -> {
+                boolean changed = false;
+                if (order.getScheduledStart() == null) {
+                    order.setScheduledStart(java.time.LocalDateTime.of(finalReq.getPreferredDate(), java.time.LocalTime.of(9, 0)));
+                    changed = true;
+                }
+                if (order.getScheduledEnd() == null && order.getScheduledStart() != null) {
+                    order.setScheduledEnd(order.getScheduledStart().plusDays(accepted.getEstimatedDurationDays()));
+                    changed = true;
+                }
+                if (changed) {
+                    workOrderRepository.save(order);
+                }
+            });
+        }
+
         List<ServiceQuote> quotes = quoteRepository.findByServiceRequestIdOrderByCreatedAtDesc(requestId);
         quotes.forEach(quote -> quote.setStatus(quote.getId().equals(quoteId) ? "ACCEPTED" : "REJECTED"));
         quoteRepository.saveAll(quotes);
@@ -353,6 +553,12 @@ public class InteriorMarketplaceService {
             invitation.setStatus(invitation.getProvider().getId().equals(accepted.getProvider().getId()) ? "ACCEPTED" : "CLOSED");
         });
         invitationRepository.flush();
+        if (accepted.getProvider() != null && accepted.getProvider().getUser() != null) {
+            notifyUser(accepted.getProvider().getUser().getId(),
+                    "Quotation accepted",
+                    "Your quote for \"" + request.getTitle() + "\" was accepted! A work order has been created.",
+                    requestId, "INTERIORS_QUOTE_ACCEPTED");
+        }
         return toProject(request, null);
     }
 
@@ -423,7 +629,17 @@ public class InteriorMarketplaceService {
         InteriorChangeRequest request = InteriorChangeRequest.builder().serviceRequest(project).proposedBy(userId)
                 .description(input.description().trim()).scopeDelta(input.scopeDelta()).priceDelta(input.priceDelta())
                 .proposedStartDate(input.proposedStartDate()).proposedEndDate(input.proposedEndDate()).build();
-        return toChangeRequest(changeRequestRepository.save(request));
+        InteriorChangeRequest saved = changeRequestRepository.save(request);
+        Long targetUserId = Objects.equals(project.getRequester().getId(), userId)
+                ? (project.getAssignedProvider().getUser() != null ? project.getAssignedProvider().getUser().getId() : null)
+                : project.getRequester().getId();
+        if (targetUserId != null) {
+            notifyUser(targetUserId,
+                    "Scope change proposed",
+                    "A scope change request was submitted on \"" + project.getTitle() + "\": " + saved.getDescription(),
+                    requestId, "INTERIORS_CHANGE_REQUESTED");
+        }
+        return toChangeRequest(saved);
     }
 
     @Transactional
@@ -448,8 +664,11 @@ public class InteriorMarketplaceService {
             if (request.getProposedStartDate() != null) project.setPreferredDate(request.getProposedStartDate());
             if (request.getProposedEndDate() != null && project.getAssignedProvider() != null) {
                 workOrderRepository.findByServiceRequestId(requestId).ifPresent(order -> {
-                    if (order.getScheduledEnd() != null && order.getScheduledEnd().toLocalDate().isBefore(request.getProposedEndDate())) {
-                        order.setScheduledEnd(java.time.LocalDateTime.of(request.getProposedEndDate(),order.getScheduledEnd().toLocalTime()));
+                    if (order.getScheduledEnd() == null || order.getScheduledEnd().toLocalDate().isBefore(request.getProposedEndDate())) {
+                        java.time.LocalTime endTime = order.getScheduledEnd() != null
+                                ? order.getScheduledEnd().toLocalTime()
+                                : java.time.LocalTime.of(18, 0);
+                        order.setScheduledEnd(java.time.LocalDateTime.of(request.getProposedEndDate(), endTime));
                         workOrderRepository.save(order);
                     }
                 });
@@ -463,7 +682,12 @@ public class InteriorMarketplaceService {
             project.setCustomFieldValues(writeJson(details));
             requestRepository.save(project);
         }
-        return toChangeRequest(changeRequestRepository.save(request));
+        InteriorChangeRequest saved = changeRequestRepository.save(request);
+        notifyUser(saved.getProposedBy(),
+                "Scope change " + next.toLowerCase(Locale.ROOT),
+                "Your scope change on \"" + project.getTitle() + "\" was " + next.toLowerCase(Locale.ROOT) + ".",
+                requestId, "INTERIORS_CHANGE_" + next);
+        return toChangeRequest(saved);
     }
 
     @Transactional(readOnly = true)
@@ -484,7 +708,9 @@ public class InteriorMarketplaceService {
         }
         InteriorPaymentMilestone milestone = InteriorPaymentMilestone.builder().serviceRequest(project).provider(provider)
                 .title(input.title().trim()).description(input.description()).amount(input.amount()).dueDate(input.dueDate())
-                .invoiceReference(input.invoiceReference()).invoiceUrl(input.invoiceUrl()).build();
+                .invoiceReference(input.invoiceReference()).invoiceUrl(input.invoiceUrl())
+                .workMilestoneId(input.workMilestoneId() != null && !input.workMilestoneId().isBlank() ? input.workMilestoneId().trim() : null)
+                .build();
         return toPaymentMilestone(paymentMilestoneRepository.save(milestone));
     }
 
@@ -520,13 +746,19 @@ public class InteriorMarketplaceService {
 
     @Transactional
     public PaymentMilestoneResponse authorizeMilestone(Long requestId, Long milestoneId, String gatewayName, String orderId,
-            String paymentId, Long userId, Long communityId) {
+            String paymentId, String signature, Long userId, Long communityId) {
         ownedProject(requestId,userId,communityId);
         InteriorPaymentMilestone milestone = paymentMilestoneRepository.lockByIdAndServiceRequestId(milestoneId,requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("InteriorPaymentMilestone",milestoneId));
         String gateway=gatewayName.toUpperCase(Locale.ROOT);
         String expectedOrder="CASHFREE".equals(gateway)?milestone.getCashfreeManaOrderId():milestone.getRazorpayOrderId();
-        if (!"PAYMENT_PENDING".equals(milestone.getStatus()) || !Objects.equals(milestone.getPaymentGateway(),gateway) || !Objects.equals(expectedOrder,orderId)) {
+        if (!Objects.equals(milestone.getPaymentGateway(),gateway) || !Objects.equals(expectedOrder,orderId)) {
+            throw new IllegalStateException("The milestone has no matching payment awaiting verification");
+        }
+        if ("AUTHORIZED".equals(milestone.getStatus()) || "RELEASED".equals(milestone.getStatus())) {
+            return toPaymentMilestone(milestone);
+        }
+        if (!"PAYMENT_PENDING".equals(milestone.getStatus())) {
             throw new IllegalStateException("The milestone has no matching payment awaiting verification");
         }
         if("CASHFREE".equals(gateway)){
@@ -538,6 +770,15 @@ public class InteriorMarketplaceService {
             if(!validMilestonePayment(paid.getStatus(),paid.getUser().getId(),paid.getReferenceType(),paid.getReferenceId(),paid.getAmount(),userId,milestoneId,milestone.getAmount()))
                 throw new UnauthorizedActionException("The gateway payment does not match this project milestone");
         }else if("RAZORPAY".equals(gateway)){
+            if (signature != null && !signature.isBlank()) {
+                RazorpayPaymentService razorpay = razorpayPaymentService.getIfAvailable();
+                if (razorpay == null) throw new IllegalStateException("Razorpay payments are not enabled");
+                VerifyPaymentRequest verifyReq = new VerifyPaymentRequest();
+                verifyReq.setRazorpayOrderId(orderId);
+                verifyReq.setRazorpayPaymentId(paymentId);
+                verifyReq.setRazorpaySignature(signature);
+                razorpay.verifyPayment(verifyReq, communityId);
+            }
             RazorpayOrder paid = razorpayOrderRepository.findByRazorpayOrderId(orderId)
                     .orElseThrow(() -> new ResourceNotFoundException("PaymentOrder",orderId));
             if (!validMilestonePayment(paid.getStatus(),paid.getUser().getId(),paid.getReferenceType(),paid.getReferenceId(),paid.getAmount(),userId,milestoneId,milestone.getAmount())
@@ -548,23 +789,38 @@ public class InteriorMarketplaceService {
         }else{
             throw new IllegalArgumentException("Unsupported payment gateway");
         }
-        milestone.setAuthorizedAt(java.time.LocalDateTime.now());
-        milestone.setStatus("AUTHORIZED");
-        savePaymentEvent(milestone,userId,"AUTHORIZED",gateway+":"+orderId);
-        return toPaymentMilestone(paymentMilestoneRepository.save(milestone));
+        milestone = paymentMilestoneRepository.lockByIdAndServiceRequestId(milestoneId, requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("InteriorPaymentMilestone", milestoneId));
+        if (!"AUTHORIZED".equals(milestone.getStatus()) && !"RELEASED".equals(milestone.getStatus())) {
+            milestone.setAuthorizedAt(java.time.LocalDateTime.now());
+            milestone.setStatus("AUTHORIZED");
+            savePaymentEvent(milestone,userId,"AUTHORIZED",gateway+":"+orderId);
+            milestone = paymentMilestoneRepository.save(milestone);
+        }
+        return toPaymentMilestone(milestone);
     }
 
     @Transactional
     public PaymentMilestoneResponse releaseMilestone(Long requestId, Long milestoneId, Long userId, Long communityId, PaymentRelease release) {
-        ownedProject(requestId,userId,communityId);
+        ServiceRequest project = ownedProject(requestId,userId,communityId);
         InteriorPaymentMilestone milestone = paymentMilestoneRepository.lockByIdAndServiceRequestId(milestoneId,requestId)
                 .orElseThrow(() -> new ResourceNotFoundException("InteriorPaymentMilestone",milestoneId));
         if (!"AUTHORIZED".equals(milestone.getStatus())) throw new IllegalStateException("Only an authorized milestone payment can be released");
+        if (milestone.getWorkMilestoneId() != null && !milestone.getWorkMilestoneId().isBlank()) {
+            List<String> approvals = listValue(readDetails(project.getCustomFieldValues()), "milestoneApprovals");
+            if (!approvals.contains(milestone.getWorkMilestoneId())) {
+                throw new IllegalStateException("Approve the linked project milestone before releasing this payment");
+            }
+        }
+        String payoutRef = (release != null && release.payoutReference() != null && !release.payoutReference().isBlank())
+                ? release.payoutReference().trim()
+                : "INT-ESCROW-" + requestId + "-" + milestoneId + "-" + System.currentTimeMillis();
         milestone.setStatus("RELEASED");
         milestone.setReleasedAt(java.time.LocalDateTime.now());
-        milestone.setPayoutReference(release == null ? null : release.payoutReference());
+        milestone.setPayoutReference(payoutRef);
         savePaymentEvent(milestone,userId,"RELEASED",milestone.getPayoutReference());
-        return toPaymentMilestone(paymentMilestoneRepository.save(milestone));
+        InteriorPaymentMilestone saved = paymentMilestoneRepository.save(milestone);
+        return toPaymentMilestone(saved);
     }
 
     @Transactional
@@ -647,7 +903,15 @@ public class InteriorMarketplaceService {
             }
             providerRepository.save(credential.getProvider());
         }
-        return toCredential(credentialRepository.save(credential));
+        ServiceProviderCredential saved = credentialRepository.save(credential);
+        if (saved.getProvider() != null && saved.getProvider().getUser() != null) {
+            notifyUser(saved.getProvider().getUser().getId(),
+                    "Provider credential " + decision.toLowerCase(Locale.ROOT),
+                    "Your credential (" + saved.getCredentialType() + ") was " + decision.toLowerCase(Locale.ROOT)
+                            + (saved.getReviewNote() != null && !saved.getReviewNote().isBlank() ? ": " + saved.getReviewNote() : "."),
+                    saved.getId(), "INTERIORS_CREDENTIAL_" + decision);
+        }
+        return toCredential(saved);
     }
 
     private int credentialRank(String level) {
@@ -764,6 +1028,26 @@ public class InteriorMarketplaceService {
         return request;
     }
 
+    private ServiceRequest participantProject(Long requestId, Long userId, Long communityId) {
+        ServiceRequest request = requestRepository.findById(requestId)
+                .orElseThrow(() -> new ResourceNotFoundException("InteriorProject", requestId));
+        boolean owner = Objects.equals(request.getRequester().getId(), userId);
+        boolean assignedDesigner = request.getAssignedProvider() != null
+                && request.getAssignedProvider().getUser() != null
+                && Objects.equals(request.getAssignedProvider().getUser().getId(), userId);
+        boolean invitedDesigner = invitationRepository.findByServiceRequestId(requestId).stream()
+                .anyMatch(inv -> inv.getProvider() != null
+                        && inv.getProvider().getUser() != null
+                        && Objects.equals(inv.getProvider().getUser().getId(), userId));
+        if (!"interior-works".equals(request.getCategory().getSlug())
+                || (!owner && !assignedDesigner && !invitedDesigner)
+                || request.getCommunity() == null
+                || !Objects.equals(request.getCommunity().getId(), communityId)) {
+            throw new UnauthorizedActionException("You cannot access this interiors project");
+        }
+        return request;
+    }
+
     private void savePaymentEvent(InteriorPaymentMilestone milestone,Long actorId,String event,String reference) {
         paymentEventRepository.save(InteriorPaymentEvent.builder().milestone(milestone).actorUserId(actorId)
                 .eventType(event).reference(reference).build());
@@ -790,7 +1074,18 @@ public class InteriorMarketplaceService {
         return new PaymentMilestoneResponse(milestone.getId(),milestone.getServiceRequest().getId(),milestone.getProvider().getId(),
                 milestone.getTitle(),milestone.getDescription(),milestone.getAmount(),milestone.getDueDate(),milestone.getStatus(),milestone.getPaymentGateway(),
                 milestone.getRazorpayOrderId(),milestone.getRazorpayPaymentId(),milestone.getCashfreeManaOrderId(),milestone.getAuthorizedAt(),milestone.getReleasedAt(),
-                milestone.getPayoutReference(),milestone.getInvoiceReference(),milestone.getInvoiceUrl());
+                milestone.getPayoutReference(),milestone.getInvoiceReference(),milestone.getInvoiceUrl(),milestone.getWorkMilestoneId());
+    }
+
+    private SiteVisitResponse toSiteVisit(InteriorSiteVisit visit) {
+        String providerName = visit.getProvider().getBusinessName();
+        if (providerName == null || providerName.isBlank()) {
+            providerName = visit.getProvider().getUser() != null ? visit.getProvider().getUser().getFullName() : "Interior designer";
+        }
+        return new SiteVisitResponse(visit.getId(), visit.getServiceRequest().getId(), visit.getProvider().getId(),
+                providerName, visit.getRequestedBy(), visit.getScheduledDate(), visit.getTimeSlot(), visit.getStatus(),
+                visit.getVisitNotes(), visit.getMeasurementsSummary(), visit.getConfirmedAt(), visit.getCompletedAt(),
+                visit.getCreatedAt());
     }
 
     private CredentialResponse toCredential(ServiceProviderCredential credential) {
@@ -812,13 +1107,18 @@ public class InteriorMarketplaceService {
                 saved.getReviewer().getId(), saved.getReviewer().getFullName(), saved.getRating(), saved.getQualityRating(),
                 saved.getPunctualityRating(), saved.getBehaviorRating(), saved.getComment(), saved.getProviderResponse(),
                 saved.isVerifiedResident(), saved.getCreatedAt())).orElse(null);
+        List<SiteVisitResponse> siteVisits = siteVisitRepository.findByServiceRequestIdOrderByScheduledDateAscIdAsc(request.getId()).stream()
+                .filter(visit -> providerId == null || Objects.equals(visit.getProvider().getId(), providerId))
+                .map(this::toSiteVisit)
+                .toList();
         return new ProjectResponse(
                 request.getId(), request.getTitle(), request.getStatus().name(), stringValue(data, "propertyType"),
                 stringValue(data, "homeSize"), stringValue(data, "locality"), stringValue(data, "stylePreference"),
                 listValue(data, "focusAreas"), decimalValue(data, "budgetMin"),
                 decimalValue(data, "budgetMax"), stringValue(data, "projectScope"), dateValue(data, "preferredStart"),
                 request.getCreatedAt(), invitedIds, quotes, workOrder, review, attachmentValue(data), listValue(data, "milestoneApprovals"),
-                providerId == null ? commerceCoreService.getOrdersByChannelReferenceId(request.getRequester(), "INTERIORS_PROJECT_" + request.getId()) : List.of());
+                providerId == null ? commerceCoreService.getOrdersByChannelReferenceId(request.getRequester(), "INTERIORS_PROJECT_" + request.getId()) : List.of(),
+                siteVisits);
     }
 
     private WorkOrderResponse toWorkOrderResponse(WorkOrder order) {
@@ -850,7 +1150,8 @@ public class InteriorMarketplaceService {
                 .toList();
         return new QuoteResponse(quote.getId(), quote.getServiceRequest().getId(), quote.getProvider().getId(), providerName,
                 quote.getQuotedAmount(), quote.getEstimatedDurationDays(), quote.getMaterialAllowance(), quote.getLaborAmount(),
-                quote.getTaxAmount(), quote.getNotes(), quote.getStatus(), quote.getCreatedAt(), lineItems);
+                quote.getTaxAmount(), quote.getNotes(), quote.getStatus(), quote.getCreatedAt(), lineItems,
+                quote.getVersionNumber(), quote.isRevisionRequested(), quote.getRevisionNote(), quote.getRevisionRequestedAt());
     }
 
     private List<InteriorQuoteLineItem> buildLineItems(List<QuoteLineItemRequest> requests) {
@@ -956,4 +1257,24 @@ public class InteriorMarketplaceService {
     }
 
     private BigDecimal zeroIfNull(BigDecimal amount) { return amount == null ? BigDecimal.ZERO : amount; }
+
+    private void notifyUser(Long userId, String title, String body, Long projectId, String eventType) {
+        if (notificationService == null || userId == null) return;
+        try {
+            notificationService.orchestrate(UnifiedNotificationRequest.builder()
+                    .recipientUserId(userId)
+                    .category(NotificationCategory.GENERAL)
+                    .priority(NotificationPriority.NORMAL)
+                    .strategy(DeliveryStrategy.PREFERENCE_BASED)
+                    .title(title)
+                    .body(body)
+                    .data(Map.of(
+                            "type", eventType,
+                            "projectId", String.valueOf(projectId)
+                    ))
+                    .build());
+        } catch (Exception ignored) {
+            // Notifications are best-effort and must not abort the project transaction.
+        }
+    }
 }

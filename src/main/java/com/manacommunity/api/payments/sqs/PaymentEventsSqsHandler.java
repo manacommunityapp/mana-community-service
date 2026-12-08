@@ -16,6 +16,7 @@ import com.manacommunity.platform.sqs.SqsProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,6 +51,9 @@ public class PaymentEventsSqsHandler implements SqsMessageHandler {
     private final ApplicationEventPublisher eventPublisher;
     private final SqsProperties sqsProperties;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private com.manacommunity.api.serviceplatform.interiors.service.InteriorPaymentCallbackService interiorPaymentCallbackService;
 
     public record PaymentNotificationPayload(
             Long userId,
@@ -145,6 +149,13 @@ public class PaymentEventsSqsHandler implements SqsMessageHandler {
                 if (payload.userId() != null) {
                     eventPublisher.publishEvent(new CashfreePaymentSucceededEvent(
                             payload.referenceType(), payload.referenceId(), payload.userId(), payload.amount()));
+                }
+            }
+            case "INTERIORS_MILESTONE" -> {
+                if (interiorPaymentCallbackService != null) {
+                    interiorPaymentCallbackService.confirmPayment(
+                            payload.referenceType(), payload.referenceId(),
+                            payload.manaOrderId(), payload.cfPaymentId(), "CASHFREE");
                 }
             }
             default -> log.debug("No business confirmation handler for referenceType={}", payload.referenceType());
