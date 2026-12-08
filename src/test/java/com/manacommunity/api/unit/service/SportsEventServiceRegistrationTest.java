@@ -2426,4 +2426,96 @@ class SportsEventServiceRegistrationTest {
         assertThat(saved.getUser().getId()).isEqualTo(30L);
         assertThat(saved.getPlayerName()).isEqualTo("Other Player");
     }
+
+    @Test
+    void withdraw_byOwner_clearsPartnerFieldsWhileNotifyingPartner() {
+        AppUser owner = new AppUser();
+        owner.setId(135L);
+        owner.setFullName("MKV Raju");
+
+        AppUser partner = new AppUser();
+        partner.setId(172L);
+        partner.setFullName("Phani Chandra Areti");
+
+        SportsEvent event = new SportsEvent();
+        event.setId(46L);
+        event.setName("Badminton — Senior Mens");
+        event.setActive(true);
+        event.setStatus(SportsEventStatus.REGISTRATION_OPEN);
+
+        SportsEventRegistration reg = SportsEventRegistration.builder()
+                .id(1011L)
+                .event(event)
+                .user(owner)
+                .playerName("MKV Raju")
+                .partner(partner)
+                .status(SportsEventRegistration.RegistrationStatus.CONFIRMED)
+                .partnerConfirmationStatus(SportsEventRegistration.PartnerConfirmationStatus.PENDING)
+                .build();
+
+        when(regRepo.findById(1011L)).thenReturn(Optional.of(reg));
+        when(regRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.withdraw(1011L, 135L, false, "Switched to solo");
+
+        assertThat(reg.getStatus()).isEqualTo(SportsEventRegistration.RegistrationStatus.WITHDRAWN);
+        assertThat(reg.getPartner()).isNull();
+        assertThat(reg.getPartnerFamilyMember()).isNull();
+        assertThat(reg.getPartnerConfirmationStatus()).isNull();
+        verify(notificationService).createNotification(
+                eq(172L),
+                eq(com.manacommunity.api.model.NotificationType.REGISTRATION_WITHDRAWN),
+                eq(com.manacommunity.api.model.NotificationCategory.SPORTS),
+                eq("Partner Withdrew"),
+                contains("MKV Raju has withdrawn"),
+                isNull(),
+                eq(com.manacommunity.api.model.ReferenceType.SPORTS_EVENT),
+                eq(46L),
+                eq(com.manacommunity.api.model.NotificationPriority.NORMAL),
+                isNull(),
+                isNull()
+        );
+    }
+
+    @Test
+    void nominatePartner_toOpenPool_clearsReciprocalLinksInSameEvent() {
+        AppUser phani = new AppUser();
+        phani.setId(172L);
+        phani.setFullName("Phani Chandra Areti");
+
+        AppUser mkv = new AppUser();
+        mkv.setId(135L);
+        mkv.setFullName("MKV Raju");
+
+        SportsEvent event = new SportsEvent();
+        event.setId(46L);
+        event.setName("Badminton — Senior Mens");
+
+        SportsEventRegistration phaniReg = SportsEventRegistration.builder()
+                .id(1017L)
+                .event(event)
+                .user(phani)
+                .matchType(SportsEvent.MatchFormat.DOUBLES)
+                .status(SportsEventRegistration.RegistrationStatus.CONFIRMED)
+                .build();
+
+        SportsEventRegistration mkvWithdrawnReg = SportsEventRegistration.builder()
+                .id(1011L)
+                .event(event)
+                .user(mkv)
+                .partner(phani)
+                .matchType(SportsEvent.MatchFormat.DOUBLES)
+                .status(SportsEventRegistration.RegistrationStatus.WITHDRAWN)
+                .partnerConfirmationStatus(SportsEventRegistration.PartnerConfirmationStatus.PENDING)
+                .build();
+
+        when(regRepo.findById(1017L)).thenReturn(Optional.of(phaniReg));
+        when(regRepo.findByEventId(46L)).thenReturn(List.of(phaniReg, mkvWithdrawnReg));
+        when(regRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.nominatePartner(1017L, 999L, null, null, true, true);
+
+        assertThat(mkvWithdrawnReg.getPartner()).isNull();
+        assertThat(mkvWithdrawnReg.getPartnerConfirmationStatus()).isNull();
+    }
 }
