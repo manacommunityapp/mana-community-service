@@ -48,4 +48,37 @@ public class KittyPartyVendorPackageController {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(packageService.inquirePackage(user, request));
     }
+
+    @PostMapping("/{circleId}/vendor-packages/{packageId}/book")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<VendorBookingResponse> bookPackage(
+            @PathVariable Long circleId,
+            @PathVariable Long packageId,
+            @Valid @RequestBody(required = false) CreateVendorBookingRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(packageService.createBooking(circleId, packageId, user, request));
+    }
+
+    @GetMapping("/{circleId}/vendor-bookings")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<List<VendorBookingResponse>> getCircleBookings(
+            @PathVariable Long circleId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(packageService.getBookingsForCircle(circleId, user));
+    }
+
+    @GetMapping("/vendor-bookings/{bookingId}")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<VendorBookingResponse> getBooking(
+            @PathVariable Long bookingId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(packageService.getBooking(bookingId, user));
+    }
 }

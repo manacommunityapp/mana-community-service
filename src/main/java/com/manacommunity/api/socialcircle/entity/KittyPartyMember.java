@@ -51,6 +51,9 @@ public class KittyPartyMember {
     @Column(name = "external_society_name", length = 150)
     private String externalSocietyName;
 
+    @Column(name = "upi_vpa", length = 120)
+    private String upiVpa;
+
     @Column(name = "joined_at")
     private LocalDateTime joinedAt;
 

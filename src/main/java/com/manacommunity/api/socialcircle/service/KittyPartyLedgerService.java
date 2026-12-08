@@ -28,6 +28,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * Non-custodial peer-to-peer ledger for Social Circles (Chit Funds Act, 1982).
+ *
+ * <p>Deliberately does NOT post member contributions or rotation payouts into
+ * society {@code AccountingEngine} books because Mana Community Hub never holds,
+ * collects, or disburses kitty party funds ({@code financialMode = "RECORD_ONLY"}).
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -67,13 +74,14 @@ public class KittyPartyLedgerService {
         KittyPartyCircle circle = circleRepository.findByIdAndDeletedAtIsNull(circleId)
                 .orElseThrow(() -> new IllegalArgumentException("Circle not found"));
 
-        LocalDate endDate = request.getStartDate().plusMonths(request.getMemberCount());
+        String frequency = request.getFrequency() != null ? request.getFrequency().trim().toUpperCase() : "MONTHLY";
+        LocalDate endDate = computeCycleEndDate(request.getStartDate(), frequency, request.getMemberCount());
 
         KittyPartyCycle cycle = KittyPartyCycle.builder()
                 .circle(circle)
                 .cycleName(request.getCycleName().trim())
                 .contributionAmount(request.getContributionAmount())
-                .frequency(request.getFrequency() != null ? request.getFrequency() : "MONTHLY")
+                .frequency(frequency)
                 .memberCount(request.getMemberCount())
                 .startDate(request.getStartDate())
                 .endDate(endDate)
@@ -270,12 +278,44 @@ public class KittyPartyLedgerService {
     // =========================================================================
 
     public LocalDate computePeriodDueDate(LocalDate startDate, int periodNumber) {
-        return startDate.plusMonths(periodNumber - 1).plusDays(GRACE_PERIOD_DAYS);
+        return computePeriodDueDate(startDate, periodNumber, "MONTHLY");
+    }
+
+    public LocalDate computePeriodDueDate(LocalDate startDate, int periodNumber, String frequency) {
+        return computePeriodStartDate(startDate, periodNumber, frequency).plusDays(GRACE_PERIOD_DAYS);
+    }
+
+    public LocalDate computePeriodStartDate(LocalDate startDate, int periodNumber, String frequency) {
+        int offset = Math.max(0, periodNumber - 1);
+        if ("WEEKLY".equalsIgnoreCase(frequency)) {
+            return startDate.plusWeeks(offset);
+        }
+        if ("BI_WEEKLY".equalsIgnoreCase(frequency)) {
+            return startDate.plusWeeks(offset * 2L);
+        }
+        return startDate.plusMonths(offset);
+    }
+
+    private LocalDate computeCycleEndDate(LocalDate startDate, String frequency, int memberCount) {
+        if ("WEEKLY".equalsIgnoreCase(frequency)) {
+            return startDate.plusWeeks(memberCount);
+        }
+        if ("BI_WEEKLY".equalsIgnoreCase(frequency)) {
+            return startDate.plusWeeks(memberCount * 2L);
+        }
+        return startDate.plusMonths(memberCount);
     }
 
     public int computeCurrentPeriod(KittyPartyCycle cycle) {
-        long monthsDiff = ChronoUnit.MONTHS.between(cycle.getStartDate(), LocalDate.now());
-        return (int) Math.max(1, Math.min(monthsDiff + 1, cycle.getMemberCount()));
+        long periodsDiff;
+        if ("WEEKLY".equalsIgnoreCase(cycle.getFrequency())) {
+            periodsDiff = ChronoUnit.WEEKS.between(cycle.getStartDate(), LocalDate.now());
+        } else if ("BI_WEEKLY".equalsIgnoreCase(cycle.getFrequency())) {
+            periodsDiff = ChronoUnit.WEEKS.between(cycle.getStartDate(), LocalDate.now()) / 2;
+        } else {
+            periodsDiff = ChronoUnit.MONTHS.between(cycle.getStartDate(), LocalDate.now());
+        }
+        return (int) Math.max(1, Math.min(periodsDiff + 1, cycle.getMemberCount()));
     }
 
     @Transactional(readOnly = true)
@@ -345,7 +385,7 @@ public class KittyPartyLedgerService {
                 }
             } else {
                 // Feature 4: Late payment tracking
-                LocalDate dueDate = computePeriodDueDate(cycle.getStartDate(), c.getPeriodNumber());
+                LocalDate dueDate = computePeriodDueDate(cycle.getStartDate(), c.getPeriodNumber(), cycle.getFrequency());
                 if (today.isAfter(dueDate)) {
                     overdueCount++;
                     overdueAmount = overdueAmount.add(c.getExpectedAmount());
@@ -360,11 +400,9 @@ public class KittyPartyLedgerService {
 
         // Feature: UPI Deeplink and VPA computation for native settlement
         AppUser beneficiary = (currentBeneficiaryId != null) ? userRepository.findById(currentBeneficiaryId).orElse(null) : null;
-        String beneficiaryUpiId = null;
+        String beneficiaryUpiId = resolveBeneficiaryUpiId(cycle.getCircle().getId(), beneficiary);
         String upiDeeplink = null;
-        if (beneficiary != null) {
-            String phoneDigits = beneficiary.getPhone() != null ? beneficiary.getPhone().replaceAll("[^0-9]", "") : "";
-            beneficiaryUpiId = !phoneDigits.isEmpty() ? phoneDigits + "@upi" : "user" + beneficiary.getId() + "@upi";
+        if (beneficiary != null && beneficiaryUpiId != null) {
             String note = "Kitty " + cycle.getCycleName() + " Period " + currentPeriod;
             try {
                 upiDeeplink = "upi://pay?pa=" + java.net.URLEncoder.encode(beneficiaryUpiId, StandardCharsets.UTF_8.toString())
@@ -423,7 +461,7 @@ public class KittyPartyLedgerService {
         LocalDate today = LocalDate.now();
 
         return list.stream().map(c -> {
-            LocalDate dueDate = computePeriodDueDate(cycle.getStartDate(), c.getPeriodNumber());
+            LocalDate dueDate = computePeriodDueDate(cycle.getStartDate(), c.getPeriodNumber(), cycle.getFrequency());
             boolean isPending = !"PAID".equalsIgnoreCase(c.getPaymentStatus()) && !"VERIFIED".equalsIgnoreCase(c.getPaymentStatus());
             boolean isOverdue = isPending && today.isAfter(dueDate);
             long daysOverdue = isOverdue ? ChronoUnit.DAYS.between(dueDate, today) : 0L;
@@ -452,8 +490,17 @@ public class KittyPartyLedgerService {
 
     @Transactional
     public void recordContribution(Long cycleId, AppUser member, RecordContributionRequest request) {
+        recordContribution(cycleId, member, request, null);
+    }
+
+    @Transactional
+    public void recordContribution(Long cycleId, AppUser member, RecordContributionRequest request, String idempotencyKey) {
+        assertIdempotent(idempotencyKey);
+
         KittyPartyCycle cycle = cycleRepository.findById(cycleId)
                 .orElseThrow(() -> new IllegalArgumentException("Cycle not found"));
+
+        authorizationService.assertCircleMember(cycle.getCircle().getId(), member.getId());
 
         KittyPartyContribution contribution = contributionRepository
                 .findByCycleIdAndMemberUserIdAndPeriodNumber(cycleId, member.getId(), request.getPeriodNumber())
@@ -473,12 +520,13 @@ public class KittyPartyLedgerService {
 
         // Feature 8: Record Contribution in Audit Log
         recordAuditLog(
-                cycleId,
-                cycle.getCircle().getId(),
+                cycle,
+                cycle.getCircle(),
                 "CONTRIBUTION_RECORDED",
                 member,
                 "Recorded payment of ₹" + request.getRecordedAmount() + " for Period " + request.getPeriodNumber() + " with ref " + request.getExternalRef(),
-                "{\"periodNumber\":" + request.getPeriodNumber() + ",\"amount\":" + request.getRecordedAmount() + ",\"ref\":\"" + request.getExternalRef() + "\"}"
+                "{\"periodNumber\":" + request.getPeriodNumber() + ",\"amount\":" + request.getRecordedAmount() + ",\"ref\":\"" + request.getExternalRef() + "\"}",
+                idempotencyKey
         );
 
         log.info("Recorded contribution for user {} cycle {} period {}", member.getId(), cycleId, request.getPeriodNumber());
@@ -716,8 +764,8 @@ public class KittyPartyLedgerService {
                 .orElseThrow(() -> new IllegalArgumentException("Cycle not found"));
 
         int targetPeriod = (periodNumber != null) ? periodNumber : computeCurrentPeriod(cycle);
-        LocalDate periodStartDate = cycle.getStartDate().plusMonths(targetPeriod - 1);
-        LocalDate periodDueDate = computePeriodDueDate(cycle.getStartDate(), targetPeriod);
+        LocalDate periodStartDate = computePeriodStartDate(cycle.getStartDate(), targetPeriod, cycle.getFrequency());
+        LocalDate periodDueDate = computePeriodDueDate(cycle.getStartDate(), targetPeriod, cycle.getFrequency());
 
         KittyPartyRotation rotation = rotationRepository.findByCycleIdAndPeriodNumber(cycleId, targetPeriod).orElse(null);
 
@@ -769,8 +817,8 @@ public class KittyPartyLedgerService {
                 .totalPending(totalPending)
                 .beneficiaryUserId(rotation != null ? rotation.getBeneficiaryUser().getId() : null)
                 .beneficiaryName(rotation != null ? rotation.getBeneficiaryUser().getFullName() : "Unassigned")
-                .beneficiaryUpiId(rotation != null && rotation.getBeneficiaryUser().getPhone() != null
-                        ? rotation.getBeneficiaryUser().getPhone().replaceAll("[^0-9]", "") + "@upi" : null)
+                .beneficiaryUpiId(rotation != null
+                        ? resolveBeneficiaryUpiId(cycle.getCircle().getId(), rotation.getBeneficiaryUser()) : null)
                 .payoutStatus(rotation != null ? rotation.getRotationStatus() : "PLANNED")
                 .externalPayoutRef(rotation != null ? rotation.getExternalPayoutRef() : null)
                 .payoutDisbursedAt(rotation != null ? rotation.getDisbursedAt() : null)
@@ -785,14 +833,14 @@ public class KittyPartyLedgerService {
 
         StringBuilder sb = new StringBuilder();
         sb.append("Mana Kitty Party - Monthly Ledger Statement\n");
-        sb.append("Circle:,\"").append(statement.getCircleName().replace("\"", "\"\"")).append("\"\n");
-        sb.append("Cycle:,\"").append(statement.getCycleName().replace("\"", "\"\"")).append("\"\n");
+        sb.append("Circle:,").append(escapeCsv(statement.getCircleName())).append("\n");
+        sb.append("Cycle:,").append(escapeCsv(statement.getCycleName())).append("\n");
         sb.append("Period:,").append(statement.getPeriodNumber()).append("\n");
         sb.append("Period Start:,").append(statement.getPeriodStartDate()).append("\n");
         sb.append("Due Date:,").append(statement.getPeriodDueDate()).append("\n");
-        sb.append("Beneficiary:,\"").append(statement.getBeneficiaryName().replace("\"", "\"\"")).append("\"\n");
-        sb.append("Payout Status:,").append(statement.getPayoutStatus()).append("\n");
-        sb.append("Payout Ref:,\"").append(statement.getExternalPayoutRef() != null ? statement.getExternalPayoutRef() : "").append("\"\n");
+        sb.append("Beneficiary:,").append(escapeCsv(statement.getBeneficiaryName())).append("\n");
+        sb.append("Payout Status:,").append(escapeCsv(statement.getPayoutStatus())).append("\n");
+        sb.append("Payout Ref:,").append(escapeCsv(statement.getExternalPayoutRef())).append("\n");
         sb.append("Total Expected (INR):,").append(statement.getTotalExpected()).append("\n");
         sb.append("Total Collected (INR):,").append(statement.getTotalCollected()).append("\n");
         sb.append("Total Pending (INR):,").append(statement.getTotalPending()).append("\n\n");
@@ -800,18 +848,18 @@ public class KittyPartyLedgerService {
         sb.append("Member ID,Member Name,Expected (INR),Recorded (INR),Status,Payment Ref,Overdue,Days Overdue,Verified By,Verified Date\n");
         for (StatementLineItemDto item : statement.getLineItems()) {
             sb.append(item.getMemberUserId()).append(",");
-            sb.append("\"").append(item.getMemberName().replace("\"", "\"\"")).append("\",");
+            sb.append(escapeCsv(item.getMemberName())).append(",");
             sb.append(item.getExpectedAmount()).append(",");
             sb.append(item.getRecordedAmount() != null ? item.getRecordedAmount() : BigDecimal.ZERO).append(",");
-            sb.append(item.getPaymentStatus()).append(",");
-            sb.append("\"").append(item.getExternalRef() != null ? item.getExternalRef().replace("\"", "\"\"") : "").append("\",");
+            sb.append(escapeCsv(item.getPaymentStatus())).append(",");
+            sb.append(escapeCsv(item.getExternalRef())).append(",");
             sb.append(Boolean.TRUE.equals(item.getIsOverdue()) ? "YES" : "NO").append(",");
             sb.append(item.getDaysOverdue() != null ? item.getDaysOverdue() : 0).append(",");
-            sb.append("\"").append(item.getVerifiedByName() != null ? item.getVerifiedByName().replace("\"", "\"\"") : "").append("\",");
+            sb.append(escapeCsv(item.getVerifiedByName())).append(",");
             sb.append(item.getVerifiedAt() != null ? item.getVerifiedAt().toString() : "").append("\n");
         }
 
-        sb.append("\nDisclaimer:,\"").append(statement.getLegalDisclaimer().replace("\"", "\"\"")).append("\"\n");
+        sb.append("\nDisclaimer:,").append(escapeCsv(statement.getLegalDisclaimer())).append("\n");
         return sb.toString();
     }
 
@@ -915,6 +963,47 @@ public class KittyPartyLedgerService {
         } catch (Exception e) {
             throw new RuntimeException("Failed to calculate SHA-256 hash", e);
         }
+    }
+
+    @Transactional(readOnly = true)
+    public void assertCycleMember(Long cycleId, Long userId) {
+        KittyPartyCycle cycle = cycleRepository.findById(cycleId)
+                .orElseThrow(() -> new IllegalArgumentException("Cycle not found"));
+        authorizationService.assertCircleMember(cycle.getCircle().getId(), userId);
+    }
+
+    @Transactional(readOnly = true)
+    public void assertCircleMember(Long circleId, Long userId) {
+        authorizationService.assertCircleMember(circleId, userId);
+    }
+
+    private String resolveBeneficiaryUpiId(Long circleId, AppUser beneficiary) {
+        if (beneficiary == null) {
+            return null;
+        }
+        Optional<String> storedVpa = memberRepository.findByCircleIdAndUserId(circleId, beneficiary.getId())
+                .map(KittyPartyMember::getUpiVpa)
+                .map(String::trim)
+                .filter(v -> !v.isBlank());
+        if (storedVpa.isPresent()) {
+            return storedVpa.get();
+        }
+        String phoneDigits = beneficiary.getPhone() != null ? beneficiary.getPhone().replaceAll("[^0-9]", "") : "";
+        return !phoneDigits.isEmpty() ? phoneDigits + "@upi" : "user" + beneficiary.getId() + "@upi";
+    }
+
+    private static String escapeCsv(String raw) {
+        if (raw == null) {
+            return "\"\"";
+        }
+        String val = raw;
+        if (!val.isEmpty()) {
+            char first = val.charAt(0);
+            if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r') {
+                val = "'" + val;
+            }
+        }
+        return "\"" + val.replace("\"", "\"\"") + "\"";
     }
 
     // Role assertions delegated to KittyPartyAuthorizationService

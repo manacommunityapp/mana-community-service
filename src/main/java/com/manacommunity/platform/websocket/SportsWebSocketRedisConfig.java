@@ -19,6 +19,7 @@ public class SportsWebSocketRedisConfig {
     public static final String EVENT_AUCTION_CHANNEL   = "community:event-auction:events";
     public static final String GROUP_ORDER_CHANNEL     = "community:grouporder:events";
     public static final String IOT_ALERTS_CHANNEL      = "community:iot:alerts";
+    public static final String VISITOR_DECISIONS_CHANNEL = "community:visitor:decisions";
 
     // ── Topic beans ───────────────────────────────────────────────────────────
 
@@ -28,6 +29,7 @@ public class SportsWebSocketRedisConfig {
     @Bean public ChannelTopic eventAuctionTopic()        { return new ChannelTopic(EVENT_AUCTION_CHANNEL); }
     @Bean public ChannelTopic groupOrderTopic()          { return new ChannelTopic(GROUP_ORDER_CHANNEL); }
     @Bean public ChannelTopic iotAlertsTopic()           { return new ChannelTopic(IOT_ALERTS_CHANNEL); }
+    @Bean public ChannelTopic visitorDecisionsTopic()    { return new ChannelTopic(VISITOR_DECISIONS_CHANNEL); }
 
     // ── Single listener container for all channels ───────────────────────────
 
@@ -40,12 +42,14 @@ public class SportsWebSocketRedisConfig {
             EventAuctionRedisSubscriber   eventAuctionSubscriber,
             GroupOrderRedisSubscriber     groupOrderSubscriber,
             IoTAlertsRedisSubscriber      iotAlertsSubscriber,
+            VisitorDecisionRedisSubscriber visitorDecisionSubscriber,
             ChannelTopic sportsMatchEventsTopic,
             ChannelTopic sportsAuctionEventsTopic,
             ChannelTopic sportsFeedEventsTopic,
             ChannelTopic eventAuctionTopic,
             ChannelTopic groupOrderTopic,
-            ChannelTopic iotAlertsTopic) {
+            ChannelTopic iotAlertsTopic,
+            ChannelTopic visitorDecisionsTopic) {
 
         if (connectionFactory == null) {
             log.warn("RedisConnectionFactory not available — all Redis Pub/Sub channels disabled (fallback to local in-memory messaging).");
@@ -55,16 +59,17 @@ public class SportsWebSocketRedisConfig {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
         container.setConnectionFactory(connectionFactory);
 
-        container.addMessageListener(matchSubscriber,       sportsMatchEventsTopic);
-        container.addMessageListener(auctionSubscriber,     sportsAuctionEventsTopic);
-        container.addMessageListener(feedSubscriber,        sportsFeedEventsTopic);
-        container.addMessageListener(eventAuctionSubscriber,eventAuctionTopic);
-        container.addMessageListener(groupOrderSubscriber,  groupOrderTopic);
-        container.addMessageListener(iotAlertsSubscriber,   iotAlertsTopic);
+        container.addMessageListener(matchSubscriber,           sportsMatchEventsTopic);
+        container.addMessageListener(auctionSubscriber,         sportsAuctionEventsTopic);
+        container.addMessageListener(feedSubscriber,            sportsFeedEventsTopic);
+        container.addMessageListener(eventAuctionSubscriber,    eventAuctionTopic);
+        container.addMessageListener(groupOrderSubscriber,      groupOrderTopic);
+        container.addMessageListener(iotAlertsSubscriber,       iotAlertsTopic);
+        container.addMessageListener(visitorDecisionSubscriber, visitorDecisionsTopic);
 
-        log.info("Initialized RedisMessageListenerContainer for channels: {}, {}, {}, {}, {}, {}",
+        log.info("Initialized RedisMessageListenerContainer for channels: {}, {}, {}, {}, {}, {}, {}",
                 MATCH_EVENTS_CHANNEL, AUCTION_EVENTS_CHANNEL, FEED_EVENTS_CHANNEL,
-                EVENT_AUCTION_CHANNEL, GROUP_ORDER_CHANNEL, IOT_ALERTS_CHANNEL);
+                EVENT_AUCTION_CHANNEL, GROUP_ORDER_CHANNEL, IOT_ALERTS_CHANNEL, VISITOR_DECISIONS_CHANNEL);
         return container;
     }
 }

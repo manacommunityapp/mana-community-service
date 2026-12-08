@@ -1,6 +1,7 @@
 package com.manacommunity.api.telephony.exotel.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.manacommunity.api.resilience.GatewayCircuitBreaker;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -8,7 +9,11 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
+
+import java.time.Clock;
+import java.time.Duration;
 
 /**
  * Places real phone calls through the Exotel Voice API.
@@ -34,6 +39,8 @@ public class ExotelClient {
     }
 
     private final RestClient.Builder restClientBuilder;
+    private final GatewayCircuitBreaker circuitBreaker = new GatewayCircuitBreaker(
+            "exotel-voice", 6, 50.0, Duration.ofSeconds(30), 2, Clock.systemUTC());
 
     @Value("${app.exotel.enabled:false}")
     private boolean enabled;
@@ -95,25 +102,41 @@ public class ExotelClient {
             form.add("CustomField", reference);
         }
         try {
-            JsonNode body = restClientBuilder.clone()
-                    .baseUrl(baseUrl)
-                    .build()
-                    .post()
-                    .uri("/v1/Accounts/{sid}/Calls/connect.json", accountSid)
-                    .headers(h -> h.setBasicAuth(apiKey, apiToken))
-                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                    .body(form)
-                    .retrieve()
-                    .body(JsonNode.class);
-            String sid = body == null ? "" : body.path("Call").path("Sid").asText("");
-            if (sid.isBlank()) {
-                return CallResult.failed("Exotel response did not contain a call SID");
-            }
-            return new CallResult(true, sid, body.path("Call").path("Status").asText("queued").toUpperCase(), null);
+            return circuitBreaker.execute(() -> {
+                try {
+                    JsonNode body = restClientBuilder.clone()
+                            .baseUrl(baseUrl)
+                            .build()
+                            .post()
+                            .uri("/v1/Accounts/{sid}/Calls/connect.json", accountSid)
+                            .headers(h -> h.setBasicAuth(apiKey, apiToken))
+                            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .body(form)
+                            .retrieve()
+                            .body(JsonNode.class);
+                    String sid = body == null ? "" : body.path("Call").path("Sid").asText("");
+                    if (sid.isBlank()) {
+                        return CallResult.failed("Exotel response did not contain a call SID");
+                    }
+                    return new CallResult(true, sid, body.path("Call").path("Status").asText("queued").toUpperCase(), null);
+                } catch (HttpClientErrorException ex) {
+                    throw new GatewayCircuitBreaker.ClientBusinessException(ex.getMessage());
+                }
+            });
+        } catch (GatewayCircuitBreaker.CircuitOpenException e) {
+            log.warn("Exotel circuit breaker OPEN — failing fast: {}", e.getMessage());
+            return CallResult.failed("Exotel telephony temporarily unavailable (circuit open)");
+        } catch (GatewayCircuitBreaker.ClientBusinessException e) {
+            log.error("Exotel client error (4xx): {}", e.getMessage());
+            return CallResult.failed(e.getMessage());
         } catch (Exception e) {
             log.error("Exotel call request failed: {}", e.getMessage());
             return CallResult.failed(e.getMessage());
         }
+    }
+
+    public GatewayCircuitBreaker.State getCircuitState() {
+        return circuitBreaker.getState();
     }
 
     private static boolean hasText(String value) {

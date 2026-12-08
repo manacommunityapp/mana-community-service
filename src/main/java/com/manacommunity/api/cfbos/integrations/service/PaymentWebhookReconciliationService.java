@@ -1,11 +1,14 @@
 package com.manacommunity.api.cfbos.integrations.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
 import com.manacommunity.api.cfbos.invoice.entity.CfbosInvoice;
 import com.manacommunity.api.cfbos.invoice.enums.InvoiceStatus;
 import com.manacommunity.api.cfbos.invoice.repository.CfbosInvoiceRepository;
 import com.manacommunity.api.cfbos.payment.entity.CfbosPayment;
 import com.manacommunity.api.cfbos.payment.enums.PaymentStatus;
 import com.manacommunity.api.cfbos.payment.repository.CfbosPaymentRepository;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.finance.ledger.GeneralLedgerEntryService;
 import com.manacommunity.api.model.Invoice;
 import com.manacommunity.api.payments.repository.RazorpayOrderRepository;
@@ -22,6 +25,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -48,6 +52,9 @@ public class PaymentWebhookReconciliationService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private GeneralLedgerEntryService generalLedgerEntryService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     private final java.util.Set<String> processedEventIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -278,6 +285,19 @@ public class PaymentWebhookReconciliationService {
                         "CFBOS-INV-" + cfbosInv.getId(),
                         java.time.LocalDate.now());
             }
+            if (eventPublisher != null && cfbosInv.getCommunityId() != null && settled.compareTo(BigDecimal.ZERO) > 0) {
+                eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                        .communityId(cfbosInv.getCommunityId())
+                        .sourceModule(SourceModule.BILLING)
+                        .sourceDocumentType("WEBHOOK_CFBOS_INV")
+                        .sourceDocumentId(cfbosInv.getId())
+                        .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .baseAmount(settled)
+                        .entryDate(java.time.LocalDate.now())
+                        .narration("Razorpay payment " + (rrn != null ? rrn : paymentId) + " for " + cfbosInv.getInvoiceNumber())
+                        .clearReceivable(true)
+                        .build()));
+            }
             return;
         }
 
@@ -305,6 +325,20 @@ public class PaymentWebhookReconciliationService {
                                 "PAYMENT",
                                 "INV-" + inv.getId(),
                                 java.time.LocalDate.now());
+                    }
+                    if (eventPublisher != null && inv.getCommunity() != null && inv.getTotalAmount() != null
+                            && inv.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+                        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                                .communityId(inv.getCommunity().getId())
+                                .sourceModule(SourceModule.MAINTENANCE)
+                                .sourceDocumentType("WEBHOOK_INV")
+                                .sourceDocumentId(inv.getId())
+                                .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                                .baseAmount(inv.getTotalAmount())
+                                .entryDate(java.time.LocalDate.now())
+                                .narration("Webhook settlement for " + inv.getInvoiceNumber())
+                                .clearReceivable(true)
+                                .build()));
                     }
                 });
             } catch (NumberFormatException ignored) {}

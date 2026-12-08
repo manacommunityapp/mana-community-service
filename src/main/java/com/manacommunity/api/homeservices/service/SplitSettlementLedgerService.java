@@ -1,17 +1,23 @@
 package com.manacommunity.api.homeservices.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.homeservices.entity.MultiTenderSettlement;
 import com.manacommunity.api.homeservices.entity.SettlementLedgerEntry;
 import com.manacommunity.api.homeservices.repository.MultiTenderSettlementRepository;
 import com.manacommunity.api.homeservices.repository.SettlementLedgerEntryRepository;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -29,6 +35,9 @@ public class SplitSettlementLedgerService {
 
     private final MultiTenderSettlementRepository settlementRepo;
     private final SettlementLedgerEntryRepository ledgerRepo;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Builder
     public record MultiTenderQuoteRequest(
@@ -119,7 +128,21 @@ public class SplitSettlementLedgerService {
         }
         s.setState(jobCompleted ? "SETTLEMENT_ELIGIBLE" : "CAPTURED_IN_ESCROW");
         s.setUpdatedAt(Instant.now());
-        return settlementRepo.save(s);
+        MultiTenderSettlement saved = settlementRepo.save(s);
+        if (jobCompleted && eventPublisher != null && saved.getCommunityId() != null && saved.getId() != null
+                && saved.getGrossAmount() != null && saved.getGrossAmount().signum() > 0) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(saved.getCommunityId())
+                    .sourceModule(SourceModule.HOME_SERVICES)
+                    .sourceDocumentType("HOME_SERVICE_SPLIT_SETTLEMENT")
+                    .sourceDocumentId(saved.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                    .baseAmount(saved.getGrossAmount())
+                    .entryDate(LocalDate.now())
+                    .narration("Home service split settlement eligible: " + saved.getOrderRef())
+                    .build()));
+        }
+        return saved;
     }
 
     @Transactional

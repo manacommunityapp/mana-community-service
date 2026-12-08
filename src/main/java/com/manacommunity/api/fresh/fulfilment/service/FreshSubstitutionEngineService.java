@@ -116,8 +116,18 @@ public class FreshSubstitutionEngineService {
 
     @Transactional
     public FreshSubstitutionOffer respondToOffer(String offerRef, String decision) {
+        return respondToOffer(offerRef, decision, null);
+    }
+
+    @Transactional
+    public FreshSubstitutionOffer respondToOffer(String offerRef, String decision, Long callerUserId) {
         FreshSubstitutionOffer offer = offerRepository.findByOfferRef(offerRef)
                 .orElseThrow(() -> new IllegalArgumentException("Substitution offer not found: " + offerRef));
+        if (callerUserId != null && offer.getResidentUser() != null
+                && !Objects.equals(offer.getResidentUser().getId(), callerUserId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "You do not have permission to respond to substitution offer " + offerRef);
+        }
         if (offer.getStatus() != FreshSubstitutionOffer.OfferStatus.PENDING) {
             throw new IllegalStateException("Offer already finalized: " + offer.getStatus());
         }

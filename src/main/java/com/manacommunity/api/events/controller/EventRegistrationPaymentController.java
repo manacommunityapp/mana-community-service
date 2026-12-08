@@ -1,5 +1,8 @@
 package com.manacommunity.api.events.controller;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.events.entity.EventBookingRegistration;
 import com.manacommunity.api.events.repository.EventBookingRegistrationRepository;
 import com.manacommunity.api.payments.dto.CreatePaymentOrderRequest;
@@ -13,6 +16,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,6 +26,8 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.Map;
 
 /**
@@ -44,6 +51,9 @@ public class EventRegistrationPaymentController {
 
     private final EventBookingRegistrationRepository registrationRepo;
     private final UnifiedPaymentOrderService paymentOrderService;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Operation(summary = "Create a payment order for an event registration")
     @PostMapping("/{registrationId}/payment-order")
@@ -120,6 +130,23 @@ public class EventRegistrationPaymentController {
         reg.setTransactionId(body.getOrDefault("transactionId", "MANUAL"));
         reg.setPaymentMethod(body.getOrDefault("paymentMethod", "CASH"));
         registrationRepo.save(reg);
+        if (eventPublisher != null && reg.getBookingFee() != null && reg.getBookingFee() > 0.0
+                && reg.getCommunity() != null) {
+            FinancialPostingCommand.PaymentChannel channel = "CASH".equalsIgnoreCase(reg.getPaymentMethod())
+                    ? FinancialPostingCommand.PaymentChannel.CASH
+                    : FinancialPostingCommand.PaymentChannel.BANK;
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(reg.getCommunity().getId())
+                    .sourceModule(SourceModule.EVENTS)
+                    .sourceDocumentType("EVENT_REG_OFFLINE")
+                    .sourceDocumentId(reg.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                    .paymentChannel(channel)
+                    .baseAmount(BigDecimal.valueOf(reg.getBookingFee()).setScale(2, RoundingMode.HALF_UP))
+                    .entryDate(LocalDate.now())
+                    .narration("Offline event registration payment (" + reg.getPaymentMethod() + ") #" + reg.getId())
+                    .build()));
+        }
 
         log.info("[EventPayment] Admin confirmed offline payment for registration {}", registrationId);
         return ResponseEntity.noContent().build();

@@ -14,6 +14,8 @@ public interface FreshSubscriptionRepository extends JpaRepository<FreshSubscrip
 
     List<FreshSubscription> findByResidentIdAndStatus(Long residentId, FreshSubscription.Status status);
 
+    List<FreshSubscription> findByResidentIdOrderByCreatedAtDesc(Long residentId);
+
     List<FreshSubscription> findByStatus(FreshSubscription.Status status);
 
     /** Active subscriptions not currently paused on the given date. */

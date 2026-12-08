@@ -40,8 +40,8 @@ public class KittyPartyExpenseController {
             @PathVariable Long expenseId,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
-        loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(expenseSplitService.getSharesForExpense(expenseId));
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(expenseSplitService.getSharesForExpense(expenseId, user));
     }
 
     @GetMapping("/my-pending")

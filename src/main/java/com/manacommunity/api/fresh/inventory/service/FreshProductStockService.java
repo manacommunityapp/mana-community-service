@@ -64,6 +64,10 @@ public class FreshProductStockService {
         return stockRepository.findBySkuId(skuId);
     }
 
+    public List<FreshProductStock> getStockByLocation(Long locationId) {
+        return stockRepository.findByLocationId(locationId);
+    }
+
     @Transactional
     public FreshProductStock upsertStock(String skuId, Long vendorProductId, Long locationId,
                                          BigDecimal availableQty, BigDecimal damagedQty, Instant expiryAt) {
@@ -154,6 +158,25 @@ public class FreshProductStockService {
                 incrementRedisStock(res.getSkuId(), res.getLocation().getId(), res.getQuantity());
             }
         });
+    }
+
+    /**
+     * Restores committed stock when a confirmed Fresh storefront order is cancelled before dispatch.
+     */
+    @Transactional
+    public int releaseCommittedStockForOrder(Long orderId) {
+        List<FreshStockReservation> committed = reservationRepository.findByOrderIdAndStatus(
+                orderId, FreshStockReservation.Status.COMMITTED);
+        int released = 0;
+        for (FreshStockReservation res : committed) {
+            stockRepository.restoreAvailableAtomic(res.getSkuId(), res.getLocation().getId(), res.getQuantity());
+            res.setStatus(FreshStockReservation.Status.RELEASED);
+            res.setReleasedAt(Instant.now());
+            reservationRepository.save(res);
+            incrementRedisStock(res.getSkuId(), res.getLocation().getId(), res.getQuantity());
+            released++;
+        }
+        return released;
     }
 
     /**

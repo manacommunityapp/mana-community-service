@@ -2,8 +2,12 @@ package com.manacommunity.api.finance.ledger;
 
 import com.manacommunity.api.billing.event.InvoiceIssuedEvent;
 import com.manacommunity.api.billing.event.InvoicePaymentReceivedEvent;
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.engine.CanonicalLedgerPostingService;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.scheduling.annotation.Async;
@@ -46,6 +50,9 @@ public class InvoiceLedgerListener {
 
     private final GeneralLedgerEntryService ledgerEntryService;
 
+    @Autowired(required = false)
+    private CanonicalLedgerPostingService canonicalPostingService;
+
     /**
      * When an invoice is issued, record the revenue accrual:
      * DR Accounts Receivable / CR Maintenance Income.
@@ -56,6 +63,7 @@ public class InvoiceLedgerListener {
     public void onInvoiceIssued(InvoiceIssuedEvent event) {
         log.info("Ledger: invoice issued event for invoiceId={} community={}",
                 event.invoiceId(), event.communityId());
+        LocalDate entryDate = event.dueDate() != null ? event.dueDate() : LocalDate.now();
         ledgerEntryService.postDoubleEntry(
                 event.communityId(),
                 ACCOUNT_RECEIVABLE,
@@ -64,8 +72,20 @@ public class InvoiceLedgerListener {
                 "Invoice issued: " + event.invoiceNumber(),
                 "INVOICE",
                 String.valueOf(event.invoiceId()),
-                event.dueDate() != null ? event.dueDate() : LocalDate.now()
+                entryDate
         );
+        if (canonicalPostingService != null && event.communityId() != null) {
+            canonicalPostingService.postOrSkipIfUninitialized(FinancialPostingCommand.builder()
+                    .communityId(event.communityId())
+                    .sourceModule(SourceModule.BILLING)
+                    .sourceDocumentType("FINANCE_INVOICE_ISSUED")
+                    .sourceDocumentId(event.invoiceId())
+                    .postingType(FinancialPostingCommand.PostingType.RECEIVABLE_INVOICE_ISSUED)
+                    .baseAmount(event.amount())
+                    .entryDate(entryDate)
+                    .narration("Invoice issued: " + event.invoiceNumber())
+                    .build());
+        }
     }
 
     /**
@@ -89,5 +109,18 @@ public class InvoiceLedgerListener {
                         : String.valueOf(event.invoiceId()),
                 LocalDate.now()
         );
+        if (canonicalPostingService != null && event.communityId() != null) {
+            canonicalPostingService.postOrSkipIfUninitialized(FinancialPostingCommand.builder()
+                    .communityId(event.communityId())
+                    .sourceModule(SourceModule.BILLING)
+                    .sourceDocumentType("FINANCE_INVOICE_PAID")
+                    .sourceDocumentId(event.invoiceId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                    .baseAmount(event.paidAmount())
+                    .entryDate(LocalDate.now())
+                    .narration("Payment received for: " + event.invoiceNumber())
+                    .clearReceivable(true)
+                    .build());
+        }
     }
 }

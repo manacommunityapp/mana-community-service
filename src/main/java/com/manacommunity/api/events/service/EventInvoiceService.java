@@ -1,5 +1,8 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
+import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.events.dto.EventInvoiceRequest;
 import com.manacommunity.api.events.dto.EventInvoiceResponse;
 import com.manacommunity.api.events.entity.EventCommunity;
@@ -10,6 +13,8 @@ import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +30,9 @@ public class EventInvoiceService {
 
     private final EventInvoiceRepository invoiceRepo;
     private final EventCommunityRepository eventRepo;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
 
     @Transactional(readOnly = true)
     public List<EventInvoiceResponse> getByEvent(Long eventId) {
@@ -65,7 +73,9 @@ public class EventInvoiceService {
                 .notes(req.getNotes())
                 .build();
 
-        return toResponse(invoiceRepo.save(invoice));
+        EventInvoice saved = invoiceRepo.save(invoice);
+        publishInvoicePostings(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -90,7 +100,9 @@ public class EventInvoiceService {
         inv.setFileId(req.getFileId());
         inv.setNotes(req.getNotes());
 
-        return toResponse(invoiceRepo.save(inv));
+        EventInvoice saved = invoiceRepo.save(inv);
+        publishInvoicePostings(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -98,7 +110,56 @@ public class EventInvoiceService {
         EventInvoice inv = invoiceRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice", id));
         inv.setStatus(status);
-        return toResponse(invoiceRepo.save(inv));
+        EventInvoice saved = invoiceRepo.save(inv);
+        publishInvoicePostings(saved);
+        return toResponse(saved);
+    }
+
+    private void publishInvoicePostings(EventInvoice inv) {
+        Long communityId = inv.getCommunity() != null ? inv.getCommunity().getId()
+                : (inv.getEvent() != null && inv.getEvent().getCommunity() != null
+                        ? inv.getEvent().getCommunity().getId() : null);
+        if (eventPublisher == null || communityId == null || inv.getId() == null
+                || inv.getTotalAmount() == null || inv.getTotalAmount().signum() <= 0) {
+            return;
+        }
+        BigDecimal total = inv.getTotalAmount();
+        BigDecimal tax = inv.getTaxAmount() != null && inv.getTaxAmount().signum() > 0
+                ? inv.getTaxAmount() : BigDecimal.ZERO;
+        BigDecimal base = total.subtract(tax);
+        if (base.signum() < 0) {
+            base = total;
+            tax = BigDecimal.ZERO;
+        }
+        String label = inv.getInvoiceNumber() != null && !inv.getInvoiceNumber().isBlank()
+                ? inv.getInvoiceNumber() : inv.getVendorName();
+
+        if (!"CANCELLED".equalsIgnoreCase(inv.getStatus()) && !"VOID".equalsIgnoreCase(inv.getStatus())) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.EVENTS)
+                    .sourceDocumentType("EVENT_INVOICE_ISSUED")
+                    .sourceDocumentId(inv.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYABLE_INVOICE_ISSUED)
+                    .baseAmount(base)
+                    .taxAmount(tax)
+                    .entryDate(inv.getInvoiceDate() != null ? inv.getInvoiceDate() : LocalDate.now())
+                    .narration("Event invoice: " + label)
+                    .build()));
+        }
+
+        if ("PAID".equalsIgnoreCase(inv.getStatus())) {
+            eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                    .communityId(communityId)
+                    .sourceModule(SourceModule.EVENTS)
+                    .sourceDocumentType("EVENT_INVOICE_PAID")
+                    .sourceDocumentId(inv.getId())
+                    .postingType(FinancialPostingCommand.PostingType.PAYABLE_INVOICE_PAID)
+                    .baseAmount(total)
+                    .entryDate(LocalDate.now())
+                    .narration("Event invoice paid: " + label)
+                    .build()));
+        }
     }
 
     @Transactional
