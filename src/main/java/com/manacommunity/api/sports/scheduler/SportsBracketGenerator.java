@@ -170,10 +170,19 @@ public class SportsBracketGenerator {
         SportsTournamentMatch match = matchRepo.findById(req.matchId())
             .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
 
+        final boolean wasCompleted = match.getStatus() == MatchStatus.COMPLETED;
+        final SportsAuctionTeam prevWinner = match.getWinner();
+        final String prevWinnerSide = match.getWinnerSide();
+        final ResultType prevResultType = match.getResultType();
+
         match.setScoreTeamA(req.scoreTeamA());
         match.setScoreTeamB(req.scoreTeamB());
         match.setStatus(MatchStatus.COMPLETED);
         match.setCompletedAt(LocalDateTime.now());
+
+        if (match.getGroup() != null && wasCompleted) {
+            revertPreviousGroupStanding(match, prevWinner, prevWinnerSide, prevResultType);
+        }
 
         if (req.winnerTeamId() != null) {
             Optional<SportsAuctionTeam> winnerOpt = teamRepo.findById(req.winnerTeamId());
@@ -199,9 +208,22 @@ public class SportsBracketGenerator {
 
                 // For double elimination: send loser to losers bracket
                 if (match.getLoserSentToMatchId() != null && loser != null) {
+                    SportsAuctionTeam prevLoser = (prevWinner == null) ? null
+                        : (match.getTeamA() != null && prevWinner.getId().equals(match.getTeamA().getId()) ? match.getTeamB() : match.getTeamA());
                     matchRepo.findById(match.getLoserSentToMatchId()).ifPresent(losersMatch -> {
-                        if (losersMatch.getTeamA() == null) losersMatch.setTeamA(loser);
-                        else losersMatch.setTeamB(loser);
+                        if (prevLoser != null && losersMatch.getTeamA() != null && losersMatch.getTeamA().getId().equals(prevLoser.getId())) {
+                            losersMatch.setTeamA(loser);
+                        } else if (prevLoser != null && losersMatch.getTeamB() != null && losersMatch.getTeamB().getId().equals(prevLoser.getId())) {
+                            losersMatch.setTeamB(loser);
+                        } else if (losersMatch.getTeamA() != null && losersMatch.getTeamA().getId().equals(loser.getId())) {
+                            losersMatch.setTeamA(loser);
+                        } else if (losersMatch.getTeamB() != null && losersMatch.getTeamB().getId().equals(loser.getId())) {
+                            losersMatch.setTeamB(loser);
+                        } else if (losersMatch.getTeamA() == null) {
+                            losersMatch.setTeamA(loser);
+                        } else {
+                            losersMatch.setTeamB(loser);
+                        }
                         matchRepo.save(losersMatch);
                     });
                 }
@@ -212,12 +234,14 @@ public class SportsBracketGenerator {
                 }
             } else {
                 String winnerName = req.winnerName() != null ? req.winnerName() : "Winner #" + req.winnerTeamId();
+                match.setWinner(null);
                 match.setWinnerName(winnerName);
                 match.setWinnerSide(req.winnerSide());
                 matchRepo.save(match);
                 advanceWinnerToNextMatch(match, null, winnerName);
             }
         } else if (req.winnerName() != null && !req.winnerName().isBlank()) {
+            match.setWinner(null);
             match.setWinnerName(req.winnerName());
             match.setWinnerSide(req.winnerSide());
             matchRepo.save(match);
@@ -258,6 +282,9 @@ public class SportsBracketGenerator {
                 matchRepo.save(match);
                 advanceWinnerToNextMatch(match, winner, winnerName);
             } else {
+                match.setWinner(null);
+                match.setWinnerName(null);
+                match.setWinnerSide(null);
                 matchRepo.save(match);
                 auditService.record(
                     com.manacommunity.api.security.AuditAction.WINNER_DECLARED,
@@ -347,13 +374,29 @@ public class SportsBracketGenerator {
             }
         }
 
+        boolean nextAlreadyStarted = next.getStatus() == MatchStatus.LIVE || next.getStatus() == MatchStatus.COMPLETED;
+        if (nextAlreadyStarted) {
+            SportsAuctionTeam existingTeam = isSideA ? next.getTeamA() : next.getTeamB();
+            String existingName = isSideA
+                    ? (existingTeam != null ? existingTeam.getTeamName() : (next.getPlaceholderTeamA() != null ? next.getPlaceholderTeamA() : extractNote(next.getMatchNotes(), "homeName", "")))
+                    : (existingTeam != null ? existingTeam.getTeamName() : (next.getPlaceholderTeamB() != null ? next.getPlaceholderTeamB() : extractNote(next.getMatchNotes(), "awayName", "")));
+            boolean sameTeamId = winnerTeam != null && existingTeam != null && Objects.equals(winnerTeam.getId(), existingTeam.getId());
+            boolean sameTeamName = effectiveWinnerName != null && existingName != null && effectiveWinnerName.trim().equalsIgnoreCase(existingName.trim());
+            if (sameTeamId || sameTeamName) {
+                return;
+            }
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Cannot change winner because next-round match #" + (next.getMatchNumber() != null ? next.getMatchNumber() : next.getId())
+                            + " is already " + next.getStatus().name() + ".");
+        }
+
         if (isSideA) {
             next.setWinnerFeedFromMatchA(match.getId());
-            if (winnerTeam != null) next.setTeamA(winnerTeam);
+            next.setTeamA(winnerTeam);
             next.setPlaceholderTeamA(effectiveWinnerName);
         } else {
             next.setWinnerFeedFromMatchB(match.getId());
-            if (winnerTeam != null) next.setTeamB(winnerTeam);
+            next.setTeamB(winnerTeam);
             next.setPlaceholderTeamB(effectiveWinnerName);
         }
 
@@ -787,6 +830,64 @@ public class SportsBracketGenerator {
             s = standingRepo.save(s);
         }
         return s;
+    }
+
+    private void revertPreviousGroupStanding(SportsTournamentMatch match,
+            SportsAuctionTeam prevWinner, String prevWinnerSide, ResultType prevResultType) {
+        if (match == null || match.getGroup() == null || match.getConfig() == null) return;
+        Long groupId = match.getGroup().getId();
+        int ptsWin  = Objects.requireNonNullElse(match.getConfig().getPointsForWin(), 2);
+        int ptsDraw = Objects.requireNonNullElse(match.getConfig().getPointsForDraw(), 1);
+        int ptsLoss = Objects.requireNonNullElse(match.getConfig().getPointsForLoss(), 0);
+
+        boolean wasDraw = prevResultType == ResultType.DRAW || prevResultType == ResultType.TIE || prevResultType == ResultType.NO_RESULT
+                || (prevWinner == null && prevWinnerSide == null);
+
+        if (wasDraw) {
+            if (match.getTeamA() != null) {
+                SportsGroupTeamStanding sa = standingRepo.findByGroupIdAndTeamId(groupId, match.getTeamA().getId());
+                if (sa != null) {
+                    sa.setPlayed(Math.max(0, sa.getPlayed() - 1));
+                    sa.setDrawn(Math.max(0, sa.getDrawn() - 1));
+                    sa.setPoints(Math.max(0, sa.getPoints() - ptsDraw));
+                    standingRepo.save(sa);
+                }
+            }
+            if (match.getTeamB() != null) {
+                SportsGroupTeamStanding sb = standingRepo.findByGroupIdAndTeamId(groupId, match.getTeamB().getId());
+                if (sb != null) {
+                    sb.setPlayed(Math.max(0, sb.getPlayed() - 1));
+                    sb.setDrawn(Math.max(0, sb.getDrawn() - 1));
+                    sb.setPoints(Math.max(0, sb.getPoints() - ptsDraw));
+                    standingRepo.save(sb);
+                }
+            }
+            return;
+        }
+
+        SportsAuctionTeam resolvedPrevWinner = prevWinner != null
+                ? prevWinner
+                : ("A".equalsIgnoreCase(prevWinnerSide) ? match.getTeamA() : ("B".equalsIgnoreCase(prevWinnerSide) ? match.getTeamB() : null));
+        if (resolvedPrevWinner != null) {
+            SportsAuctionTeam resolvedPrevLoser = (match.getTeamA() != null && resolvedPrevWinner.getId().equals(match.getTeamA().getId()))
+                    ? match.getTeamB() : match.getTeamA();
+            SportsGroupTeamStanding ws = standingRepo.findByGroupIdAndTeamId(groupId, resolvedPrevWinner.getId());
+            if (ws != null) {
+                ws.setPlayed(Math.max(0, ws.getPlayed() - 1));
+                ws.setWon(Math.max(0, ws.getWon() - 1));
+                ws.setPoints(Math.max(0, ws.getPoints() - ptsWin));
+                standingRepo.save(ws);
+            }
+            if (resolvedPrevLoser != null) {
+                SportsGroupTeamStanding ls = standingRepo.findByGroupIdAndTeamId(groupId, resolvedPrevLoser.getId());
+                if (ls != null) {
+                    ls.setPlayed(Math.max(0, ls.getPlayed() - 1));
+                    ls.setLost(Math.max(0, ls.getLost() - 1));
+                    ls.setPoints(Math.max(0, ls.getPoints() - ptsLoss));
+                    standingRepo.save(ls);
+                }
+            }
+        }
     }
 
     private void updateGroupStandings(SportsTournamentMatch match,

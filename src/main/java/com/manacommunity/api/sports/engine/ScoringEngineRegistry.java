@@ -13,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ScoringEngineRegistry {
 
     private static final Set<String> SUPPORTED_CONFIGURABLE_SPORTS = Set.of(
-            "BADMINTON", "VOLLEYBALL", "TABLE_TENNIS", "TENNIS",
+            "BADMINTON", "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL",
+            "TABLE_TENNIS", "TENNIS",
             "PICKLEBALL", "SQUASH", "CARROM", "FOOSBALL",
             "POOL", "BILLIARDS", "SNOOKER", "DART", "BOWLING", "TUG_OF_WAR", "CHESS",
             "FOOTBALL", "SOCCER", "BASKETBALL", "KABADDI", "DEFAULT", "GENERIC", "CUSTOM"
@@ -31,7 +32,7 @@ public class ScoringEngineRegistry {
 
     public ScoringEngine getEngine(String sportType) {
         if (sportType == null) return defaultEngine;
-        String normalized = sportType.toUpperCase(Locale.ROOT).replace(" ", "_");
+        String normalized = sportType.toUpperCase(Locale.ROOT).replaceAll("\\s+", "_");
         return engines.getOrDefault(normalized, defaultEngine);
     }
 
@@ -43,7 +44,7 @@ public class ScoringEngineRegistry {
         if (sportType == null || sportType.isBlank()) {
             throw new InvalidInputException("Sport type is required for scoring engine resolution.");
         }
-        String normalized = sportType.trim().toUpperCase(Locale.ROOT).replace(" ", "_");
+        String normalized = sportType.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", "_");
         if (engines.containsKey(normalized)) {
             return engines.get(normalized);
         }

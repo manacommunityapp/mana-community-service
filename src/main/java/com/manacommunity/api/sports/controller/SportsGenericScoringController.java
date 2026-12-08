@@ -41,6 +41,8 @@ public class SportsGenericScoringController {
     private final ObjectMapper objectMapper;
     private final com.manacommunity.platform.websocket.SportsMatchRedisPublisher redisPublisher;
     private final com.manacommunity.api.sports.service.SportsLiveScoreCacheService liveScoreCacheService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsScoringAuthorizationService authService;
 
     @PostMapping("/score")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
@@ -50,8 +52,8 @@ public class SportsGenericScoringController {
         log.info("Recording generic score event matchId={}", request.matchId());
         AppUser user = loggedInUserService.resolve(principal);
         SportsGenericScoreResponse response = scoringService.recordEvent(request, user.getId());
-        broadcastState(request.matchId());
-        return ResponseEntity.ok(response);
+        SportsGenericMatchStateResponse state = broadcastState(request.matchId());
+        return ResponseEntity.ok(response.withConcurrency(state.matchVersion(), state.scorerFencingToken()));
     }
 
     @PostMapping("/{matchId}/undo")
@@ -59,8 +61,8 @@ public class SportsGenericScoringController {
     public ResponseEntity<SportsGenericScoreResponse> undoLastEvent(@PathVariable Long matchId) {
         log.info("Undoing last generic score event matchId={}", matchId);
         SportsGenericScoreResponse response = scoringService.undoLastEvent(matchId);
-        broadcastState(matchId);
-        return ResponseEntity.ok(response);
+        SportsGenericMatchStateResponse state = broadcastState(matchId);
+        return ResponseEntity.ok(response.withConcurrency(state.matchVersion(), state.scorerFencingToken()));
     }
 
     @GetMapping("/{matchId}/state")
@@ -93,6 +95,17 @@ public class SportsGenericScoringController {
         return ResponseEntity.ok(response);
     }
 
+    @PutMapping("/{matchId}/periods")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public ResponseEntity<List<SportsPeriodScoreResponse>> replacePeriodScores(
+            @PathVariable Long matchId,
+            @RequestBody List<Map<String, Integer>> periods) {
+        log.info("Replacing period scores matchId={} count={}", matchId, periods != null ? periods.size() : 0);
+        List<SportsPeriodScoreResponse> response = scoringService.replacePeriodScores(matchId, periods);
+        broadcastState(matchId);
+        return ResponseEntity.ok(response);
+    }
+
     @GetMapping("/{matchId}/player-stats")
     public ResponseEntity<List<SportsPlayerMatchStatsResponse>> getPlayerMatchStats(@PathVariable Long matchId) {
         return ResponseEntity.ok(scoringService.getPlayerMatchStats(matchId));
@@ -100,9 +113,17 @@ public class SportsGenericScoringController {
 
     @PostMapping("/scoring-config")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
-    public ResponseEntity<SportsScoringConfigResponse> saveScoringConfig(@Valid @RequestBody SportsScoringConfigRequest request) {
-        log.info("Saving scoring config");
-        return ResponseEntity.ok(scoringService.saveScoringConfig(request));
+    public ResponseEntity<SportsScoringConfigResponse> saveScoringConfig(
+            @Valid @RequestBody SportsScoringConfigRequest request,
+            @RequestParam(defaultValue = "false") boolean clearMatchOverrides) {
+        log.info("Saving scoring config configId={} clearMatchOverrides={}", request.configId(), clearMatchOverrides);
+        SportsScoringConfigResponse saved = scoringService.saveScoringConfig(request, clearMatchOverrides);
+        if (request.configId() != null) {
+            for (Long mid : scoringService.getMatchIdsByConfigId(request.configId())) {
+                liveScoreCacheService.invalidateGeneric(mid);
+            }
+        }
+        return ResponseEntity.ok(saved);
     }
 
     @GetMapping("/scoring-config/{configId}")
@@ -156,13 +177,17 @@ public class SportsGenericScoringController {
     @MessageMapping("/generic-match/{matchId}/undo")
     public void handleUndo(@DestinationVariable Long matchId, Principal principal) {
         if (principal == null) throw new org.springframework.security.access.AccessDeniedException("Authentication required");
+        if (authService != null) {
+            authService.validateScorerForMatch(matchId, Long.parseLong(principal.getName()));
+        }
         scoringService.undoLastEvent(matchId);
         broadcastState(matchId);
     }
 
-    private void broadcastState(Long matchId) {
+    private SportsGenericMatchStateResponse broadcastState(Long matchId) {
         SportsGenericMatchStateResponse state = scoringService.getMatchState(matchId);
         liveScoreCacheService.setGenericLiveSnapshot(matchId, state);
         redisPublisher.publishEvent(state, matchId);
+        return state;
     }
 }

@@ -151,6 +151,23 @@ public class SportsMatchResultService {
     }
 
     private void saveInnings(SportsMatchResult result, List<SportsMatchResultDetailRequest.InningsRequest> inningsReqs) {
+        if (result.getId() != null) {
+            List<SportsMatchInnings> existingInnings = inningsRepo.findByMatchResultIdOrderByInningsNumber(result.getId());
+            if (!existingInnings.isEmpty()) {
+                for (SportsMatchInnings existingInn : existingInnings) {
+                    List<SportsBattingPerformance> existingBat = battingRepo.findByInningsIdOrderByBattingPosition(existingInn.getId());
+                    if (!existingBat.isEmpty()) {
+                        battingRepo.deleteAll(existingBat);
+                    }
+                    List<SportsBowlingPerformance> existingBowl = bowlingRepo.findByInningsIdOrderByBowlingOrder(existingInn.getId());
+                    if (!existingBowl.isEmpty()) {
+                        bowlingRepo.deleteAll(existingBowl);
+                    }
+                }
+                inningsRepo.deleteAll(existingInnings);
+                inningsRepo.flush();
+            }
+        }
         for (var inReq : inningsReqs) {
             SportsAuctionTeam battingTeam = teamRepo.findById(inReq.battingTeamId())
                 .orElseThrow(() -> new ResourceNotFoundException("Team", inReq.battingTeamId()));
