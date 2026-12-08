@@ -140,6 +140,7 @@ class EndToEndIdPropagationTest {
                 .isPrimaryResident(false).appAccessStatus("FULL_ACCESS").build();
 
         lenient().when(userRepository.findById(42L)).thenReturn(Optional.of(resident));
+        lenient().when(userRepository.findByIdWithCommunity(42L)).thenReturn(Optional.of(resident));
         lenient().when(flatMembershipRepository.findByUserId(42L)).thenReturn(List.of(fmA, fmB));
         lenient().when(flatMembershipRepository.findByUserIdAndFlatId(42L, 1001L)).thenReturn(Optional.of(fmA));
         lenient().when(flatMembershipRepository.findByUserIdAndFlatId(42L, 2002L)).thenReturn(Optional.of(fmB));

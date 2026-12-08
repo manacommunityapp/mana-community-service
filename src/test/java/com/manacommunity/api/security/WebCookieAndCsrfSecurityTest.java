@@ -335,6 +335,7 @@ class WebCookieAndCsrfSecurityTest {
             user.setId(77L);
             user.setIsActive(true);
             when(userRepo.findById(77L)).thenReturn(Optional.of(user));
+            when(userRepo.findByIdWithCommunity(77L)).thenReturn(Optional.of(user));
 
             UserSession s1 = UserSession.builder().id(101L).userId(77L).sessionId("sid-A").status(UserSession.ACTIVE).build();
             UserSession s2 = UserSession.builder().id(102L).userId(77L).sessionId("sid-B").status(UserSession.ACTIVE).build();
