@@ -60,16 +60,19 @@ public class SportsTournamentServiceImpl implements SportsTournamentService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<SportsTournament> getAllTournaments() {
         return tournamentRepo.findAll();
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<SportsTournament> getCommunityTournaments(Long communityId) {
         return tournamentRepo.findByEventCommunityIdOrderByCreatedAtDesc(communityId);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public SportsTournament getTournamentById(Long id) {
         return tournamentRepo.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsTournament", id));

@@ -24,6 +24,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -46,17 +47,20 @@ public class SportsTournamentController {
     private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
 
     @GetMapping("/announcement/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<com.manacommunity.api.sports.email.SportsTournamentAnnouncementEmailDTO> announcement(@PathVariable Long id) {
         return ResponseEntity.ok(tournamentEmailService.getTournamentAnnouncement(id));
     }
 
     /** Rendered HTML preview of the announcement email (open in a browser). */
     @GetMapping(value = "/announcement/{id}/preview", produces = org.springframework.http.MediaType.TEXT_HTML_VALUE)
+    @Transactional(readOnly = true)
     public ResponseEntity<String> announcementPreview(@PathVariable Long id) {
         return ResponseEntity.ok(tournamentEmailService.renderAnnouncementHtml(id));
     }
 
     @GetMapping("/all")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentResponse>> getAllTournaments(@AuthenticationPrincipal UserPrincipal principal) {
         List<SportsTournamentResponse> list = tournamentService.getAllTournaments().stream().map(this::toResponse).toList();
         phaseService.enrichTournamentResponses(list);
@@ -64,6 +68,7 @@ public class SportsTournamentController {
     }
 
     @GetMapping("/community")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentResponse>> getCommunityTournaments(
             @RequestParam(required = false) String sport,
             @RequestParam(required = false) String status,
@@ -89,6 +94,7 @@ public class SportsTournamentController {
     }
 
     @GetMapping("/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsTournamentResponse> getTournamentById(@PathVariable Long id) {
         SportsTournamentResponse resp = toResponse(tournamentService.getTournamentById(id));
         phaseService.enrichTournamentResponses(List.of(resp));
@@ -97,6 +103,7 @@ public class SportsTournamentController {
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
     @DeleteMapping("/{id}")
+    @Transactional
     public ResponseEntity<Void> deleteTournament(@PathVariable Long id) {
         log.info("Deleting tournament id={}", id);
         tournamentService.deleteTournament(id);
@@ -105,6 +112,7 @@ public class SportsTournamentController {
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
     @PostMapping
+    @Transactional
     public ResponseEntity<SportsTournamentResponse> createTournament(
             @Valid @RequestBody SportsTournamentRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -121,6 +129,7 @@ public class SportsTournamentController {
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
     @PutMapping("/{id}/status")
+    @Transactional
     public ResponseEntity<SportsTournamentResponse> updateStatus(
             @PathVariable Long id, @RequestParam String status) {
         log.info("Updating tournament status id={} status={}", id, status);
@@ -131,6 +140,7 @@ public class SportsTournamentController {
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
     @PostMapping("/{id}/announce")
+    @Transactional
     public ResponseEntity<Map<String, Object>> announce(
             @PathVariable Long id,
             @Valid @RequestBody SportsTournamentAnnouncementRequest req) {
@@ -142,6 +152,7 @@ public class SportsTournamentController {
 
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
     @PostMapping("/{id}/notify-open")
+    @Transactional
     public ResponseEntity<Map<String, Object>> notifyRegistrationOpen(
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, Object> body) {

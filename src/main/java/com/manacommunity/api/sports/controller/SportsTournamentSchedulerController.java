@@ -23,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
 import java.util.Collections;
@@ -169,6 +170,7 @@ public class SportsTournamentSchedulerController {
      * Draft configs are only returned to admins and sports admins.
      */
     @GetMapping("/configs")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentConfigResponse>> getConfigs(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -185,6 +187,7 @@ public class SportsTournamentSchedulerController {
      * Returns all participating teams for a tournament config.
      */
     @GetMapping("/{configId}/teams")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getConfigTeams(@PathVariable Long configId) {
         log.info("Fetching teams for tournament configId={}", configId);
         return ResponseEntity.ok(schedulerService.getConfigTeams(configId));
@@ -318,6 +321,7 @@ public class SportsTournamentSchedulerController {
      * Returns all tournaments for the current community for dropdown selection.
      */
     @GetMapping("/tournaments")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getTournamentsForDropdown(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -401,6 +405,7 @@ public class SportsTournamentSchedulerController {
      * Draft schedules are not exposed to non-admin players.
      */
     @GetMapping("/{configId}/schedule")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsTournamentScheduleResponse> getSchedule(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -424,6 +429,7 @@ public class SportsTournamentSchedulerController {
      * Draft tournaments are filtered out for non-admin residents.
      */
     @GetMapping
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentConfig>> list(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -512,6 +518,7 @@ public class SportsTournamentSchedulerController {
      */
     @PostMapping("/{configId}/swiss/next-round")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<List<SportsMatchResponse>> nextSwissRound(@PathVariable Long configId) {
         log.info("Generating next Swiss round configId={}", configId);
         return ResponseEntity.ok(
@@ -524,6 +531,7 @@ public class SportsTournamentSchedulerController {
      */
     @PutMapping("/match/{matchId}/reschedule")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<SportsMatchResponse> rescheduleMatch(
             @PathVariable Long matchId,
             @Valid @RequestBody SportsRescheduleRequest req) {
@@ -598,6 +606,7 @@ public class SportsTournamentSchedulerController {
      */
     @PostMapping("/{configId}/manual/matches")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<SportsMatchResponse> scheduleManualMatch(
             @PathVariable Long configId,
             @Valid @RequestBody SportsMatchScheduleRequest req) {
@@ -624,6 +633,7 @@ public class SportsTournamentSchedulerController {
      * Draft fixtures are hidden from non-admin players.
      */
     @GetMapping("/{configId}/matches")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsMatchResponse>> getMatches(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {

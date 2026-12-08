@@ -19,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -49,11 +50,13 @@ public class MultiCommunityAuthController {
     }
 
     @GetMapping("/communities")
+    @Transactional(readOnly = true)
     public ResponseEntity<Map<String, Object>> getMyCommunities(@AuthenticationPrincipal UserPrincipal principal) {
         if (principal == null || principal.getId() == null) {
             throw new UnauthorizedActionException("Authentication is required.");
         }
-        AppUser user = userRepository.findById(principal.getId())
+        AppUser user = userRepository.findByIdWithCommunity(principal.getId())
+                .or(() -> userRepository.findById(principal.getId()))
                 .orElseThrow(() -> new UnauthorizedActionException("User not found."));
 
         List<CommunityRoleContext> contexts = membershipService.getCommunityContexts(user);
@@ -72,6 +75,7 @@ public class MultiCommunityAuthController {
     }
 
     @PostMapping("/switch-community")
+    @Transactional
     public ResponseEntity<AuthResponse> switchCommunity(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody SwitchCommunityRequest request,
@@ -83,7 +87,8 @@ public class MultiCommunityAuthController {
         if (request == null || request.communityId() == null) {
             throw new IllegalArgumentException("target communityId is required.");
         }
-        AppUser user = userRepository.findById(principal.getId())
+        AppUser user = userRepository.findByIdWithCommunity(principal.getId())
+                .or(() -> userRepository.findById(principal.getId()))
                 .orElseThrow(() -> new UnauthorizedActionException("User not found."));
 
         Long targetCommunityId = request.communityId();

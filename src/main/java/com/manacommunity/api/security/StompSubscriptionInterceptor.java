@@ -7,6 +7,7 @@ import com.manacommunity.api.socialcircle.repository.KittyPartyGameRoomRepositor
 import com.manacommunity.api.sports.repository.SportsAuctionConfigRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentConfigRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,8 +38,9 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
-    private static final Pattern CONVERSATION_TOPIC = Pattern.compile("^/topic/conversation/(\\d+)$");
+    private static final Pattern CONVERSATION_TOPIC = Pattern.compile("^/topic/conversation/(\\d+)(?:/typing)?$");
     private static final Pattern CHAT_USER_TOPIC    = Pattern.compile("^/topic/chat-user/(\\d+)$");
+    private static final Pattern PRESENCE_TOPIC     = Pattern.compile("^/topic/presence/(\\d+)$");
     private static final Pattern NOTIFICATION_TOPIC = Pattern.compile("^/topic/notifications/(\\d+)$");
     private static final Pattern AUCTION_TOPIC      = Pattern.compile("^/topic/auction/(\\d+)$");
     private static final Pattern SPORTS_AUCTION_TOPIC = Pattern.compile("^/topic/sports-auction/(\\d+)$");
@@ -113,6 +115,18 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
         if (m.matches()) {
             long targetUserId = Long.parseLong(m.group(1));
             return userId.equals(targetUserId);
+        }
+
+        m = PRESENCE_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long targetUserId = Long.parseLong(m.group(1));
+            if (userId.equals(targetUserId)) {
+                return true;
+            }
+            return userRepository.findById(targetUserId)
+                    .map(AppUser::getCommunity)
+                    .map(c -> c != null && membershipService.isUserAuthorizedForCommunity(userId, c.getId()))
+                    .orElse(false);
         }
 
         m = NOTIFICATION_TOPIC.matcher(destination);

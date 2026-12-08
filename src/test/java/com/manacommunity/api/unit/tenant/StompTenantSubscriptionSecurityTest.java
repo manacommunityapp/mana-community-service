@@ -282,4 +282,33 @@ class StompTenantSubscriptionSecurityTest {
         allowed.setDestination("/app/chat/typing");
         assertThat(sendGuard.preSend(MessageBuilder.createMessage(new byte[0], allowed.getMessageHeaders()), channel)).isNotNull();
     }
+
+    @Test
+    @DisplayName("Presence topic allows own user or same-community member, rejects cross-tenant user")
+    void presenceTopicEnforcesCommunityIsolation() {
+        Community commA = Community.builder().name("Palm Grove").build();
+        commA.setId(100L);
+        AppUser peer = new AppUser();
+        peer.setId(20L);
+        peer.setCommunity(commA);
+        when(userRepository.findById(20L)).thenReturn(Optional.of(peer));
+        when(membershipService.isUserAuthorizedForCommunity(eq(10L), eq(100L))).thenReturn(true);
+        when(membershipService.isUserAuthorizedForCommunity(eq(99L), eq(100L))).thenReturn(false);
+
+        assertThat(interceptor.preSend(createSubscribeMessage(20L, "/topic/presence/20"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/presence/20"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(99L, "/topic/presence/20"), channel)).isNull();
+    }
+
+    @Test
+    @DisplayName("Typing topic under /topic/conversation/{id}/typing requires conversation membership")
+    void conversationTypingTopicRequiresMembership() {
+        when(participantRepository.findByConversationIdAndUserId(50L, 10L))
+                .thenReturn(Optional.of(new com.manacommunity.api.model.ConversationParticipant()));
+        when(participantRepository.findByConversationIdAndUserId(50L, 99L))
+                .thenReturn(Optional.empty());
+
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/conversation/50/typing"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(99L, "/topic/conversation/50/typing"), channel)).isNull();
+    }
 }

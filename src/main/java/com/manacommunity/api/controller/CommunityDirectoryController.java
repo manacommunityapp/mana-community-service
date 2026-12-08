@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -37,6 +38,7 @@ public class CommunityDirectoryController {
 
     /** Active leaders for community residents. */
     @GetMapping
+    @Transactional(readOnly = true)
     public ResponseEntity<List<CommunityLeaderResponse>> getActive(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = resolveCommunityId(principal);
@@ -48,6 +50,7 @@ public class CommunityDirectoryController {
     /** Admin view including inactive leaders. */
     @GetMapping("/all")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<CommunityLeaderResponse>> getAll(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = resolveCommunityId(principal);
@@ -58,6 +61,7 @@ public class CommunityDirectoryController {
 
     /** Single leader by id, scoped to the caller's community. */
     @GetMapping("/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<CommunityLeaderResponse> getById(
             @PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(toResponse(findInCallerCommunity(id, principal)));
@@ -65,6 +69,7 @@ public class CommunityDirectoryController {
 
     /** Distinct designation strings used in this community. */
     @GetMapping("/designations")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getDesignations(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = resolveCommunityId(principal);
@@ -95,6 +100,7 @@ public class CommunityDirectoryController {
     /** Add a community leader / office-bearer. */
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    @Transactional
     public ResponseEntity<CommunityLeaderResponse> create(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CommunityLeaderRequest req) {
@@ -119,6 +125,7 @@ public class CommunityDirectoryController {
     /** Update an existing leader entry. */
     @PutMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    @Transactional
     public ResponseEntity<CommunityLeaderResponse> update(
             @PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CommunityLeaderRequest req) {
@@ -143,6 +150,7 @@ public class CommunityDirectoryController {
     /** Toggle active / inactive status. */
     @PutMapping("/{id}/toggle-status")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    @Transactional
     public ResponseEntity<CommunityLeaderResponse> toggleStatus(
             @PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
         CommunityLeader leader = findInCallerCommunity(id, principal);
