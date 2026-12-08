@@ -7,8 +7,10 @@ import com.manacommunity.api.sports.scheduler.*;
 import com.manacommunity.api.sports.controller.*;
 
 import com.manacommunity.api.dto.chat.ChatMessageResponse;
+import com.manacommunity.api.dto.chat.ChatPresenceResponse;
 import com.manacommunity.api.dto.chat.ConversationResponse;
 import com.manacommunity.api.exception.InvalidInputException;
+import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.ChatMessage;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.model.Conversation;
@@ -16,6 +18,7 @@ import com.manacommunity.api.model.ConversationParticipant;
 import com.manacommunity.api.repository.ChatMessageRepository;
 import com.manacommunity.api.repository.ConversationParticipantRepository;
 import com.manacommunity.api.repository.ConversationRepository;
+import com.manacommunity.api.service.ChatPresenceService;
 import com.manacommunity.api.service.ChatService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
@@ -196,5 +199,42 @@ class ChatServiceTest {
         chatService.removeGroupMember(user1, 200L, 20L);
 
         verify(participantRepository).delete(memberToRemove);
+    }
+
+    @Test
+    @DisplayName("Should broadcast typing event to /topic/conversation/{id}/typing and refresh presence")
+    void shouldBroadcastTypingEvent() {
+        ChatPresenceService presenceService = mock(ChatPresenceService.class);
+        chatService.setChatPresenceService(presenceService);
+        when(participantRepository.findByConversationIdAndUserId(100L, 10L)).thenReturn(Optional.of(participant1));
+
+        chatService.sendTyping(10L, 100L, true);
+
+        verify(presenceService).recordHeartbeat(10L);
+        verify(messagingTemplate).convertAndSend(
+                eq("/topic/conversation/100/typing"),
+                eq(new ChatService.ChatTypingEvent(10L, "Alice Smith", true))
+        );
+    }
+
+    @Test
+    @DisplayName("Should allow same-community peer presence lookup and reject cross-community user")
+    void shouldEnforceCommunityOnPresenceLookup() {
+        ChatPresenceService presenceService = mock(ChatPresenceService.class);
+        chatService.setChatPresenceService(presenceService);
+        java.time.Instant now = java.time.Instant.now();
+
+        when(userRepository.findById(20L)).thenReturn(Optional.of(user2));
+        when(presenceService.getPresence(20L)).thenReturn(new ChatPresenceResponse(20L, true, now));
+
+        ChatPresenceResponse sameComm = chatService.getUserPresence(user1, 20L);
+        assertTrue(sameComm.isOnline());
+        assertEquals(now, sameComm.lastSeenAt());
+
+        Community otherCommunity = Community.builder().id(999L).name("Other").build();
+        AppUser outsider = AppUser.builder().id(30L).fullName("Eve").community(otherCommunity).build();
+        when(userRepository.findById(30L)).thenReturn(Optional.of(outsider));
+
+        assertThrows(UnauthorizedActionException.class, () -> chatService.getUserPresence(user1, 30L));
     }
 }

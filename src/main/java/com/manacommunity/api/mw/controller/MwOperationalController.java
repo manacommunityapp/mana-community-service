@@ -24,7 +24,7 @@ public class MwOperationalController {
     private final LoggedInUserService loggedInUserService;
     private final HrEmployeeService employeeService;
 
-    @PostMapping("/orgs/{orgId}/assignments")
+    @PostMapping({"/orgs/{orgId}/assignments", "/{orgId}/assignments"})
     public ResponseEntity<?> createAssignment(
             @PathVariable Long orgId,
             @Valid @RequestBody CreateOperationalAssignmentRequest req,
@@ -34,7 +34,7 @@ public class MwOperationalController {
         return ResponseEntity.ok(assignmentService.createAssignment(orgId, req));
     }
 
-    @PutMapping("/orgs/{orgId}/assignments/{assignmentId}/start")
+    @PutMapping({"/orgs/{orgId}/assignments/{assignmentId}/start", "/{orgId}/assignments/{assignmentId}/start"})
     public ResponseEntity<?> startAssignment(
             @PathVariable Long orgId,
             @PathVariable Long assignmentId,
@@ -44,7 +44,7 @@ public class MwOperationalController {
         return ResponseEntity.ok(assignmentService.startAssignment(orgId, assignmentId));
     }
 
-    @PutMapping("/orgs/{orgId}/assignments/{assignmentId}/complete")
+    @PutMapping({"/orgs/{orgId}/assignments/{assignmentId}/complete", "/{orgId}/assignments/{assignmentId}/complete"})
     public ResponseEntity<?> completeAssignment(
             @PathVariable Long orgId,
             @PathVariable Long assignmentId,
@@ -55,7 +55,7 @@ public class MwOperationalController {
         return ResponseEntity.ok(assignmentService.completeAssignment(orgId, assignmentId, req));
     }
 
-    @GetMapping("/orgs/{orgId}/assignments")
+    @GetMapping({"/orgs/{orgId}/assignments", "/{orgId}/assignments"})
     public ResponseEntity<?> getAssignments(
             @PathVariable Long orgId,
             @RequestParam(required = false) String module,
@@ -66,7 +66,7 @@ public class MwOperationalController {
         return ResponseEntity.ok(assignmentService.getAssignments(orgId, module, status));
     }
 
-    @GetMapping("/orgs/{orgId}/employees/{employeeId}/assignments")
+    @GetMapping({"/orgs/{orgId}/employees/{employeeId}/assignments", "/{orgId}/employees/{employeeId}/assignments"})
     public ResponseEntity<?> getEmployeeAssignments(
             @PathVariable Long orgId,
             @PathVariable Long employeeId,

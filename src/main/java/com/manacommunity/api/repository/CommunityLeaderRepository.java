@@ -1,6 +1,7 @@
 package com.manacommunity.api.repository;
 
 import com.manacommunity.api.model.CommunityLeader;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -11,8 +12,10 @@ import java.util.List;
 @Repository
 public interface CommunityLeaderRepository extends JpaRepository<CommunityLeader, Long> {
 
+    @EntityGraph(attributePaths = {"user", "community"})
     List<CommunityLeader> findByCommunityIdAndIsActiveTrueOrderByDisplayOrderAsc(Long communityId);
 
+    @EntityGraph(attributePaths = {"user", "community"})
     List<CommunityLeader> findByCommunityIdOrderByDisplayOrderAsc(Long communityId);
 
     long countByCommunityIdAndIsActiveTrue(Long communityId);

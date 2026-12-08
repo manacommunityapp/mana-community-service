@@ -2,6 +2,10 @@ package com.manacommunity.api.testing.contract;
 
 import com.manacommunity.api.amenity.controller.AmenityBookingController;
 import com.manacommunity.api.analytics.controller.PilotConfigController;
+import com.manacommunity.api.mw.controller.MwHandoverController;
+import com.manacommunity.api.mw.controller.MwJobsController;
+import com.manacommunity.api.mw.controller.MwOperationalController;
+import com.manacommunity.api.mw.controller.MwWorkforcePoolController;
 import com.manacommunity.api.opsresilience.controller.OpsResilienceController;
 import com.manacommunity.api.release.controller.ReleaseSafetyAndChaosController;
 import com.manacommunity.api.sports.scheduler.SportsLiveScoringController;
@@ -32,7 +36,11 @@ class FrontendBackendContractSyncTest {
                 ReleaseSafetyAndChaosController.class,
                 OpsResilienceController.class,
                 AmenityBookingController.class,
-                SportsLiveScoringController.class
+                SportsLiveScoringController.class,
+                MwJobsController.class,
+                MwHandoverController.class,
+                MwOperationalController.class,
+                MwWorkforcePoolController.class
         )) {
             declaredRoutes.addAll(extractControllerRoutes(ctrl));
         }
@@ -55,7 +63,18 @@ class FrontendBackendContractSyncTest {
                 "POST /api/amenity-booking/cancel/{}",
                 "GET /api/tournament/match/{}/live",
                 "GET /api/tournament/match/{}/events",
-                "POST /api/tournament/match/{}/ball"
+                "POST /api/tournament/match/{}/ball",
+                "GET /api/v1/mw/jobs/{}/listings",
+                "PUT /api/v1/mw/jobs/{}/listings/{}/pause",
+                "PUT /api/v1/mw/jobs/{}/listings/{}/close",
+                "PUT /api/v1/mw/jobs/{}/listings/{}/applications/{}",
+                "POST /api/v1/mw/handover/{}/handovers",
+                "PUT /api/v1/mw/handover/{}/handovers/{}/acknowledge",
+                "POST /api/v1/mw/operational/{}/assignments",
+                "PUT /api/v1/mw/operational/{}/assignments/{}/start",
+                "PUT /api/v1/mw/operational/{}/assignments/{}/complete",
+                "PUT /api/v1/mw/pool/{}/applications/{}",
+                "PUT /api/v1/mw/pool/{}/listings/{}/applications/{}"
         );
 
         for (String expected : requiredContracts) {
@@ -78,6 +97,13 @@ class FrontendBackendContractSyncTest {
             addRoutes(routes, basePaths, "PUT", m.getAnnotation(PutMapping.class) != null ? m.getAnnotation(PutMapping.class).value() : null);
             addRoutes(routes, basePaths, "PATCH", m.getAnnotation(PatchMapping.class) != null ? m.getAnnotation(PatchMapping.class).value() : null);
             addRoutes(routes, basePaths, "DELETE", m.getAnnotation(DeleteMapping.class) != null ? m.getAnnotation(DeleteMapping.class).value() : null);
+            RequestMapping rm = m.getAnnotation(RequestMapping.class);
+            if (rm != null) {
+                RequestMethod[] methods = rm.method().length > 0 ? rm.method() : RequestMethod.values();
+                for (RequestMethod method : methods) {
+                    addRoutes(routes, basePaths, method.name(), rm.value());
+                }
+            }
         }
         return routes;
     }

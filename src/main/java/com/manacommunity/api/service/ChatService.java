@@ -2,10 +2,12 @@ package com.manacommunity.api.service;
 
 import com.manacommunity.api.dto.chat.ChatContactResponse;
 import com.manacommunity.api.dto.chat.ChatMessageResponse;
+import com.manacommunity.api.dto.chat.ChatPresenceResponse;
 import com.manacommunity.api.dto.chat.ConversationResponse;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
+import com.manacommunity.api.security.CommunityMembershipService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.model.ChatMessage;
 import com.manacommunity.api.model.Conversation;
@@ -16,10 +18,11 @@ import com.manacommunity.api.repository.ConversationParticipantRepository;
 import com.manacommunity.api.repository.ConversationRepository;
 
 import com.manacommunity.api.util.HtmlSanitizer;
-import com.manacommunity.api.event.ChatMessageSentEvent;
+import com.manacommunity.platform.websocket.ChatEventRedisPublisher;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,10 +30,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
- * REST-backed 1:1 chat. Conversations are scoped to participants; every read
- * verifies the caller is a member before returning anything.
+ * REST-backed 1:1 and group chat. Conversations are scoped to participants;
+ * every read verifies the caller is a member before returning anything.
  */
 @Service
 @RequiredArgsConstructor
@@ -45,15 +50,56 @@ public class ChatService {
     private final SimpMessagingTemplate messagingTemplate;
     private final MeterRegistry meterRegistry;
 
+    @Autowired(required = false)
+    private ChatPresenceService chatPresenceService;
+
+    @Autowired(required = false)
+    private ChatEventRedisPublisher chatEventRedisPublisher;
+
+    @Autowired(required = false)
+    private CommunityMembershipService communityMembershipService;
+
+    public void setChatPresenceService(ChatPresenceService chatPresenceService) {
+        this.chatPresenceService = chatPresenceService;
+    }
+
+    public void setChatEventRedisPublisher(ChatEventRedisPublisher chatEventRedisPublisher) {
+        this.chatEventRedisPublisher = chatEventRedisPublisher;
+    }
+
     // ── Conversations list ────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
     public List<ConversationResponse> getConversations(AppUser currentUser) {
         List<ConversationParticipant> memberships =
                 participantRepository.findByUserIdOrderByConversationLastMessageAtDesc(currentUser.getId());
-        List<ConversationResponse> result = new ArrayList<>();
+
+        // Pre-resolve direct contacts so presence can be batch-fetched in a single Redis multiGet.
+        List<AppUser> directPartners = new ArrayList<>();
+        Map<Long, AppUser> partnerByConversationId = new java.util.HashMap<>();
         for (ConversationParticipant membership : memberships) {
-            result.add(toConversationResponse(membership, currentUser.getId()));
+            Conversation conv = membership.getConversation();
+            if (!"GROUP".equalsIgnoreCase(conv.getType())) {
+                AppUser partner = participantRepository.findByConversationId(conv.getId()).stream()
+                        .map(ConversationParticipant::getUser)
+                        .filter(u -> !u.getId().equals(currentUser.getId()))
+                        .findFirst()
+                        .orElse(null);
+                if (partner != null) {
+                    directPartners.add(partner);
+                    partnerByConversationId.put(conv.getId(), partner);
+                }
+            }
+        }
+
+        Map<Long, ChatPresenceResponse> presenceMap = resolvePresenceMap(
+                directPartners.stream().map(AppUser::getId).toList());
+
+        List<ConversationResponse> result = new ArrayList<>(memberships.size());
+        for (ConversationParticipant membership : memberships) {
+            AppUser partner = partnerByConversationId.get(membership.getConversation().getId());
+            ChatPresenceResponse presence = partner != null ? presenceMap.get(partner.getId()) : null;
+            result.add(toConversationResponse(membership, currentUser.getId(), partner, presence));
         }
         return result;
     }
@@ -87,7 +133,10 @@ public class ChatService {
         ConversationParticipant membership = participantRepository
                 .findByConversationIdAndUserId(conversation.getId(), currentUser.getId())
                 .orElseThrow(() -> new UnauthorizedActionException("open conversation " + conversation.getId()));
-        return toConversationResponse(membership, currentUser.getId());
+        ChatPresenceResponse presence = chatPresenceService != null
+                ? chatPresenceService.getPresence(other.getId())
+                : null;
+        return toConversationResponse(membership, currentUser.getId(), other, presence);
     }
 
     // ── Messages ──────────────────────────────────────────────────────────
@@ -119,9 +168,12 @@ public class ChatService {
         conversation.setLastMessageAt(message.getCreatedAt());
         conversationRepository.save(conversation);
 
-        // The sender has implicitly read their own message.
+        // The sender has implicitly read their own message and is actively online.
         membership.setLastReadAt(message.getCreatedAt());
         participantRepository.save(membership);
+        if (chatPresenceService != null) {
+            chatPresenceService.recordHeartbeat(currentUser.getId());
+        }
 
         ChatMessageResponse response = toMessageResponse(message);
 
@@ -131,18 +183,16 @@ public class ChatService {
 
         // ── Real-time push ────────────────────────────────────────────────
         // 1. Everyone viewing this thread gets the message instantly.
-        messagingTemplate.convertAndSend("/topic/conversation/" + conversation.getId(), response);
+        publishChatEvent("/topic/conversation/" + conversation.getId(), response);
         // 2. Each participant's client updates its conversation-list row in place
-        //    (last message + unread badge) — no refetch needed. The payload
-        //    carries everything the list needs; senderId lets each client decide
-        //    whether to bump its own unread badge.
+        //    (last message + unread badge) — no refetch needed.
         ChatConversationEvent event = new ChatConversationEvent(
                 conversation.getId(),
                 message.getContent(),
                 message.getCreatedAt(),
                 currentUser.getId());
         for (ConversationParticipant p : participantRepository.findByConversationId(conversation.getId())) {
-            messagingTemplate.convertAndSend("/topic/chat-user/" + p.getUser().getId(), event);
+            publishChatEvent("/topic/chat-user/" + p.getUser().getId(), event);
         }
 
         return response;
@@ -151,6 +201,45 @@ public class ChatService {
     /** Conversation-list update pushed to each participant (replaces a client-side refetch). */
     public record ChatConversationEvent(Long conversationId, String lastMessage,
                                         LocalDateTime lastMessageAt, Long senderId) {}
+
+    /** Typing indicator broadcast to participants subscribed to a conversation thread. */
+    public record ChatTypingEvent(Long userId, String name, boolean typing) {}
+
+    @Transactional(readOnly = true)
+    public void sendTyping(Long userId, Long conversationId, boolean typing) {
+        if (userId == null || conversationId == null) return;
+        ConversationParticipant membership = requireMembership(conversationId, userId);
+        if (chatPresenceService != null) {
+            chatPresenceService.recordHeartbeat(userId);
+        }
+        AppUser sender = membership.getUser();
+        String senderName = sender != null && sender.getFullName() != null ? sender.getFullName() : "Someone";
+        publishChatEvent(
+                "/topic/conversation/" + conversationId + "/typing",
+                new ChatTypingEvent(userId, senderName, typing));
+    }
+
+    @Transactional(readOnly = true)
+    public ChatPresenceResponse getUserPresence(AppUser currentUser, Long targetUserId) {
+        if (targetUserId == null) {
+            throw new InvalidInputException("Target userId is required.");
+        }
+        AppUser target = userRepository.findById(targetUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", "id", String.valueOf(targetUserId)));
+
+        if (!currentUser.getId().equals(targetUserId) && !sharesCommunity(currentUser, target)) {
+            throw new UnauthorizedActionException("view presence for user " + targetUserId);
+        }
+        return chatPresenceService != null
+                ? chatPresenceService.getPresence(targetUserId)
+                : new ChatPresenceResponse(targetUserId, false, null);
+    }
+
+    public ChatPresenceResponse recordHeartbeat(Long userId) {
+        return chatPresenceService != null
+                ? chatPresenceService.recordHeartbeat(userId)
+                : new ChatPresenceResponse(userId, false, null);
+    }
 
     @Transactional
     public void markRead(AppUser currentUser, Long conversationId) {
@@ -166,10 +255,14 @@ public class ChatService {
         if (currentUser.getCommunity() == null) {
             return List.of();
         }
-        return userRepository.findByCommunityId(currentUser.getCommunity().getId()).stream()
+        List<AppUser> peers = userRepository.findByCommunityId(currentUser.getCommunity().getId()).stream()
                 .filter(u -> !u.getId().equals(currentUser.getId()))
                 .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
-                .map(this::toContactResponse)
+                .toList();
+        Map<Long, ChatPresenceResponse> presenceMap = resolvePresenceMap(
+                peers.stream().map(AppUser::getId).toList());
+        return peers.stream()
+                .map(u -> toContactResponse(u, presenceMap.get(u.getId())))
                 .toList();
     }
 
@@ -207,7 +300,7 @@ public class ChatService {
             }
         }
 
-        return toConversationResponse(savedCreator, currentUser.getId());
+        return toConversationResponse(savedCreator, currentUser.getId(), null, null);
     }
 
     @Transactional
@@ -246,18 +339,27 @@ public class ChatService {
                 .orElseThrow(() -> new UnauthorizedActionException("access conversation " + conversationId));
     }
 
-    private ConversationResponse toConversationResponse(ConversationParticipant membership, Long currentUserId) {
+    private ConversationResponse toConversationResponse(
+            ConversationParticipant membership,
+            Long currentUserId,
+            AppUser directPartner,
+            ChatPresenceResponse partnerPresence) {
         Conversation conversation = membership.getConversation();
         boolean isGroup = "GROUP".equalsIgnoreCase(conversation.getType());
 
         ChatContactResponse contact = null;
         if (!isGroup) {
-            contact = participantRepository.findByConversationId(conversation.getId()).stream()
-                    .map(ConversationParticipant::getUser)
-                    .filter(u -> !u.getId().equals(currentUserId))
-                    .findFirst()
-                    .map(this::toContactResponse)
-                    .orElse(null);
+            AppUser partner = directPartner;
+            if (partner == null) {
+                partner = participantRepository.findByConversationId(conversation.getId()).stream()
+                        .map(ConversationParticipant::getUser)
+                        .filter(u -> !u.getId().equals(currentUserId))
+                        .findFirst()
+                        .orElse(null);
+            }
+            if (partner != null) {
+                contact = toContactResponse(partner, partnerPresence);
+            }
         }
 
         LocalDateTime since = membership.getLastReadAt() == null ? EPOCH : membership.getLastReadAt();
@@ -288,15 +390,42 @@ public class ChatService {
         );
     }
 
-    private ChatContactResponse toContactResponse(AppUser user) {
+    private ChatContactResponse toContactResponse(AppUser user, ChatPresenceResponse presence) {
+        boolean isOnline = presence != null && presence.isOnline();
         return new ChatContactResponse(
                 user.getId(),
                 user.getFullName(),
                 mapRole(user.getRole()),
                 getInitials(user.getFullName()),
-                false, // presence is not tracked yet
-                "VERIFIED".equalsIgnoreCase(user.getKycStatus())
+                isOnline,
+                "VERIFIED".equalsIgnoreCase(user.getKycStatus()),
+                presence != null ? presence.lastSeenAt() : null
         );
+    }
+
+    private Map<Long, ChatPresenceResponse> resolvePresenceMap(List<Long> userIds) {
+        if (chatPresenceService == null || userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        return chatPresenceService.getPresenceMap(userIds);
+    }
+
+    private void publishChatEvent(String destination, Object payload) {
+        if (chatEventRedisPublisher != null) {
+            chatEventRedisPublisher.publish(destination, payload);
+        } else {
+            messagingTemplate.convertAndSend(destination, payload);
+        }
+    }
+
+    private boolean sharesCommunity(AppUser currentUser, AppUser target) {
+        if (target.getCommunity() == null) return false;
+        Long targetCommunityId = target.getCommunity().getId();
+        if (communityMembershipService != null) {
+            return communityMembershipService.isUserAuthorizedForCommunity(currentUser.getId(), targetCommunityId);
+        }
+        return currentUser.getCommunity() != null
+                && Objects.equals(currentUser.getCommunity().getId(), targetCommunityId);
     }
 
     private String getInitials(String fullName) {

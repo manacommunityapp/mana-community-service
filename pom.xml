@@ -559,6 +559,20 @@
                         <include>**/testing/contract/PolyglotContractVerifierTest.java</include>
                         <include>**/testing/contract/FrontendBackendContractSyncTest.java</include>
                         <include>**/testing/hardware/SerialPacketChaosHarnessTest.java</include>
+
+                        <!-- 7. P1 Domain Suites (Payments, Interiors, Health/Wearables, Hardware/ANPR/Intercom, Education, DPDP) -->
+                        <include>**/payments/LedgerGatewaySettlementTest.java</include>
+                        <include>**/payments/reconciliation/PaymentReconciliationEngineTest.java</include>
+                        <include>**/serviceplatform/interiors/InteriorMarketplaceLifecycleTest.java</include>
+                        <include>**/healthguard/service/HealthDataServiceTest.java</include>
+                        <include>**/healthguard/service/WearableProviderSyncServiceTest.java</include>
+                        <include>**/parking/anpr/AnprGateServiceTest.java</include>
+                        <include>**/parking/anpr/AnprPlateNormalizerTest.java</include>
+                        <include>**/notification/matrix/IntercomNotificationMatrixTest.java</include>
+                        <include>**/telephony/intercom/VoipIntercomSignalingTest.java</include>
+                        <include>**/unit/UserPrivacySettingsServiceTest.java</include>
+                        <include>**/education/EducationControllersWebMvcTest.java</include>
+                        <include>**/education/EducationModuleFixesTest.java</include>
                     </includes>
                 </configuration>
             </plugin>

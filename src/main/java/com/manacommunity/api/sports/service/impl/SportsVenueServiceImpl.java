@@ -60,23 +60,27 @@ public class SportsVenueServiceImpl implements SportsVenueService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<VenueResponse> getVenuesByCommunityId(Long communityId) {
         return venueRepo.findByCommunityIdOrCommunityIdIsNull(communityId)
                 .stream().map(this::toResponse).toList();
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<VenueResponse> getAllVenues() {
         return venueRepo.findAll().stream().map(this::toResponse).toList();
     }
 
     @Override
+    @Transactional(readOnly = true)
     public SportsVenue getVenueById(Long id) {
         return venueRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Venue", id));
     }
 
     @Override
+    @Transactional(readOnly = true)
     public VenueResponse getVenueResponseById(Long id) {
         return toResponse(getVenueById(id));
     }

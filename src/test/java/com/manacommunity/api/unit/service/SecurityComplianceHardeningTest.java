@@ -7,7 +7,10 @@ import com.manacommunity.api.marketplace.repository.MarketOrderRepository;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.model.Role;
 import com.manacommunity.api.model.RolePermission;
+import com.manacommunity.api.payments.config.CashfreeClientConfig;
 import com.manacommunity.api.payments.config.CashfreeProperties;
+import com.manacommunity.api.payments.config.RazorpayClientConfig;
+import com.manacommunity.api.payments.config.RazorpayProperties;
 import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
 import com.manacommunity.api.payments.service.CashfreePaymentService;
 import com.manacommunity.api.payments.service.PaymentAmountResolver;
@@ -304,6 +307,57 @@ class SecurityComplianceHardeningTest {
         assertThat(expiredOrder.getDeliveryAddress()).isNull();
         verify(orderRepo).save(expiredOrder);
         verify(orderRepo, never()).findAll(Pageable.unpaged());
+    }
+
+    @Test
+    @DisplayName("Payment gateway production guards reject placeholders and test/sandbox endpoints in prod")
+    void paymentGatewayProdGuardsRejectPlaceholdersAndSandbox() {
+        RazorpayProperties rzp = new RazorpayProperties();
+        rzp.setEnabled(true);
+        rzp.setKeyId("rzp_test_placeholder");
+        rzp.setKeySecret("placeholder_secret");
+        rzp.setWebhookSecret("placeholder_webhook_secret");
+
+        assertThatCode(() -> RazorpayClientConfig.validateConfiguration(new String[]{"dev"}, rzp))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> RazorpayClientConfig.validateConfiguration(new String[]{"prod"}, rzp))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("RAZORPAY");
+
+        rzp.setKeyId("rzp_test_1234567890");
+        rzp.setKeySecret("live_secret_value");
+        rzp.setWebhookSecret("live_webhook_value");
+        assertThatThrownBy(() -> RazorpayClientConfig.validateConfiguration(new String[]{"prod"}, rzp))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("rzp_live_");
+
+        rzp.setKeyId("rzp_live_1234567890");
+        assertThatCode(() -> RazorpayClientConfig.validateConfiguration(new String[]{"prod"}, rzp))
+                .doesNotThrowAnyException();
+
+        CashfreeProperties cf = new CashfreeProperties();
+        cf.setEnabled(true);
+        cf.setAppId("TEST_APP_ID_PLACEHOLDER");
+        cf.setSecretKey("TEST_SECRET_PLACEHOLDER");
+        cf.setWebhookSecret("TEST_WEBHOOK_SECRET_PLACEHOLDER");
+        cf.setBaseUrl("https://sandbox.cashfree.com/pg");
+
+        assertThatCode(() -> CashfreeClientConfig.validateConfiguration(new String[]{"test"}, cf))
+                .doesNotThrowAnyException();
+        assertThatThrownBy(() -> CashfreeClientConfig.validateConfiguration(new String[]{"prod"}, cf))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("CASHFREE");
+
+        cf.setAppId("cf_live_app_1");
+        cf.setSecretKey("cf_live_secret_1");
+        cf.setWebhookSecret("cf_live_webhook_1");
+        assertThatThrownBy(() -> CashfreeClientConfig.validateConfiguration(new String[]{"prod"}, cf))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("CASHFREE_BASE_URL");
+
+        cf.setBaseUrl("https://api.cashfree.com/pg");
+        assertThatCode(() -> CashfreeClientConfig.validateConfiguration(new String[]{"prod"}, cf))
+                .doesNotThrowAnyException();
     }
 
     private static String signCashfree(String payload, String timestamp, String secret) throws Exception {

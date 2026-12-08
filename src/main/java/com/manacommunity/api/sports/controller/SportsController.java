@@ -50,6 +50,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Collections;
@@ -87,6 +88,7 @@ public class SportsController {
     private final com.manacommunity.api.sports.service.SportsEventPhaseService phaseService;
 
     @GetMapping("/meta")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsMetaResponse>> getAllSports(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
@@ -214,6 +216,7 @@ public class SportsController {
     }
 
     @PostMapping("/events")
+    @Transactional
     public ResponseEntity<SportsEventResponse> createSportsEvent(
             @Valid @RequestBody SportsEventRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -228,6 +231,7 @@ public class SportsController {
     }
 
     @PutMapping("/events/{id}/status")
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateStatus(
             @PathVariable Long id, @RequestParam String status,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -237,6 +241,7 @@ public class SportsController {
     }
 
     @PutMapping("/events/batch/status")
+    @Transactional
     public ResponseEntity<List<SportsEventResponse>> batchUpdateStatus(
             @Valid @RequestBody SportsBatchStatusRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -247,6 +252,7 @@ public class SportsController {
     }
 
     @PostMapping("/events/batch/status")
+    @Transactional
     public ResponseEntity<List<SportsEventResponse>> batchUpdateStatusPost(
             @Valid @RequestBody SportsBatchStatusRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -254,6 +260,7 @@ public class SportsController {
     }
 
     @PutMapping("/events/{id}/captain-nominations")
+    @Transactional
     public ResponseEntity<SportsEventResponse> toggleCaptainNominations(
             @PathVariable Long id,
             @RequestParam boolean open,
@@ -264,6 +271,7 @@ public class SportsController {
     }
 
     @PutMapping("/tournaments/{id}")
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateTournament(
             @PathVariable Long id, @RequestBody SportsTournamentRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -280,6 +288,7 @@ public class SportsController {
     }
 
     @PutMapping("/events/{id}")
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateSportsEvent(
             @PathVariable Long id, @Valid @RequestBody SportsEventRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -330,6 +339,7 @@ public class SportsController {
     }
 
     @GetMapping("/events/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsEventResponse> getEventById(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -350,6 +360,7 @@ public class SportsController {
     }
 
     @GetMapping("/tournaments/{id}")
+    @Transactional(readOnly = true)
     public ResponseEntity<?> getTournamentById(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -367,11 +378,13 @@ public class SportsController {
     }
 
     @GetMapping("/events/by-uuid/{uuid}")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsEventResponse> getEventByUuid(@PathVariable java.util.UUID uuid) {
         return ResponseEntity.ok(toEnrichedEventResponse(eventService.getEventByUuid(uuid)));
     }
 
     @GetMapping({"/events/{uuidOrId}/registration-details", "/events/by-uuid/{uuidOrId}/registration-details"})
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsEventRegistrationDetailsResponse> getRegistrationDetails(
             @PathVariable String uuidOrId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -417,6 +430,7 @@ public class SportsController {
     }
 
     @PutMapping({"/events/{id}/committee", "/tournaments/{id}/committee"})
+    @Transactional
     public ResponseEntity<SportsEventResponse> updateCommittee(
             @PathVariable Long id,
             @RequestBody List<Long> committeeIds,
@@ -427,6 +441,7 @@ public class SportsController {
     }
 
     @GetMapping({"/event-list-map", "/tournament-list-map"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getTournamentMap(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -436,6 +451,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/open", "/tournaments/open"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getOpenTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -449,6 +465,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/open-all", "/tournaments/open-all"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getAllOpenTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
@@ -463,6 +480,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/closed", "/tournaments/closed"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getClosedTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
@@ -477,6 +495,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/completed", "/tournaments/completed"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getCompletedTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
@@ -491,6 +510,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/mine", "/tournaments/mine"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getMyTournaments(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_EVENT_REGISTRATIONS);
@@ -499,6 +519,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/all", "/tournaments/all", "/tournaments"})
+    @Transactional(readOnly = true)
     public ResponseEntity<PagedResponse<SportsEventResponse>> getAllTournaments(
             @RequestParam(required = false) String sport,
             @RequestParam(required = false) String status,
@@ -529,6 +550,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/community", "/tournaments/community"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsEventResponse>> getCommunityTournaments(
             @RequestParam(required = false, defaultValue = "false") boolean includeInactive,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -546,6 +568,7 @@ public class SportsController {
     }
 
     @GetMapping("/community-residents/{residentId}/family-members")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsCommunityFamilyMemberResponse>> getCommunityResidentFamilyMembers(
             @PathVariable Long residentId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -578,6 +601,7 @@ public class SportsController {
     }
 
     @PostMapping("/register")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> register(
             @Valid @RequestBody RegistrationRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -594,6 +618,7 @@ public class SportsController {
     }
 
     @PostMapping("/register-others")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> registerOthers(
             @Valid @RequestBody RegistrationRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -605,6 +630,7 @@ public class SportsController {
     }
 
     @PostMapping("/register-team")
+    @Transactional
     public ResponseEntity<List<SportsRegistrationResponse>> registerTeam(
             @Valid @RequestBody TeamRegistrationRequest teamReq,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -654,6 +680,7 @@ public class SportsController {
     }
 
     @GetMapping("/events/{eventId}/registration-status")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getMyRegistrationStatus(
             @PathVariable Long eventId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -675,6 +702,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/{eventId}/registrations", "/tournaments/{eventId}/registrations"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getTournamentRegistrations(
             @PathVariable Long eventId,
             @RequestParam(required = false, defaultValue = "false") boolean latestOnly,
@@ -688,6 +716,7 @@ public class SportsController {
     }
 
     @GetMapping({"/tournaments/{tournamentId}/all-registrations", "/events/registrations/batch"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getAllTournamentRegistrations(
             @PathVariable(required = false) Long tournamentId,
             @RequestParam(required = false) List<Long> eventIds,
@@ -706,6 +735,7 @@ public class SportsController {
     }
 
     @GetMapping({"/events/{eventId}/registrations/{registrationId}/history", "/tournaments/{eventId}/registrations/{registrationId}/history"})
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getRegistrationHistory(
             @PathVariable Long eventId,
             @PathVariable Long registrationId,
@@ -716,6 +746,7 @@ public class SportsController {
     }
 
     @GetMapping("/registrations/mine")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getMyRegistrations(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_EVENT_REGISTRATIONS);
@@ -725,6 +756,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/confirm")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> confirmRegistration(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -734,6 +766,7 @@ public class SportsController {
     }
 
     @PatchMapping("/registrations/{id}/seed")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> setRegistrationSeed(
             @PathVariable Long id,
             @RequestParam(required = false) Integer seed,
@@ -744,6 +777,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/reject")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> rejectRegistration(
             @PathVariable Long id,
             @RequestParam(required = false) String reason,
@@ -754,6 +788,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/nominate")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> nominateCaptain(
             @PathVariable Long id,
             @RequestParam boolean nominate,
@@ -767,6 +802,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/confirm-captain")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> confirmCaptain(
             @PathVariable Long id,
             @RequestParam boolean confirm,
@@ -777,6 +813,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/partner-confirm")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> respondToPartnerInvitation(
             @PathVariable Long id,
             @RequestParam boolean accept,
@@ -789,6 +826,7 @@ public class SportsController {
     }
 
     @PutMapping("/registrations/{id}/nominate-partner")
+    @Transactional
     public ResponseEntity<SportsRegistrationResponse> nominatePartner(
             @PathVariable Long id,
             @RequestParam(required = false) Long partnerUserId,
@@ -802,6 +840,7 @@ public class SportsController {
     }
 
     @GetMapping("/registrations/partner-invitations")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsRegistrationResponse>> getPartnerInvitations(
             @RequestParam(required = false) SportsEventRegistration.PartnerConfirmationStatus status,
             @AuthenticationPrincipal UserPrincipal principal) {
