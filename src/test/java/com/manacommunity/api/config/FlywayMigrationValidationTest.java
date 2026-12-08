@@ -137,6 +137,19 @@ class FlywayMigrationValidationTest {
                 "See FlywayConfig.effectiveOutOfOrder for details.");
         assertEquals(Boolean.TRUE, flyway.get("validate-on-migrate"),
                 "spring.flyway.validate-on-migrate must be true in production");
+
+        Map<String, Object> app = getSubMap(config, "app");
+        assertNotNull(app, "app section missing in application-prod.yaml");
+        Map<String, Object> appFlyway = getSubMap(app, "flyway");
+        assertNotNull(appFlyway, "app.flyway section missing in application-prod.yaml");
+        String repairSetting = String.valueOf(appFlyway.get("repair-on-startup"));
+        assertFalse("true".equalsIgnoreCase(repairSetting) || repairSetting.endsWith(":true}"),
+                "app.flyway.repair-on-startup must default to false in production (found: " + repairSetting + ")");
+
+        Map<String, Object> audit = getSubMap(app, "audit");
+        assertNotNull(audit, "app.audit section missing in application-prod.yaml");
+        assertEquals("${APP_AUDIT_HMAC_SECRET}", String.valueOf(audit.get("hmac-secret")),
+                "CRITICAL: app.audit.hmac-secret in application-prod.yaml must require APP_AUDIT_HMAC_SECRET with no fallback");
     }
 
     @Test
@@ -172,6 +185,13 @@ class FlywayMigrationValidationTest {
                 "Base spring.flyway.out-of-order must be false");
         assertEquals(Boolean.TRUE, flyway.get("validate-on-migrate"),
                 "Base spring.flyway.validate-on-migrate must be true");
+
+        Map<String, Object> app = getSubMap(config, "app");
+        if (app != null && getSubMap(app, "flyway") != null) {
+            String repairSetting = String.valueOf(getSubMap(app, "flyway").get("repair-on-startup"));
+            assertFalse("true".equalsIgnoreCase(repairSetting) || repairSetting.endsWith(":true}"),
+                    "Base app.flyway.repair-on-startup must default to false (found: " + repairSetting + ")");
+        }
     }
 
     @SuppressWarnings("unchecked")

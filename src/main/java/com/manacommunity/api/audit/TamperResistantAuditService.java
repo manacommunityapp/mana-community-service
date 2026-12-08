@@ -70,15 +70,19 @@ public class TamperResistantAuditService {
     }
 
     void validateHmacSecret(String[] activeProfiles) {
+        validateHmacSecret(activeProfiles, hmacSecret);
+    }
+
+    static void validateHmacSecret(String[] activeProfiles, String secret) {
         boolean isDevProfile = activeProfiles == null
                 || activeProfiles.length == 0
                 || Arrays.stream(activeProfiles).anyMatch(DEV_PROFILES::contains);
         if (isDevProfile) {
             return;
         }
-        if (hmacSecret == null || hmacSecret.isBlank()
-                || DEFAULT_WEAK_HMAC_SECRET.equals(hmacSecret)
-                || hmacSecret.getBytes(StandardCharsets.UTF_8).length < 32) {
+        if (secret == null || secret.isBlank()
+                || DEFAULT_WEAK_HMAC_SECRET.equals(secret)
+                || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
             throw new IllegalStateException(
                     "APP_AUDIT_HMAC_SECRET (app.audit.hmac-secret) must be configured with a strong >= 32-byte secret outside dev/test/local profiles");
         }

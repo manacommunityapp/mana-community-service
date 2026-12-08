@@ -17,8 +17,8 @@ Environment=SPRING_PROFILES_ACTIVE=prod
 # or in /etc/mana-community/env. Never commit real secrets to git.
 EnvironmentFile=-/etc/mana-community/env
 
-# JASYPT_ENCRYPTOR_PASSWORD is read from /etc/mana-community/env
-# and used to decrypt ENC(...) values in config at startup.
+# JASYPT_ENCRYPTOR_PASSWORD and APP_AUDIT_HMAC_SECRET (strong >= 32-byte key)
+# are read from /etc/mana-community/env at startup.
 #
 # Memory: this host is a 2GB instance shared with PostgreSQL and Redis
 # (see postgresql.service dependency above and deploy-backend.sh's Redis
