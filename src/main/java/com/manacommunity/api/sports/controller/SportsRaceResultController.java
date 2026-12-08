@@ -23,7 +23,7 @@ public class SportsRaceResultController {
     private final com.manacommunity.api.sports.service.SportsFeedService feedService;
 
     @PostMapping("/result")
-    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<SportsRaceResultResponse> recordResult(@Valid @RequestBody SportsRaceResultRequest request) {
         log.info("Recording race result matchId={}", request.matchId());
         SportsRaceResultResponse response = raceService.recordResult(request);
@@ -50,7 +50,7 @@ public class SportsRaceResultController {
     }
 
     @PostMapping("/{matchId}/recalculate-ranks")
-    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<List<SportsRaceResultResponse>> recalculateRanks(@PathVariable Long matchId) {
         log.info("Recalculating race ranks matchId={}", matchId);
         raceService.updateRanks(matchId);
@@ -58,7 +58,7 @@ public class SportsRaceResultController {
     }
 
     @PostMapping("/{matchId}/complete")
-    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<Void> completeRace(@PathVariable Long matchId) {
         log.info("Completing race matchId={}", matchId);
         raceService.completeRace(matchId);

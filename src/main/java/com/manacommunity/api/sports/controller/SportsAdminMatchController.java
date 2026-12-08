@@ -50,6 +50,9 @@ public class SportsAdminMatchController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsProperties sqsProperties;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsScoringAuthorizationService scoringAuthorizationService;
+
     @GetMapping("/matches")
     public ResponseEntity<PagedResponse<SportsMatchResponse>> getMatches(
             @RequestParam(required = false) String status,
@@ -106,12 +109,16 @@ public class SportsAdminMatchController {
     }
 
     @PutMapping("/matches/{matchId}/status")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<SportsMatchResponse> updateMatchStatus(
             @PathVariable Long matchId,
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
-        loggedInUserService.resolve(principal);
+        AppUser actor = loggedInUserService.resolve(principal);
+        if (scoringAuthorizationService != null && actor != null) {
+            scoringAuthorizationService.validateScorerForMatch(matchId, actor.getId());
+        }
         SportsTournamentMatch match = matchRepo.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("Match", matchId));
         String statusStr = body.get("status");

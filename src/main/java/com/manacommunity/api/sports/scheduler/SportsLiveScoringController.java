@@ -120,7 +120,7 @@ public class SportsLiveScoringController {
         liveScoreCacheService.setLiveSnapshot(matchId, state);
         SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "BALL_SCORED", response, state);
         redisPublisher.publishEvent(delta, matchId);
-        return response;
+        return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
     }
 
     @PostMapping("/api/tournament/match/{matchId}/undo")
@@ -136,7 +136,7 @@ public class SportsLiveScoringController {
         liveScoreCacheService.setLiveSnapshot(matchId, state);
         SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "UNDO_BALL", response, state);
         redisPublisher.publishEvent(delta, matchId);
-        return response;
+        return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
     }
 
     private SportsMatchDeltaEvent buildDeltaEvent(Long matchId, String eventType, BallEventResponse ball, SportsLiveMatchStateResponse state) {
