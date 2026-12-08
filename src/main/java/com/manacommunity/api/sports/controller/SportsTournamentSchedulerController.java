@@ -23,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
 import java.util.Collections;
@@ -512,6 +513,7 @@ public class SportsTournamentSchedulerController {
      */
     @PostMapping("/{configId}/swiss/next-round")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<List<SportsMatchResponse>> nextSwissRound(@PathVariable Long configId) {
         log.info("Generating next Swiss round configId={}", configId);
         return ResponseEntity.ok(
@@ -524,6 +526,7 @@ public class SportsTournamentSchedulerController {
      */
     @PutMapping("/match/{matchId}/reschedule")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<SportsMatchResponse> rescheduleMatch(
             @PathVariable Long matchId,
             @Valid @RequestBody SportsRescheduleRequest req) {
@@ -598,6 +601,7 @@ public class SportsTournamentSchedulerController {
      */
     @PostMapping("/{configId}/manual/matches")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SUPER_ADMIN')")
+    @Transactional
     public ResponseEntity<SportsMatchResponse> scheduleManualMatch(
             @PathVariable Long configId,
             @Valid @RequestBody SportsMatchScheduleRequest req) {
@@ -624,6 +628,7 @@ public class SportsTournamentSchedulerController {
      * Draft fixtures are hidden from non-admin players.
      */
     @GetMapping("/{configId}/matches")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsMatchResponse>> getMatches(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {

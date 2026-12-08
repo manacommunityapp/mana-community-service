@@ -39,8 +39,10 @@ public interface SportsTournamentMatchRepository extends JpaRepository<SportsTou
     List<SportsTournamentMatch> findDueForReminder(@Param("now") LocalDateTime now,
                                              @Param("cutoff") LocalDateTime cutoff);
 
+    @EntityGraph(attributePaths = {"config", "teamA", "teamB", "venue", "court", "winner"})
     List<SportsTournamentMatch> findByConfigIdOrderByScheduledAt(Long configId);
 
+    @EntityGraph(attributePaths = {"config", "teamA", "teamB", "venue", "court", "winner"})
     List<SportsTournamentMatch> findByConfigId(Long configId);
 
     @Query("SELECT m FROM SportsTournamentMatch m WHERE m.config.id=:cid AND m.roundNumber=:rn ORDER BY m.matchNumber")

@@ -270,4 +270,18 @@ class MultiCommunityPersonaAndSwitchTest {
                 new MockHttpServletResponse()
         )).isInstanceOf(AccessDeniedException.class);
     }
+
+    @Test
+    @DisplayName("GET /api/auth/communities eagerly fetches user community via findByIdWithCommunity")
+    void getMyCommunitiesUsesFindByIdWithCommunity() {
+        UserPrincipal initialPrincipal = new UserPrincipal(
+                42L, "karthik@example.com", "encoded",
+                List.of(new SimpleGrantedAuthority("ROLE_OWNER")), multiUser, 101L);
+
+        var resp = authController.getMyCommunities(initialPrincipal);
+        assertThat(resp.getStatusCode().is2xxSuccessful()).isTrue();
+        assertThat(resp.getBody()).containsEntry("userId", 42L);
+        assertThat(resp.getBody()).containsEntry("activeCommunityId", 101L);
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.atLeastOnce()).findByIdWithCommunity(42L);
+    }
 }
