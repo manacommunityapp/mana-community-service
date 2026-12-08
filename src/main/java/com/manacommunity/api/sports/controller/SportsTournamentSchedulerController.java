@@ -170,6 +170,7 @@ public class SportsTournamentSchedulerController {
      * Draft configs are only returned to admins and sports admins.
      */
     @GetMapping("/configs")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentConfigResponse>> getConfigs(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -186,6 +187,7 @@ public class SportsTournamentSchedulerController {
      * Returns all participating teams for a tournament config.
      */
     @GetMapping("/{configId}/teams")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getConfigTeams(@PathVariable Long configId) {
         log.info("Fetching teams for tournament configId={}", configId);
         return ResponseEntity.ok(schedulerService.getConfigTeams(configId));
@@ -319,6 +321,7 @@ public class SportsTournamentSchedulerController {
      * Returns all tournaments for the current community for dropdown selection.
      */
     @GetMapping("/tournaments")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getTournamentsForDropdown(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -402,6 +405,7 @@ public class SportsTournamentSchedulerController {
      * Draft schedules are not exposed to non-admin players.
      */
     @GetMapping("/{configId}/schedule")
+    @Transactional(readOnly = true)
     public ResponseEntity<SportsTournamentScheduleResponse> getSchedule(
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -425,6 +429,7 @@ public class SportsTournamentSchedulerController {
      * Draft tournaments are filtered out for non-admin residents.
      */
     @GetMapping
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsTournamentConfig>> list(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
