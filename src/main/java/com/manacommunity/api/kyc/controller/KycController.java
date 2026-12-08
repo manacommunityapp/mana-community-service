@@ -28,7 +28,7 @@ public class KycController {
     private final KycIdNumberProtector idNumberProtector;
     private final LoggedInUserService loggedInUserService;
 
-    @GetMapping("/status")
+    @GetMapping({"/status", "/my-status"})
     public ResponseEntity<ApiResponse<KycVerificationRequest>> getStatus(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -52,6 +52,16 @@ public class KycController {
     public ResponseEntity<ApiResponse<KycVerificationRequest>> verifyAadhaar(
             @RequestBody AadhaarVerifyRequest req) {
         KycVerificationRequest result = kycService.verifyAadhaarOtp(req.getRequestId(), req.getOtp());
+        String message = "VERIFIED".equals(result.getStatus()) ? "KYC verified" : "OTP verification failed";
+        return ResponseEntity.ok(ApiResponse.ok(result, message));
+    }
+
+    @PostMapping("/{requestId}/verify-otp")
+    public ResponseEntity<ApiResponse<KycVerificationRequest>> verifyAadhaarByPath(
+            @PathVariable Long requestId,
+            @RequestBody java.util.Map<String, String> body) {
+        String otp = body != null ? body.get("otp") : null;
+        KycVerificationRequest result = kycService.verifyAadhaarOtp(requestId, otp);
         String message = "VERIFIED".equals(result.getStatus()) ? "KYC verified" : "OTP verification failed";
         return ResponseEntity.ok(ApiResponse.ok(result, message));
     }
@@ -107,7 +117,7 @@ public class KycController {
         return ResponseEntity.ok(ApiResponse.ok(kycService.getPendingReviews(communityId)));
     }
 
-    @PutMapping("/{id}/approve")
+    @RequestMapping(value = "/{id}/approve", method = {RequestMethod.PUT, RequestMethod.POST})
     @PreAuthorize("hasAnyRole('FACILITY_MANAGER','ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<KycVerificationRequest>> approve(
             @PathVariable Long id,
@@ -117,7 +127,7 @@ public class KycController {
         return ResponseEntity.ok(ApiResponse.ok(result, "KYC approved"));
     }
 
-    @PutMapping("/{id}/reject")
+    @RequestMapping(value = "/{id}/reject", method = {RequestMethod.PUT, RequestMethod.POST})
     @PreAuthorize("hasAnyRole('FACILITY_MANAGER','ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<KycVerificationRequest>> reject(
             @PathVariable Long id,

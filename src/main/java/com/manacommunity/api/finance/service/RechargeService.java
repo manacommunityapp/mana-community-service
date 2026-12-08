@@ -1,6 +1,7 @@
 package com.manacommunity.api.finance.service;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.finance.controller.RechargeController.MobileOperatorDto;
 import com.manacommunity.api.finance.controller.RechargeController.RechargeInitiateRequest;
 import com.manacommunity.api.finance.controller.RechargeController.RechargePlanDto;
 import com.manacommunity.api.finance.controller.RechargeController.RechargeResponse;
@@ -64,6 +65,18 @@ public class RechargeService {
         "BSNL", BSNL_PLANS,
         "MTNL", MTNL_PLANS
     );
+
+    private static final List<MobileOperatorDto> OPERATOR_CATALOGUE = List.of(
+        MobileOperatorDto.builder().id("JIO").name("Reliance Jio").shortName("Jio").icon("🔵").logoColor("#0066CC").circles(List.of("All India")).build(),
+        MobileOperatorDto.builder().id("AIRTEL").name("Bharti Airtel").shortName("Airtel").icon("🔴").logoColor("#E40000").circles(List.of("All India")).build(),
+        MobileOperatorDto.builder().id("VI").name("Vi (Vodafone Idea)").shortName("Vi").icon("🟣").logoColor("#EE0066").circles(List.of("All India")).build(),
+        MobileOperatorDto.builder().id("BSNL").name("BSNL").shortName("BSNL").icon("🟢").logoColor("#1B6CA8").circles(List.of("All India")).build(),
+        MobileOperatorDto.builder().id("MTNL").name("MTNL").shortName("MTNL").icon("⚫").logoColor("#333333").circles(List.of("Mumbai", "Delhi")).build()
+    );
+
+    public List<MobileOperatorDto> getOperators() {
+        return OPERATOR_CATALOGUE;
+    }
 
     public List<RechargePlanDto> getPlans(String operatorId) {
         String key = operatorId != null ? operatorId.trim().toUpperCase() : "JIO";

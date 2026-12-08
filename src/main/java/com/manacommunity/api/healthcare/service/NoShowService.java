@@ -37,6 +37,17 @@ public class NoShowService {
         return repo.save(ns);
     }
 
+    @Transactional
+    public AppointmentNoShow confirmNoShow(Long id, Long reviewedBy, BigDecimal fee) {
+        AppointmentNoShow ns = repo.findById(id).orElseThrow();
+        ns.setFeeWaived(false);
+        if (fee != null) {
+            ns.setFeeCharged(fee);
+        }
+        ns.setReviewedBy(reviewedBy);
+        return repo.save(ns);
+    }
+
     public List<AppointmentNoShow> getByCommunity(Long communityId) {
         return repo.findByCommunityIdOrderByNoShowAtDesc(communityId);
     }

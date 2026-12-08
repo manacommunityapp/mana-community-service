@@ -84,7 +84,7 @@ public class FoodDiningController {
         return ResponseEntity.ok(diningReservationService.updateStatus(communityId, id, status));
     }
 
-    @PostMapping("/reservations/{id}/check-in")
+    @RequestMapping(value = "/reservations/{id}/check-in", method = {RequestMethod.POST, RequestMethod.PUT})
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','FOOD_ADMIN') or hasAnyAuthority('Manage Food Dining')")
     public ResponseEntity<?> checkIn(
             @PathVariable Long id,
@@ -94,7 +94,7 @@ public class FoodDiningController {
         return ResponseEntity.ok(diningReservationService.checkIn(communityId, id));
     }
 
-    @PostMapping("/reservations/{id}/cancel")
+    @RequestMapping(value = "/reservations/{id}/cancel", method = {RequestMethod.POST, RequestMethod.PUT})
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','FOOD_ADMIN','USER','RESIDENT') or hasAnyAuthority('Manage Food Dining')")
     public ResponseEntity<?> cancel(
             @PathVariable Long id,
@@ -122,7 +122,7 @@ public class FoodDiningController {
         return ResponseEntity.ok(diningReservationService.joinWaitlist(communityId, request, user));
     }
 
-    @GetMapping("/waitlist/{restaurantId}")
+    @GetMapping({"/waitlist/{restaurantId}", "/waitlist/restaurant/{restaurantId}"})
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','FOOD_ADMIN','USER','RESIDENT') or hasAnyAuthority('View Food Dining', 'Manage Food Dining')")
     public ResponseEntity<?> getWaitlist(
             @PathVariable Long restaurantId,

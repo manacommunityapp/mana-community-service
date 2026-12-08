@@ -69,7 +69,7 @@ public class FoodCommunityKitchenController {
         return ResponseEntity.ok(communityKitchenService.createMenu(communityId, id, request));
     }
 
-    @PostMapping("/book")
+    @PostMapping({"/book", "/bookings"})
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','FOOD_ADMIN','USER','RESIDENT') or hasAnyAuthority('Manage Food Community Kitchen', 'View Food Community Kitchen')")
     public ResponseEntity<?> bookMeal(@AuthenticationPrincipal UserPrincipal principal,
                                       @RequestBody Map<String, Object> request) {
@@ -78,7 +78,7 @@ public class FoodCommunityKitchenController {
         return ResponseEntity.ok(communityKitchenService.bookMeal(communityId, request, user));
     }
 
-    @GetMapping("/my-bookings")
+    @GetMapping({"/my-bookings", "/bookings/mine"})
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','FOOD_ADMIN','USER','RESIDENT') or hasAnyAuthority('View Food Community Kitchen', 'Manage Food Community Kitchen')")
     public ResponseEntity<?> getMyBookings(@AuthenticationPrincipal UserPrincipal principal,
                                            @RequestParam(defaultValue = "0") int page,
@@ -88,12 +88,16 @@ public class FoodCommunityKitchenController {
         return ResponseEntity.ok(communityKitchenService.getMyBookings(communityId, user != null ? user.getId() : null, PageRequest.of(page, size)));
     }
 
-    @PostMapping("/verify-token")
+    @PostMapping({"/verify-token", "/bookings/{bookingId}/verify"})
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','FOOD_ADMIN') or hasAnyAuthority('Manage Food Community Kitchen')")
     public ResponseEntity<?> verifyToken(@AuthenticationPrincipal UserPrincipal principal,
+                                         @PathVariable(required = false) Long bookingId,
                                          @RequestBody Map<String, Object> request) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user != null && user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if (bookingId != null && !request.containsKey("bookingId")) {
+            request.put("bookingId", bookingId);
+        }
         return ResponseEntity.ok(communityKitchenService.verifyToken(communityId, request));
     }
 }

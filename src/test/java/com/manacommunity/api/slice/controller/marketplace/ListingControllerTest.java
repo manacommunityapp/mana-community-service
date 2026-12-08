@@ -11,26 +11,20 @@ import com.manacommunity.api.marketplace.dto.MarketListingRequest;
 import com.manacommunity.api.marketplace.dto.MarketListingResponse;
 import com.manacommunity.api.marketplace.entity.MarketListing;
 import com.manacommunity.api.marketplace.service.MarketListingService;
-import com.manacommunity.api.repository.RolePermissionRepository;
-import com.manacommunity.api.security.JwtTokenProvider;
+import com.manacommunity.api.support.BaseWebMvcTest;
 import com.manacommunity.api.support.TestDataBuilder;
 import com.manacommunity.api.support.WithMockUserPrincipal;
 import com.manacommunity.api.user.model.AppUser;
-import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.web.servlet.MockMvc;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -43,22 +37,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(MarketListingController.class)
-@ActiveProfiles("test")
 @DisplayName("MarketListingController")
-class ListingControllerTest {
-
-    @Autowired MockMvc mockMvc;
-    @Autowired ObjectMapper objectMapper;
+class ListingControllerTest extends BaseWebMvcTest {
 
     @MockitoBean MarketListingService listingService;
     @MockitoBean LoggedInUserService loggedInUserService;
-    @MockitoBean JwtTokenProvider jwtTokenProvider;
-    @MockitoBean AppUserRepository appUserRepository;
-    @MockitoBean RolePermissionRepository rolePermissionRepository;
-
-    private String toJson(Object obj) throws Exception {
-        return objectMapper.writeValueAsString(obj);
-    }
 
     private MarketListingResponse sampleResponse() {
         return MarketListingResponse.builder()

@@ -26,8 +26,17 @@ public class AdCampaignEntity {
     @Column(name = "campaign_id", nullable = false, unique = true)
     private UUID campaignId;
 
+    @Column(name = "advertiser_id")
+    private UUID advertiserId;
+
     @Column(name = "tenant_id", nullable = false)
     private Long tenantId = 0L;
+
+    @Column(name = "objective", nullable = false, length = 50)
+    private String objective = "AWARENESS";
+
+    @Column(name = "brief_summary", columnDefinition = "TEXT")
+    private String briefSummary;
 
     @Column(name = "brand_id", nullable = false, length = 100)
     private String brandId;

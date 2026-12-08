@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/healthcare/diagnostics-sla")
+@RequestMapping({"/api/healthcare/diagnostics-sla", "/api/healthcare/diagnostics"})
 @RequiredArgsConstructor
 public class DiagnosticsSlaController {
 
@@ -37,13 +37,34 @@ public class DiagnosticsSlaController {
         return ResponseEntity.ok(slaService.escalate(id, body.get("notes")));
     }
 
+    @PutMapping("/{id}/status")
+    public ResponseEntity<DiagnosticsSla> updateStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body) {
+        String status = body != null ? body.get("status") : null;
+        String notesOrUrl = body != null ? (body.get("resultsUrl") != null ? body.get("resultsUrl") : body.get("notes")) : null;
+        return ResponseEntity.ok(slaService.updateStatus(id, status, notesOrUrl));
+    }
+
     @GetMapping
     public ResponseEntity<List<DiagnosticsSla>> list(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(slaService.getByCommunity(principal.getCommunityId()));
     }
 
-    @GetMapping("/breaches")
-    public ResponseEntity<List<DiagnosticsSla>> breaches(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(slaService.getBreaches(principal.getCommunityId()));
+    @GetMapping({"/breaches", "/breached"})
+    public ResponseEntity<List<DiagnosticsSla>> breaches(
+            @RequestParam(required = false) Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long scopedCid = (principal != null && principal.getCommunityId() != null)
+                ? principal.getCommunityId()
+                : communityId;
+        return ResponseEntity.ok(slaService.getBreaches(scopedCid));
+    }
+
+    @GetMapping("/patient/{patientId}")
+    public ResponseEntity<List<DiagnosticsSla>> forPatient(
+            @PathVariable Long patientId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(slaService.getByPatient(principal.getCommunityId(), patientId));
     }
 }

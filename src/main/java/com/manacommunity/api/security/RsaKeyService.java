@@ -58,7 +58,7 @@ public class RsaKeyService {
     @PostConstruct
     public void init() {
         try {
-            if (!keyStorePath.isBlank()) {
+            if (keyStorePath != null && !keyStorePath.isBlank()) {
                 Path dir = Path.of(keyStorePath);
                 Path privFile = dir.resolve(PRIVATE_KEY_FILE);
                 Path pubFile  = dir.resolve(PUBLIC_KEY_FILE);

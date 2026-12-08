@@ -32,12 +32,23 @@ public class NoShowController {
         ));
     }
 
-    @PutMapping("/{id}/waive")
+    @PutMapping({"/{id}/waive", "/{id}/excuse"})
     public ResponseEntity<AppointmentNoShow> waive(
             @PathVariable Long id,
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(noShowService.waiveFee(id, principal.getUserId(), body.get("reason")));
+    }
+
+    @PutMapping("/{id}/confirm")
+    public ResponseEntity<AppointmentNoShow> confirm(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        BigDecimal fee = (body != null && body.get("fee") != null)
+                ? new BigDecimal(body.get("fee").toString())
+                : null;
+        return ResponseEntity.ok(noShowService.confirmNoShow(id, principal.getUserId(), fee));
     }
 
     @GetMapping

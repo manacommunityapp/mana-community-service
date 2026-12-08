@@ -234,12 +234,12 @@ public class ParkingController {
         throw unavailable("Parking marketplace storage is not configured");
     }
 
-    @PostMapping("/marketplace/book")
+    @PostMapping({"/marketplace/book", "/marketplace/bookings"})
     public ResponseEntity<Map<String, Object>> bookMarketplaceListing(@RequestBody Map<String, Object> body) {
         throw unavailable("Parking marketplace booking is not configured");
     }
 
-    @GetMapping("/marketplace/my-bookings")
+    @GetMapping({"/marketplace/my-bookings", "/marketplace/bookings/my"})
     public ResponseEntity<List<Map<String, Object>>> myMarketplaceBookings(
             @RequestParam(required = false) Long userId) {
         throw unavailable("Parking marketplace storage is not configured");

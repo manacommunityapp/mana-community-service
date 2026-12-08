@@ -29,8 +29,13 @@ public class PortabilityController {
 
     // ── My portability token ─────────────────────────────────────────────────
 
-    @GetMapping({"/portability/token", "/portability-token"})
-    @PostMapping({"/portability/token", "/portability-token"})
+    @GetMapping({"/portability/token", "/portability-token", "/portability/my-token"})
+    public ResponseEntity<ApiResponse<ResidentPortabilityToken>> getToken(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return getOrGenerateToken(principal);
+    }
+
+    @PostMapping({"/portability/token", "/portability-token", "/portability/generate"})
     public ResponseEntity<ApiResponse<ResidentPortabilityToken>> getOrGenerateToken(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -41,7 +46,7 @@ public class PortabilityController {
 
     // ── Reputation score ─────────────────────────────────────────────────────
 
-    @GetMapping({"/portability/score", "/my-score"})
+    @GetMapping({"/portability/score", "/my-score", "/reputation/my"})
     public ResponseEntity<ApiResponse<ResidentReputationScore>> getMyScore(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -65,7 +70,7 @@ public class PortabilityController {
 
     // ── Federation ───────────────────────────────────────────────────────────
 
-    @GetMapping("/federation")
+    @GetMapping({"/federation", "/portability/federated"})
     public ResponseEntity<ApiResponse<List<CommunityFederationLink>>> getFederation(@AuthenticationPrincipal UserPrincipal principal
 ) {
         Long communityId = principal.getCommunityId();

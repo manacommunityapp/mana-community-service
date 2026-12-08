@@ -68,7 +68,7 @@ class EvChargingServiceTest {
     @Test
     @DisplayName("startSession: starts session and updates charger to CHARGING")
     void startSession_success() {
-        when(chargerRepository.findById(1L)).thenReturn(Optional.of(testCharger));
+        when(chargerRepository.findByIdAndCommunityId(1L, 10L)).thenReturn(Optional.of(testCharger));
         when(sessionRepository.findFirstByResidentIdAndStatus(55L, EvChargingSession.SessionStatus.ACTIVE))
                 .thenReturn(Optional.empty());
         when(rateRepository.findFirstByCommunityIdAndActiveTrue(10L)).thenReturn(Optional.empty());
@@ -104,7 +104,7 @@ class EvChargingServiceTest {
                 .status(EvChargingSession.SessionStatus.ACTIVE)
                 .build();
 
-        when(sessionRepository.findById(500L)).thenReturn(Optional.of(activeSession));
+        when(sessionRepository.findByIdAndResidentId(500L, 55L)).thenReturn(Optional.of(activeSession));
         when(billingEngine.calculateKwh(100.0, 120.0)).thenReturn(20.0);
         when(billingEngine.calculateCost(eq(20.0), any(), any(), any())).thenReturn(new BigDecimal("200.00"));
 

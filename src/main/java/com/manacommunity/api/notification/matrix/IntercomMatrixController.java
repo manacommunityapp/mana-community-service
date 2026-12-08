@@ -5,11 +5,13 @@ import com.manacommunity.api.notification.diagnostics.PushNotificationDiagnostic
 import com.manacommunity.api.notification.matrix.IntercomMatrixDtos.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/notifications/matrix")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER')")
 public class IntercomMatrixController {
 
     private final IntercomMatrixService matrixService;

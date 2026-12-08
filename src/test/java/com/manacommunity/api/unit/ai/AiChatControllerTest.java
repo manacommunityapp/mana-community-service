@@ -18,15 +18,20 @@ import com.manacommunity.api.support.WithMockUserPrincipal;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @WebMvcTest(AiChatController.class)
+@Import(io.micrometer.core.instrument.simple.SimpleMeterRegistry.class)
+@TestPropertySource(properties = "app.ai.enabled=true")
 @DisplayName("AI Chat Controller")
 class AiChatControllerTest extends BaseWebMvcTest {
 
@@ -40,6 +45,7 @@ class AiChatControllerTest extends BaseWebMvcTest {
     @DisplayName("POST /api/ai/chat — 401 without auth")
     void chatRequiresAuthentication() throws Exception {
         mockMvc.perform(post("/api/ai/chat")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"hello\"}"))
                 .andExpect(status().isUnauthorized());
@@ -53,6 +59,7 @@ class AiChatControllerTest extends BaseWebMvcTest {
         when(loggedInUserService.resolve(any())).thenReturn(user);
 
         mockMvc.perform(post("/api/ai/chat")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"\"}"))
                 .andExpect(status().isBadRequest());
@@ -68,6 +75,7 @@ class AiChatControllerTest extends BaseWebMvcTest {
                 .thenReturn(new AiChatResponse(null, "Hello! How can I help?"));
 
         mockMvc.perform(post("/api/ai/chat")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"hello\"}"))
                 .andExpect(status().isOk())
@@ -85,6 +93,7 @@ class AiChatControllerTest extends BaseWebMvcTest {
         when(loggedInUserService.resolve(any())).thenReturn(user);
 
         mockMvc.perform(post("/api/ai/chat")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"message\":\"hello\"}"))
                 .andExpect(status().isBadRequest());

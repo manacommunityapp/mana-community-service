@@ -22,4 +22,10 @@ public class ResidentDashboardController {
         return ResponseEntity.ok(
                 ApiResponse.ok(dashboardService.buildSnapshot(principal.getId())));
     }
+
+    @PostMapping("/refresh")
+    public ResponseEntity<ApiResponse<ResidentDashboardSnapshot>> refreshSnapshot(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return getSnapshot(principal);
+    }
 }

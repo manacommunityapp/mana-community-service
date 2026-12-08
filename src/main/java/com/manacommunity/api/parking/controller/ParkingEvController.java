@@ -11,6 +11,7 @@ import com.manacommunity.api.parking.service.VisitorParkingService;
 import com.manacommunity.api.parking.service.WrongParkingService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -19,6 +20,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/parking-ev")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class ParkingEvController {
 
     private final VisitorParkingService visitorService;
@@ -30,6 +32,7 @@ public class ParkingEvController {
     // === Visitor Parking ===
 
     @PostMapping("/visitor/allocate")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','STAFF')")
     public ResponseEntity<VisitorParkingService.AllocationResult> allocateVisitor(@RequestBody Map<String, String> body) {
         return ResponseEntity.ok(visitorService.allocateVisitorBay(
                 Long.valueOf(body.getOrDefault("communityId", "1")),
@@ -39,6 +42,7 @@ public class ParkingEvController {
     }
 
     @PostMapping("/visitor/release")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','STAFF')")
     public ResponseEntity<VisitorParkingService.ReleaseResult> releaseParking(@RequestBody Map<String, String> body) {
         return ResponseEntity.ok(visitorService.releaseParking(
                 Long.valueOf(body.getOrDefault("communityId", "1")),
@@ -56,6 +60,7 @@ public class ParkingEvController {
     }
 
     @PostMapping("/bays")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     public ResponseEntity<ParkingBay> createBay(@RequestBody ParkingBay bay) {
         return ResponseEntity.ok(bayRepository.save(bay));
     }
@@ -77,6 +82,7 @@ public class ParkingEvController {
     }
 
     @PostMapping("/ev/auto-cutoff")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     public ResponseEntity<List<EvChargerQueueService.AutoCutoffResult>> autoCutoff(@RequestParam(defaultValue = "1") Long communityId) {
         return ResponseEntity.ok(evService.runAutoCutoff(communityId));
     }
@@ -93,6 +99,7 @@ public class ParkingEvController {
     }
 
     @PostMapping("/ev/chargers")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     public ResponseEntity<EvCharger> createCharger(@RequestBody EvCharger charger) {
         return ResponseEntity.ok(chargerRepository.save(charger));
     }
@@ -100,6 +107,7 @@ public class ParkingEvController {
     // === Wrong Parking & Violations ===
 
     @PostMapping("/violation/report")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','STAFF')")
     public ResponseEntity<WrongParkingService.ViolationResult> reportViolation(@RequestBody Map<String, String> body) {
         Long scannedBayId = body.containsKey("scannedBayId") ? Long.valueOf(body.get("scannedBayId")) : null;
         return ResponseEntity.ok(violationService.reportViolation(
@@ -115,6 +123,7 @@ public class ParkingEvController {
     }
 
     @GetMapping("/violations")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','STAFF')")
     public ResponseEntity<List<ParkingBooking>> getViolations(@RequestParam(defaultValue = "1") Long communityId) {
         return ResponseEntity.ok(violationService.getActiveViolations(communityId));
     }

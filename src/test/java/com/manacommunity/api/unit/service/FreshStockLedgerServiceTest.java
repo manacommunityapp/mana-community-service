@@ -4,6 +4,7 @@ import com.manacommunity.api.fresh.city.model.FreshFulfilmentLocation;
 import com.manacommunity.api.fresh.city.repository.FreshFulfilmentLocationRepository;
 import com.manacommunity.api.fresh.inventory.dto.*;
 import com.manacommunity.api.fresh.inventory.model.*;
+import com.manacommunity.api.fresh.inventory.repository.FreshProductStockRepository;
 import com.manacommunity.api.fresh.inventory.repository.FreshProductWastageRepository;
 import com.manacommunity.api.fresh.inventory.repository.FreshStockMovementRepository;
 import com.manacommunity.api.fresh.inventory.service.FreshStockLedgerService;
@@ -35,6 +36,8 @@ class FreshStockLedgerServiceTest {
     @Mock
     private FreshProductWastageRepository wastageRepository;
     @Mock
+    private FreshProductStockRepository stockRepository;
+    @Mock
     private VendorProductRepository vendorProductRepository;
     @Mock
     private FoodProductionBatchRepository batchRepository;
@@ -57,6 +60,15 @@ class FreshStockLedgerServiceTest {
                 .build();
 
         operator = AppUser.builder().id(5L).fullName("Hub Inventory Clerk").build();
+
+        FreshProductStock stock = FreshProductStock.builder()
+                .skuId("VP-100")
+                .vendorProduct(product)
+                .availableQty(new BigDecimal("50.000"))
+                .reservedQty(BigDecimal.ZERO)
+                .build();
+        lenient().when(stockRepository.lockByProductNoLocation(100L)).thenReturn(Optional.of(stock));
+        lenient().when(stockRepository.save(any(FreshProductStock.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
     @Test

@@ -170,7 +170,7 @@ class BookingEngineHardeningTest {
         // 5th contender fails because capacity 4/4 is reached
         var fifth = slotBookingService.bookSlot(slot.getId(), 5L, "A-5");
         assertFalse(fifth.success());
-        verify(quotaRepo, atLeast(4)).insertIfAbsent(eq(101L), anyString(), eq(10L), any());
+        verify(quotaRepo, atLeast(4)).findForUpdate(eq(101L), anyString(), eq(10L), any());
     }
 
     @Test
@@ -369,6 +369,7 @@ class BookingEngineHardeningTest {
 
     @Test
     void testAmenityControllerBlocksResidentSpoofingAndDerivesPrincipalIdentity() {
+        when(slotRepo.findById(55L)).thenReturn(Optional.of(FacilitySlot.builder().id(55L).communityId(101L).build()));
         UserPrincipal residentPrincipal = new UserPrincipal(
                 42L, "a@test.com", "pw", List.of(new SimpleGrantedAuthority("ROLE_USER")),
                 resident, 101L, 1L, 1001L);

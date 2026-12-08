@@ -4,6 +4,7 @@ import com.manacommunity.api.food.entity.ProductSubstitute;
 import com.manacommunity.api.food.service.ProductStockService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
@@ -13,11 +14,13 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/food/stock")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 public class ProductStockController {
 
     private final ProductStockService stockService;
 
     @PostMapping("/out-of-stock")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FOOD_OS_ADMIN','VENDOR','VENDOR_MANAGEMENT_ADMIN')")
     public ResponseEntity<Void> markOutOfStock(@RequestBody Map<String, Object> body) {
         stockService.markOutOfStock(
             Long.parseLong(body.get("vendorId").toString()),
@@ -31,6 +34,7 @@ public class ProductStockController {
     }
 
     @PostMapping("/in-stock")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FOOD_OS_ADMIN','VENDOR','VENDOR_MANAGEMENT_ADMIN')")
     public ResponseEntity<Void> markInStock(@RequestBody Map<String, Object> body) {
         stockService.markInStock(
             Long.parseLong(body.get("vendorId").toString()),
@@ -48,11 +52,13 @@ public class ProductStockController {
     }
 
     @PostMapping("/substitutes")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FOOD_OS_ADMIN','VENDOR','VENDOR_MANAGEMENT_ADMIN')")
     public ResponseEntity<ProductSubstitute> addSubstitute(@RequestBody ProductSubstitute sub) {
         return ResponseEntity.status(201).body(stockService.addSubstitute(sub));
     }
 
     @DeleteMapping("/substitutes/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FOOD_OS_ADMIN','VENDOR','VENDOR_MANAGEMENT_ADMIN')")
     public ResponseEntity<Void> removeSubstitute(@PathVariable Long id) {
         stockService.removeSubstitute(id);
         return ResponseEntity.noContent().build();

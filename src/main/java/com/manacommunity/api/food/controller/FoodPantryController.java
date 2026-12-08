@@ -49,14 +49,18 @@ public class FoodPantryController {
         return ResponseEntity.ok(pantryService.updateItem(communityId, id, request));
     }
 
-    @PostMapping("/items/{id}/consume")
+    @RequestMapping(value = "/items/{id}/consume", method = {RequestMethod.POST, RequestMethod.PATCH})
     @PreAuthorize("hasAuthority('Manage Food Pantry')")
     public ResponseEntity<?> consume(@AuthenticationPrincipal UserPrincipal principal,
                                      @PathVariable Long id,
                                      @RequestBody Map<String, Object> request) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
-        BigDecimal quantityUsed = new BigDecimal(request.get("quantityUsed").toString());
+        Object rawQty = request.getOrDefault("quantityUsed", request.get("quantity"));
+        if (rawQty == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "quantityUsed (or quantity) is required"));
+        }
+        BigDecimal quantityUsed = new BigDecimal(rawQty.toString());
         String usedFor = (String) request.get("usedFor");
         return ResponseEntity.ok(pantryService.consume(communityId, id, quantityUsed, usedFor, user));
     }

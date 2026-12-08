@@ -10,6 +10,8 @@ public interface VoucherClaimRepository extends JpaRepository<VoucherClaimEntity
 
     Optional<VoucherClaimEntity> findByCidAndUid(String cid, String uid);
 
+    List<VoucherClaimEntity> findByCid(String cid);
+
     List<VoucherClaimEntity> findByUidOrderByIssuedAtDesc(String uid);
 
     long countByVoucherId(String voucherId);

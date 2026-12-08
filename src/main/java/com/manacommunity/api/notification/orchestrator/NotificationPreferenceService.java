@@ -8,4 +8,5 @@ import java.util.List;
 public interface NotificationPreferenceService {
     List<NotificationPreferenceDto> getPreferencesForUser(Long userId);
     NotificationPreferenceDto updatePreference(Long userId, NotificationPreferenceUpdateRequest request);
+    List<NotificationPreferenceDto> bulkUpdatePreferences(Long userId, List<NotificationPreferenceUpdateRequest> requests);
 }

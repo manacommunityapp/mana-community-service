@@ -71,4 +71,46 @@ public class HouseholdController {
         householdService.removeStaff(linkId, user);
         return ResponseEntity.ok(ApiResponse.ok(null, "Staff removed"));
     }
+
+    /** List registered vehicles for the caller's household. */
+    @GetMapping("/my/vehicles")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<java.util.List<HouseholdVehicleDto>>> getMyVehicles(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ApiResponse.ok(householdService.getMyVehicles(user)));
+    }
+
+    /** Register a vehicle for the caller's household. */
+    @PostMapping("/my/vehicles")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<HouseholdVehicleDto>> addMyVehicle(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody HouseholdVehicleRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(householdService.addMyVehicle(user, request), "Vehicle registered"));
+    }
+
+    /** Update an existing household vehicle. */
+    @PutMapping("/my/vehicles/{vehicleId}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<HouseholdVehicleDto>> updateMyVehicle(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long vehicleId,
+            @RequestBody HouseholdVehicleRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ApiResponse.ok(householdService.updateMyVehicle(user, vehicleId, request), "Vehicle updated"));
+    }
+
+    /** Remove a household vehicle. */
+    @DeleteMapping("/my/vehicles/{vehicleId}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<Void>> removeMyVehicle(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long vehicleId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        householdService.removeMyVehicle(user, vehicleId);
+        return ResponseEntity.ok(ApiResponse.ok(null, "Vehicle removed"));
+    }
 }

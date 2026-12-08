@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -17,6 +18,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/organizations")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
 public class OrganizationController {
 
     private final OrganizationRepository organizationRepository;
@@ -45,6 +47,7 @@ public class OrganizationController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public ResponseEntity<?> createOrganization(@RequestBody CreateOrganizationRequest req) {
         if (req.getCode() != null && organizationRepository.existsByCodeIgnoreCase(req.getCode())) {
             return ResponseEntity.status(HttpStatus.CONFLICT)

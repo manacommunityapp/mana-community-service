@@ -13,6 +13,7 @@ import com.manacommunity.api.opsresilience.service.TenantAccountingConfigService
 import com.manacommunity.api.opsresilience.service.TenantAccountingConfigService.UpsertRuleRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -22,6 +23,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/ops")
 @RequiredArgsConstructor
+@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER')")
 public class OpsResilienceController {
 
     private final GuardExpressCheckinService guardExpressService;
@@ -29,11 +31,13 @@ public class OpsResilienceController {
     private final BlamelessPostmortemService postmortemService;
 
     @PostMapping("/guard-express/checkin")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','GUARD','STAFF')")
     public ResponseEntity<ExpressCheckinResponse> recordExpressCheckin(@RequestBody ExpressCheckinRequest req) {
         return ResponseEntity.ok(guardExpressService.recordExpressCheckin(req));
     }
 
     @GetMapping("/guard-express/overrides")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','GUARD','STAFF')")
     public ResponseEntity<List<GuardExpressCheckin>> listPendingOverrides(@RequestParam Long communityId) {
         return ResponseEntity.ok(guardExpressService.listPendingMcOverrides(communityId));
     }

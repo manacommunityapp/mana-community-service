@@ -29,7 +29,7 @@ public class TripController {
         return ResponseEntity.ok(tripService.getTrip(id));
     }
 
-    @PostMapping("/{id}/book")
+    @PostMapping({"/{id}/book", "/{id}/join"})
     public ResponseEntity<TripBooking> bookTrip(
             @PathVariable String id,
             @RequestBody Map<String, Object> payload,
@@ -70,6 +70,17 @@ public class TripController {
     @PostMapping("/bookings/{id}/check-in")
     public ResponseEntity<TripBooking> checkIn(@PathVariable String id) {
         return ResponseEntity.ok(tripService.checkInPassenger(id));
+    }
+
+    @PostMapping("/{tripId}/checkin/scan")
+    public ResponseEntity<TripBooking> checkInScan(
+            @PathVariable String tripId,
+            @RequestBody Map<String, Object> body) {
+        Object bookingIdObj = body != null ? body.get("bookingId") : null;
+        if (bookingIdObj == null || bookingIdObj.toString().isBlank()) {
+            throw new IllegalArgumentException("bookingId is required");
+        }
+        return ResponseEntity.ok(tripService.checkInPassenger(bookingIdObj.toString()));
     }
 
     @PostMapping("/{id}/reviews")

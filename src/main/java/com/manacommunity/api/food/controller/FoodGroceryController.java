@@ -109,25 +109,33 @@ public class FoodGroceryController {
         return ResponseEntity.ok(groceryService.getProductById(communityId, id));
     }
 
-    @PostMapping("/products")
+    @PostMapping({"/products", "/stores/{storeId}/products"})
     @PreAuthorize("hasAuthority('Manage Food Grocery')")
     public ResponseEntity<?> createProduct(
+            @PathVariable(required = false) Long storeId,
             @Valid @RequestBody Map<String, Object> request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
+        if (storeId != null && !request.containsKey("storeId")) {
+            request.put("storeId", storeId);
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(groceryService.createProduct(communityId, request));
     }
 
-    @PutMapping("/products/{id}")
+    @PutMapping({"/products/{id}", "/stores/{storeId}/products/{id}"})
     @PreAuthorize("hasAuthority('Manage Food Grocery')")
     public ResponseEntity<?> updateProduct(
+            @PathVariable(required = false) Long storeId,
             @PathVariable Long id,
             @Valid @RequestBody Map<String, Object> request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
+        if (storeId != null && !request.containsKey("storeId")) {
+            request.put("storeId", storeId);
+        }
         return ResponseEntity.ok(groceryService.updateProduct(communityId, id, request));
     }
 
@@ -224,6 +232,16 @@ public class FoodGroceryController {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
         return ResponseEntity.ok(groceryService.addToWishlist(communityId, user.getId(), request));
+    }
+
+    @PostMapping("/wishlist/{productId}")
+    @PreAuthorize("hasAuthority('Manage Food Grocery')")
+    public ResponseEntity<?> addToWishlistByPath(
+            @PathVariable Long productId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity().getId();
+        return ResponseEntity.ok(groceryService.addToWishlist(communityId, user.getId(), Map.of("productId", productId)));
     }
 
     @DeleteMapping("/wishlist/{productId}")

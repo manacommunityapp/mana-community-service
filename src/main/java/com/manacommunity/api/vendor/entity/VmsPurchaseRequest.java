@@ -46,6 +46,12 @@ public class VmsPurchaseRequest extends BaseAuditEntity {
     @Column(length = 100)
     private String department;
 
+    @Column(length = 100)
+    private String category;
+
+    @Column(name = "approval_notes", length = 1000)
+    private String approvalNotes;
+
     @Column(name = "total_estimated_cost", precision = 12, scale = 2)
     @Builder.Default
     private BigDecimal totalEstimatedCost = BigDecimal.ZERO;

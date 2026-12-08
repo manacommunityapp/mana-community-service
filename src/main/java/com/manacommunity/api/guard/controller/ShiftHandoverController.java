@@ -26,7 +26,7 @@ public class ShiftHandoverController {
         return ResponseEntity.ok(service.getTodayHandovers(loggedInUserService.resolve(principal)));
     }
 
-    @GetMapping
+    @GetMapping({"", "/history"})
     public ResponseEntity<List<ShiftHandover>> history(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(service.getHistory(loggedInUserService.resolve(principal)));
     }
@@ -38,7 +38,7 @@ public class ShiftHandoverController {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.create(req, user));
     }
 
-    @PatchMapping("/{id}/acknowledge")
+    @RequestMapping(value = "/{id}/acknowledge", method = {RequestMethod.PATCH, RequestMethod.POST})
     public ResponseEntity<ShiftHandover> acknowledge(@PathVariable Long id,
                                                       @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);

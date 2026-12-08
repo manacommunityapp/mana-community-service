@@ -113,6 +113,7 @@ class VisitorControllerSliceTest extends BaseWebMvcTest {
         samplePass.setStatus("CHECKED_IN");
         samplePass.setCheckedInAt("2026-09-29 10:00:00");
 
+        when(visitorPassService.getById(1L)).thenReturn(samplePass);
         when(visitorPassService.checkIn(eq(1L), any(), any(), any())).thenReturn(samplePass);
 
         mockMvc.perform(put("/api/visitors/1/check-in?gate=Gate 1&guard=Guard Kumar"))
@@ -127,6 +128,7 @@ class VisitorControllerSliceTest extends BaseWebMvcTest {
         samplePass.setStatus("CHECKED_OUT");
         samplePass.setCheckedOutAt("2026-09-29 12:00:00");
 
+        when(visitorPassService.getById(1L)).thenReturn(samplePass);
         when(visitorPassService.checkOut(eq(1L), any(), any())).thenReturn(samplePass);
 
         mockMvc.perform(put("/api/visitors/1/check-out?gate=Gate 1&guard=Guard Kumar"))

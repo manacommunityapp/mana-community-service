@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -15,12 +16,14 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/service-platform/materials")
 @RequiredArgsConstructor
+@PreAuthorize("isAuthenticated()")
 @Tag(name = "Materials & Equipment", description = "Service spare parts, inventory, and material tracking APIs")
 public class MaterialController {
 
     private final MaterialService materialService;
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','VENDOR','STAFF','MANAGER','FACILITY_MANAGER')")
     @Operation(summary = "Add a material/spare part item to provider inventory")
     public ResponseEntity<ServiceMaterialDto> addMaterial(@RequestBody ServiceMaterialDto dto) {
         return new ResponseEntity<>(materialService.addMaterial(dto), HttpStatus.CREATED);
@@ -33,6 +36,7 @@ public class MaterialController {
     }
 
     @PostMapping("/work-order/{workOrderId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','VENDOR','STAFF','MANAGER','FACILITY_MANAGER')")
     @Operation(summary = "Add consumed material to a work order")
     public ResponseEntity<WorkOrderMaterialDto> addMaterialToWorkOrder(
             @PathVariable Long workOrderId,

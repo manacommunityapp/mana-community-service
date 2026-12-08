@@ -83,7 +83,7 @@ class AdminUserServiceTest {
         when(communityRepository.findByInviteCode("APT-TOWER-A-2024")).thenReturn(Optional.of(testCommunity));
         when(userRepository.existsByEmail("priya.sharma@example.com")).thenReturn(false);
         when(userRepository.existsByPhone("+91 98765 43210")).thenReturn(false);
-        when(passwordEncoder.encode("Pass1234")).thenReturn("$2a$10$hashedPass1234");
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$hashedPass1234");
         when(roleService.findOrCreateRole(anyString(), anyLong())).thenAnswer(inv ->
                 Role.builder().id(10L).name(inv.getArgument(0)).communityId(inv.getArgument(1)).permissions(new HashSet<>()).build());
         when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> {

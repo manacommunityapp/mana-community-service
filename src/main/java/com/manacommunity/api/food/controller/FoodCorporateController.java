@@ -73,20 +73,26 @@ public class FoodCorporateController {
         return ResponseEntity.ok(corporateService.getTransactions(communityId, cardId, PageRequest.of(page, size)));
     }
 
-    @GetMapping("/cafeterias")
+    @GetMapping({"/cafeterias", "/accounts/{accountId}/cafeterias"})
     @PreAuthorize("hasAuthority('View Food Corporate')")
-    public ResponseEntity<?> listCafeterias(@AuthenticationPrincipal UserPrincipal principal) {
+    public ResponseEntity<?> listCafeterias(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable(required = false) Long accountId) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
         return ResponseEntity.ok(corporateService.listCafeterias(communityId));
     }
 
-    @PostMapping("/cafeterias")
+    @PostMapping({"/cafeterias", "/accounts/{accountId}/cafeterias"})
     @PreAuthorize("hasAuthority('Manage Food Corporate')")
     public ResponseEntity<?> createCafeteria(@AuthenticationPrincipal UserPrincipal principal,
+                                             @PathVariable(required = false) Long accountId,
                                              @RequestBody Map<String, Object> request) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
+        if (accountId != null && !request.containsKey("accountId")) {
+            request.put("accountId", accountId);
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(corporateService.createCafeteria(communityId, request));
     }
 
@@ -100,12 +106,16 @@ public class FoodCorporateController {
         return ResponseEntity.ok(corporateService.getMenu(communityId, id, date));
     }
 
-    @PostMapping("/catering-requests")
+    @PostMapping({"/catering-requests", "/accounts/{accountId}/catering-requests"})
     @PreAuthorize("hasAuthority('Manage Food Corporate')")
     public ResponseEntity<?> createRequest(@AuthenticationPrincipal UserPrincipal principal,
+                                           @PathVariable(required = false) Long accountId,
                                            @RequestBody Map<String, Object> request) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity().getId();
+        if (accountId != null && !request.containsKey("accountId")) {
+            request.put("accountId", accountId);
+        }
         return ResponseEntity.status(HttpStatus.CREATED).body(corporateService.createRequest(communityId, request, user));
     }
 }

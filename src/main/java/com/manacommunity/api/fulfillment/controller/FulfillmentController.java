@@ -34,6 +34,14 @@ public class FulfillmentController {
         return ResponseEntity.ok(Map.of("status", fulfillmentService.getCurrentStatus(orderId)));
     }
 
+    @GetMapping("/{orderId}/delivery")
+    public ResponseEntity<DeliveryStatusResponse> getDeliveryAssignment(
+            @PathVariable String orderId) {
+        return fulfillmentService.getDeliveryAssignment(orderId)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
     @PostMapping("/{orderId}/event")
     public ResponseEntity<FulfillmentEventResponse> recordEvent(
             @PathVariable String orderId,

@@ -99,6 +99,145 @@ public class HouseholdService {
         staffRepo.save(link);
     }
 
+    // ── Household vehicles ───────────────────────────────────────────────────
+
+    public List<HouseholdVehicleDto> getMyVehicles(AppUser user) {
+        CommunityFlat primaryFlat = resolvePrimaryFlatOrNull(user);
+        List<VehicleProfile> owned = vehicleRepo.findByOwnerOrderByIsDefaultDescCreatedAtAsc(user);
+        if (primaryFlat == null) {
+            return owned.stream().map(v -> toHouseholdVehicleDto(v, null)).toList();
+        }
+        Long flatId = primaryFlat.getId();
+        List<VehicleProfile> combined = new java.util.ArrayList<>(owned);
+        vehicleRepo.findAll().stream()
+                .filter(v -> v.getFlat() != null && flatId.equals(v.getFlat().getId()))
+                .filter(v -> combined.stream().noneMatch(existing -> existing.getId().equals(v.getId())))
+                .forEach(combined::add);
+        return combined.stream().map(v -> toHouseholdVehicleDto(v, flatId)).toList();
+    }
+
+    @Transactional
+    public HouseholdVehicleDto addMyVehicle(AppUser user, HouseholdVehicleRequest req) {
+        if (req == null || req.getVehicleNumber() == null || req.getVehicleNumber().isBlank()) {
+            throw new IllegalArgumentException("vehicleNumber is required");
+        }
+        CommunityFlat flat = resolvePrimaryFlatOrNull(user);
+        Long communityId = flat != null && flat.getCommunity() != null
+                ? flat.getCommunity().getId()
+                : (user.getCommunity() != null ? user.getCommunity().getId() : 1L);
+
+        String plate = req.getVehicleNumber().trim().toUpperCase();
+        String type = (req.getVehicleType() != null && !req.getVehicleType().isBlank())
+                ? req.getVehicleType().trim().toUpperCase()
+                : "CAR";
+        String[] makeAndModel = splitBrandModel(req.getBrandModel());
+
+        VehicleProfile saved = vehicleRepo.save(VehicleProfile.builder()
+                .owner(user)
+                .communityId(communityId)
+                .flat(flat)
+                .nickname(req.getBrandModel() != null && !req.getBrandModel().isBlank()
+                        ? req.getBrandModel().trim()
+                        : plate)
+                .vehicleType(type)
+                .make(makeAndModel[0])
+                .model(makeAndModel[1])
+                .color(req.getColor())
+                .plateNumber(plate)
+                .rfidTag(req.getRfidTag())
+                .isActive(req.getIsActive() == null || Boolean.TRUE.equals(req.getIsActive()))
+                .build());
+        return toHouseholdVehicleDto(saved, flat != null ? flat.getId() : null);
+    }
+
+    @Transactional
+    public HouseholdVehicleDto updateMyVehicle(AppUser user, Long vehicleId, HouseholdVehicleRequest req) {
+        VehicleProfile v = vehicleRepo.findById(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vehicle not found: " + vehicleId));
+        assertVehicleAccess(v, user);
+
+        if (req.getVehicleNumber() != null && !req.getVehicleNumber().isBlank()) {
+            v.setPlateNumber(req.getVehicleNumber().trim().toUpperCase());
+        }
+        if (req.getVehicleType() != null && !req.getVehicleType().isBlank()) {
+            v.setVehicleType(req.getVehicleType().trim().toUpperCase());
+        }
+        if (req.getBrandModel() != null) {
+            String[] makeAndModel = splitBrandModel(req.getBrandModel());
+            v.setMake(makeAndModel[0]);
+            v.setModel(makeAndModel[1]);
+            v.setNickname(!req.getBrandModel().isBlank() ? req.getBrandModel().trim() : v.getPlateNumber());
+        }
+        if (req.getColor() != null) {
+            v.setColor(req.getColor());
+        }
+        if (req.getRfidTag() != null) {
+            v.setRfidTag(req.getRfidTag());
+        }
+        if (req.getIsActive() != null) {
+            v.setActive(req.getIsActive());
+        }
+        VehicleProfile saved = vehicleRepo.save(v);
+        return toHouseholdVehicleDto(saved, saved.getFlat() != null ? saved.getFlat().getId() : null);
+    }
+
+    @Transactional
+    public void removeMyVehicle(AppUser user, Long vehicleId) {
+        VehicleProfile v = vehicleRepo.findById(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vehicle not found: " + vehicleId));
+        assertVehicleAccess(v, user);
+        vehicleRepo.delete(v);
+    }
+
+    private CommunityFlat resolvePrimaryFlatOrNull(AppUser user) {
+        List<FlatMembership> memberships = membershipRepo.findByUserIdWithFlatAndCommunity(user.getId());
+        if (memberships.isEmpty()) return null;
+        return memberships.stream()
+                .filter(m -> Boolean.TRUE.equals(m.getIsPrimaryResident()))
+                .findFirst()
+                .orElse(memberships.get(0))
+                .getFlat();
+    }
+
+    private void assertVehicleAccess(VehicleProfile v, AppUser user) {
+        if (isAdminOrFM(user)) return;
+        if (v.getOwner() != null && v.getOwner().getId().equals(user.getId())) return;
+        if (v.getFlat() != null) {
+            assertFlatAccess(v.getFlat().getId(), user);
+            return;
+        }
+        throw new ResourceNotFoundException("Vehicle not found: " + v.getId());
+    }
+
+    private String[] splitBrandModel(String brandModel) {
+        if (brandModel == null || brandModel.isBlank()) {
+            return new String[]{"Vehicle", "Standard"};
+        }
+        String trimmed = brandModel.trim();
+        int idx = trimmed.indexOf(' ');
+        if (idx <= 0) {
+            return new String[]{trimmed, trimmed};
+        }
+        return new String[]{trimmed.substring(0, idx).trim(), trimmed.substring(idx + 1).trim()};
+    }
+
+    private HouseholdVehicleDto toHouseholdVehicleDto(VehicleProfile v, Long fallbackFlatId) {
+        String brandModel = (v.getMake() != null && !v.getMake().equals("Vehicle"))
+                ? (v.getModel() != null && !v.getModel().equals(v.getMake()) ? v.getMake() + " " + v.getModel() : v.getMake())
+                : (v.getNickname() != null && !v.getNickname().equals(v.getPlateNumber()) ? v.getNickname() : null);
+        return HouseholdVehicleDto.builder()
+                .id(v.getId())
+                .householdId(v.getFlat() != null ? v.getFlat().getId() : fallbackFlatId)
+                .vehicleNumber(v.getPlateNumber())
+                .vehicleType(v.getVehicleType())
+                .brandModel(brandModel)
+                .color(v.getColor())
+                .rfidTag(v.getRfidTag())
+                .isActive(v.isActive())
+                .createdAt(v.getCreatedAt())
+                .build();
+    }
+
     // ── private helpers ──────────────────────────────────────────────────────
 
     private HouseholdResponse buildResponse(CommunityFlat flat, AppUser requestingUser) {
