@@ -58,6 +58,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private ThreadPoolTaskScheduler heartbeatScheduler;
 
     private static final String WS_ACCESS_COOKIE_ATTR = "WS_ACCESS_COOKIE_TOKEN";
+    private static final String WS_SESSION_ID_ATTR = "WS_JWT_SID";
+    private static final String WS_TOKEN_JTI_ATTR = "WS_JWT_JTI";
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.security.TokenBlacklistService tokenBlacklistService;
@@ -158,17 +160,45 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
-        registration.interceptors(new ChannelInterceptor() {
+        registration.interceptors(createInboundAuthInterceptor(), stompSubscriptionInterceptor, stompSecurityChannelInterceptor);
+    }
+
+    ChannelInterceptor createInboundAuthInterceptor() {
+        return new ChannelInterceptor() {
             @Override
             public Message<?> preSend(Message<?> message, MessageChannel channel) {
                 StompHeaderAccessor accessor =
                         MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
-                if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
+                if (accessor == null || accessor.getCommand() == null) {
+                    return message;
+                }
+                StompCommand command = accessor.getCommand();
+                if (StompCommand.CONNECT.equals(command)) {
                     authenticate(accessor);
+                } else if ((StompCommand.SEND.equals(command) || StompCommand.SUBSCRIBE.equals(command))
+                        && isConnectedSessionRevoked(accessor)) {
+                    accessor.setUser(null);
+                    return null;
                 }
                 return message;
             }
-        }, stompSubscriptionInterceptor, stompSecurityChannelInterceptor);
+        };
+    }
+
+    private boolean isConnectedSessionRevoked(StompHeaderAccessor accessor) {
+        if (tokenBlacklistService == null) {
+            return false;
+        }
+        Map<String, Object> attrs = accessor.getSessionAttributes();
+        if (attrs == null) {
+            return false;
+        }
+        if (attrs.get(WS_TOKEN_JTI_ATTR) instanceof String jti && !jti.isBlank()
+                && tokenBlacklistService.isBlacklisted(jti)) {
+            return true;
+        }
+        return attrs.get(WS_SESSION_ID_ATTR) instanceof String sid && !sid.isBlank()
+                && tokenBlacklistService.isSessionRevoked(sid);
     }
 
     /** Resolves a user id from the CONNECT Authorization header or HttpOnly handshake cookie. */
@@ -189,13 +219,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         }
         Long userId = null;
         String resolvedRole = "ROLE_USER";
+        String validatedJti = null;
+        String validatedSid = null;
         if (jwtTokenProvider.validateToken(token) && jwtTokenProvider.isAccessToken(token)) {
+            String jti = jwtTokenProvider.getJti(token);
+            String sid = jwtTokenProvider.getSessionId(token);
             if (tokenBlacklistService != null) {
-                String jti = jwtTokenProvider.getJti(token);
                 if (jti != null && tokenBlacklistService.isBlacklisted(jti)) {
                     return;
                 }
-                String sid = jwtTokenProvider.getSessionId(token);
                 if (sid != null && !sid.isBlank() && tokenBlacklistService.isSessionRevoked(sid)) {
                     return;
                 }
@@ -220,6 +252,8 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 }
             }
             userId = candidateUserId;
+            validatedJti = jti;
+            validatedSid = sid;
         } else if (mockAuthEnabled && token.startsWith("mock-token-")) {
             try {
                 userId = Long.parseLong(token.substring("mock-token-".length()));
@@ -232,6 +266,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                     String.valueOf(userId), null,
                     List.of(new SimpleGrantedAuthority(resolvedRole)));
             accessor.setUser(auth);
+            Map<String, Object> attrs = accessor.getSessionAttributes();
+            if (attrs != null) {
+                if (validatedJti != null && !validatedJti.isBlank()) {
+                    attrs.put(WS_TOKEN_JTI_ATTR, validatedJti);
+                }
+                if (validatedSid != null && !validatedSid.isBlank()) {
+                    attrs.put(WS_SESSION_ID_ATTR, validatedSid);
+                }
+            }
         }
     }
 }

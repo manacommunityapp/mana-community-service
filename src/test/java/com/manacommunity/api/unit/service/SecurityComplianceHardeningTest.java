@@ -217,6 +217,15 @@ class SecurityComplianceHardeningTest {
         ReflectionTestUtils.setField(prodWeak, "environment", devEnv);
         assertThatCode(() -> ReflectionTestUtils.invokeMethod(prodWeak, "validateHmacSecretOnStartup"))
                 .doesNotThrowAnyException();
+
+        // AuditIntegrityVerifier must also reject weak/default secret outside dev/test profiles
+        com.manacommunity.api.audit.AuditIntegrityVerifier verifierWeak =
+                new com.manacommunity.api.audit.AuditIntegrityVerifier(
+                        repo, "mana-audit-tamper-resistant-immutable-secret-key-2026");
+        ReflectionTestUtils.setField(verifierWeak, "environment", prodEnv);
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(verifierWeak, "validateHmacSecretOnStartup"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("APP_AUDIT_HMAC_SECRET");
     }
 
     @Test

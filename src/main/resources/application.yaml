@@ -222,7 +222,7 @@ app:
   audit:
     hmac-secret: ${APP_AUDIT_HMAC_SECRET:mana-audit-tamper-resistant-immutable-secret-key-2026}
   flyway:
-    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:true}
+    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:false}
     out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:true}
   insert-sample-data: ${INSERT_SAMPLE_DATA:false}
   insert-sports-sample-data: ${INSERT_SPORTS_SAMPLE_DATA:false}

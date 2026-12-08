@@ -398,6 +398,36 @@ class WebCookieAndCsrfSecurityTest {
             revokedConnect.setSessionAttributes(new HashMap<>(Map.of("WS_ACCESS_COOKIE_TOKEN", tokenA)));
             ReflectionTestUtils.invokeMethod(wsConfig, "authenticate", revokedConnect);
             assertThat(revokedConnect.getUser()).isNull();
+
+            // Already-connected session sid-B gets blocked on SEND/SUBSCRIBE once sid-B is subsequently revoked
+            var inboundInterceptor = ReflectionTestUtils.invokeMethod(wsConfig, "createInboundAuthInterceptor");
+            assertThat(inboundInterceptor).isInstanceOf(org.springframework.messaging.support.ChannelInterceptor.class);
+            var interceptor = (org.springframework.messaging.support.ChannelInterceptor) inboundInterceptor;
+            Map<String, Object> activeWsAttrs = new HashMap<>(Map.of("WS_ACCESS_COOKIE_TOKEN", tokenB));
+            StompHeaderAccessor initialConnect = StompHeaderAccessor.create(StompCommand.CONNECT);
+            initialConnect.setSessionAttributes(activeWsAttrs);
+            initialConnect.setLeaveMutable(true);
+            Message<?> connectMsg = MessageBuilder.createMessage(new byte[0], initialConnect.getMessageHeaders());
+            assertThat(interceptor.preSend(connectMsg, mock(MessageChannel.class))).isNotNull();
+            assertThat(initialConnect.getUser()).isNotNull();
+
+            StompHeaderAccessor sendBeforeRevoke = StompHeaderAccessor.create(StompCommand.SEND);
+            sendBeforeRevoke.setSessionAttributes(activeWsAttrs);
+            sendBeforeRevoke.setUser(initialConnect.getUser());
+            assertThat(interceptor.preSend(
+                    MessageBuilder.createMessage(new byte[0], sendBeforeRevoke.getMessageHeaders()),
+                    mock(MessageChannel.class))).isNotNull();
+
+            when(sessionRepo.findByIdAndUserId(102L, 77L)).thenReturn(Optional.of(s2));
+            assertThat(sessionService.revokeSession(77L, 102L)).isTrue();
+
+            StompHeaderAccessor sendAfterRevoke = StompHeaderAccessor.create(StompCommand.SEND);
+            sendAfterRevoke.setSessionAttributes(activeWsAttrs);
+            sendAfterRevoke.setUser(initialConnect.getUser());
+            sendAfterRevoke.setLeaveMutable(true);
+            assertThat(interceptor.preSend(
+                    MessageBuilder.createMessage(new byte[0], sendAfterRevoke.getMessageHeaders()),
+                    mock(MessageChannel.class))).isNull();
         }
     }
 }

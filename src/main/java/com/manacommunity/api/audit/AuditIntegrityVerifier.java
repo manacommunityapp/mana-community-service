@@ -2,8 +2,10 @@ package com.manacommunity.api.audit;
 
 import com.manacommunity.api.model.AuditLog;
 import com.manacommunity.api.repository.AuditLogRepository;
-import lombok.RequiredArgsConstructor;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,11 +22,21 @@ public class AuditIntegrityVerifier {
     private final AuditLogRepository auditLogRepository;
     private final String hmacSecret;
 
+    @Autowired(required = false)
+    private Environment environment;
+
     public AuditIntegrityVerifier(
             AuditLogRepository auditLogRepository,
             @org.springframework.beans.factory.annotation.Value("${app.audit.hmac-secret:mana-audit-tamper-resistant-immutable-secret-key-2026}") String hmacSecret) {
         this.auditLogRepository = auditLogRepository;
         this.hmacSecret = hmacSecret;
+    }
+
+    @PostConstruct
+    void validateHmacSecretOnStartup() {
+        if (environment != null) {
+            TamperResistantAuditService.validateHmacSecret(environment.getActiveProfiles(), hmacSecret);
+        }
     }
 
     @Transactional(readOnly = true)

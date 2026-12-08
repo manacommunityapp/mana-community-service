@@ -71,11 +71,11 @@ server:
 
 app:
   audit:
-    hmac-secret: ${APP_AUDIT_HMAC_SECRET:mana-audit-tamper-resistant-immutable-secret-key-2026}
+    hmac-secret: ${APP_AUDIT_HMAC_SECRET}
   rsa:
     key-store-path: ${APP_RSA_KEY_STORE_PATH:}
   flyway:
-    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:true}
+    repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:false}
     out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:true}
   # AI/Ollama integration — temporarily OFF (no Ollama server on the EC2 host).
   # Set AI_ENABLED=true only once a reachable Ollama endpoint is configured.
