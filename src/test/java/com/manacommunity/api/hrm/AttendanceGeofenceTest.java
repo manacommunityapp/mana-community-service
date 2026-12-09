@@ -56,4 +56,27 @@ class AttendanceGeofenceTest {
         assertThat(AttendanceGeofence.metres(12.9716, 77.5946, 12.9716, 77.5946)).isLessThan(1);
         assertThat(AttendanceGeofence.metres(12.9716, 77.5946, 12.9806, 77.5946)).isBetween(990.0, 1010.0);
     }
+
+    @Test
+    void polygonGeofenceAcceptsInsideAndRejectsOutside() {
+        com.manacommunity.api.hrm.repository.HrAttendanceZoneRepository zoneRepo =
+                mock(com.manacommunity.api.hrm.repository.HrAttendanceZoneRepository.class);
+        AttendanceGeofence polyGeofence = new AttendanceGeofence(communities, zoneRepo);
+
+        com.manacommunity.api.hrm.entity.HrAttendanceZone zone = com.manacommunity.api.hrm.entity.HrAttendanceZone.builder()
+                .id(1L)
+                .communityId(5L)
+                .organizationId(1L)
+                .zoneName("Gate Campus Polygon")
+                .zoneType("POLYGON")
+                .polygonVerticesJson("[[12.9700,77.5900],[12.9750,77.5900],[12.9750,77.5980],[12.9700,77.5980]]")
+                .isActive(true)
+                .build();
+        when(zoneRepo.findByCommunityIdAndIsActiveTrue(5L)).thenReturn(java.util.List.of(zone));
+
+        polyGeofence.require(5L, "SELFIE", 12.9725, 77.5940);
+        assertThatThrownBy(() -> polyGeofence.require(5L, "SELFIE", 12.9800, 77.6000))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("outside all configured attendance geofence zones");
+    }
 }

@@ -24,22 +24,26 @@ public class BiometricDtos {
         @NotBlank(message = "Turnstile identifier is required")
         private String turnstileIdentifier;
 
-        @NotBlank(message = "Face embedding hash is required")
+        private String faceImageBase64;
         private String faceEmbeddingHash;
 
-        @NotNull(message = "Confidence score is required")
         @DecimalMin("0.0")
         @DecimalMax("1.0")
         private BigDecimal confidenceScore;
 
         private String snapshotUrl;
-        @NotNull(message = "Liveness score is required")
         @DecimalMin("0.0")
         @DecimalMax("1.0")
         private BigDecimal livenessScore;
 
+        private String deviceId;
+        private String deviceSignature;
+        private String deviceTimestamp;
+
         public String getTurnstileIdentifier() { return turnstileIdentifier; }
         public void setTurnstileIdentifier(String turnstileIdentifier) { this.turnstileIdentifier = turnstileIdentifier; }
+        public String getFaceImageBase64() { return faceImageBase64; }
+        public void setFaceImageBase64(String faceImageBase64) { this.faceImageBase64 = faceImageBase64; }
         public String getFaceEmbeddingHash() { return faceEmbeddingHash; }
         public void setFaceEmbeddingHash(String faceEmbeddingHash) { this.faceEmbeddingHash = faceEmbeddingHash; }
         public BigDecimal getConfidenceScore() { return confidenceScore; }
@@ -48,6 +52,12 @@ public class BiometricDtos {
         public void setSnapshotUrl(String snapshotUrl) { this.snapshotUrl = snapshotUrl; }
         public BigDecimal getLivenessScore() { return livenessScore; }
         public void setLivenessScore(BigDecimal livenessScore) { this.livenessScore = livenessScore; }
+        public String getDeviceId() { return deviceId; }
+        public void setDeviceId(String deviceId) { this.deviceId = deviceId; }
+        public String getDeviceSignature() { return deviceSignature; }
+        public void setDeviceSignature(String deviceSignature) { this.deviceSignature = deviceSignature; }
+        public String getDeviceTimestamp() { return deviceTimestamp; }
+        public void setDeviceTimestamp(String deviceTimestamp) { this.deviceTimestamp = deviceTimestamp; }
     }
 
     @Getter
@@ -115,7 +125,7 @@ public class BiometricDtos {
 
         private String unitNumber;
 
-        @NotBlank(message = "Face embedding hash is required")
+        private String faceImageBase64;
         private String faceEmbeddingHash;
 
         private String faceFeatureVersion;
@@ -134,6 +144,8 @@ public class BiometricDtos {
         public void setPersonName(String personName) { this.personName = personName; }
         public String getUnitNumber() { return unitNumber; }
         public void setUnitNumber(String unitNumber) { this.unitNumber = unitNumber; }
+        public String getFaceImageBase64() { return faceImageBase64; }
+        public void setFaceImageBase64(String faceImageBase64) { this.faceImageBase64 = faceImageBase64; }
         public String getFaceEmbeddingHash() { return faceEmbeddingHash; }
         public void setFaceEmbeddingHash(String faceEmbeddingHash) { this.faceEmbeddingHash = faceEmbeddingHash; }
         public String getFaceFeatureVersion() { return faceFeatureVersion; }
@@ -249,10 +261,9 @@ public class BiometricDtos {
         @NotBlank(message = "Turnstile identifier is required")
         private String turnstileIdentifier;
 
-        @NotBlank(message = "Face embedding hash is required")
+        private String faceImageBase64;
         private String faceEmbeddingHash;
 
-        @NotNull(message = "Confidence score is required")
         @DecimalMin("0.0")
         @DecimalMax("1.0")
         private BigDecimal confidenceScore;
@@ -261,6 +272,11 @@ public class BiometricDtos {
         private String snapshotUrl;
         private Boolean isLivenessVerified;
         private LocalDateTime deviceTimestamp;
+        private Double latitude;
+        private Double longitude;
+        private String deviceId;
+        private String deviceSignature;
+        private String deviceTimestampRaw;
     }
 
     @Getter
@@ -283,6 +299,8 @@ public class BiometricDtos {
         private String punchType;
         private String contractorAgencyName;
         private Boolean autoAssignedShift;
+        private Boolean maskDetected;
+        private Boolean live;
     }
 
     @Getter
@@ -295,9 +313,8 @@ public class BiometricDtos {
         private String id;
         @NotBlank
         private String turnstileIdentifier;
-        @NotBlank
+        private String faceImageBase64;
         private String faceEmbeddingHash;
-        @NotNull
         @DecimalMin("0.0")
         @DecimalMax("1.0")
         private BigDecimal confidenceScore;
@@ -308,6 +325,10 @@ public class BiometricDtos {
         private Boolean isLivenessVerified;
         private String snapshotUrl;
         private LocalDateTime timestamp;
+        private Double latitude;
+        private Double longitude;
+        private String deviceId;
+        private String deviceSignature;
     }
 
     @Getter
@@ -331,5 +352,28 @@ public class BiometricDtos {
         private int syncedCount;
         private int failedCount;
         private String message;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AttestDeviceRequest {
+        @NotBlank(message = "Device name is required")
+        private String deviceName;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AttestDeviceResponse {
+        private String deviceId;
+        private String turnstileIdentifier;
+        private String deviceName;
+        private Long communityId;
+        private String hmacSecret;
     }
 }

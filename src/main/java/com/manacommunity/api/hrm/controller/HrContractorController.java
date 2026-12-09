@@ -57,6 +57,16 @@ public class HrContractorController {
         return contractors.createWorker(loggedInUserService.resolve(principal), orgId, request);
     }
 
+    public record EnrollWorkerFaceRequest(String faceImageBase64, boolean dpdpConsentSigned) {}
+
+    @PostMapping("/{orgId}/workers/{workerId}/enroll-face")
+    public WorkerView enrollWorkerFace(@PathVariable Long orgId, @PathVariable Long workerId,
+                                       @RequestBody EnrollWorkerFaceRequest request,
+                                       @AuthenticationPrincipal UserPrincipal principal) {
+        return contractors.enrollWorkerFace(loggedInUserService.resolve(principal), orgId, workerId,
+                request.faceImageBase64(), request.dpdpConsentSigned());
+    }
+
     @GetMapping("/{orgId}/billing")
     public List<AgencyHours> getHours(@PathVariable Long orgId, @RequestParam(required = false) String month,
                                       @AuthenticationPrincipal UserPrincipal principal) {

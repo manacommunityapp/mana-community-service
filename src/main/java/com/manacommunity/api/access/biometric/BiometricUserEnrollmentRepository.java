@@ -13,4 +13,5 @@ public interface BiometricUserEnrollmentRepository extends JpaRepository<Biometr
     Optional<BiometricUserEnrollment> findByCommunityIdAndFaceEmbeddingHash(Long communityId, String faceEmbeddingHash);
     Optional<BiometricUserEnrollment> findByCommunityIdAndUserId(Long communityId, Long userId);
     List<BiometricUserEnrollment> findByCommunityId(Long communityId);
+    List<BiometricUserEnrollment> findByCommunityIdAndEnrollmentStatus(Long communityId, BiometricEnums.EnrollmentStatus enrollmentStatus);
 }

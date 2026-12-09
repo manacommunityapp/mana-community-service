@@ -34,9 +34,22 @@ public class HrAttendanceService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AttendanceGeofence geofence;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TimeGuardEvaluatorService timeGuardEvaluator;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HrShiftRepository shiftRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.access.biometric.TrustedBiometricVerifier trustedVerifier;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.access.biometric.BiometricUserEnrollmentRepository biometricEnrollmentRepository;
+
     @Transactional
     public AttendanceResponse checkIn(HrEmployee employee, CheckInRequest request) {
         requireSelfie(request.getSource(), request.getSelfieMediaId());
+        verifyFieldSelfieIfEnabled(employee, request.getSource(), request.getSelfieBase64(), request.getLatitude(), request.getLongitude());
         requireOnGrounds(employee, request.getSource(), request.getLatitude(), request.getLongitude());
         // P0: pessimistic lock on employee to prevent race conditions
         employeeRepository.findByIdAndOrganizationIdWithLock(employee.getId(), employee.getOrganization().getId())
@@ -44,6 +57,15 @@ public class HrAttendanceService {
 
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
+
+        if (timeGuardEvaluator != null) {
+            timeGuardEvaluator.evaluateEmployeePunch(
+                    employee,
+                    request.getDeviceId() != null ? request.getDeviceId() : request.getSource(),
+                    request.getLatitude(),
+                    request.getLongitude(),
+                    now);
+        }
 
         // P0: idempotency — reject if already checked in today
         if (attendanceRepository.existsByEmployeeIdAndAttendanceDate(employee.getId(), today)) {
@@ -67,6 +89,10 @@ public class HrAttendanceService {
         HrEmployeeShift employeeShift = employeeShiftRepository
                 .findByEmployeeIdAndShiftDate(employee.getId(), today)
                 .orElse(null);
+        // Auto-Shift Detection (Truein parity): if no shift rostered, match closest active org shift within +/- 3h
+        if (employeeShift == null && shiftRepository != null) {
+            employeeShift = autoAssignNearestShift(employee, today, now.toLocalTime());
+        }
         if (employeeShift != null) {
             HrShift shift = employeeShift.getShift();
             LocalTime shiftStart = shift.getStartTime();
@@ -100,9 +126,19 @@ public class HrAttendanceService {
     @Transactional
     public AttendanceResponse checkOut(HrEmployee employee, CheckOutRequest request) {
         requireSelfie(request.getSource(), request.getSelfieMediaId());
+        verifyFieldSelfieIfEnabled(employee, request.getSource(), request.getSelfieBase64(), request.getLatitude(), request.getLongitude());
         requireOnGrounds(employee, request.getSource(), request.getLatitude(), request.getLongitude());
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
+
+        if (timeGuardEvaluator != null) {
+            timeGuardEvaluator.evaluateEmployeePunch(
+                    employee,
+                    request.getDeviceId() != null ? request.getDeviceId() : request.getSource(),
+                    request.getLatitude(),
+                    request.getLongitude(),
+                    now);
+        }
 
         HrAttendance attendance = attendanceRepository.findByEmployeeIdAndAttendanceDate(employee.getId(), today)
                 .orElseThrow(() -> new IllegalStateException("No check-in found for today. Please check in first."));
@@ -328,6 +364,180 @@ public class HrAttendanceService {
     private void requireOnGrounds(HrEmployee employee, String source, Double latitude, Double longitude) {
         if (geofence != null && employee.getOrganization() != null) {
             geofence.require(employee.getOrganization().getCommunityId(), source, latitude, longitude);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public String exportAttendanceCsv(Long orgId, LocalDate from, LocalDate to, String formatType) {
+        List<HrAttendance> records = attendanceRepository
+                .findByOrganizationIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(orgId, from, to);
+
+        String fmt = formatType == null ? "MUSTER_ROLL_FORM_D" : formatType.trim().toUpperCase();
+        StringBuilder sb = new StringBuilder();
+
+        if ("KEKA".equals(fmt)) {
+            sb.append("Employee Code,Employee Name,Attendance Date,First In,Last Out,Total Hours,Overtime Hours,Shift Name,Status\n");
+            for (HrAttendance r : records) {
+                HrEmployee e = r.getEmployee();
+                String code = e != null && e.getEmployeeCode() != null ? e.getEmployeeCode() : String.valueOf(e != null ? e.getId() : "");
+                String name = fullNameOf(e);
+                String shiftName = shiftNameOf(e, r.getAttendanceDate());
+                double hrs = (r.getTotalWorkMinutes() != null ? r.getTotalWorkMinutes() : 0) / 60.0;
+                double otHrs = (r.getOvertimeMinutes() != null ? r.getOvertimeMinutes() : 0) / 60.0;
+                sb.append(csvRow(code, name, r.getAttendanceDate(), timeStr(r.getFirstCheckIn()), timeStr(r.getLastCheckOut()),
+                        String.format("%.2f", hrs), String.format("%.2f", otHrs), shiftName, statusStr(r))).append('\n');
+            }
+        } else if ("GREYTHR".equals(fmt)) {
+            sb.append("Emp_No,Employee_Name,Swipe_Date,Swipe_Time,Direction,Door_Name\n");
+            for (HrAttendance r : records) {
+                HrEmployee e = r.getEmployee();
+                String code = e != null && e.getEmployeeCode() != null ? e.getEmployeeCode() : String.valueOf(e != null ? e.getId() : "");
+                String name = fullNameOf(e);
+                if (r.getFirstCheckIn() != null) {
+                    sb.append(csvRow(code, name, r.getAttendanceDate(), timeStr(r.getFirstCheckIn()), "IN", "Main Gate Turnstile")).append('\n');
+                }
+                if (r.getLastCheckOut() != null) {
+                    sb.append(csvRow(code, name, r.getAttendanceDate(), timeStr(r.getLastCheckOut()), "OUT", "Main Gate Turnstile")).append('\n');
+                }
+            }
+        } else if ("TALLY".equals(fmt)) {
+            sb.append("EmpId,EmployeeName,AttendanceDate,PresentStatus,PayableHours,OvertimeMinutes,OvertimeApproved\n");
+            for (HrAttendance r : records) {
+                HrEmployee e = r.getEmployee();
+                String code = e != null && e.getEmployeeCode() != null ? e.getEmployeeCode() : String.valueOf(e != null ? e.getId() : "");
+                double hrs = (r.getTotalWorkMinutes() != null ? r.getTotalWorkMinutes() : 0) / 60.0;
+                sb.append(csvRow(code, fullNameOf(e), r.getAttendanceDate(), statusStr(r),
+                        String.format("%.2f", hrs), r.getOvertimeMinutes() != null ? r.getOvertimeMinutes() : 0,
+                        Boolean.TRUE.equals(r.getOvertimeApproved()))).append('\n');
+            }
+        } else {
+            // MUSTER_ROLL_FORM_D (Indian Labour Code / Factories / CLRA Form D register)
+            sb.append("Sl No,Employee Code,Employee Name,Date,Shift,In Time,Out Time,Work Hours,Overtime Hours,Overtime Approved,Status\n");
+            int idx = 1;
+            for (HrAttendance r : records) {
+                HrEmployee e = r.getEmployee();
+                String code = e != null && e.getEmployeeCode() != null ? e.getEmployeeCode() : String.valueOf(e != null ? e.getId() : "");
+                String shiftName = shiftNameOf(e, r.getAttendanceDate());
+                double hrs = (r.getTotalWorkMinutes() != null ? r.getTotalWorkMinutes() : 0) / 60.0;
+                double otHrs = (r.getOvertimeMinutes() != null ? r.getOvertimeMinutes() : 0) / 60.0;
+                sb.append(csvRow(idx++, code, fullNameOf(e), r.getAttendanceDate(), shiftName,
+                        timeStr(r.getFirstCheckIn()), timeStr(r.getLastCheckOut()),
+                        String.format("%.2f", hrs), String.format("%.2f", otHrs),
+                        Boolean.TRUE.equals(r.getOvertimeApproved()) ? "YES" : "NO",
+                        statusStr(r))).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private HrEmployeeShift autoAssignNearestShift(HrEmployee employee, LocalDate today, LocalTime nowTime) {
+        try {
+            List<HrShift> activeShifts = shiftRepository.findByOrganizationIdAndIsActiveTrue(employee.getOrganization().getId());
+            HrShift best = null;
+            long bestDiffMins = Long.MAX_VALUE;
+            for (HrShift s : activeShifts) {
+                if (s.getStartTime() == null) continue;
+                long diff = Math.abs(Duration.between(s.getStartTime(), nowTime).toMinutes());
+                if (diff > 12 * 60) diff = 24 * 60 - diff;
+                if (diff <= 180 && diff < bestDiffMins) {
+                    bestDiffMins = diff;
+                    best = s;
+                }
+            }
+            if (best != null) {
+                return employeeShiftRepository.save(HrEmployeeShift.builder()
+                        .organizationId(employee.getOrganization().getId())
+                        .employee(employee)
+                        .shift(best)
+                        .shiftDate(today)
+                        .build());
+            }
+        } catch (Exception ignored) {
+            // Non-fatal: fall back to standard shift duration
+        }
+        return null;
+    }
+
+    private String shiftNameOf(HrEmployee e, LocalDate date) {
+        if (e == null) return "Unassigned";
+        return employeeShiftRepository.findByEmployeeIdAndShiftDate(e.getId(), date)
+                .map(es -> es.getShift() != null ? es.getShift().getShiftName() : "Unassigned")
+                .orElse("Standard Shift");
+    }
+
+    private static String fullNameOf(HrEmployee e) {
+        if (e == null) return "Staff Member";
+        return (e.getFirstName() + " " + (e.getLastName() != null ? e.getLastName() : "")).trim();
+    }
+
+    private static String timeStr(LocalTime t) {
+        return t == null ? "" : t.toString();
+    }
+
+    private static String statusStr(HrAttendance r) {
+        return r.getAttendanceStatus() != null ? r.getAttendanceStatus().name() : "";
+    }
+
+    private static String csvRow(Object... cols) {
+        StringBuilder row = new StringBuilder();
+        for (int i = 0; i < cols.length; i++) {
+            if (i > 0) row.append(',');
+            String raw = cols[i] == null ? "" : String.valueOf(cols[i]);
+            String safe = raw.length() > 0 && "=+-@".indexOf(raw.charAt(0)) >= 0 ? "'" + raw : raw;
+            row.append('"').append(safe.replace("\"", "\"\"")).append('"');
+        }
+        return row.toString();
+    }
+
+    private void verifyFieldSelfieIfEnabled(
+            HrEmployee employee, String source, String selfieBase64, Double lat, Double lng) {
+        if (!"SELFIE".equalsIgnoreCase(source) || trustedVerifier == null || !trustedVerifier.isConfigured()) {
+            return;
+        }
+        if (biometricEnrollmentRepository == null || employee.getManaUserId() == null) {
+            return;
+        }
+        var enrollOpt = biometricEnrollmentRepository.findByUserId(employee.getManaUserId())
+                .filter(e -> e.getEnrollmentStatus() == com.manacommunity.api.access.biometric.BiometricEnums.EnrollmentStatus.ENROLLED
+                        && e.getEmbeddingVectorB64() != null && !e.getEmbeddingVectorB64().isBlank());
+        if (enrollOpt.isEmpty()) {
+            return;
+        }
+        if (selfieBase64 == null || selfieBase64.isBlank()) {
+            throw new IllegalStateException("Live selfie image payload is required for biometric verification");
+        }
+        try {
+            List<Double> vec = new com.fasterxml.jackson.databind.ObjectMapper().readValue(
+                    enrollOpt.get().getEmbeddingVectorB64(),
+                    new com.fasterxml.jackson.core.type.TypeReference<>() {});
+            var candidate = new com.manacommunity.api.access.biometric.TrustedBiometricVerifier.EnrolledCandidate(
+                    employee.getManaUserId(),
+                    fullNameOf(employee),
+                    "RESIDENT",
+                    null,
+                    vec
+            );
+            var match = trustedVerifier.matchFace(selfieBase64, "MOBILE_FIELD_SELFIE", List.of(candidate));
+            if (timeGuardEvaluator != null && (!match.live() || match.spoofDetected() || !match.verified())) {
+                Long orgId = employee.getOrganization() != null ? employee.getOrganization().getId() : 1L;
+                Long commId = employee.getOrganization() != null && employee.getOrganization().getCommunityId() != null
+                        ? employee.getOrganization().getCommunityId() : 1L;
+                timeGuardEvaluator.evaluateBiometricAttempt(
+                        orgId, commId, fullNameOf(employee),
+                        com.manacommunity.api.access.biometric.BiometricEnums.BiometricPersonType.RESIDENT,
+                        null, "MOBILE_FIELD_SELFIE", match.confidence(), match.livenessScore(),
+                        match.live(), match.spoofDetected(), lat, lng);
+            }
+            if (!match.live() || match.spoofDetected() || !match.verified()) {
+                throw new IllegalStateException(
+                        match.message() != null && !match.message().isBlank()
+                                ? "Biometric selfie check failed: " + match.message()
+                                : "Biometric selfie verification failed");
+            }
+        } catch (IllegalStateException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new IllegalStateException("Unable to verify selfie biometric right now");
         }
     }
 

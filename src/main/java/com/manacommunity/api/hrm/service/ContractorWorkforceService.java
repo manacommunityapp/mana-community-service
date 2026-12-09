@@ -12,9 +12,11 @@ import com.manacommunity.api.hrm.repository.HrContractorWorkerRepository;
 import com.manacommunity.api.hrm.repository.HrOrganizationRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -25,7 +27,6 @@ import java.util.*;
 
 /** Contractor agencies, their workers and their gate punches, always limited to the caller's own society. */
 @Service
-@RequiredArgsConstructor
 @Transactional
 public class ContractorWorkforceService {
 
@@ -36,6 +37,32 @@ public class ContractorWorkforceService {
     private final HrContractorWorkerRepository workers;
     private final HrContractorPunchRepository punches;
     private final HrOrganizationRepository organizations;
+    private final TimeGuardEvaluatorService timeGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.access.biometric.TrustedBiometricVerifier trustedVerifier;
+
+    public ContractorWorkforceService(
+            HrContractorAgencyRepository agencies,
+            HrContractorWorkerRepository workers,
+            HrContractorPunchRepository punches,
+            HrOrganizationRepository organizations) {
+        this(agencies, workers, punches, organizations, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ContractorWorkforceService(
+            HrContractorAgencyRepository agencies,
+            HrContractorWorkerRepository workers,
+            HrContractorPunchRepository punches,
+            HrOrganizationRepository organizations,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) TimeGuardEvaluatorService timeGuard) {
+        this.agencies = agencies;
+        this.workers = workers;
+        this.punches = punches;
+        this.organizations = organizations;
+        this.timeGuard = timeGuard;
+    }
 
     public record AgencyView(Long id, Long organizationId, String agencyName, String agencyCode, String contactPerson,
                              String phone, String email, String gstNumber, BigDecimal billingRatePerHour,
@@ -45,7 +72,7 @@ public class ContractorWorkforceService {
     public record WorkerView(Long id, Long agencyId, String agencyName, String workerCode, String fullName, String phone,
                              String category, String deployedSite, String shiftName, boolean kycVerified,
                              boolean dpdpConsentSigned, boolean safetyTrainingPassed, String status, boolean onDuty,
-                             LocalDateTime lastPunchTime) {
+                             LocalDateTime lastPunchTime, boolean biometricEnrolled) {
     }
 
     public record AgencyRequest(String agencyName, String agencyCode, String contactPerson, String phone, String email,
@@ -204,7 +231,8 @@ public class ContractorWorkforceService {
                 workerViews.add(new WorkerView(w.getId(), a.getId(), a.getAgencyName(), w.getWorkerCode(),
                         w.getFullName(), null, w.getCategory(), w.getDeployedSite(), w.getShiftName(),
                         Boolean.TRUE.equals(w.getKycVerified()), Boolean.TRUE.equals(w.getDpdpConsentSigned()),
-                        Boolean.TRUE.equals(w.getSafetyTrainingPassed()), w.getStatus(), in, w.getLastPunchTime()));
+                        Boolean.TRUE.equals(w.getSafetyTrainingPassed()), w.getStatus(), in, w.getLastPunchTime(),
+                        w.getEmbeddingVectorB64() != null && !w.getEmbeddingVectorB64().isBlank()));
             }
             agencyViews.add(new AgencyView(a.getId(), a.getOrganizationId(), a.getAgencyName(), a.getAgencyCode(),
                     null, null, null, null, null, a.getMaxHeadcountQuota(), present, a.getComplianceStatus(), true));
@@ -229,8 +257,81 @@ public class ContractorWorkforceService {
                     .direction(direction).punchedAt(now).punchedBy(user.getId()).build());
             worker.setLastPunchTime(now);
             workers.save(worker);
+            if (direction == Direction.IN) {
+                onDuty.add(id);
+                if (timeGuard != null) {
+                    int activeAfter = onDutyCount(worker.getAgency(), onDuty);
+                    timeGuard.evaluateContractorQuota(worker.getAgency(), worker, activeAfter, "GUARD_CREW_GATE");
+                }
+            } else {
+                onDuty.remove(id);
+            }
         }
         return roster(user);
+    }
+
+    public WorkerView enrollWorkerFace(AppUser user, Long orgId, Long workerId, String faceImageBase64, boolean dpdpConsentSigned) {
+        HrOrganization org = organization(user, orgId);
+        if (!dpdpConsentSigned) {
+            throw new InvalidInputException("DPDP Act 2023 s.6 explicit consent must be signed before capturing worker biometrics.");
+        }
+        if (trustedVerifier == null || !trustedVerifier.isConfigured()) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Trusted biometric extractor is not configured");
+        }
+        if (blank(faceImageBase64)) {
+            throw new InvalidInputException("A frontal face photo is required.");
+        }
+        HrContractorWorker worker = workers.findById(workerId)
+                .filter(w -> w.getAgency() != null && org.getId().equals(w.getOrganizationId())
+                        && org.getCommunityId().equals(w.getAgency().getCommunityId()))
+                .orElseThrow(() -> new InvalidInputException("That worker is not on your society's rolls."));
+
+        var ext = trustedVerifier.extractEmbedding(faceImageBase64);
+        if (!ext.faceDetected() || !ext.live() || !ext.success() || ext.embedding().isEmpty()) {
+            throw new InvalidInputException(ext.message() != null && !ext.message().isBlank()
+                    ? ext.message() : "Face liveness or detection failed.");
+        }
+        try {
+            String vectorJson = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(ext.embedding());
+            worker.setEmbeddingVectorB64(vectorJson);
+            worker.setFaceEmbeddingHash(ext.embeddingHash());
+            worker.setDpdpConsentSigned(true);
+            HrContractorWorker saved = workers.save(worker);
+            return view(saved, onDuty(org.getCommunityId()).contains(saved.getId()));
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to serialize contractor biometric template", e);
+        }
+    }
+
+    /** Records a kiosk-verified biometric IN or OUT punch for an enrolled contractor worker. */
+    public Optional<HrContractorWorker> recordBiometricPunch(Long communityId, Long workerId, Direction direction, LocalDateTime at, String gateLocation) {
+        Optional<HrContractorWorker> opt = workers.findById(workerId)
+                .filter(w -> w.getAgency() != null && communityId.equals(w.getAgency().getCommunityId()));
+        if (opt.isEmpty()) return Optional.empty();
+
+        HrContractorWorker worker = opt.get();
+        Set<Long> onDuty = onDuty(communityId);
+        if (onDuty.contains(worker.getId()) != (direction == Direction.IN)) {
+            LocalDateTime when = at != null ? at : LocalDateTime.now();
+            punches.save(HrContractorPunch.builder()
+                    .communityId(communityId)
+                    .workerId(worker.getId())
+                    .direction(direction)
+                    .punchedAt(when)
+                    .punchedBy(0L)
+                    .build());
+            worker.setLastPunchTime(when);
+            workers.save(worker);
+            if (direction == Direction.IN) {
+                onDuty.add(worker.getId());
+                if (timeGuard != null) {
+                    timeGuard.evaluateContractorQuota(worker.getAgency(), worker, onDutyCount(worker.getAgency(), onDuty), gateLocation);
+                }
+            }
+        }
+        return Optional.of(worker);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
@@ -287,7 +388,8 @@ public class ContractorWorkforceService {
         return new WorkerView(w.getId(), a.getId(), a.getAgencyName(), w.getWorkerCode(), w.getFullName(), w.getPhone(),
                 w.getCategory(), w.getDeployedSite(), w.getShiftName(), Boolean.TRUE.equals(w.getKycVerified()),
                 Boolean.TRUE.equals(w.getDpdpConsentSigned()), Boolean.TRUE.equals(w.getSafetyTrainingPassed()),
-                w.getStatus(), onDuty, w.getLastPunchTime());
+                w.getStatus(), onDuty, w.getLastPunchTime(),
+                w.getEmbeddingVectorB64() != null && !w.getEmbeddingVectorB64().isBlank());
     }
 
     private static String generated(String prefix) {
