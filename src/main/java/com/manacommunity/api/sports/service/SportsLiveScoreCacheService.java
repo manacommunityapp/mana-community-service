@@ -1,6 +1,7 @@
 package com.manacommunity.api.sports.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manacommunity.api.resilience.RedisResilienceGuard;
 import com.manacommunity.api.sports.dto.SportsGenericMatchStateResponse;
 import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse;
 import com.manacommunity.api.sports.repository.SportsMatchEventOutboxRepository;
@@ -12,10 +13,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
-import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 @Slf4j
@@ -26,10 +27,13 @@ public class SportsLiveScoreCacheService {
     private static final String LIVE_SUFFIX = ":live";
     private static final String SEQ_SUFFIX = ":seq";
     private static final Duration CACHE_TTL = Duration.ofHours(24);
+    private static final Duration LOCAL_FRESH_TTL = Duration.ofSeconds(5);
+    private static final Duration LOCAL_STALE_TTL = Duration.ofSeconds(60);
 
     private final StringRedisTemplate redisTemplate;
     private final SportsMatchEventOutboxRepository outboxRepository;
     private final ObjectMapper objectMapper;
+    private final RedisResilienceGuard resilienceGuard;
 
     // In-memory fallback counters when Redis is unavailable
     private final ConcurrentHashMap<Long, AtomicLong> localSequenceCounters = new ConcurrentHashMap<>();
@@ -38,9 +42,19 @@ public class SportsLiveScoreCacheService {
             @Autowired(required = false) StringRedisTemplate redisTemplate,
             SportsMatchEventOutboxRepository outboxRepository,
             ObjectMapper objectMapper) {
+        this(redisTemplate, outboxRepository, objectMapper, null);
+    }
+
+    @Autowired
+    public SportsLiveScoreCacheService(
+            @Autowired(required = false) StringRedisTemplate redisTemplate,
+            SportsMatchEventOutboxRepository outboxRepository,
+            ObjectMapper objectMapper,
+            @Autowired(required = false) RedisResilienceGuard resilienceGuard) {
         this.redisTemplate = redisTemplate;
         this.outboxRepository = outboxRepository;
         this.objectMapper = objectMapper;
+        this.resilienceGuard = resilienceGuard != null ? resilienceGuard : new RedisResilienceGuard();
     }
 
     private static String tenantPrefix() {
@@ -63,48 +77,23 @@ public class SportsLiveScoreCacheService {
     public SportsLiveMatchStateResponse getLiveSnapshot(Long matchId, Supplier<SportsLiveMatchStateResponse> dbLoader) {
         if (matchId == null) return null;
         String cacheKey = buildLiveKey(matchId);
-
-        if (redisTemplate != null) {
-            try {
-                String cachedJson = redisTemplate.opsForValue().get(cacheKey);
-                if (cachedJson != null && !cachedJson.isBlank()) {
-                    log.debug("Cache HIT for live match snapshot matchId={}", matchId);
-                    return objectMapper.readValue(cachedJson, SportsLiveMatchStateResponse.class);
-                }
-            } catch (Exception e) {
-                log.warn("Redis read error for key {}: {}", cacheKey, e.getMessage());
-            }
-        }
-
-        log.debug("Cache MISS for live match snapshot matchId={}, loading from DB", matchId);
-        SportsLiveMatchStateResponse snapshot = dbLoader.get();
-        if (snapshot != null) {
-            setLiveSnapshot(matchId, snapshot);
-        }
-        return snapshot;
+        return getOrLoadSnapshot(cacheKey, SportsLiveMatchStateResponse.class, dbLoader,
+                snapshot -> setLiveSnapshot(matchId, snapshot));
     }
 
     public void setLiveSnapshot(Long matchId, SportsLiveMatchStateResponse snapshot) {
         if (matchId == null || snapshot == null) return;
         String cacheKey = buildLiveKey(matchId);
-
-        if (redisTemplate != null) {
-            try {
-                String json = objectMapper.writeValueAsString(snapshot);
-                redisTemplate.opsForValue().set(cacheKey, json, CACHE_TTL);
-                log.debug("Updated Redis snapshot for matchId={}", matchId);
-            } catch (Exception e) {
-                log.warn("Failed to cache live snapshot in Redis for matchId={}: {}", matchId, e.getMessage());
-            }
-        }
+        resilienceGuard.putLocal(cacheKey, snapshot, LOCAL_FRESH_TTL, LOCAL_STALE_TTL);
+        writeSnapshotToRedis(cacheKey, snapshot, "matchId=" + matchId);
     }
 
     public long getNextSequence(Long matchId) {
         if (matchId == null) return 1L;
         String seqKey = buildSeqKey(matchId);
 
-        if (redisTemplate != null) {
-            try {
+        if (redisTemplate != null && !resilienceGuard.isCircuitOpen()) {
+            RedisResilienceGuard.RedisCallResult<Long> res = resilienceGuard.executeRedisWithStatus(() -> {
                 Boolean exists = redisTemplate.hasKey(seqKey);
                 if (Boolean.FALSE.equals(exists)) {
                     Long maxSeq = outboxRepository.findMaxSequenceNoByMatchId(matchId);
@@ -113,8 +102,9 @@ public class SportsLiveScoreCacheService {
                 }
                 Long next = redisTemplate.opsForValue().increment(seqKey);
                 return next != null ? next : 1L;
-            } catch (Exception e) {
-                log.warn("Redis INCR failed for seq key {}: {}", seqKey, e.getMessage());
+            });
+            if (res.available() && res.value() != null) {
+                return res.value();
             }
         }
 
@@ -128,13 +118,14 @@ public class SportsLiveScoreCacheService {
     public long getLatestSequence(Long matchId) {
         if (matchId == null) return 0L;
         String seqKey = buildSeqKey(matchId);
-        if (redisTemplate != null) {
-            try {
-                String raw = redisTemplate.opsForValue().get(seqKey);
-                if (raw != null && !raw.isBlank()) {
-                    return Long.parseLong(raw.trim());
-                }
-            } catch (Exception ignored) {}
+        if (redisTemplate != null && !resilienceGuard.isCircuitOpen()) {
+            RedisResilienceGuard.RedisCallResult<String> res =
+                    resilienceGuard.executeRedisWithStatus(() -> redisTemplate.opsForValue().get(seqKey));
+            if (res.available() && res.value() != null && !res.value().isBlank()) {
+                try {
+                    return Long.parseLong(res.value().trim());
+                } catch (NumberFormatException ignored) {}
+            }
         }
         AtomicLong local = localSequenceCounters.get(matchId);
         if (local != null) {
@@ -174,11 +165,13 @@ public class SportsLiveScoreCacheService {
         if (matchId == null) return;
         String cacheKey = buildLiveKey(matchId);
         String genericCacheKey = buildGenericLiveKey(matchId);
+        resilienceGuard.evictLocal(cacheKey);
+        resilienceGuard.evictLocal(genericCacheKey);
         if (redisTemplate != null) {
-            try {
+            resilienceGuard.executeRedisVoid(() -> {
                 redisTemplate.delete(cacheKey);
                 redisTemplate.delete(genericCacheKey);
-            } catch (Exception ignored) {}
+            });
         }
     }
 
@@ -195,64 +188,90 @@ public class SportsLiveScoreCacheService {
         localSequenceCounters.remove(matchId);
 
         if (redisTemplate != null) {
-            try {
+            resilienceGuard.executeRedisVoid(() -> {
                 String seqKey = buildSeqKey(matchId);
                 if (Boolean.TRUE.equals(redisTemplate.hasKey(seqKey))) {
                     redisTemplate.expire(seqKey, CACHE_TTL);
                 }
                 log.debug("Cleaned up and applied 24h TTL on completed match keys matchId={}", matchId);
-            } catch (Exception e) {
-                log.warn("Failed TTL cleanup on completed matchId={}: {}", matchId, e.getMessage());
-            }
+            });
         }
     }
 
     public SportsGenericMatchStateResponse getGenericLiveSnapshot(Long matchId, Supplier<SportsGenericMatchStateResponse> dbLoader) {
         if (matchId == null) return null;
         String cacheKey = buildGenericLiveKey(matchId);
-
-        if (redisTemplate != null) {
-            try {
-                String cachedJson = redisTemplate.opsForValue().get(cacheKey);
-                if (cachedJson != null && !cachedJson.isBlank()) {
-                    log.debug("Cache HIT for generic live match snapshot matchId={}", matchId);
-                    return objectMapper.readValue(cachedJson, SportsGenericMatchStateResponse.class);
-                }
-            } catch (Exception e) {
-                log.warn("Redis read error for key {}: {}", cacheKey, e.getMessage());
-            }
-        }
-
-        log.debug("Cache MISS for generic live match snapshot matchId={}, loading from DB", matchId);
-        SportsGenericMatchStateResponse snapshot = dbLoader.get();
-        if (snapshot != null) {
-            setGenericLiveSnapshot(matchId, snapshot);
-        }
-        return snapshot;
+        return getOrLoadSnapshot(cacheKey, SportsGenericMatchStateResponse.class, dbLoader,
+                snapshot -> setGenericLiveSnapshot(matchId, snapshot));
     }
 
     public void setGenericLiveSnapshot(Long matchId, SportsGenericMatchStateResponse snapshot) {
         if (matchId == null || snapshot == null) return;
         String cacheKey = buildGenericLiveKey(matchId);
-
-        if (redisTemplate != null) {
-            try {
-                String json = objectMapper.writeValueAsString(snapshot);
-                redisTemplate.opsForValue().set(cacheKey, json, CACHE_TTL);
-                log.debug("Updated Redis snapshot for generic matchId={}", matchId);
-            } catch (Exception e) {
-                log.warn("Failed to cache generic live snapshot in Redis for matchId={}: {}", matchId, e.getMessage());
-            }
-        }
+        resilienceGuard.putLocal(cacheKey, snapshot, LOCAL_FRESH_TTL, LOCAL_STALE_TTL);
+        writeSnapshotToRedis(cacheKey, snapshot, "generic matchId=" + matchId);
     }
 
     public void invalidateGeneric(Long matchId) {
         if (matchId == null) return;
         String cacheKey = buildGenericLiveKey(matchId);
+        resilienceGuard.evictLocal(cacheKey);
         if (redisTemplate != null) {
-            try {
-                redisTemplate.delete(cacheKey);
-            } catch (Exception ignored) {}
+            resilienceGuard.executeRedisVoid(() -> redisTemplate.delete(cacheKey));
         }
+    }
+
+    private <T> T getOrLoadSnapshot(
+            String cacheKey,
+            Class<T> type,
+            Supplier<T> dbLoader,
+            Consumer<T> cacheWriter) {
+        boolean skipRedis = redisTemplate == null || resilienceGuard.isCircuitOpen();
+        if (!skipRedis) {
+            RedisResilienceGuard.RedisCallResult<String> redisRes =
+                    resilienceGuard.executeRedisWithStatus(() -> redisTemplate.opsForValue().get(cacheKey));
+            if (redisRes.available()) {
+                String cachedJson = redisRes.value();
+                if (cachedJson != null && !cachedJson.isBlank()) {
+                    try {
+                        T parsed = objectMapper.readValue(cachedJson, type);
+                        resilienceGuard.putLocal(cacheKey, parsed, LOCAL_FRESH_TTL, LOCAL_STALE_TTL);
+                        return parsed;
+                    } catch (Exception parseEx) {
+                        log.warn("Corrupt JSON in Redis key {}, falling back to DB: {}", cacheKey, parseEx.getMessage());
+                    }
+                }
+                T loaded = resilienceGuard.loadCoalescedFromDb(cacheKey, type, dbLoader);
+                if (loaded != null) {
+                    resilienceGuard.putLocal(cacheKey, loaded, LOCAL_FRESH_TTL, LOCAL_STALE_TTL);
+                    cacheWriter.accept(loaded);
+                }
+                return loaded;
+            }
+        }
+
+        // Redis is down or circuit OPEN: serve local L1 cache (0ms), or coalesce DB fallback under rate limit
+        Optional<T> localFallback = resilienceGuard.getLocalStaleTolerant(cacheKey, type);
+        if (localFallback.isPresent()) {
+            return localFallback.get();
+        }
+        return resilienceGuard.loadCoalescedFromDb(cacheKey, type, dbLoader);
+    }
+
+    private void writeSnapshotToRedis(String cacheKey, Object snapshot, String label) {
+        if (redisTemplate == null || resilienceGuard.isCircuitOpen()) {
+            return;
+        }
+        final String json;
+        try {
+            json = objectMapper.writeValueAsString(snapshot);
+        } catch (Exception e) {
+            log.warn("Failed to serialize snapshot for {}: {}", label, e.getMessage());
+            return;
+        }
+        resilienceGuard.executeRedisVoid(() -> {
+            redisTemplate.opsForValue().set(cacheKey, json, CACHE_TTL);
+            log.debug("Updated Redis snapshot for {}", label);
+        });
     }
 }

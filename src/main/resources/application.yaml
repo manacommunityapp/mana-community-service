@@ -105,14 +105,14 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      timeout: 500ms
-      connect-timeout: 500ms
+      timeout: ${REDIS_TIMEOUT:150ms}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:150ms}
       lettuce:
         pool:
           max-active: ${REDIS_POOL_MAX_ACTIVE:64}
           max-idle: ${REDIS_POOL_MAX_IDLE:32}
           min-idle: ${REDIS_POOL_MIN_IDLE:8}
-          max-wait: 2000ms
+          max-wait: ${REDIS_POOL_MAX_WAIT:200ms}
 
   # ── Flyway Database Migrations ─────────────────────────────────────────
   flyway:
