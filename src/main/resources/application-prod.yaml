@@ -177,3 +177,9 @@ app:
     base-url: ${CASHFREE_BASE_URL:https://api.cashfree.com/pg}
     api-version: ${CASHFREE_API_VERSION:2022-09-01}
     currency: ${CASHFREE_CURRENCY:INR}
+
+springdoc:
+  api-docs:
+    enabled: ${SPRINGDOC_API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${SPRINGDOC_SWAGGER_UI_ENABLED:false}
