@@ -1,6 +1,7 @@
 package com.manacommunity.api.events.repository;
 
 import com.manacommunity.api.events.dto.EventDashboardView;
+import com.manacommunity.api.events.dto.EventTickerView;
 import com.manacommunity.api.events.entity.EventCommunity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
@@ -53,6 +54,28 @@ public interface EventCommunityRepository extends JpaRepository<EventCommunity, 
             "AND (e.endDate >= CURRENT_DATE OR (e.endDate IS NULL AND e.startDate >= CURRENT_DATE)) " +
             "ORDER BY e.startDate ASC")
     List<EventDashboardView> findActiveAndPublishedEventsForDashboard(@Param("communityId") Long communityId);
+
+    @Query("SELECT e.id AS id, " +
+            "       e.title AS title, " +
+            "       e.type AS type, " +
+            "       e.category AS category, " +
+            "       e.status AS status, " +
+            "       e.startDate AS startDate, " +
+            "       e.endDate AS endDate, " +
+            "       e.startTime AS startTime, " +
+            "       e.endTime AS endTime, " +
+            "       e.venue AS venue, " +
+            "       e.location AS location, " +
+            "       e.priceType AS priceType " +
+            "FROM EventCommunity e WHERE (:communityId IS NULL OR e.community.id = :communityId) " +
+            "AND e.status NOT IN (" +
+            "    com.manacommunity.api.events.entity.EventCommunity.EventStatus.DRAFT, " +
+            "    com.manacommunity.api.events.entity.EventCommunity.EventStatus.CANCELLED, " +
+            "    com.manacommunity.api.events.entity.EventCommunity.EventStatus.COMPLETED" +
+            ") " +
+            "AND (e.endDate >= CURRENT_DATE OR (e.endDate IS NULL AND e.startDate >= CURRENT_DATE)) " +
+            "ORDER BY e.startDate ASC")
+    List<EventTickerView> findTickerEvents(@Param("communityId") Long communityId);
 
     long countByCommunityId(Long communityId);
 

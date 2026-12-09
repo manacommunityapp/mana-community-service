@@ -1,5 +1,6 @@
 package com.manacommunity.api.sports.repository;
 
+import com.manacommunity.api.sports.dto.TournamentTickerView;
 import com.manacommunity.api.sports.model.SportsEventStatus;
 import com.manacommunity.api.sports.model.SportsTournament;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -38,5 +39,26 @@ public interface SportsTournamentRepository extends JpaRepository<SportsTourname
     long countByCommunityIdAndRegistrationStatusIn(Long communityId, List<SportsEventStatus> statuses);
 
     Optional<SportsTournament> findByIdAndCommunityId(Long id, Long communityId);
+
+    @Query("SELECT t.id AS id, " +
+            "       t.name AS name, " +
+            "       t.registrationStatus AS registrationStatus, " +
+            "       t.eventDateStart AS eventDateStart, " +
+            "       t.eventDateEnd AS eventDateEnd, " +
+            "       t.registrationDateStart AS registrationDateStart, " +
+            "       t.registrationDateEnd AS registrationDateEnd, " +
+            "       t.startTime AS startTime, " +
+            "       t.dueTime AS dueTime, " +
+            "       t.updatedAt AS updatedAt " +
+            "FROM SportsTournament t " +
+            "WHERE (:communityId IS NULL OR t.community.id = :communityId) " +
+            "AND (t.registrationStatus IS NULL OR t.registrationStatus NOT IN (" +
+            "    com.manacommunity.api.sports.model.SportsEventStatus.COMPLETED, " +
+            "    com.manacommunity.api.sports.model.SportsEventStatus.CANCELLED, " +
+            "    com.manacommunity.api.sports.model.SportsEventStatus.DRAFT" +
+            ")) " +
+            "AND (t.eventDateEnd IS NULL OR t.eventDateEnd >= CURRENT_DATE) " +
+            "ORDER BY t.eventDateStart ASC, t.createdAt DESC")
+    List<TournamentTickerView> findTickerTournaments(@Param("communityId") Long communityId);
 
 }
