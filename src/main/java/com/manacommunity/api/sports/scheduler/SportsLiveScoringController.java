@@ -50,10 +50,14 @@ public class SportsLiveScoringController {
     }
 
     @MessageMapping("/match/{matchId}/undo")
-    public void handleUndo(@DestinationVariable Long matchId, Map<String, Integer> payload, Principal principal) {
+    public void handleUndo(@DestinationVariable Long matchId, Map<String, Object> payload, Principal principal) {
         if (principal == null) throw new org.springframework.security.access.AccessDeniedException("Authentication required");
-        Integer inningsNumber = payload != null ? payload.getOrDefault("inningsNumber", 1) : 1;
-        BallEventResponse response = liveScoringService.undoLastBall(matchId, inningsNumber);
+        Long userId = Long.parseLong(principal.getName());
+        Integer inningsNumber = extractInt(payload, "inningsNumber", 1);
+        Long expectedVersion = extractLong(payload, "expectedVersion");
+        Long fencingToken = extractLong(payload, "fencingToken");
+        BallEventResponse response = liveScoringService.undoLastBall(
+                matchId, inningsNumber, userId, expectedVersion, fencingToken);
         SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
 
         liveScoreCacheService.setLiveSnapshot(matchId, state);
@@ -62,15 +66,38 @@ public class SportsLiveScoringController {
     }
 
     @MessageMapping("/match/{matchId}/startInnings")
-    public void handleStartInnings(@DestinationVariable Long matchId, Map<String, Integer> payload, Principal principal) {
+    public void handleStartInnings(@DestinationVariable Long matchId, Map<String, Object> payload, Principal principal) {
         if (principal == null) throw new org.springframework.security.access.AccessDeniedException("Authentication required");
-        Integer inningsNumber = payload != null ? payload.getOrDefault("inningsNumber", 1) : 1;
-        liveScoringService.startInnings(matchId, inningsNumber);
+        Long userId = Long.parseLong(principal.getName());
+        Integer inningsNumber = extractInt(payload, "inningsNumber", 1);
+        Long expectedVersion = extractLong(payload, "expectedVersion");
+        Long fencingToken = extractLong(payload, "fencingToken");
+        liveScoringService.startInnings(matchId, inningsNumber, userId, expectedVersion, fencingToken);
         SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
 
         liveScoreCacheService.setLiveSnapshot(matchId, state);
         SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "START_INNINGS", null, state);
         redisPublisher.publishEvent(delta, matchId);
+    }
+
+    private Integer extractInt(Map<String, Object> payload, String key, int defaultValue) {
+        if (payload == null) return defaultValue;
+        Object raw = payload.get(key);
+        if (raw instanceof Number n) return n.intValue();
+        if (raw instanceof String s && !s.isBlank()) {
+            try { return Integer.parseInt(s); } catch (NumberFormatException ignored) {}
+        }
+        return defaultValue;
+    }
+
+    private Long extractLong(Map<String, Object> payload, String key) {
+        if (payload == null) return null;
+        Object raw = payload.get(key);
+        if (raw instanceof Number n) return n.longValue();
+        if (raw instanceof String s && !s.isBlank()) {
+            try { return Long.parseLong(s); } catch (NumberFormatException ignored) {}
+        }
+        return null;
     }
 
     @GetMapping("/api/tournament/match/{matchId}/live")
@@ -127,10 +154,13 @@ public class SportsLiveScoringController {
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public BallEventResponse undoBallRest(@PathVariable Long matchId,
                                           @RequestParam(defaultValue = "1") Integer inningsNumber,
+                                          @RequestParam(required = false) Long expectedVersion,
+                                          @RequestParam(required = false) Long fencingToken,
                                           @AuthenticationPrincipal UserPrincipal principal) {
         Long userId = principal != null ? principal.getId() : null;
         log.info("Undoing last ball matchId={} inningsNumber={} userId={}", matchId, inningsNumber, userId);
-        BallEventResponse response = liveScoringService.undoLastBall(matchId, inningsNumber);
+        BallEventResponse response = liveScoringService.undoLastBall(
+                matchId, inningsNumber, userId, expectedVersion, fencingToken);
         SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
 
         liveScoreCacheService.setLiveSnapshot(matchId, state);

@@ -150,6 +150,76 @@ class SportsEngineHardeningTest {
         // Stale expectedVersion also rejected
         assertThatThrownBy(() -> support.validateVersionAndLease(match, 2002L, 2L, 2L))
                 .isInstanceOf(OptimisticLockingFailureException.class);
+
+        // Missing fencing token or unleased writes must also be rejected strictly
+        assertThatThrownBy(() -> support.validateVersionAndLease(match, 2002L, 3L, null))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+        assertThatThrownBy(() -> support.validateVersionAndLease(match, null, 3L, 2L))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+
+        SportsTournamentMatch unleasedMatch = SportsTournamentMatch.builder()
+                .id(78L)
+                .version(1L)
+                .scorerFencingToken(0L)
+                .status(MatchStatus.LIVE)
+                .build();
+        assertThatThrownBy(() -> support.validateVersionAndLease(unleasedMatch, 1001L, 1L, null))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+
+        // Releasing lease invalidates subsequent heartbeats until re-claimed
+        support.releaseLease(77L, 2002L, 2L);
+        assertThatThrownBy(() -> support.heartbeatLease(77L, 2002L, 2L, 5))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+        assertThatThrownBy(() -> support.validateVersionAndLease(match, 2002L, 3L, 2L))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+    }
+
+    @Test
+    @DisplayName("Undo and period completion enforce active scorer lease and fencing token")
+    void undoAndPeriodMutationsEnforceLease() {
+        SportsScorerConcurrencySupport support = new SportsScorerConcurrencySupport(matchRepo, scoringAuthService);
+        SportsMatchBallEventRepository ballRepo = mock(SportsMatchBallEventRepository.class);
+        SportsScoringCommandRepository commandRepo = mock(SportsScoringCommandRepository.class);
+        SportsScoringCorrectionRepository correctionRepo = mock(SportsScoringCorrectionRepository.class);
+        SportsScoringConfigRepository scoringConfigRepo = mock(SportsScoringConfigRepository.class);
+        SportsTournamentResultNotifier resultNotifier = mock(SportsTournamentResultNotifier.class);
+        SportsMatchEventOutboxRelay outboxRelay = mock(SportsMatchEventOutboxRelay.class);
+        SportsMatchEventRepository matchEventRepo = mock(SportsMatchEventRepository.class);
+        SportsMatchPeriodScoreRepository periodScoreRepo = mock(SportsMatchPeriodScoreRepository.class);
+        SportsPlayerMatchStatsRepository playerStatsRepo = mock(SportsPlayerMatchStatsRepository.class);
+
+        SportsLiveScoringService liveService = new SportsLiveScoringService(
+                ballRepo, matchRepo, playerRepo, commandRepo, correctionRepo, scoringAuthService,
+                scoringConfigRepo, bracketGenerator, resultNotifier, new ObjectMapper(), support, outboxRelay
+        );
+        SportsGenericScoringService genericService = new SportsGenericScoringService(
+                matchEventRepo, periodScoreRepo, playerStatsRepo, scoringConfigRepo, matchRepo, teamRepo,
+                playerRepo, commandRepo, correctionRepo, scoringAuthService,
+                new ScoringEngineRegistry(List.of(new BadmintonScoringEngine()), new DefaultScoringEngine()),
+                bracketGenerator, resultNotifier, new ObjectMapper(), support, outboxRelay
+        );
+
+        SportsAuctionTeam teamA = SportsAuctionTeam.builder().id(1L).teamName("A").build();
+        SportsAuctionTeam teamB = SportsAuctionTeam.builder().id(2L).teamName("B").build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(88L).version(4L).teamA(teamA).teamB(teamB).status(MatchStatus.LIVE).scorerFencingToken(0L).build();
+        when(matchRepo.findByIdForUpdate(88L)).thenReturn(Optional.of(match));
+        when(matchRepo.save(any(SportsTournamentMatch.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // Unleased calls to undo/completePeriod are rejected before mutating events or periods
+        assertThatThrownBy(() -> liveService.undoLastBall(88L, 1, 1001L, 4L, null))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+        assertThatThrownBy(() -> genericService.undoLastEvent(88L, 1001L, 4L, null))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+        assertThatThrownBy(() -> genericService.completePeriod(88L, 1, 1001L, 4L, null))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+
+        // Claim lease as scorer 1001; rival 2002 with stale/valid token is rejected
+        support.claimLease(88L, 1001L, false, 5);
+        assertThatThrownBy(() -> liveService.undoLastBall(88L, 1, 2002L, 4L, 1L))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+        assertThatThrownBy(() -> genericService.completePeriod(88L, 1, 2002L, 4L, 1L))
+                .isInstanceOf(OptimisticLockingFailureException.class);
     }
 
     @Test

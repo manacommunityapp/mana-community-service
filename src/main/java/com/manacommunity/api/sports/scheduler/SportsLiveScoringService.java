@@ -318,10 +318,25 @@ public class SportsLiveScoringService {
 
     @Transactional
     public BallEventResponse undoLastBall(Long matchId, Integer inningsNumber) {
-        log.info("Undoing last ball matchId={} innings={}", matchId, inningsNumber);
+        return undoLastBall(matchId, inningsNumber, null, null, null);
+    }
+
+    @Transactional
+    public BallEventResponse undoLastBall(Long matchId,
+                                          Integer inningsNumber,
+                                          Long userId,
+                                          Long expectedVersion,
+                                          Long fencingToken) {
+        log.info("Undoing last ball matchId={} innings={} userId={}", matchId, inningsNumber, userId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         SportsTournamentMatch lockedMatch = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : null;
+        if (concurrencySupport != null && lockedMatch != null) {
+            concurrencySupport.validateVersionAndLease(lockedMatch, userId, expectedVersion, fencingToken);
+        }
         List<SportsMatchBallEvent> balls = ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(
                 matchId, inningsNumber);
         if (balls.isEmpty()) throw new InvalidInputException("No balls to undo for this innings.");
@@ -356,7 +371,7 @@ public class SportsLiveScoringService {
                 .originalEventId(last.getId())
                 .correctionType("UNDO_BALL")
                 .reason("Undid delivery #" + last.getDeliveryNumber() + " in innings " + inningsNumber)
-                .correctedBy(last.getCreatedBy())
+                .correctedBy(userId != null ? userId : last.getCreatedBy())
                 .createdAt(LocalDateTime.now())
                 .build());
 
@@ -369,11 +384,26 @@ public class SportsLiveScoringService {
 
     @Transactional
     public void startInnings(Long matchId, Integer inningsNumber) {
-        log.info("Starting innings matchId={} innings={}", matchId, inningsNumber);
+        startInnings(matchId, inningsNumber, null, null, null);
+    }
+
+    @Transactional
+    public void startInnings(Long matchId,
+                             Integer inningsNumber,
+                             Long userId,
+                             Long expectedVersion,
+                             Long fencingToken) {
+        log.info("Starting innings matchId={} innings={} userId={}", matchId, inningsNumber, userId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         SportsTournamentMatch match = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : matchRepo.findById(matchId)
                         .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken);
+        }
         if (match.getStatus() != MatchStatus.LIVE) {
             match.setStatus(MatchStatus.LIVE);
             if (match.getStartedAt() == null) match.setStartedAt(LocalDateTime.now());

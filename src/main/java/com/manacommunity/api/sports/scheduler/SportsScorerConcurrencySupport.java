@@ -34,6 +34,14 @@ public class SportsScorerConcurrencySupport {
                                         Long userId,
                                         Long expectedVersion,
                                         Long fencingToken) {
+        validateVersionAndLease(match, userId, expectedVersion, fencingToken, true);
+    }
+
+    public void validateVersionAndLease(SportsTournamentMatch match,
+                                        Long userId,
+                                        Long expectedVersion,
+                                        Long fencingToken,
+                                        boolean requireActiveLease) {
         if (expectedVersion != null && !Objects.equals(expectedVersion, match.getVersion())) {
             throw new OptimisticLockingFailureException(
                     "Stale match version: expected " + expectedVersion + ", actual " + match.getVersion());
@@ -42,17 +50,27 @@ public class SportsScorerConcurrencySupport {
         LocalDateTime now = LocalDateTime.now();
         boolean leaseActive = match.getScorerLeaseExpiresAt() != null
                 && match.getScorerLeaseExpiresAt().isAfter(now);
-        if (leaseActive && match.getScorerUserId() != null && userId != null
+        if (leaseActive && match.getScorerUserId() != null
                 && !Objects.equals(match.getScorerUserId(), userId)) {
             throw new OptimisticLockingFailureException(
                     "Match scoring lease is currently held by another scorer (userId="
                             + match.getScorerUserId() + ")");
         }
 
-        Long activeToken = match.getScorerFencingToken() != null ? match.getScorerFencingToken() : 0L;
-        if (fencingToken != null && fencingToken < activeToken) {
+        if (requireActiveLease && (!leaseActive || match.getScorerUserId() == null)) {
             throw new OptimisticLockingFailureException(
-                    "Stale scorer fencing token: submitted " + fencingToken + ", active " + activeToken);
+                    "An active scorer lease is required to modify live match scores.");
+        }
+
+        long activeToken = match.getScorerFencingToken() != null ? match.getScorerFencingToken() : 0L;
+        if ((leaseActive || activeToken > 0L)
+                && (fencingToken == null || !Objects.equals(fencingToken, activeToken))) {
+            throw new OptimisticLockingFailureException(
+                    "Missing or stale scorer fencing token: submitted " + fencingToken + ", active " + activeToken);
+        }
+        if (fencingToken != null && !Objects.equals(fencingToken, activeToken)) {
+            throw new OptimisticLockingFailureException(
+                    "Invalid scorer fencing token: submitted " + fencingToken + ", active " + activeToken);
         }
     }
 
@@ -94,7 +112,12 @@ public class SportsScorerConcurrencySupport {
             authService.validateScorerForMatch(matchId, userId);
         }
         SportsTournamentMatch match = lockOrFindMatch(matchId);
-        validateVersionAndLease(match, userId, null, fencingToken);
+        validateVersionAndLease(match, userId, null, fencingToken, false);
+        if (match.getScorerUserId() == null || match.getScorerLeaseExpiresAt() == null
+                || !Objects.equals(match.getScorerUserId(), userId) || fencingToken == null) {
+            throw new OptimisticLockingFailureException(
+                    "No active scorer lease held; claim a scorer lease first.");
+        }
 
         int effectiveTtl = (ttlMinutes != null && ttlMinutes > 0 && ttlMinutes <= 60)
                 ? ttlMinutes : DEFAULT_LEASE_TTL_MINUTES;
@@ -115,7 +138,7 @@ public class SportsScorerConcurrencySupport {
             authService.validateScorerForMatch(matchId, userId);
         }
         SportsTournamentMatch match = lockOrFindMatch(matchId);
-        validateVersionAndLease(match, userId, null, fencingToken);
+        validateVersionAndLease(match, userId, null, fencingToken, false);
 
         if (match.getScorerUserId() == null || Objects.equals(match.getScorerUserId(), userId)) {
             match.setScorerUserId(null);
