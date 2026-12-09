@@ -54,9 +54,18 @@ public class HrExpenseService {
 
     @Transactional
     public HrExpenseClaim submitClaim(Long orgId, Long claimId) {
+        return submitClaim(orgId, claimId, null);
+    }
+
+    @Transactional
+    public HrExpenseClaim submitClaim(Long orgId, Long claimId, Long actorEmployeeId) {
         HrExpenseClaim claim = claimRepository.findById(claimId)
             .orElseThrow(() -> new EntityNotFoundException("Expense claim not found"));
         if (!claim.getOrganizationId().equals(orgId)) throw new AccessDeniedException("Access denied");
+        if (actorEmployeeId != null && claim.getEmployee() != null
+                && !claim.getEmployee().getId().equals(actorEmployeeId)) {
+            throw new AccessDeniedException("You can only submit your own expense claims");
+        }
         if (!"DRAFT".equals(claim.getStatus())) throw new IllegalStateException("Only DRAFT claims can be submitted");
         claim.setStatus("SUBMITTED");
         return claimRepository.save(claim);
@@ -67,6 +76,15 @@ public class HrExpenseService {
         HrExpenseClaim claim = claimRepository.findById(claimId)
             .orElseThrow(() -> new EntityNotFoundException("Claim not found"));
         if (!claim.getOrganizationId().equals(orgId)) throw new AccessDeniedException("Access denied");
+        verifyNotSelfAction(claim.getEmployee(), approvedBy, "approve their own expense claims");
+        if (claim.getEmployee() != null) {
+            if (!"SUBMITTED".equals(claim.getStatus())) {
+                throw new IllegalStateException("Only SUBMITTED expense claims can be approved");
+            }
+        } else if ("APPROVED".equals(claim.getStatus()) || "REJECTED".equals(claim.getStatus())
+                || "REIMBURSED".equals(claim.getStatus())) {
+            throw new IllegalStateException("Expense claim is already finalized");
+        }
         claim.setStatus("APPROVED");
         claim.setApprovedAmount(approvedAmount != null ? approvedAmount.setScale(2, RoundingMode.HALF_UP) : claim.getTotalAmount());
         claim.setApprovedBy(approvedBy);
@@ -93,6 +111,10 @@ public class HrExpenseService {
         HrExpenseClaim claim = claimRepository.findById(claimId)
             .orElseThrow(() -> new EntityNotFoundException("Claim not found"));
         if (!claim.getOrganizationId().equals(orgId)) throw new AccessDeniedException("Access denied");
+        verifyNotSelfAction(claim.getEmployee(), rejectedBy, "reject their own expense claims");
+        if (!"SUBMITTED".equals(claim.getStatus())) {
+            throw new IllegalStateException("Only SUBMITTED expense claims can be rejected");
+        }
         claim.setStatus("REJECTED");
         claim.setRejectionReason(reason);
         claim.setApprovedBy(rejectedBy);
@@ -126,6 +148,10 @@ public class HrExpenseService {
         HrTravelRequest req = travelRepository.findById(requestId)
             .orElseThrow(() -> new EntityNotFoundException("Travel request not found"));
         if (!req.getOrganizationId().equals(orgId)) throw new AccessDeniedException("Access denied");
+        verifyNotSelfAction(req.getEmployee(), approvedBy, "approve their own travel requests");
+        if (!"PENDING".equals(req.getStatus())) {
+            throw new IllegalStateException("Only PENDING travel requests can be approved");
+        }
         req.setStatus("APPROVED");
         req.setApprovedBy(approvedBy);
         req.setApprovedAt(LocalDateTime.now());
@@ -137,11 +163,21 @@ public class HrExpenseService {
         HrTravelRequest req = travelRepository.findById(requestId)
             .orElseThrow(() -> new EntityNotFoundException("Travel request not found"));
         if (!req.getOrganizationId().equals(orgId)) throw new AccessDeniedException("Access denied");
+        verifyNotSelfAction(req.getEmployee(), rejectedBy, "reject their own travel requests");
+        if (!"PENDING".equals(req.getStatus())) {
+            throw new IllegalStateException("Only PENDING travel requests can be rejected");
+        }
         req.setStatus("REJECTED");
         req.setRejectionReason(reason);
         req.setApprovedBy(rejectedBy);
         req.setApprovedAt(LocalDateTime.now());
         return travelRepository.save(req);
+    }
+
+    private void verifyNotSelfAction(HrEmployee owner, Long actorEmployeeId, String actionDescription) {
+        if (owner != null && owner.getId() != null && owner.getId().equals(actorEmployeeId)) {
+            throw new AccessDeniedException("Employees cannot " + actionDescription);
+        }
     }
 
     public Page<HrTravelRequest> getMyTravelRequests(Long employeeId, Pageable pageable) {

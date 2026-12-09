@@ -94,8 +94,9 @@ public class HrLeaveController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         employeeService.verifyManagerAccess(orgId, user.getId());
+        boolean isHrApprover = employeeService.hasHrRole(orgId, user.getId());
         if (request == null) request = new LeaveActionRequest();
-        return ResponseEntity.ok(leaveService.approveLeave(id, orgId, user.getId(), request));
+        return ResponseEntity.ok(leaveService.approveLeave(id, orgId, user.getId(), request, isHrApprover));
     }
 
     @PostMapping("/{id}/reject")
@@ -131,8 +132,9 @@ public class HrLeaveController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         employeeService.verifyManagerAccess(orgId, user.getId());
+        boolean isHrApprover = employeeService.hasHrRole(orgId, user.getId());
         if (request == null) request = new LeaveActionRequest();
-        return ResponseEntity.ok(leaveService.approveLeave(id, orgId, user.getId(), request));
+        return ResponseEntity.ok(leaveService.approveLeave(id, orgId, user.getId(), request, isHrApprover));
     }
 
     @PostMapping("/organizations/{orgId}/comp-off")

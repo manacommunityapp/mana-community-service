@@ -546,6 +546,7 @@
                         <!-- 5. Release Safety, Feature Flags, Chaos & Post-Mortem Resilience -->
                         <include>**/resilience/HikariPoolExhaustionAndGatewayTimeoutTest.java</include>
                         <include>**/resilience/RedisFailureRecoveryAndMultiInstanceBroadcastTest.java</include>
+                        <include>**/resilience/RedisResilienceAndStampedeTest.java</include>
                         <include>**/unit/devops/TenantCanaryAndChaosGameDayTest.java</include>
                         <include>**/unit/devops/LatencyBudgetAndSyntheticCanaryTest.java</include>
                         <include>**/unit/service/OpsResilienceServicesTest.java</include>
@@ -662,6 +663,7 @@
                         <include>**/helpdesk/unit/HelpdeskSlaEngineTest.java</include>
                         <include>**/hrm/AttendanceGeofenceTest.java</include>
                         <include>**/hrm/ContractorWorkforceServiceTest.java</include>
+                        <include>**/hrm/HrmOperationalFlowsTest.java</include>
                         <include>**/insurance/InsuranceHubTest.java</include>
                         <include>**/inventory/InventoryConcurrencyTest.java</include>
                         <include>**/iot/edge/ResidentMeterServiceTest.java</include>
