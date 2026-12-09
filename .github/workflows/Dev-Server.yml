@@ -76,6 +76,7 @@ jobs:
           host: ${{ secrets.DEV_LIGHTSAIL_HOST }}
           username: ${{ secrets.DEV_LIGHTSAIL_USER }}
           key: ${{ secrets.DEV_LIGHTSAIL_SSH_KEY }}
+          command_timeout: 15m
           script: |
             # Deploy systemd service
             sudo cp /tmp/dev/deploy/backend-dev.service /etc/systemd/system/backend-dev.service

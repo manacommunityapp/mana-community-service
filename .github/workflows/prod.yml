@@ -78,6 +78,7 @@ jobs:
           host: ${{ secrets.PROD_LIGHTSAIL_HOST }}
           username: ${{ secrets.PROD_LIGHTSAIL_USER }}
           key: ${{ secrets.PROD_LIGHTSAIL_SSH_KEY }}
+          command_timeout: 15m
           script: |
             sudo cp /tmp/deploy/backend.service /etc/systemd/system/backend.service
             sudo systemctl daemon-reload
