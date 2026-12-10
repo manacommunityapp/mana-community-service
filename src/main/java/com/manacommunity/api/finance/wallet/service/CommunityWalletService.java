@@ -473,6 +473,25 @@ public class CommunityWalletService {
                 "Refund: " + reason, null, null);
     }
 
+    /** Sets how much of the resident's advance is kept for maintenance bills. */
+    @Transactional
+    public CommunityResidentWallet keepForMaintenance(Long residentId, Long communityId, BigDecimal amount) {
+        if (amount == null || amount.signum() < 0 || amount.stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("Give an amount of zero or more, in rupees and paise.");
+        }
+        CommunityResidentWallet wallet = getOrCreateWallet(residentId, communityId);
+        entityManager.lock(wallet, LockModeType.PESSIMISTIC_WRITE);
+        entityManager.refresh(wallet);
+        if (amount.compareTo(wallet.getBalance()) > 0) {
+            throw new IllegalArgumentException("That is more than the advance held.");
+        }
+        wallet.setMaintenanceBalance(amount);
+        wallet.setUpdatedAt(OffsetDateTime.now());
+        audit.recordFinancial("ADVANCE_MARKED", "CommunityWallet", wallet.getId().toString(),
+                communityId, "maintenance=" + amount);
+        return walletRepo.save(wallet);
+    }
+
     public BigDecimal getBalance(Long residentId, Long communityId) {
         return getOrCreateWallet(residentId, communityId).getBalance();
     }
@@ -506,10 +525,16 @@ public class CommunityWalletService {
         // Lock the row before reading so concurrent debits don't both see the same balance.
         entityManager.lock(wallet, LockModeType.PESSIMISTIC_WRITE);
         entityManager.refresh(wallet);
-        if (wallet.getBalance().compareTo(amount) >= 0) {
+        // A maintenance bill may use the whole balance, maintenance advance first. Anything else may use
+        // only the general advance.
+        boolean maintenance = "INVOICE".equals(context);
+        BigDecimal spendable = maintenance ? wallet.getBalance() : wallet.generalAdvance();
+        BigDecimal kept = wallet.maintenanceAdvance();
+        if (spendable.compareTo(amount) >= 0) {
             wallet.setBalance(wallet.getBalance().subtract(amount));
+            wallet.setMaintenanceBalance(maintenance ? kept.subtract(amount).max(BigDecimal.ZERO) : kept);
         } else {
-            BigDecimal shortfall = amount.subtract(wallet.getBalance());
+            BigDecimal shortfall = amount.subtract(spendable);
             BigDecimal available = wallet.getCreditLimit().subtract(
                     creditRepo.findByWalletIdAndStatus(wallet.getId(), "ACTIVE")
                               .stream().map(l -> l.getDrawnAmount())
@@ -518,7 +543,8 @@ public class CommunityWalletService {
                 throw new IllegalStateException(
                         "Insufficient balance and credit limit for " + context);
             }
-            wallet.setBalance(BigDecimal.ZERO);
+            wallet.setBalance(wallet.getBalance().subtract(spendable));
+            wallet.setMaintenanceBalance(maintenance ? BigDecimal.ZERO : kept);
             // mark drawdown on first active credit line
             creditRepo.findByWalletIdAndStatus(wallet.getId(), "ACTIVE").stream().findFirst()
                     .ifPresent(line -> {

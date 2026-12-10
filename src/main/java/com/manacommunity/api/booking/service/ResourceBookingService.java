@@ -47,7 +47,7 @@ public class ResourceBookingService {
     private final ResourceBookingRepository bookingRepo;
     private final ResourceRepository resourceRepo;
     private final BookingEquipmentRepository equipmentRepo;
-    private final BookingWaitlistRepository waitlistRepo;
+    private final ResourceWaitlistRepository waitlistRepo;
     private final BusinessRuleRepository ruleRepo;
     private final PricingRuleRepository pricingRepo;
     private final ApprovalWorkflowRepository workflowRepo;

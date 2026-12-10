@@ -5,7 +5,7 @@ import com.manacommunity.api.booking.dto.WaitlistResponse;
 import com.manacommunity.api.booking.entity.BookingWaitlist;
 import com.manacommunity.api.booking.entity.Resource;
 import com.manacommunity.api.booking.entity.enums.WaitlistStatus;
-import com.manacommunity.api.booking.repository.BookingWaitlistRepository;
+import com.manacommunity.api.booking.repository.ResourceWaitlistRepository;
 import com.manacommunity.api.booking.repository.ResourceRepository;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
@@ -25,7 +25,7 @@ public class WaitlistService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.context.ApplicationEventPublisher events;
 
-    private final BookingWaitlistRepository waitlistRepo;
+    private final ResourceWaitlistRepository waitlistRepo;
     private final ResourceRepository resourceRepo;
 
     @Transactional
