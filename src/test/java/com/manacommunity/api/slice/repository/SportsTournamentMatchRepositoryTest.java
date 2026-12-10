@@ -28,11 +28,14 @@ class SportsTournamentMatchRepositoryTest extends BaseRepositoryTest {
     @Autowired SportsTournamentConfigRepository configRepo;
     @Autowired TestEntityManager em;
 
+    private com.manacommunity.api.model.Community community;
     private SportsTournamentConfig config;
 
     @BeforeEach
     void setUp() {
+        community = em.persistAndFlush(TestDataBuilder.community(null, "CUPINV1"));
         SportsTournamentConfig c = TestDataBuilder.tournamentConfig(null);
+        c.setCommunity(community);
         config = em.persistAndFlush(c);
         em.clear();
     }
@@ -85,7 +88,9 @@ class SportsTournamentMatchRepositoryTest extends BaseRepositoryTest {
         @Test
         @DisplayName("does not affect matches of a different config")
         void doesNotAffectOtherConfigs() {
-            SportsTournamentConfig otherConfig = em.persistAndFlush(TestDataBuilder.tournamentConfig(null));
+            SportsTournamentConfig other = TestDataBuilder.tournamentConfig(null);
+            other.setCommunity(community);
+            SportsTournamentConfig otherConfig = em.persistAndFlush(other);
             SportsTournamentMatch otherMatch = TestDataBuilder.match(otherConfig, 1);
             em.persistAndFlush(otherMatch);
 

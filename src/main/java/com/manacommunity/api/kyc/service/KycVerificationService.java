@@ -88,6 +88,23 @@ public class KycVerificationService {
     }
 
     @Transactional
+    public KycVerificationRequest submitUploadedDocument(Long residentId, Long communityId,
+                                                         String idType, String documentUrl) {
+        if (documentUrl == null || documentUrl.isBlank()) {
+            throw new IllegalArgumentException("Document URL is required");
+        }
+        KycVerificationRequest req = KycVerificationRequest.builder()
+                .residentId(residentId)
+                .communityId(communityId)
+                .verificationMethod("DOCUMENT_UPLOAD")
+                .idType(idType)
+                .documentUrl(documentUrl)
+                .status("PENDING")
+                .build();
+        return repo.save(req);
+    }
+
+    @Transactional
     public KycVerificationRequest approveManualKyc(Long requestId, Long approvedBy) {
         KycVerificationRequest req = repo.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("KYC request not found: " + requestId));

@@ -211,6 +211,7 @@ class AmenityWaitlistAndHelpdeskSlaTest {
         // Force non-paused active state at T0 with deadline +60m, then run off-hours pause at 23:00 IST
         saved.setSlaPaused(false);
         Instant tPause = Instant.parse("2026-11-28T17:30:00Z"); // 23:00 IST (off-hours)
+        saved.setCreatedAt(LocalDateTime.ofInstant(tPause.minus(Duration.ofMinutes(90)), java.time.ZoneId.of("Asia/Kolkata")));
         Instant initialDeadline = tPause.plus(Duration.ofMinutes(60));
         saved.setSlaDeadline(initialDeadline);
 
