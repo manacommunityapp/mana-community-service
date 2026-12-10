@@ -180,10 +180,24 @@ public class SportsGenericScoringService {
 
     @Transactional
     public SportsGenericScoreResponse undoLastEvent(Long matchId) {
-        log.info("Undoing last generic score event matchId={}", matchId);
+        return undoLastEvent(matchId, null, null, null);
+    }
+
+    @Transactional
+    public SportsGenericScoreResponse undoLastEvent(Long matchId,
+                                                    Long userId,
+                                                    Long expectedVersion,
+                                                    Long fencingToken) {
+        log.info("Undoing last generic score event matchId={} userId={}", matchId, userId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         SportsTournamentMatch lockedMatch = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : null;
+        if (concurrencySupport != null && lockedMatch != null) {
+            concurrencySupport.validateVersionAndLease(lockedMatch, userId, expectedVersion, fencingToken);
+        }
         List<SportsMatchEvent> events = eventRepo.findByMatchIdAndIsUndoneFalseOrderByCreatedAt(matchId);
         if (events.isEmpty()) throw new InvalidInputException("No events to undo for this match.");
 
@@ -206,7 +220,7 @@ public class SportsGenericScoringService {
                 .originalEventId(last.getId())
                 .correctionType("UNDO_GENERIC_EVENT")
                 .reason("Undid " + last.getEventType() + " event #" + last.getId())
-                .correctedBy(last.getCreatedBy())
+                .correctedBy(userId != null ? userId : last.getCreatedBy())
                 .createdAt(LocalDateTime.now())
                 .build());
 
@@ -295,9 +309,29 @@ public class SportsGenericScoringService {
 
     @Transactional
     public SportsPeriodScoreResponse recordPeriodResult(Long matchId, Integer periodNumber, Integer scoreA, Integer scoreB) {
-        log.info("Recording period result matchId={} period={} scoreA={} scoreB={}", matchId, periodNumber, scoreA, scoreB);
-        SportsTournamentMatch match = matchRepo.findById(matchId)
-                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        return recordPeriodResult(matchId, periodNumber, scoreA, scoreB, null, null, null);
+    }
+
+    @Transactional
+    public SportsPeriodScoreResponse recordPeriodResult(Long matchId,
+                                                        Integer periodNumber,
+                                                        Integer scoreA,
+                                                        Integer scoreB,
+                                                        Long userId,
+                                                        Long expectedVersion,
+                                                        Long fencingToken) {
+        log.info("Recording period result matchId={} period={} scoreA={} scoreB={} userId={}",
+                matchId, periodNumber, scoreA, scoreB, userId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        SportsTournamentMatch match = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(matchId)
+                : matchRepo.findById(matchId)
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken);
+        }
 
         ensureTeamsForMatch(match);
 
@@ -332,9 +366,27 @@ public class SportsGenericScoringService {
 
     @Transactional
     public List<SportsPeriodScoreResponse> replacePeriodScores(Long matchId, List<Map<String, Integer>> periodInputs) {
-        log.info("Replacing period scores matchId={} count={}", matchId, periodInputs != null ? periodInputs.size() : 0);
-        SportsTournamentMatch match = matchRepo.findById(matchId)
-                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        return replacePeriodScores(matchId, periodInputs, null, null, null);
+    }
+
+    @Transactional
+    public List<SportsPeriodScoreResponse> replacePeriodScores(Long matchId,
+                                                               List<Map<String, Integer>> periodInputs,
+                                                               Long userId,
+                                                               Long expectedVersion,
+                                                               Long fencingToken) {
+        log.info("Replacing period scores matchId={} count={} userId={}",
+                matchId, periodInputs != null ? periodInputs.size() : 0, userId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        SportsTournamentMatch match = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(matchId)
+                : matchRepo.findById(matchId)
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken, false);
+        }
 
         ensureTeamsForMatch(match);
 
@@ -402,9 +454,26 @@ public class SportsGenericScoringService {
 
     @Transactional
     public void completePeriod(Long matchId, Integer periodNumber) {
-        log.info("Completing period matchId={} period={}", matchId, periodNumber);
-        SportsTournamentMatch match = matchRepo.findById(matchId)
-                .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        completePeriod(matchId, periodNumber, null, null, null);
+    }
+
+    @Transactional
+    public void completePeriod(Long matchId,
+                               Integer periodNumber,
+                               Long userId,
+                               Long expectedVersion,
+                               Long fencingToken) {
+        log.info("Completing period matchId={} period={} userId={}", matchId, periodNumber, userId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        SportsTournamentMatch match = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(matchId)
+                : matchRepo.findById(matchId)
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken);
+        }
 
         ensureTeamsForMatch(match);
 

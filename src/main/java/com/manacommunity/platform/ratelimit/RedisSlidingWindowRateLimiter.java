@@ -1,5 +1,6 @@
 package com.manacommunity.platform.ratelimit;
 
+import com.manacommunity.api.resilience.RedisResilienceGuard;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,8 +16,8 @@ import java.util.UUID;
  * <p>Stores request timestamps in a sorted set ({@code ZSET}) and runs a single Lua script
  * per check: prune expired members, count active entries, and add + extend TTL if under limit.</p>
  *
- * <p>Returns {@code null} when Redis is unavailable or throws an error so callers can
- * transparently fall back to their in-memory sliding window.</p>
+ * <p>Uses {@link RedisResilienceGuard} so when Redis is OPEN or throws an error, callers fall
+ * back in 0ms to their in-memory sliding window.</p>
  */
 @Slf4j
 @Component
@@ -47,9 +48,18 @@ public class RedisSlidingWindowRateLimiter {
     }
 
     private final StringRedisTemplate redisTemplate;
+    private final RedisResilienceGuard resilienceGuard;
 
     public RedisSlidingWindowRateLimiter(@Autowired(required = false) StringRedisTemplate redisTemplate) {
+        this(redisTemplate, null);
+    }
+
+    @Autowired
+    public RedisSlidingWindowRateLimiter(
+            @Autowired(required = false) StringRedisTemplate redisTemplate,
+            @Autowired(required = false) RedisResilienceGuard resilienceGuard) {
         this.redisTemplate = redisTemplate;
+        this.resilienceGuard = resilienceGuard != null ? resilienceGuard : new RedisResilienceGuard();
     }
 
     /**
@@ -59,13 +69,13 @@ public class RedisSlidingWindowRateLimiter {
      * @param windowMs sliding window duration in milliseconds
      * @param limit    maximum allowed requests inside the window
      * @return {@code Boolean.TRUE} if allowed, {@code Boolean.FALSE} if limit exceeded,
-     *         or {@code null} if Redis is unavailable/errored (triggering local fallback)
+     *         or {@code null} if Redis is unavailable/errored/OPEN (triggering local fallback)
      */
     public Boolean tryAcquire(String key, long windowMs, int limit) {
-        if (redisTemplate == null || key == null) {
+        if (redisTemplate == null || key == null || resilienceGuard.isCircuitOpen()) {
             return null;
         }
-        try {
+        RedisResilienceGuard.RedisCallResult<Boolean> res = resilienceGuard.executeRedisWithStatus(() -> {
             long nowMs = System.currentTimeMillis();
             String member = nowMs + ":" + UUID.randomUUID();
             Long result = redisTemplate.execute(
@@ -80,9 +90,7 @@ public class RedisSlidingWindowRateLimiter {
                 return null;
             }
             return result == 1L;
-        } catch (Exception e) {
-            log.warn("Redis Lua sliding-window failed for key={}, falling back to in-memory: {}", key, e.getMessage());
-            return null;
-        }
+        });
+        return res.available() ? res.value() : null;
     }
 }

@@ -1,5 +1,6 @@
 package com.manacommunity.platform.ratelimit;
 
+import com.manacommunity.api.resilience.RedisResilienceGuard;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -8,11 +9,10 @@ import org.springframework.stereotype.Service;
 import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Distributed rate limiter using Redis INCR+EXPIRE. Falls back to an in-memory
- * ConcurrentHashMap when Redis is unavailable — safety is preserved; limits still apply.
+ * Distributed rate limiter using Redis INCR+EXPIRE wrapped in a 3-state Redis circuit breaker.
+ * Falls back to in-memory buckets in 0ms when Redis is down/OPEN — limits always apply.
  */
 @Slf4j
 @Service
@@ -20,13 +20,23 @@ public class DistributedRateLimitService {
 
     private final StringRedisTemplate redis;
     private final RateLimitConfig config;
+    private final RedisResilienceGuard resilienceGuard;
 
     // Fallback in-memory buckets: key → {count, windowStart}
     private final ConcurrentHashMap<String, long[]> memoryBuckets = new ConcurrentHashMap<>();
 
     public DistributedRateLimitService(@Autowired(required = false) StringRedisTemplate redis, RateLimitConfig config) {
+        this(redis, config, null);
+    }
+
+    @Autowired
+    public DistributedRateLimitService(
+            @Autowired(required = false) StringRedisTemplate redis,
+            RateLimitConfig config,
+            @Autowired(required = false) RedisResilienceGuard resilienceGuard) {
         this.redis = redis;
         this.config = config;
+        this.resilienceGuard = resilienceGuard != null ? resilienceGuard : new RedisResilienceGuard();
     }
 
     public RateLimitResult checkIpLimit(String ip, RateLimitType type) {
@@ -48,10 +58,10 @@ public class DistributedRateLimitService {
     private RateLimitResult check(String subKey, RateLimitType type) {
         RateLimitConfig.EndpointLimit limit = config.forType(type);
         String key = "rl:" + type.name().toLowerCase() + ":" + subKey;
-        if (redis == null) {
+        if (redis == null || resilienceGuard.isCircuitOpen()) {
             return checkInMemory(key, limit);
         }
-        try {
+        RedisResilienceGuard.RedisCallResult<RateLimitResult> res = resilienceGuard.executeRedisWithStatus(() -> {
             Long count = redis.opsForValue().increment(key);
             if (count == null) count = 1L;
             if (count == 1L) {
@@ -61,10 +71,11 @@ public class DistributedRateLimitService {
             long resetAt = Instant.now().getEpochSecond() + (ttl != null && ttl > 0 ? ttl : limit.windowSeconds());
             int remaining = Math.max(0, limit.maxRequests() - count.intValue());
             return new RateLimitResult(count <= limit.maxRequests(), remaining, resetAt);
-        } catch (Exception e) {
-            log.warn("Redis unavailable for rate limit key={}, falling back to in-memory: {}", key, e.getMessage());
-            return checkInMemory(key, limit);
+        });
+        if (res.available() && res.value() != null) {
+            return res.value();
         }
+        return checkInMemory(key, limit);
     }
 
     private RateLimitResult checkInMemory(String key, RateLimitConfig.EndpointLimit limit) {

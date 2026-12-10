@@ -100,6 +100,13 @@ public class FeedService {
     }
 
     @Transactional(readOnly = true)
+    public Page<PostResponse> getMyPosts(AppUser currentUser, int page, int size) {
+        Pageable pageable = PageRequest.of(page, size);
+        Page<Post> posts = postRepository.findByUserIdAndDeletedFalseOrderByCreatedAtDesc(currentUser.getId(), pageable);
+        return toPostResponsePage(posts, currentUser.getId());
+    }
+
+    @Transactional(readOnly = true)
     public PostResponse getPostById(AppUser currentUser, Long postId) {
         Post post = postRepository.findById(postId)
                 .orElseThrow(() -> new ResourceNotFoundException("Post", postId));

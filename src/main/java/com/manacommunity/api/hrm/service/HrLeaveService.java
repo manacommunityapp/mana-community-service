@@ -7,13 +7,14 @@ import com.manacommunity.api.hrm.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -32,6 +33,10 @@ public class HrLeaveService {
         if (!leaveType.getOrganization().getId().equals(employee.getOrganization().getId())) {
             throw new IllegalArgumentException("Leave type does not belong to this organization");
         }
+        if (request.getFromDate() == null || request.getToDate() == null
+                || request.getToDate().isBefore(request.getFromDate())) {
+            throw new IllegalArgumentException("Invalid leave date range");
+        }
 
         // Half-day validation
         boolean isHalfDay = Boolean.TRUE.equals(request.getHalfDay());
@@ -43,6 +48,8 @@ public class HrLeaveService {
                 throw new IllegalArgumentException("Half-day leave must be on a single date");
             }
             request.setTotalDays(0.5);
+        } else if (request.getTotalDays() == null || request.getTotalDays() <= 0) {
+            throw new IllegalArgumentException("Total leave days must be greater than zero");
         }
 
         // Policy: min notice days
@@ -76,6 +83,11 @@ public class HrLeaveService {
         if (balance == null) {
             throw new IllegalStateException("No leave balance configured. Please contact HR to initialize your leave balance.");
         }
+        if (leaveType.getMaxPerYear() != null
+                && (balance.getUsedBalance() + request.getTotalDays()) > leaveType.getMaxPerYear()) {
+            throw new IllegalArgumentException(
+                    "Exceeds annual policy cap of " + leaveType.getMaxPerYear() + " days for this leave type");
+        }
         if (!Boolean.TRUE.equals(leaveType.getAllowNegativeBalance())
                 && balance.getRemainingBalance() < request.getTotalDays()) {
             throw new IllegalArgumentException("Insufficient leave balance");
@@ -99,8 +111,18 @@ public class HrLeaveService {
 
     @Transactional
     public LeaveRequestResponse approveLeave(Long id, Long orgId, Long approvedBy, LeaveActionRequest request) {
+        return approveLeave(id, orgId, approvedBy, request, false);
+    }
+
+    @Transactional
+    public LeaveRequestResponse approveLeave(
+            Long id, Long orgId, Long approvedBy, LeaveActionRequest request, boolean isHrApprover) {
         HrLeaveRequest leaveRequest = leaveRequestRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
+
+        if (Objects.equals(leaveRequest.getEmployee().getManaUserId(), approvedBy)) {
+            throw new AccessDeniedException("Employees cannot approve their own leave requests");
+        }
 
         LeaveApprovalStatus status = leaveRequest.getApprovalStatus();
         if (status != LeaveApprovalStatus.PENDING && status != LeaveApprovalStatus.L1_APPROVED) {
@@ -117,6 +139,14 @@ public class HrLeaveService {
             leaveRequest.setL1ApprovedAt(LocalDateTime.now());
             leaveRequest.setL1Remarks(request.getApproverRemarks());
             return toResponse(leaveRequestRepository.save(leaveRequest));
+        }
+
+        if (status == LeaveApprovalStatus.L1_APPROVED
+                && Objects.equals(leaveRequest.getL1ApprovedBy(), approvedBy)) {
+            throw new IllegalStateException("A different manager or HR approver is required for level 2 approval");
+        }
+        if (Boolean.TRUE.equals(leaveType.getRequiresHrApproval()) && !isHrApprover) {
+            throw new AccessDeniedException("HR_ADMIN or HR_MANAGER approval is required for this leave type");
         }
 
         // Final approval (single-level or L2)
@@ -160,17 +190,16 @@ public class HrLeaveService {
         HrLeaveRequest leaveRequest = leaveRequestRepository.findByIdAndOrganizationId(id, orgId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
 
+        if (Objects.equals(leaveRequest.getEmployee().getManaUserId(), rejectedBy)) {
+            throw new AccessDeniedException("Employees cannot reject their own leave requests");
+        }
+
         LeaveApprovalStatus status = leaveRequest.getApprovalStatus();
         if (status != LeaveApprovalStatus.PENDING && status != LeaveApprovalStatus.L1_APPROVED) {
             throw new IllegalStateException("Leave request is not in a rejectable status");
         }
 
-        // If rejecting at L1 stage, mark as L1_REJECTED
-        LeaveApprovalStatus newStatus = (status == LeaveApprovalStatus.PENDING)
-                ? LeaveApprovalStatus.REJECTED
-                : LeaveApprovalStatus.REJECTED; // final rejection regardless of level
-
-        leaveRequest.setApprovalStatus(newStatus);
+        leaveRequest.setApprovalStatus(LeaveApprovalStatus.REJECTED);
         leaveRequest.setApprovedBy(rejectedBy);
         leaveRequest.setApproverRemarks(request.getApproverRemarks());
         leaveRequest.setApprovedAt(LocalDateTime.now());
@@ -216,8 +245,9 @@ public class HrLeaveService {
         }
 
         if (leaveRequest.getApprovalStatus() != LeaveApprovalStatus.PENDING
+                && leaveRequest.getApprovalStatus() != LeaveApprovalStatus.L1_APPROVED
                 && leaveRequest.getApprovalStatus() != LeaveApprovalStatus.APPROVED) {
-            throw new IllegalStateException("Only PENDING or APPROVED leave requests can be cancelled");
+            throw new IllegalStateException("Only PENDING, L1_APPROVED, or APPROVED leave requests can be cancelled");
         }
 
         if (leaveRequest.getApprovalStatus() == LeaveApprovalStatus.APPROVED) {

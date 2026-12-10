@@ -57,8 +57,8 @@ public class HrTimesheetController {
             @RequestParam Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(timesheetService.submitTimesheet(timesheetId));
+        HrEmployee employee = employeeService.findByOrgAndManaUser(orgId, user.getId());
+        return ResponseEntity.ok(timesheetService.submitTimesheet(orgId, timesheetId, employee.getId()));
     }
 
     @PostMapping("/{timesheetId}/approve")
@@ -69,8 +69,8 @@ public class HrTimesheetController {
             @RequestParam(required = false) String remarks,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(timesheetService.approveTimesheet(timesheetId, user.getId(), remarks));
+        employeeService.verifyManagerAccess(orgId, user.getId());
+        return ResponseEntity.ok(timesheetService.approveTimesheet(orgId, timesheetId, user.getId(), remarks));
     }
 
     @GetMapping("/organizations/{orgId}/pending")
@@ -81,7 +81,7 @@ public class HrTimesheetController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(timesheetService.getPendingTimesheets(orgId, PageRequest.of(page, size)));
     }
 }

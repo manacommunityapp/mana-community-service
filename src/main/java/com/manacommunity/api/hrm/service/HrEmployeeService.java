@@ -248,6 +248,20 @@ public class HrEmployeeService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public boolean hasHrRole(Long orgId, Long manaUserId) {
+        HrEmployee employee = resolveAndVerifyMembership(orgId, manaUserId);
+        return employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_ADMIN)
+                || employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_MANAGER);
+    }
+
+    @Transactional(readOnly = true)
+    public void verifyHrAccess(Long orgId, Long manaUserId) {
+        if (!hasHrRole(orgId, manaUserId)) {
+            throw new AccessDeniedException("Insufficient role: HR_ADMIN or HR_MANAGER required");
+        }
+    }
+
     public EmployeeResponse toEmployeeResponse(HrEmployee employee) {
         return toResponse(employee);
     }

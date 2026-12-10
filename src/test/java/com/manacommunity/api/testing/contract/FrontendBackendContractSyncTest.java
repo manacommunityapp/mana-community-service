@@ -4,6 +4,7 @@ import com.manacommunity.api.adtech.controller.AdTechController;
 import com.manacommunity.api.amenity.controller.AmenityBookingController;
 import com.manacommunity.api.analytics.controller.PilotConfigController;
 import com.manacommunity.api.communityops.dashboard.CommunityOpsDashboardController;
+import com.manacommunity.api.controller.FeedController;
 import com.manacommunity.api.controller.JewelleryController;
 import com.manacommunity.api.events.controller.EventNotificationController;
 import com.manacommunity.api.finance.controller.RechargeController;
@@ -42,6 +43,7 @@ import com.manacommunity.api.pet.controller.PetController;
 import com.manacommunity.api.release.controller.ReleaseSafetyAndChaosController;
 import com.manacommunity.api.resident.household.HouseholdController;
 import com.manacommunity.api.safety.controller.SecurityIncidentController;
+import com.manacommunity.api.sports.controller.SportsVendorController;
 import com.manacommunity.api.sports.scheduler.SportsLiveScoringController;
 import com.manacommunity.api.trip.controller.TripController;
 import com.manacommunity.api.user.controller.AuthController;
@@ -116,7 +118,9 @@ class FrontendBackendContractSyncTest {
                 AdTechController.class,
                 PetController.class,
                 CommunityOpsDashboardController.class,
-                VmsProcurementController.class
+                VmsProcurementController.class,
+                FeedController.class,
+                SportsVendorController.class
         )) {
             declaredRoutes.addAll(extractControllerRoutes(ctrl));
         }
@@ -267,6 +271,11 @@ class FrontendBackendContractSyncTest {
                 "POST /api/vendor/procurement/orders/{}/status",
                 "GET /api/vendor/procurement/grn",
                 "POST /api/vendor/procurement/grn",
+                "POST /api/kyc/document/upload",
+                "GET /api/posts/mine",
+                "GET /api/sports/vendor/coaching/coaches",
+                "GET /api/sports/vendor/coaching/batches",
+                "GET /api/sports/vendor/officials",
                 "POST /api/vendor/procurement/invoices/{}/match-3way"
         );
 

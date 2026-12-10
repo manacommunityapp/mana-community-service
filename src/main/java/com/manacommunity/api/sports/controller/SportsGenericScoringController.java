@@ -19,6 +19,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
+import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -56,9 +57,14 @@ public class SportsGenericScoringController {
 
     @PostMapping("/{matchId}/undo")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
-    public ResponseEntity<SportsGenericScoreResponse> undoLastEvent(@PathVariable Long matchId) {
-        log.info("Undoing last generic score event matchId={}", matchId);
-        SportsGenericScoreResponse response = scoringService.undoLastEvent(matchId);
+    public ResponseEntity<SportsGenericScoreResponse> undoLastEvent(
+            @PathVariable Long matchId,
+            @RequestParam(required = false) Long expectedVersion,
+            @RequestParam(required = false) Long fencingToken,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        log.info("Undoing last generic score event matchId={} userId={}", matchId, userId);
+        SportsGenericScoreResponse response = scoringService.undoLastEvent(matchId, userId, expectedVersion, fencingToken);
         broadcastState(matchId);
         return ResponseEntity.ok(response);
     }
@@ -72,9 +78,13 @@ public class SportsGenericScoringController {
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<Void> completePeriod(
             @PathVariable Long matchId,
-            @PathVariable Integer periodNumber) {
-        log.info("Completing period matchId={} periodNumber={}", matchId, periodNumber);
-        scoringService.completePeriod(matchId, periodNumber);
+            @PathVariable Integer periodNumber,
+            @RequestParam(required = false) Long expectedVersion,
+            @RequestParam(required = false) Long fencingToken,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        log.info("Completing period matchId={} periodNumber={} userId={}", matchId, periodNumber, userId);
+        scoringService.completePeriod(matchId, periodNumber, userId, expectedVersion, fencingToken);
         broadcastState(matchId);
         return ResponseEntity.ok().build();
     }
@@ -84,11 +94,16 @@ public class SportsGenericScoringController {
     public ResponseEntity<SportsPeriodScoreResponse> recordPeriodResult(
             @PathVariable Long matchId,
             @PathVariable Integer periodNumber,
-            @RequestBody Map<String, Integer> body) {
-        log.info("Recording period score matchId={} periodNumber={}", matchId, periodNumber);
-        Integer scoreA = body.get("scoreA");
-        Integer scoreB = body.get("scoreB");
-        SportsPeriodScoreResponse response = scoringService.recordPeriodResult(matchId, periodNumber, scoreA, scoreB);
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        log.info("Recording period score matchId={} periodNumber={} userId={}", matchId, periodNumber, userId);
+        Integer scoreA = toInteger(body.get("scoreA"));
+        Integer scoreB = toInteger(body.get("scoreB"));
+        Long expectedVersion = toLong(body.get("expectedVersion"));
+        Long fencingToken = toLong(body.get("fencingToken"));
+        SportsPeriodScoreResponse response = scoringService.recordPeriodResult(
+                matchId, periodNumber, scoreA, scoreB, userId, expectedVersion, fencingToken);
         broadcastState(matchId);
         return ResponseEntity.ok(response);
     }
@@ -97,9 +112,15 @@ public class SportsGenericScoringController {
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<List<SportsPeriodScoreResponse>> replacePeriodScores(
             @PathVariable Long matchId,
-            @RequestBody List<Map<String, Integer>> periods) {
-        log.info("Replacing period scores matchId={} count={}", matchId, periods != null ? periods.size() : 0);
-        List<SportsPeriodScoreResponse> response = scoringService.replacePeriodScores(matchId, periods);
+            @RequestBody List<Map<String, Integer>> periods,
+            @RequestParam(required = false) Long expectedVersion,
+            @RequestParam(required = false) Long fencingToken,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        log.info("Replacing period scores matchId={} count={} userId={}",
+                matchId, periods != null ? periods.size() : 0, userId);
+        List<SportsPeriodScoreResponse> response = scoringService.replacePeriodScores(
+                matchId, periods, userId, expectedVersion, fencingToken);
         broadcastState(matchId);
         return ResponseEntity.ok(response);
     }
@@ -173,10 +194,32 @@ public class SportsGenericScoringController {
     }
 
     @MessageMapping("/generic-match/{matchId}/undo")
-    public void handleUndo(@DestinationVariable Long matchId, Principal principal) {
+    public void handleUndo(
+            @DestinationVariable Long matchId,
+            @Payload(required = false) Map<String, Object> payload,
+            Principal principal) {
         if (principal == null) throw new org.springframework.security.access.AccessDeniedException("Authentication required");
-        scoringService.undoLastEvent(matchId);
+        Long userId = Long.parseLong(principal.getName());
+        Long expectedVersion = payload != null ? toLong(payload.get("expectedVersion")) : null;
+        Long fencingToken = payload != null ? toLong(payload.get("fencingToken")) : null;
+        scoringService.undoLastEvent(matchId, userId, expectedVersion, fencingToken);
         broadcastState(matchId);
+    }
+
+    private Integer toInteger(Object value) {
+        if (value instanceof Number n) return n.intValue();
+        if (value instanceof String s && !s.isBlank()) {
+            try { return Integer.parseInt(s); } catch (NumberFormatException ignored) {}
+        }
+        return null;
+    }
+
+    private Long toLong(Object value) {
+        if (value instanceof Number n) return n.longValue();
+        if (value instanceof String s && !s.isBlank()) {
+            try { return Long.parseLong(s); } catch (NumberFormatException ignored) {}
+        }
+        return null;
     }
 
     private void broadcastState(Long matchId) {

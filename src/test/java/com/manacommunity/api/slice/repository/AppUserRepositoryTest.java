@@ -26,7 +26,7 @@ class AppUserRepositoryTest extends BaseRepositoryTest {
     @BeforeEach
     void setUp() {
         // Community must exist before AppUser (FK)
-        var community = em.persistAndFlush(TestDataBuilder.community());
+        var community = em.persistAndFlush(TestDataBuilder.community(null, "INVITE123"));
 
         AppUser user = TestDataBuilder.adminUser();
         user.setId(null);             // let H2 generate

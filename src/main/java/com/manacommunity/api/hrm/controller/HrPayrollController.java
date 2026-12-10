@@ -89,7 +89,7 @@ public class HrPayrollController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         employeeService.verifyManagerAccess(orgId, user.getId());
-        return ResponseEntity.ok(payrollService.getPayslips(runId));
+        return ResponseEntity.ok(payrollService.getPayslips(orgId, runId));
     }
 
     @GetMapping("/my-payslips")
