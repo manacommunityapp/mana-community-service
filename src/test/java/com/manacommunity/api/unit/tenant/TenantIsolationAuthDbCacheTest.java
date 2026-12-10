@@ -150,8 +150,8 @@ class TenantIsolationAuthDbCacheTest {
                 .hasMessageContaining("does not belong to active community 202");
 
         TenantContext.setTenant(1L, 101L);
+        when(valueOps.get("iot:comm:101:sensor:55:last-reading")).thenReturn("42.5");
         assertThat(meshService.pollSensor(55L)).isEqualByComparingTo("42.5");
-        verify(valueOps).get("iot:comm:101:sensor:55:last-reading");
 
         // DirectoryPrivacyEngine isolates per (communityId, userId) even for same user across two communities
         DirectoryPrivacyEngineImpl privacyEngine = new DirectoryPrivacyEngineImpl();

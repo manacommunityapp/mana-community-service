@@ -4,6 +4,8 @@ import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.finance.posting.RegisterPostingService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +21,10 @@ import java.util.List;
 public class SocietyDepositService {
 
     private final SocietyDepositRepository deposits;
+
+    /** Posts to the society's accounts when the office has switched that on. */
+    @Autowired(required = false)
+    private RegisterPostingService posting;
 
     public record Input(String flatNumber, Long residentId, String payerName, String kind, BigDecimal amount,
                         String receivedOn, String payMode, String reference, String notes) {
@@ -69,11 +75,15 @@ public class SocietyDepositService {
         if (received.isAfter(LocalDate.now())) {
             throw new InvalidInputException("A deposit cannot be received in the future.");
         }
-        return deposits.save(SocietyDeposit.builder()
+        SocietyDeposit saved = deposits.save(SocietyDeposit.builder()
                 .communityId(communityId).flatNumber(in.flatNumber().trim()).residentId(in.residentId())
                 .payerName(trim(in.payerName(), 150)).kind(kind).amount(in.amount()).receivedOn(received)
                 .payMode(trim(in.payMode(), 20)).reference(trim(in.reference(), 80)).notes(trim(in.notes(), 300))
                 .createdBy(office.getFullName()).createdAt(LocalDateTime.now()).build());
+        if (posting != null) {
+            posting.depositReceived(saved);
+        }
+        return saved;
     }
 
     /** Hands the deposit back less any deductions. A deposit can be refunded once. */
@@ -102,7 +112,11 @@ public class SocietyDepositService {
         deposit.setRefundedOn(on);
         deposit.setRefundMode(trim(in.refundMode(), 20));
         deposit.setStatus(SocietyDeposit.Status.REFUNDED);
-        return deposits.save(deposit);
+        SocietyDeposit refunded = deposits.save(deposit);
+        if (posting != null) {
+            posting.depositRefunded(refunded);
+        }
+        return refunded;
     }
 
     private static LocalDate date(String value) {
