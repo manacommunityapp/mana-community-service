@@ -109,6 +109,27 @@ public class SportsAuctionLiveController {
         return ResponseEntity.ok(java.util.Map.of("requeuedCount", count));
     }
 
+    @PostMapping("/{configId}/reset")
+    public ResponseEntity<java.util.Map<String, Object>> resetAuction(
+            @PathVariable Long configId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
+        return ResponseEntity.ok(auctionService.resetAuction(configId, loggedInUser.getId()));
+    }
+
+    @PostMapping("/{playerId}/withdraw")
+    public ResponseEntity<SportsAuctionPlayerResponse> withdrawPlayer(
+            @PathVariable Long playerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(playerId, loggedInUser);
+        SportsAuctionPlayer player = auctionService.withdrawPlayer(playerId, loggedInUser.getId());
+        return ResponseEntity.ok(SportsAuctionPlayerController.toResponse(player));
+    }
+
     @GetMapping("/bids/{playerId}")
     public ResponseEntity<List<SportsAuctionBidResponse>> getBidHistory(
             @PathVariable Long playerId,

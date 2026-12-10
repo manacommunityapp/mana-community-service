@@ -38,6 +38,8 @@ public interface SportsAuctionService {
     SportsAuctionBid placeBid(BidRequest req, Long biddingUserId);
     SportsAuctionPlayer soldPlayer(SoldPlayerRequest req, Long adminUserId);
     SportsAuctionPlayer passPlayer(Long playerId, Long adminUserId);
+    java.util.Map<String, Object> resetAuction(Long configId, Long adminUserId);
+    SportsAuctionPlayer withdrawPlayer(Long playerId, Long adminUserId);
     int requeueUnsoldPlayers(Long configId, Long adminUserId);
     // History and Lists
     SportsAuctionStatsResponse getAuctionStats(Long configId);

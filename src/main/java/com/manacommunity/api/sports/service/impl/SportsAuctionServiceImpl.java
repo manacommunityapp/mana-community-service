@@ -410,7 +410,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     @Override
     @Transactional
     public SportsAuctionConfig updateStatus(Long configId, String status) {
-        SportsAuctionConfig config = configRepo.findById(configId)
+        SportsAuctionConfig config = configRepo.findByIdForUpdate(configId)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ManaCommunityException(
                         "Please configure the auction configuration before starting the auction.",
                         org.springframework.http.HttpStatus.BAD_REQUEST, "CONFIG_NOT_FOUND"));
@@ -546,11 +546,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     @Override
     @Transactional
     public SportsAuctionBid placeBid(BidRequest req, Long biddingUserId) {
-        SportsAuctionConfig config = configRepo.findById(req.configId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionConfig", req.configId()));
+        SportsAuctionConfig config = configRepo.findByIdForUpdate(req.configId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionConfig", req.configId()));
 
         // Validate auction is live
-        if (config.getStatus() !=  SportsAuctionConfig.AuctionStatus.LIVE  &&
-                config.getStatus() != SportsAuctionConfig.AuctionStatus.ACTIVE)
+        if (config.getStatus() != SportsAuctionConfig.AuctionStatus.LIVE)
             throw new AuctionStateException("Auction is not LIVE");
 
         // Per-team bid rate limit (prevents double-click / scripted flooding)
@@ -895,6 +894,127 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
 
     @Override
     @Transactional
+    public SportsAuctionPlayer withdrawPlayer(Long playerId, Long adminUserId) {
+        SportsAuctionPlayer player = playerRepo.findByIdForUpdate(playerId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionPlayer", playerId));
+        if (player.getStatus() == SportsAuctionPlayer.PlayerStatus.WITHDRAWN) {
+            throw new AuctionStateException("Player " + player.getPlayerName() + " has already been withdrawn");
+        }
+
+        SportsAuctionConfig config = player.getConfig();
+        boolean wasSold = player.getStatus() == SportsAuctionPlayer.PlayerStatus.SOLD;
+        SportsAuctionTeam refundTeam = null;
+        long refundAmount = 0L;
+
+        if (wasSold) {
+            if (player.getAssignedTeam() == null || player.getSoldPrice() == null || player.getSoldPrice() < 0) {
+                throw new AuctionStateException("Cannot refund this sold player because sale accounting is incomplete");
+            }
+            refundTeam = teamRepo.findByIdForUpdate(player.getAssignedTeam().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", player.getAssignedTeam().getId()));
+            refundAmount = player.getSoldPrice();
+            long totalBudget = refundTeam.getTotalBudget() == null ? Long.MAX_VALUE : refundTeam.getTotalBudget();
+            long remaining = refundTeam.getRemainingBudget() == null ? 0L : refundTeam.getRemainingBudget();
+            long spent = refundTeam.getSpent() == null ? 0L : refundTeam.getSpent();
+            refundTeam.setRemainingBudget(Math.min(totalBudget, remaining + refundAmount));
+            refundTeam.setSpent(Math.max(0L, spent - refundAmount));
+            teamRepo.save(refundTeam);
+        } else if (player.getStatus() == SportsAuctionPlayer.PlayerStatus.SELLING) {
+            SportsAuctionBid topBid = bidRepo.findTopBidsForPlayer(player.getId(), PageRequest.of(0, 1))
+                    .stream().findFirst().orElse(null);
+            if (topBid != null && topBid.getTeam() != null) {
+                refundTeam = teamRepo.findByIdForUpdate(topBid.getTeam().getId())
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", topBid.getTeam().getId()));
+                long reserved = refundTeam.getReservedBudget() == null ? 0L : refundTeam.getReservedBudget();
+                refundAmount = topBid.getBidAmount() == null ? 0L : topBid.getBidAmount();
+                refundTeam.setReservedBudget(Math.max(0L, reserved - refundAmount));
+                teamRepo.save(refundTeam);
+            }
+        }
+
+        String previousStatus = player.getStatus().name();
+        player.setStatus(SportsAuctionPlayer.PlayerStatus.WITHDRAWN);
+        player.setAssignedTeam(null);
+        player.setSoldPrice(null);
+        player.setRtmUsed(false);
+        player.setSoldAt(null);
+        SportsAuctionPlayer saved = playerRepo.save(player);
+        logRepo.save(SportsAuctionSessionLog.builder()
+                .config(config).action("PLAYER_WITHDRAWN").player(player)
+                .team(refundTeam).amount(refundAmount)
+                .performedBy(userRepo.getReferenceById(adminUserId))
+                .notes("" + player.getPlayerName() + " withdrawn from " + previousStatus
+                        + (refundAmount > 0 ? "; refunded ₹" + refundAmount + " to " + refundTeam.getTeamName() : ""))
+                .build());
+
+        invalidateAuctionCaches(config.getId());
+        auctionWs.broadcastPlayerWithdrawn(config.getId(),
+                new SportsAuctionWebSocketService.PlayerWithdrawnPayload(player.getId(), player.getPlayerName(),
+                        refundTeam != null ? refundTeam.getId() : null,
+                        refundTeam != null ? refundTeam.getTeamName() : null, refundAmount, wasSold));
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public java.util.Map<String, Object> resetAuction(Long configId, Long adminUserId) {
+        SportsAuctionConfig config = configRepo.findByIdForUpdate(configId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionConfig", configId));
+        if (config.getStatus() == SportsAuctionConfig.AuctionStatus.LIVE) {
+            throw new AuctionStateException("Pause the auction before resetting it");
+        }
+
+        List<SportsAuctionPlayer> players = playerRepo.findAllByConfigIdForUpdate(configId);
+        int bidCount = bidRepo.deleteByConfigId(configId);
+        int order = 0;
+        for (SportsAuctionPlayer player : players) {
+            player.setStatus(SportsAuctionPlayer.PlayerStatus.QUEUED);
+            player.setQueueOrder(++order);
+            player.setAssignedTeam(null);
+            player.setSoldPrice(null);
+            player.setRtmUsed(false);
+            player.setSoldAt(null);
+        }
+        playerRepo.saveAll(players);
+
+        List<SportsAuctionTeam> configuredTeams = teamRepo.findByConfigIdOrderByTeamName(configId);
+        for (SportsAuctionTeam configuredTeam : configuredTeams) {
+            SportsAuctionTeam team = teamRepo.findByIdForUpdate(configuredTeam.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", configuredTeam.getId()));
+            team.setRemainingBudget(team.getTotalBudget() == null ? 0L : team.getTotalBudget());
+            team.setReservedBudget(0L);
+            team.setSpent(0L);
+            teamRepo.save(team);
+        }
+
+        String previousStatus = config.getStatus().name();
+        config.setStatus(SportsAuctionConfig.AuctionStatus.DRAFT);
+        configRepo.save(config);
+        logRepo.save(SportsAuctionSessionLog.builder()
+                .config(config).action("AUCTION_RESET")
+                .performedBy(userRepo.getReferenceById(adminUserId))
+                .notes("Reset for testing: " + players.size() + " players, " + bidCount
+                        + " bids cleared, " + configuredTeams.size() + " team budgets restored; status "
+                        + previousStatus + " → DRAFT")
+                .build());
+        invalidateAuctionCaches(configId);
+        auctionWs.broadcastStatusChange(configId, previousStatus, "DRAFT");
+        auctionWs.broadcastAuctionReset(configId,
+                new SportsAuctionWebSocketService.AuctionResetPayload(configId, "DRAFT",
+                        players.size(), bidCount, configuredTeams.size()));
+        return java.util.Map.of("configId", configId, "status", "DRAFT",
+                "playersReset", players.size(), "bidsCleared", bidCount,
+                "teamsReset", configuredTeams.size());
+    }
+
+    private void invalidateAuctionCaches(Long configId) {
+        if (auctionCacheService != null) auctionCacheService.invalidate(configId);
+        if (analyticsCacheService != null) analyticsCacheService.invalidateAll();
+        if (dashboardCacheService != null) dashboardCacheService.invalidateAll();
+    }
+
+    @Override
+    @Transactional
     public int requeueUnsoldPlayers(Long configId, Long adminUserId) {
         SportsAuctionConfig config = configRepo.findByIdForUpdate(configId)
                 .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionConfig", configId));
@@ -944,9 +1064,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         SportsAuctionConfig config = configRepo.findById(configId)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionConfig", configId));
 
-        long poolPlayers = playerRepo.countByConfigId(configId);
+        long poolRows = playerRepo.countByConfigId(configId);
+        long poolPlayers = playerRepo.countByConfigIdAndStatusNot(configId, SportsAuctionPlayer.PlayerStatus.WITHDRAWN);
         long totalPlayers = poolPlayers;
-        if (totalPlayers == 0) {
+        if (poolRows == 0) {
             if (config.getEvent() != null) {
                 totalPlayers = registrationRepo.countByEventIdAndStatus(
                         config.getEvent().getId(),
