@@ -19,6 +19,9 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class GroupInviteService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private GatePhotoStore gatePhotos;
+
     private final GroupInviteRepository repo;
     private final com.manacommunity.api.service.NotificationManagementService notifications;
 
@@ -73,6 +76,12 @@ public class GroupInviteService {
     @Transactional
     public GroupEntryView checkInGuest(Long inviteId, Long guestId, String guardName, String photo,
                                        Long gateCommunityId) {
+        return checkInGuest(inviteId, guestId, guardName, photo, gateCommunityId, null);
+    }
+
+    @Transactional
+    public GroupEntryView checkInGuest(Long inviteId, Long guestId, String guardName, String photo,
+                                       Long gateCommunityId, Long guardUserId) {
         GroupInvite invite = repo.findById(inviteId)
                 .orElseThrow(() -> new IllegalArgumentException("Group invite not found: " + inviteId));
         assertGateAccess(invite, gateCommunityId);
@@ -91,7 +100,9 @@ public class GroupInviteService {
         guest.setIsCheckedIn(true);
         guest.setCheckedInAt(LocalDateTime.now());
         guest.setCheckedInBy(guardName);
-        if (photo != null && !photo.isBlank()) guest.setEntryPhoto(photo);
+        if (photo != null && !photo.isBlank()) {
+            guest.setEntryPhoto(gatePhotos != null ? gatePhotos.keep(photo, guardUserId) : photo);
+        }
         repo.save(invite);
         tellHost(invite, guest);
         return view(invite);

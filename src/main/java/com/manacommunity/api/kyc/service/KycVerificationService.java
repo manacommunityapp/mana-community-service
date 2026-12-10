@@ -140,4 +140,13 @@ public class KycVerificationService {
         // Placeholder: update id_verified on household_members once that entity is linked
         log.info("KYC verified for residentId={} — household flag sync pending FK wiring", residentId);
     }
+
+    /** A verification code is entered by the person who asked for it, nobody else. */
+    public void requireOwnRequest(Long requestId, Long userId) {
+        repo.findById(requestId).ifPresent(request -> {
+            if (!java.util.Objects.equals(request.getResidentId(), userId)) {
+                throw new com.manacommunity.api.exception.ResourceNotFoundException("Verification request not found");
+            }
+        });
+    }
 }

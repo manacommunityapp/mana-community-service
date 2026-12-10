@@ -1,5 +1,6 @@
 package com.manacommunity.api.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.dto.AccessVerifyRequest;
 import com.manacommunity.api.dto.TurnstileRequest;
 import com.manacommunity.api.model.AccessLog;
@@ -100,19 +101,20 @@ public class BiometricAccessController {
 
 
     /**
-     * Manual relay trigger — guard/admin unlocks a specific turnstile remotely.
+     * Manual relay trigger for a guard or the office.
      * Mobile biometricAccessService.ts: POST /api/v1/access/turnstiles/{id}/relay-unlock
+     *
+     * <p>No door hardware is connected, so this says so: a guard must not believe a door has opened.</p>
      */
     @PostMapping("/turnstiles/{id}/relay-unlock")
     public ResponseEntity<Map<String, Object>> relayUnlock(
             @PathVariable Long id,
-            @RequestBody(required = false) Map<String, Object> body) {
-        int duration = body != null && body.get("durationSeconds") instanceof Number n
-                ? n.intValue() : 3;
-        return ResponseEntity.ok(Map.of(
-                "success", true,
-                "message", "Turnstile #" + id + " relay pulsed for " + duration + "s",
-                "turnstileId", id
-        ));
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (!AccessRules.isGateOrOffice(loggedInUserService.resolve(principal))) {
+            throw new com.manacommunity.api.exception.UnauthorizedActionException("Only the gate or the office can do this.");
+        }
+        throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "Remote unlock is not connected to the door. Open it by hand.");
     }
 }

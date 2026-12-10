@@ -1,5 +1,6 @@
 package com.manacommunity.api.user.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.model.Role;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import static com.manacommunity.api.constants.PermissionConstants.*;
@@ -304,7 +305,14 @@ public class UserController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         // Non-super-admins may only create users within their own community.
-        if (!loggedInUser.hasRole(ROLE_SUPER_ADMIN) && loggedInUser.getCommunity() != null) {
+        if (!AccessRules.isPlatformAdmin(loggedInUser)) {
+            java.util.List<String> asked = new java.util.ArrayList<>();
+            asked.add(req.getRole());
+            if (req.getRoles() != null) asked.addAll(req.getRoles());
+            AccessRules.requireMayGrant(loggedInUser, asked);
+            if (loggedInUser.getCommunity() == null) {
+                throw new com.manacommunity.api.exception.UnauthorizedActionException("You are not linked to a community.");
+            }
             req.setCommunityId(loggedInUser.getCommunity().getId());
             req.setInviteCode(null);
         }
@@ -320,6 +328,7 @@ public class UserController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = appUserRepo.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("User", id));
+        AccessRules.requireMayManage(loggedInUserService.resolve(principal), user);
         return ResponseEntity.ok(toUserResponse(user));
     }
 
@@ -501,6 +510,9 @@ public class UserController {
                 throw new UnauthorizedActionException("You can only manage users within your own community.");
             }
         }
+        if (!isSelf) {
+            AccessRules.requireMayManage(loggedInUser, user);
+        }
 
         // 1. Update personal details
         if (req.getFullName() != null && !req.getFullName().isBlank()) {
@@ -594,9 +606,11 @@ public class UserController {
 
     @PutMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
-    public ResponseEntity<Void> toggleUserStatus(@PathVariable Long id) {
+    public ResponseEntity<Void> toggleUserStatus(@PathVariable Long id,
+                                                 @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = appUserRepo.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("User", id));
+        AccessRules.requireMayManage(loggedInUserService.resolve(principal), user);
         user.setIsActive(!user.getIsActive());
         appUserRepo.save(user);
         return ResponseEntity.ok().build();
@@ -646,6 +660,8 @@ public class UserController {
                         "You can only manage roles within your own community.");
             }
         }
+        AccessRules.requireMayManage(admin, user);
+        AccessRules.requireMayGrant(admin, distinctRoles);
 
         // Resolve ALL role entities and build the authoritative userRoles set.
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
@@ -712,9 +728,11 @@ public class UserController {
 
     @PutMapping("/{id}/kyc")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
-    public ResponseEntity<Void> updateUserKycStatus(@PathVariable Long id, @RequestBody java.util.Map<String, String> body) {
+    public ResponseEntity<Void> updateUserKycStatus(@PathVariable Long id, @RequestBody java.util.Map<String, String> body,
+                                                    @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = appUserRepo.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("User", id));
+        AccessRules.requireMayManage(loggedInUserService.resolve(principal), user);
         String status = body.get("status");
         if (status == null || (!status.equals("VERIFIED") && !status.equals("REJECTED") && !status.equals("PENDING"))) {
             throw new com.manacommunity.api.exception.InvalidInputException("Valid status (PENDING, VERIFIED, REJECTED) is required");
@@ -767,9 +785,11 @@ public class UserController {
      */
     @GetMapping("/{id}/roles")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
-    public ResponseEntity<java.util.List<java.util.Map<String, Object>>> getUserRoles(@PathVariable Long id) {
+    public ResponseEntity<java.util.List<java.util.Map<String, Object>>> getUserRoles(
+            @PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = appUserRepo.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("User", id));
+        AccessRules.requireMayManage(loggedInUserService.resolve(principal), user);
 
         java.util.List<java.util.Map<String, Object>> roleList = user.getUserRoles().stream()
                 .filter(r -> r.getName() != null && !isRestrictedRoleName(r.getName()))
@@ -797,9 +817,11 @@ public class UserController {
      */
     @GetMapping("/{id}/permissions")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
-    public ResponseEntity<java.util.List<String>> getUserPermissions(@PathVariable Long id) {
+    public ResponseEntity<java.util.List<String>> getUserPermissions(
+            @PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = appUserRepo.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("User", id));
+        AccessRules.requireMayManage(loggedInUserService.resolve(principal), user);
         return ResponseEntity.ok(getPermissionsForUser(user));
     }
 }

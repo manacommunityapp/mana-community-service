@@ -195,4 +195,17 @@ public class EventInvoiceService {
         if (s == null || s.isBlank()) return null;
         return LocalDate.parse(s);
     }
+
+    /** The society an event invoice belongs to; empty if there is no such invoice. */
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public java.util.Optional<Long> communityOf(Long invoiceId) {
+        return invoiceRepo.findById(invoiceId).map(inv -> inv.getCommunity() != null ? inv.getCommunity().getId()
+                : inv.getEvent() != null && inv.getEvent().getCommunity() != null
+                        ? inv.getEvent().getCommunity().getId() : null);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public java.util.Optional<Long> communityOfEvent(Long eventId) {
+        return eventRepo.findById(eventId).map(e -> e.getCommunity() == null ? null : e.getCommunity().getId());
+    }
 }
