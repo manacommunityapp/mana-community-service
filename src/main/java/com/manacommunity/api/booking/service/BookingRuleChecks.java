@@ -4,14 +4,16 @@ import com.manacommunity.api.booking.entity.BusinessRule;
 import com.manacommunity.api.booking.entity.enums.RuleType;
 import com.manacommunity.api.user.model.AppUser;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.Period;
 import java.util.List;
 
 /**
- * The booking rules an amenity can set about who may book and when: members only, guests, age, gender and
- * the hours the booking may fall in. Rules with a value that cannot be read are ignored rather than blocking everyone.
+ * The booking rules an amenity can set about who may book and when (members only, guests, age, gender, hours,
+ * weekdays, weekends, festivals, repeat bookings), and what a booking needs before it is confirmed (a deposit
+ * or an approval). Rules with a value that cannot be read are ignored rather than blocking everyone.
  */
 final class BookingRuleChecks {
 
@@ -74,10 +76,77 @@ final class BookingRuleChecks {
                         }
                     }
                 }
+                case FESTIVAL_RULE -> {
+                    // A festival is a period: without dates the rule would close the amenity for good.
+                    boolean dated = rule.getValidFrom() != null || rule.getValidTo() != null;
+                    if (bookingDate != null && dated && applies(rule, bookingDate)) {
+                        dayLimit(rule, value, start, end, "festival days");
+                    }
+                }
                 default -> {
-                    // quota and approval rules are handled elsewhere
+                    // quota rules are handled elsewhere; deposit, approval and repeat rules below
                 }
             }
+        }
+    }
+
+    /** Whether the office has to approve the booking, and any deposit it collects before doing so. */
+    record Conditions(boolean needsApproval, BigDecimal deposit) {
+    }
+
+    static Conditions conditions(List<BusinessRule> rules, LocalDate bookingDate) {
+        boolean approval = false;
+        BigDecimal deposit = null;
+        for (BusinessRule rule : rules) {
+            if (rule.getRuleType() == null || !applies(rule, bookingDate)) continue;
+            String value = rule.getRuleValue() == null ? "" : rule.getRuleValue().trim();
+            switch (rule.getRuleType()) {
+                case SECURITY_APPROVAL, COMMITTEE_APPROVAL -> approval |= !switchedOff(value);
+                case DEPOSIT_REQUIRED -> {
+                    BigDecimal amount = money(value);
+                    if (amount != null) {
+                        deposit = deposit == null ? amount : deposit.max(amount);
+                        approval = true;
+                    }
+                }
+                default -> {
+                    // not a condition on confirming
+                }
+            }
+        }
+        return new Conditions(approval, deposit);
+    }
+
+    /** A repeat rule is "closed" (no repeat bookings) or the most bookings one repeat may make. */
+    static void checkRepeat(List<BusinessRule> rules, int bookings, LocalDate firstDate) {
+        for (BusinessRule rule : rules) {
+            if (rule.getRuleType() != RuleType.RECURRING_RULE || !applies(rule, firstDate)) continue;
+            String value = rule.getRuleValue() == null ? "" : rule.getRuleValue().trim();
+            if (switchedOff(value)) {
+                throw refused(rule, "Repeat bookings are not allowed here");
+            }
+            int most = integer(value, Integer.MAX_VALUE);
+            if (bookings > most) {
+                throw refused(rule, "One repeat booking can cover at most " + most + " dates here");
+            }
+        }
+    }
+
+    private static boolean applies(BusinessRule rule, LocalDate date) {
+        return (rule.getValidFrom() == null || !date.isBefore(rule.getValidFrom()))
+                && (rule.getValidTo() == null || !date.isAfter(rule.getValidTo()));
+    }
+
+    private static boolean switchedOff(String value) {
+        return value.equalsIgnoreCase("false") || value.equalsIgnoreCase("closed") || value.equals("0");
+    }
+
+    private static BigDecimal money(String value) {
+        try {
+            BigDecimal amount = new BigDecimal(value.replace(",", ""));
+            return amount.signum() > 0 ? amount : null;
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

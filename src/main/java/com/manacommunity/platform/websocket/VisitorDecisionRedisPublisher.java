@@ -12,7 +12,7 @@ import static com.manacommunity.platform.websocket.SportsWebSocketRedisConfig.VI
 /**
  * Publishes visitor pass approval / walk-in status updates to the Redis Pub/Sub channel
  * {@value SportsWebSocketRedisConfig#VISITOR_DECISIONS_CHANNEL} so guard consoles connected
- * to any JVM replica receive instant STOMP updates on {@code /topic/community.{id}.visitors}.
+ * to any JVM replica receive instant STOMP updates on {@code /topic/community/{id}/visitors}.
  *
  * <p>Falls back to a direct local STOMP broadcast when Redis is unavailable.</p>
  */
@@ -52,7 +52,7 @@ public class VisitorDecisionRedisPublisher {
         }
 
         if (localMessagingTemplate != null) {
-            localMessagingTemplate.convertAndSend("/topic/community." + communityId + ".visitors", payload);
+            localMessagingTemplate.convertAndSend("/topic/community/" + communityId + "/visitors", payload);
         }
     }
 }

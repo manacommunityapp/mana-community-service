@@ -26,6 +26,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -51,6 +52,8 @@ class ManaTransactionCoreServiceTest {
     private AccountingEngine accountingEngine;
     @Mock
     private DocumentSequenceService documentSequenceService;
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
@@ -85,115 +88,121 @@ class ManaTransactionCoreServiceTest {
                 .build();
     }
 
-    @Test
-    void testCreatePaymentIntent_New_Success() {
-        when(intentRepository.findByIdempotencyKey("TEST-IDEM-001")).thenReturn(Optional.empty());
-        when(intentRepository.save(any(TransactionIntent.class))).thenAnswer(invocation -> invocation.getArgument(0));
+    private PaymentIntentRequest walletOnlyRequest() {
+        testRequest.setHoldInEscrow(false);
+        testRequest.setWalletDeductionAmount(new BigDecimal("1500.00"));
+        return testRequest;
+    }
 
-        PaymentIntentResponse response = transactionCoreService.createPaymentIntent(testRequest);
+    private void ledgerAcceptsEntries() {
+        when(accountingEngine.createAndPostJournalEntry(any())).thenReturn(
+                com.manacommunity.api.cfbos.accounting.entity.JournalEntry.builder().id(1L).entryNumber("JE-1").build());
+    }
 
-        assertNotNull(response);
-        assertNotNull(response.getIntentId());
-        assertEquals("TEST-IDEM-001", response.getIdempotencyKey());
-        assertEquals(TransactionDomain.GROUP_BUYING, response.getDomain());
-        assertEquals(new BigDecimal("1500.00"), response.getAmount());
-        assertTrue(response.isEscrowHeld());
-
-        verify(intentRepository, times(1)).save(any(TransactionIntent.class));
-        verify(escrowRepository, times(1)).save(any(TransactionEscrow.class));
+    private static void assertUnavailable(org.junit.jupiter.api.function.Executable call) {
+        ResponseStatusException e = assertThrows(ResponseStatusException.class, call);
+        assertEquals(503, e.getStatusCode().value());
     }
 
     @Test
-    void testCreatePaymentIntent_Idempotent_ReturnsExisting() {
+    void paymentsNeedingAnOutsideProviderAreRefused() {
+        assertUnavailable(() -> transactionCoreService.createPaymentIntent(testRequest));
+
+        verify(intentRepository, never()).save(any());
+        verifyNoInteractions(walletEngine, escrowRepository);
+    }
+
+    @Test
+    void aPaymentFullyFromTheWalletIsCapturedAtOnce() {
+        when(intentRepository.findByIdempotencyKey("TEST-IDEM-001")).thenReturn(Optional.empty());
+        when(intentRepository.save(any(TransactionIntent.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        ledgerAcceptsEntries();
+
+        PaymentIntentResponse response = transactionCoreService.createPaymentIntent(walletOnlyRequest());
+
+        assertEquals(TransactionIntentStatus.CAPTURED, response.getStatus());
+        assertEquals(new BigDecimal("1500.00"), response.getAmount());
+        verify(walletEngine).debitWallet(eq(10L), eq(new BigDecimal("1500.00")),
+                eq(WalletTransactionType.BILL_PAYMENT), anyString(), any(), anyString());
+        verify(escrowRepository, never()).save(any());
+        verify(accountingEngine).createAndPostJournalEntry(any());
+    }
+
+    @Test
+    void repeatingTheSameRequestDoesNotChargeTwice() {
         TransactionIntent existing = TransactionIntent.builder()
                 .intentId("TXN-EXISTING-01")
                 .idempotencyKey("TEST-IDEM-001")
                 .domain(TransactionDomain.GROUP_BUYING)
                 .orderReferenceId("ORD-12345")
+                .communityId(1L)
+                .payerId(10L)
                 .amount(new BigDecimal("1500.00"))
-                .status(TransactionIntentStatus.INITIATED)
+                .walletDeductionAmount(new BigDecimal("1500.00"))
+                .status(TransactionIntentStatus.CAPTURED)
                 .build();
-
         when(intentRepository.findByIdempotencyKey("TEST-IDEM-001")).thenReturn(Optional.of(existing));
 
-        PaymentIntentResponse response = transactionCoreService.createPaymentIntent(testRequest);
+        PaymentIntentResponse response = transactionCoreService.createPaymentIntent(walletOnlyRequest());
 
-        assertNotNull(response);
         assertEquals("TXN-EXISTING-01", response.getIntentId());
         verify(intentRepository, never()).save(any());
+        verifyNoInteractions(walletEngine);
     }
 
     @Test
-    void testReleaseEscrow_Success() {
-        String intentId = "TXN-TEST-RELEASE";
-        TransactionIntent intent = TransactionIntent.builder()
-                .intentId(intentId)
-                .domain(TransactionDomain.MARKETPLACE)
-                .orderReferenceId("MKT-999")
-                .amount(new BigDecimal("2000.00"))
-                .status(TransactionIntentStatus.ESCROW_HELD)
-                .splitsJson("[{\"recipientType\":\"MERCHANT\",\"recipientId\":50,\"amount\":2000.00,\"commissionAmount\":100.00,\"tdsAmount\":0.00}]")
-                .build();
-
-        TransactionEscrow escrow = TransactionEscrow.builder()
-                .escrowId("ESC-TEST-RELEASE")
-                .intentId(intentId)
-                .heldAmount(new BigDecimal("2000.00"))
-                .releasedAmount(BigDecimal.ZERO)
-                .status("HELD")
-                .build();
-
-        when(intentRepository.findByIntentId(intentId)).thenReturn(Optional.of(intent));
-        when(escrowRepository.findByIntentId(intentId)).thenReturn(Optional.of(escrow));
-        when(settlementRepository.save(any(TransactionSettlement.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        EscrowReleaseRequest releaseReq = EscrowReleaseRequest.builder()
-                .intentId(intentId)
+    void releasingEscrowIsRefusedUntilAPayoutProviderExists() {
+        EscrowReleaseRequest release = EscrowReleaseRequest.builder()
+                .intentId("TXN-TEST-RELEASE")
                 .verificationCode("OTP-9988")
-                .verifiedBy("DELIVERY_AGENT")
-                .releaseReason("Delivered to resident")
                 .build();
 
-        SettlementResult result = transactionCoreService.releaseEscrow(releaseReq);
-
-        assertNotNull(result);
-        assertEquals(TransactionIntentStatus.SETTLED, result.getStatus());
-        assertEquals(new BigDecimal("2000.00"), result.getTotalSettled());
-        assertEquals("RELEASED", escrow.getStatus());
-        verify(settlementRepository, atLeastOnce()).save(any(TransactionSettlement.class));
+        assertUnavailable(() -> transactionCoreService.releaseEscrow(release));
+        verifyNoInteractions(escrowRepository, settlementRepository);
     }
 
-    @Test
-    void testProcessRefund_InstantWallet_Success() {
-        String intentId = "TXN-REFUND-001";
+    private TransactionIntent capturedPayment() {
         TransactionIntent intent = TransactionIntent.builder()
-                .intentId(intentId)
+                .intentId("TXN-REFUND-001")
                 .domain(TransactionDomain.GROUP_BUYING)
                 .orderReferenceId("GB-ORDER-77")
                 .payerId(15L)
                 .amount(new BigDecimal("500.00"))
                 .status(TransactionIntentStatus.CAPTURED)
                 .build();
+        when(intentRepository.findByIntentId("TXN-REFUND-001")).thenReturn(Optional.of(intent));
+        return intent;
+    }
 
-        when(intentRepository.findByIntentId(intentId)).thenReturn(Optional.of(intent));
-        when(escrowRepository.findByIntentId(intentId)).thenReturn(Optional.empty());
-
-        RefundRequest refundReq = RefundRequest.builder()
-                .intentId(intentId)
-                .refundAmount(new BigDecimal("100.00"))
+    private static RefundRequest walletRefund(String amount) {
+        return RefundRequest.builder()
+                .intentId("TXN-REFUND-001")
+                .refundAmount(new BigDecimal(amount))
                 .destination(RefundDestination.WALLET_INSTANT)
-                .reason("Tier discount reached higher savings")
+                .reason("Order cancelled")
                 .build();
+    }
 
-        RefundResult result = transactionCoreService.processRefund(refundReq);
+    @Test
+    void aFullRefundGoesBackToTheWallet() {
+        capturedPayment();
+        when(escrowRepository.findByIntentId("TXN-REFUND-001")).thenReturn(Optional.empty());
+        ledgerAcceptsEntries();
 
-        assertNotNull(result);
-        assertEquals(new BigDecimal("100.00"), result.getAmountRefunded());
-        assertEquals(RefundDestination.WALLET_INSTANT, result.getDestination());
-        assertEquals(TransactionIntentStatus.PARTIALLY_REFUNDED, result.getStatus());
+        RefundResult result = transactionCoreService.processRefund(walletRefund("500.00"));
 
-        verify(walletEngine, times(1)).creditWallet(eq(15L), eq(new BigDecimal("100.00")),
+        assertEquals(TransactionIntentStatus.REFUNDED, result.getStatus());
+        verify(walletEngine).creditWallet(eq(15L), eq(new BigDecimal("500.00")),
                 eq(WalletTransactionType.REFUND), anyString(), any(), anyString());
+    }
+
+    @Test
+    void aPartialRefundIsRefused() {
+        capturedPayment();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> transactionCoreService.processRefund(walletRefund("100.00")));
+        verifyNoInteractions(walletEngine);
     }
 
     @Test

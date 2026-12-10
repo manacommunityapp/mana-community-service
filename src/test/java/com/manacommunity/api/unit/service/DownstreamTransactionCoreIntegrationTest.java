@@ -18,7 +18,6 @@ import com.manacommunity.api.groupbuying.repository.*;
 import com.manacommunity.api.groupbuying.service.GroupBuyingService;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.transactioncore.adapter.EventsTransactionAdapter;
-import com.manacommunity.api.transactioncore.adapter.GroupBuyingTransactionAdapter;
 import com.manacommunity.api.transactioncore.adapter.ResourceBookingTransactionAdapter;
 import com.manacommunity.api.transactioncore.dto.*;
 import com.manacommunity.api.transactioncore.enums.RefundDestination;
@@ -62,7 +61,9 @@ public class DownstreamTransactionCoreIntegrationTest {
     @Mock
     private GroupDealSettlementRepository settlementRepository;
     @Mock
-    private GroupBuyingTransactionAdapter groupBuyingTxnAdapter;
+    private com.manacommunity.api.commerce.core.repository.CommerceOrderRepository commerceOrderRepository;
+    @Mock
+    private com.manacommunity.api.commerce.core.repository.CommerceOrderItemRepository commerceOrderItemRepository;
 
     @InjectMocks
     private GroupBuyingService groupBuyingService;
@@ -105,26 +106,18 @@ public class DownstreamTransactionCoreIntegrationTest {
                 .pickupPoint("Clubhouse Reception")
                 .pricingModel(PricingModel.THRESHOLD)
                 .pricingType(PricingType.QUANTITY)
+                .vendorVerified(true)
                 .priceTiers(new ArrayList<>())
                 .community(testCommunity)
                 .build();
     }
 
     @Test
-    @DisplayName("Group Buying: Join deal creates escrowed Transaction Core payment intent")
-    void testGroupBuying_JoinDeal_CreatesEscrowPaymentIntent() {
+    @DisplayName("Group Buying: Joining a deal reserves the order and waits for payment")
+    void testGroupBuying_JoinDeal_ReservesOrderAwaitingPayment() {
         when(dealRepository.findById(1L)).thenReturn(Optional.of(testDeal));
+        when(commerceOrderRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(orderRepository.save(any(GroupBuyOrder.class))).thenAnswer(invocation -> invocation.getArgument(0));
-
-        PaymentIntentResponse mockIntent = PaymentIntentResponse.builder()
-                .intentId("TXN-GB-ORDER-999")
-                .status(TransactionIntentStatus.INITIATED)
-                .amount(new BigDecimal("1800.00"))
-                .escrowHeld(true)
-                .build();
-
-        when(groupBuyingTxnAdapter.initiateGroupOrderPayment(any(), any(), any(), any(), any(), any()))
-                .thenReturn(mockIntent);
 
         JoinDealRequest request = new JoinDealRequest();
         request.setQuantity(2);
@@ -132,46 +125,46 @@ public class DownstreamTransactionCoreIntegrationTest {
 
         GroupOrderResponse response = groupBuyingService.joinDeal(1L, testUser, request);
 
-        assertNotNull(response);
         assertEquals(2, response.getQuantity());
-        assertEquals("PAID", response.getPaymentStatus());
-        verify(groupBuyingTxnAdapter, times(1))
-                .initiateGroupOrderPayment(any(), eq(1L), eq(101L), eq(new BigDecimal("1800.00")), any(), eq(1L));
+        // No payment has been taken, so the order must not say it has.
+        assertEquals("INITIATED", response.getPaymentStatus());
+        assertEquals(0, new BigDecimal("1800.00").compareTo(response.getTotalAmount()));
     }
 
     @Test
-    @DisplayName("Group Buying: Tier unlock triggers instant wallet refunds via Transaction Core")
-    void testGroupBuying_TierPriceDrop_TriggersWalletRefunds() {
-        GroupBuyOrder order1 = GroupBuyOrder.builder()
-                .id(1L)
-                .orderNumber("GB-2026-00001")
-                .transactionId("TXN-GB-ORDER-001")
-                .quantity(2)
-                .unitPrice(new BigDecimal("900.00"))
-                .totalAmount(new BigDecimal("1800.00"))
-                .status(OrderStatus.CONFIRMED)
-                .deal(testDeal)
+    @DisplayName("Group Buying: An unverified vendor's deal takes no orders")
+    void testGroupBuying_UnverifiedVendor_TakesNoOrders() {
+        testDeal.setVendorVerified(false);
+        when(dealRepository.findById(1L)).thenReturn(Optional.of(testDeal));
+
+        JoinDealRequest request = new JoinDealRequest();
+        request.setQuantity(1);
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> groupBuyingService.joinDeal(1L, testUser, request));
+        verify(orderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("Group Buying: A price drop reprices unpaid orders and leaves paid ones as charged")
+    void testGroupBuying_TierPriceDrop_RepricesUnpaidOrdersOnly() {
+        GroupBuyOrder unpaid = GroupBuyOrder.builder()
+                .id(1L).orderNumber("GB-2026-00001").quantity(2)
+                .unitPrice(new BigDecimal("900.00")).totalAmount(new BigDecimal("1800.00"))
+                .status(OrderStatus.PENDING_PAYMENT).paymentStatus("INITIATED").deal(testDeal)
                 .build();
-
-        when(orderRepository.findByDealId(testDeal.getId())).thenReturn(List.of(order1));
-
-        RefundResult mockRefundResult = RefundResult.builder()
-                .intentId("TXN-GB-ORDER-001")
-                .amountRefunded(new BigDecimal("200.00"))
-                .destination(RefundDestination.WALLET_INSTANT)
-                .status(TransactionIntentStatus.SETTLED)
+        GroupBuyOrder paid = GroupBuyOrder.builder()
+                .id(2L).orderNumber("GB-2026-00002").quantity(1)
+                .unitPrice(new BigDecimal("900.00")).totalAmount(new BigDecimal("900.00"))
+                .status(OrderStatus.CONFIRMED).paymentStatus("PAID").deal(testDeal)
                 .build();
+        when(orderRepository.findByDealId(testDeal.getId())).thenReturn(List.of(unpaid, paid));
 
-        when(groupBuyingTxnAdapter.refundTierSavingsDelta(eq("TXN-GB-ORDER-001"), eq(new BigDecimal("200.00")), any()))
-                .thenReturn(mockRefundResult);
-
-        // Price drops from 900 to 800 per unit (200 total savings for 2 units)
         groupBuyingService.processTierPriceDropRefunds(testDeal, new BigDecimal("900.00"), new BigDecimal("800.00"));
 
-        assertEquals(new BigDecimal("200.00"), order1.getTierPriceRefundAmount());
-        assertEquals(new BigDecimal("1600.00"), order1.getTotalAmount());
-        verify(groupBuyingTxnAdapter, times(1))
-                .refundTierSavingsDelta(eq("TXN-GB-ORDER-001"), eq(new BigDecimal("200.00")), any());
+        assertEquals(0, new BigDecimal("1600.00").compareTo(unpaid.getTotalAmount()));
+        assertEquals(0, new BigDecimal("900.00").compareTo(paid.getTotalAmount()));
+        verify(orderRepository, never()).save(paid);
     }
 
     @Test

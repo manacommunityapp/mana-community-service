@@ -158,7 +158,7 @@ class PartnerHmacAndHardwareVersioningTest {
     }
 
     @Test
-    void upcastsLegacyV1HardwareSyncRecordsLaggardTelemetryAndEnforcesSunset() {
+    void legacyV1HardwareSyncIsRefusedUntilSyncIsConfiguredAndSunsetStillApplies() {
         V1HardwareSyncRequest v1Req = V1HardwareSyncRequest.builder()
                 .device_sn("CTRL-99")
                 .community_id(412L)
@@ -167,17 +167,10 @@ class PartnerHmacAndHardwareVersioningTest {
                 .card_events(List.of(Map.of("rfid", "TAG-001"), Map.of("rfid", "TAG-002")))
                 .build();
 
-        V1HardwareSyncResponse v1Res = gatewayService.syncV1Compat(v1Req);
-        assertThat(v1Res.ok()).isEqualTo(1);
-        assertThat(v1Res.dev_sn()).isEqualTo("CTRL-99");
-        assertThat(v1Res.next_cursor()).isGreaterThan(0L);
-        assertThat(v1Res.actions()).hasSize(1);
-        assertThat(v1Res.actions().get(0).get("cmd")).isEqualTo("ALLOWLIST_DELTA");
-
-        List<DeprecatedApiTelemetry> laggards = gatewayService.getDeprecatedLaggards();
-        assertThat(laggards).hasSize(1);
-        assertThat(laggards.get(0).getControllerSerial()).isEqualTo("CTRL-99");
-        assertThat(laggards.get(0).getCallCount()).isEqualTo(1L);
+        // A controller must not be told its events were stored when nothing stores them.
+        assertThatThrownBy(() -> gatewayService.syncV1Compat(v1Req))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class)
+                .hasMessageContaining("not configured");
 
         // Enabling V1 sunset rejects legacy callers with 410 Gone exception
         gatewayService.setV1SunsetEnabled(true);

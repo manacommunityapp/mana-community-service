@@ -3,10 +3,15 @@ package com.manacommunity.api.platform.tenant;
 import com.manacommunity.api.payments.entity.PaymentOrder;
 import com.manacommunity.api.payments.model.PaymentGateway;
 import com.manacommunity.api.payments.model.PaymentOrderStatus;
+import com.manacommunity.api.payments.model.PaymentReferenceType;
 import com.manacommunity.api.payments.repository.PaymentOrderRepository;
 import org.junit.jupiter.api.Test;
+import com.manacommunity.api.ManaCommunityServiceApplication;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -21,6 +26,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * community A has orders, ensuring financial data does not leak across tenants.
  */
 @DataJpaTest
+@ActiveProfiles("test")
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+// Named explicitly: otherwise Spring picks up the narrow configuration nested in DomainModulesCrossCommunityTest.
+@ContextConfiguration(classes = ManaCommunityServiceApplication.class)
 class PaymentOrderCrossCommunityTest extends CrossCommunityTestBase {
 
     @Autowired
@@ -41,10 +50,14 @@ class PaymentOrderCrossCommunityTest extends CrossCommunityTestBase {
                 .status(PaymentOrderStatus.SUCCESS)
                 .refundedAmount(BigDecimal.ZERO)
                 .payerUserId(42L)
+                .referenceType(PaymentReferenceType.MAINTENANCE_BILL)
+                .referenceId(7L)
                 .webhookReceivedAt(OffsetDateTime.now())
                 .build();
         em.persist(order);
         em.flush();
+
+        assertThat(paymentOrderRepository.findByCommunityId(COMMUNITY_A, PageRequest.of(0, 10))).hasSize(1);
 
         setTenantContext(COMMUNITY_B);
 

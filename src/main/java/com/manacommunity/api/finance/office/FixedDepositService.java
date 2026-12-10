@@ -4,6 +4,8 @@ import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.finance.posting.RegisterPostingService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +25,10 @@ public class FixedDepositService {
     static final Map<String, Integer> PERIODS_PER_YEAR = Map.of("MONTHLY", 12, "QUARTERLY", 4, "HALF_YEARLY", 2, "YEARLY", 1);
 
     private final FixedDepositRepository deposits;
+
+    /** Posts to the society's accounts when the office has switched that on. */
+    @Autowired(required = false)
+    private RegisterPostingService posting;
 
     public record Input(String bankName, String accountRef, BigDecimal principal, BigDecimal interestRate,
                         String startDate, String maturityDate, String compounding, String purpose,
@@ -60,12 +66,16 @@ public class FixedDepositService {
         if (ref != null && ref.length() > 40) {
             throw new InvalidInputException("The account reference can be at most 40 characters.");
         }
-        return deposits.save(FixedDeposit.builder()
+        FixedDeposit saved = deposits.save(FixedDeposit.builder()
                 .communityId(communityId).bankName(input.bankName().trim()).accountRef(ref == null || ref.isEmpty() ? null : ref)
                 .principal(input.principal()).interestRate(input.interestRate()).startDate(start).maturityDate(maturity)
                 .compounding(compounding).purpose(blank(input.purpose())).autoRenew(Boolean.TRUE.equals(input.autoRenew()))
                 .status(FixedDeposit.Status.ACTIVE).notes(blank(input.notes())).createdBy(office.getFullName())
                 .createdAt(LocalDateTime.now()).build());
+        if (posting != null) {
+            posting.fixedDepositOpened(saved);
+        }
+        return saved;
     }
 
     @Transactional
@@ -82,7 +92,11 @@ public class FixedDepositService {
         deposit.setStatus(FixedDeposit.Status.CLOSED);
         deposit.setClosedOn(date(closedOn, "closing"));
         deposit.setClosedAmount(received);
-        return deposits.save(deposit);
+        FixedDeposit closed = deposits.save(deposit);
+        if (posting != null) {
+            posting.fixedDepositClosed(closed);
+        }
+        return closed;
     }
 
     /** All deposits, those past maturity shown as MATURED, with value as of the given day. */
