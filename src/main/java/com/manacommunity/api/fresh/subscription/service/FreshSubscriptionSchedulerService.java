@@ -2,13 +2,21 @@ package com.manacommunity.api.fresh.subscription.service;
 
 import com.manacommunity.api.fresh.entity.FreshOrder;
 import com.manacommunity.api.fresh.entity.FreshOrderItem;
+import com.manacommunity.api.fresh.inventory.model.FreshProductStock;
+import com.manacommunity.api.fresh.inventory.repository.FreshProductStockRepository;
 import com.manacommunity.api.fresh.repository.FreshOrderRepository;
 import com.manacommunity.api.fresh.subscription.model.FreshSubscription;
 import com.manacommunity.api.fresh.subscription.model.FreshSubscriptionItem;
 import com.manacommunity.api.fresh.subscription.repository.FreshSubscriptionPauseRepository;
 import com.manacommunity.api.fresh.subscription.repository.FreshSubscriptionRepository;
+import com.manacommunity.api.payments.exception.InsufficientWalletBalanceException;
+import com.manacommunity.api.payments.gateway.ManaPayGatewayService;
+import com.manacommunity.api.vendor.commerce.model.VendorProduct;
+import com.manacommunity.api.vendor.commerce.model.VendorProductVariant;
+import com.manacommunity.api.vendor.commerce.repository.VendorProductRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +36,15 @@ public class FreshSubscriptionSchedulerService {
     private final FreshSubscriptionRepository subscriptionRepository;
     private final FreshSubscriptionPauseRepository pauseRepository;
     private final FreshOrderRepository orderRepository;
+
+    @Autowired(required = false)
+    private ManaPayGatewayService manaPayGatewayService;
+
+    @Autowired(required = false)
+    private VendorProductRepository vendorProductRepository;
+
+    @Autowired(required = false)
+    private FreshProductStockRepository stockRepository;
 
     /**
      * Runs at 05:00 every morning.  For each active subscription whose
@@ -53,9 +70,9 @@ public class FreshSubscriptionSchedulerService {
             if ((sub.getDeliveryDaysMask() & todayBit) == 0) continue;
             if (sub.getEndDate() != null && today.isAfter(sub.getEndDate())) continue;
 
-            FreshOrder order = buildOrderFromSubscription(sub, today);
-            orderRepository.save(order);
-            generated++;
+            if (tryGenerateAndBillOrder(sub, today)) {
+                generated++;
+            }
         }
         log.info("Subscription scheduler: generated {} orders for {}", generated, today);
     }
@@ -76,10 +93,72 @@ public class FreshSubscriptionSchedulerService {
             if ((sub.getDeliveryDaysMask() & dateBit) == 0) continue;
             if (sub.getEndDate() != null && date.isAfter(sub.getEndDate())) continue;
 
-            orderRepository.save(buildOrderFromSubscription(sub, date));
-            count++;
+            if (tryGenerateAndBillOrder(sub, date)) {
+                count++;
+            }
         }
         return count;
+    }
+
+    private boolean tryGenerateAndBillOrder(FreshSubscription sub, LocalDate date) {
+        String marker = "Auto-generated from subscription #" + sub.getId() + " for " + date;
+        List<FreshOrder> existing = orderRepository.findByResidentIdOrderByCreatedAtDesc(sub.getResidentId());
+        if (existing != null && existing.stream().anyMatch(o -> o.getNotes() != null && o.getNotes().contains(marker))) {
+            return false;
+        }
+
+        if (!hasAvailableStock(sub)) {
+            log.warn("Subscription #{} skipped for {} due to insufficient stock.", sub.getId(), date);
+            return false;
+        }
+
+        FreshOrder order = buildOrderFromSubscription(sub, date);
+        if (manaPayGatewayService != null && order.getTotalAmount() != null
+                && order.getTotalAmount().compareTo(BigDecimal.ZERO) > 0) {
+            try {
+                String manaRef = manaPayGatewayService.initiatePayment(
+                        sub.getResidentId(),
+                        sub.getCommunityId(),
+                        order.getTotalAmount(),
+                        "Mana Fresh Subscription #" + sub.getId() + " (" + date + ")");
+                order.setNotes(order.getNotes() + " | WalletRef: " + manaRef);
+            } catch (InsufficientWalletBalanceException ex) {
+                log.warn("Subscription #{} skipped for {} — insufficient wallet balance for resident {}: {}",
+                        sub.getId(), date, sub.getResidentId(), ex.getMessage());
+                return false;
+            }
+        }
+
+        orderRepository.save(order);
+        return true;
+    }
+
+    private boolean hasAvailableStock(FreshSubscription sub) {
+        if (vendorProductRepository == null || stockRepository == null || sub.getItems() == null) {
+            return true;
+        }
+        for (FreshSubscriptionItem si : sub.getItems()) {
+            VendorProduct vp = vendorProductRepository.findById(si.getVendorProductId()).orElse(null);
+            if (vp == null || vp.getVariants() == null || vp.getVariants().isEmpty()) {
+                continue;
+            }
+            List<FreshProductStock> allVariantStock = new ArrayList<>();
+            for (VendorProductVariant variant : vp.getVariants()) {
+                List<FreshProductStock> stocks = stockRepository.findBySkuId(variant.getSku());
+                if (stocks != null) {
+                    allVariantStock.addAll(stocks);
+                }
+            }
+            if (!allVariantStock.isEmpty()) {
+                BigDecimal available = allVariantStock.stream()
+                        .map(FreshProductStock::getAvailableQty)
+                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+                if (available.compareTo(si.getQuantity()) < 0) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private FreshOrder buildOrderFromSubscription(FreshSubscription sub, LocalDate date) {

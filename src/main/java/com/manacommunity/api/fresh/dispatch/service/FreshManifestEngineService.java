@@ -185,10 +185,12 @@ public class FreshManifestEngineService {
         for (Map.Entry<String, List<FreshFulfilmentGroup>> entry : byCommunitySlot.entrySet()) {
             List<FreshFulfilmentGroup> slotGroups = entry.getValue();
             List<StopNode> nodes = new ArrayList<>();
+            Map<Long, Long> orderIdByGroupId = new HashMap<>();
             BigDecimal codTotal = BigDecimal.ZERO;
 
             for (FreshFulfilmentGroup g : slotGroups) {
                 CommerceOrder o = g.getOrder();
+                orderIdByGroupId.put(g.getId(), o.getId());
                 boolean isCod = "COD".equalsIgnoreCase(o.getPaymentMethod());
                 BigDecimal codAmount = isCod ? (o.getTotalAmount() != null ? o.getTotalAmount() : BigDecimal.ZERO) : BigDecimal.ZERO;
                 codTotal = codTotal.add(codAmount);
@@ -212,6 +214,7 @@ public class FreshManifestEngineService {
                 Map<String, Object> s = new LinkedHashMap<>();
                 s.put("sequence", i + 1);
                 s.put("fulfilmentGroupId", n.groupId);
+                s.put("orderId", orderIdByGroupId.get(n.groupId));
                 s.put("orderNumber", n.orderNumber);
                 s.put("residentName", n.residentName);
                 s.put("address", n.address);
