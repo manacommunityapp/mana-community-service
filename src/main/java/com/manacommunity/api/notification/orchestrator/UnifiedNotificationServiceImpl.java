@@ -131,7 +131,8 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
 
         List<NotificationChannel> targetChannels = resolveChannels(request);
         List<ChannelDeliveryReport> reports = new ArrayList<>();
-        boolean anyDelivered = false;
+        boolean anyAccepted = false;
+        boolean anyConfirmedDelivered = false;
 
         LocalTime currentTime = LocalTime.now();
 
@@ -158,11 +159,14 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                 continue;
             }
 
-            ChannelDeliveryReport report = dispatchToChannel(user, request, channel);
+            ChannelDeliveryReport report = dispatchToChannel(notificationId, user, request, channel);
             reports.add(report);
 
             if (isAccepted(report)) {
-                anyDelivered = true;
+                anyAccepted = true;
+            }
+            if (isConfirmedDelivered(report)) {
+                anyConfirmedDelivered = true;
             }
 
             saveAuditLog(notificationId, user, request, channel, report.getStatus(), report.getMessage(), report.getProviderMessageId());
@@ -179,7 +183,9 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                 .category(request.getCategory())
                 .priority(request.getPriority())
                 .channelReports(reports)
-                .overallDelivered(anyDelivered)
+                .overallAccepted(anyAccepted)
+                .deliveryConfirmed(anyConfirmedDelivered)
+                .overallDelivered(anyConfirmedDelivered)
                 .build();
     }
 
@@ -205,7 +211,7 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
         return List.of(NotificationChannel.IN_APP, NotificationChannel.PUSH);
     }
 
-    private ChannelDeliveryReport dispatchToChannel(AppUser user, UnifiedNotificationRequest request, NotificationChannel channel) {
+    private ChannelDeliveryReport dispatchToChannel(String notificationId, AppUser user, UnifiedNotificationRequest request, NotificationChannel channel) {
         boolean asyncCapable = request.getStrategy() != DeliveryStrategy.FALLBACK_CASCADE
                 && sqsMessagePublisher != null && sqsProperties != null;
         try {
@@ -281,7 +287,7 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                         Map<String, String> params = Map.of("title", request.getTitle(), "body", request.getBody());
                         if (asyncCapable) {
                             var waPayload = new com.manacommunity.api.notification.sqs.NotificationEventsSqsHandler.UnifiedWhatsAppPayload(
-                                    user.getPhone(), "community_alert", params);
+                                    user.getPhone(), "community_alert", params, notificationId);
                             sqsMessagePublisher.publishAfterCommit(
                                     sqsProperties.getQueues().getNotificationEvents(),
                                     "UNIFIED_WHATSAPP_DISPATCH",
@@ -291,14 +297,21 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                                             .templateName("community_alert")
                                             .parameters(params)
                                             .build()));
-                            return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("WhatsApp message queued via SQS").build();
+                            return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("WhatsApp message queued via SQS (awaiting provider dispatch & webhook)").build();
                         }
                         var res = whatsAppProvider.sendTemplateMessage(WhatsAppTemplateRequest.builder()
                                 .recipientPhone(user.getPhone())
                                 .templateName("community_alert")
                                 .parameters(params)
                                 .build());
-                        return ChannelDeliveryReport.builder().channel(channel).status(res.isSuccess() ? DeliveryStatus.QUEUED : DeliveryStatus.FAILED).providerMessageId(res.getProviderMessageId()).message(res.isSuccess() ? "Accepted by WhatsApp provider" : "WhatsApp not sent: " + res.getStatus()).build();
+                        return ChannelDeliveryReport.builder()
+                                .channel(channel)
+                                .status(res.isSuccess() ? DeliveryStatus.ACCEPTED : DeliveryStatus.FAILED)
+                                .providerMessageId(res.getProviderMessageId())
+                                .message(res.isSuccess()
+                                        ? "Accepted by WhatsApp provider (awaiting delivery webhook)"
+                                        : "WhatsApp not sent: " + res.getStatus())
+                                .build();
                     }
                     return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.FAILED).message("No phone registered").build();
                 }
@@ -312,9 +325,17 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
         }
     }
 
-    /** Handed to a channel successfully. Only a provider callback can later confirm delivery. */
+    /** Handed to a channel/provider successfully. Only a provider callback can later confirm delivery. */
     private static boolean isAccepted(ChannelDeliveryReport report) {
-        return report.getStatus() == DeliveryStatus.QUEUED || report.getStatus() == DeliveryStatus.DELIVERED;
+        return report.getStatus() == DeliveryStatus.QUEUED
+                || report.getStatus() == DeliveryStatus.ACCEPTED
+                || report.getStatus() == DeliveryStatus.DELIVERED
+                || report.getStatus() == DeliveryStatus.READ;
+    }
+
+    /** Confirmed delivered to the recipient device/inbox. */
+    private static boolean isConfirmedDelivered(ChannelDeliveryReport report) {
+        return report.getStatus() == DeliveryStatus.DELIVERED || report.getStatus() == DeliveryStatus.READ;
     }
 
     private void saveAuditLog(String notifId, AppUser user, UnifiedNotificationRequest req, NotificationChannel chan, DeliveryStatus status, String reason, String providerMsgId) {

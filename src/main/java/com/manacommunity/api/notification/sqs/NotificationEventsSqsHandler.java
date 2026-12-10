@@ -2,7 +2,10 @@ package com.manacommunity.api.notification.sqs;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.notification.dto.SendSmsRequest;
+import com.manacommunity.api.notification.orchestrator.NotificationAuditLogRepository;
 import com.manacommunity.api.notification.orchestrator.NotificationDtos.WhatsAppTemplateRequest;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.DeliveryStatus;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationChannel;
 import com.manacommunity.api.notification.orchestrator.provider.WhatsAppProvider;
 import com.manacommunity.api.notification.service.SmsService;
 import com.manacommunity.api.service.ExpoPushService;
@@ -38,6 +41,8 @@ public class NotificationEventsSqsHandler implements SqsMessageHandler {
 
     @Autowired(required = false)
     private SqsMessagePublisher sqsMessagePublisher;
+    @Autowired(required = false)
+    private NotificationAuditLogRepository auditLogRepository;
 
     public NotificationEventsSqsHandler(
             SmsService smsService,
@@ -71,8 +76,13 @@ public class NotificationEventsSqsHandler implements SqsMessageHandler {
     public record UnifiedWhatsAppPayload(
             String recipientPhone,
             String templateName,
-            Map<String, String> parameters
-    ) {}
+            Map<String, String> parameters,
+            String auditNotificationId
+    ) {
+        public UnifiedWhatsAppPayload(String recipientPhone, String templateName, Map<String, String> parameters) {
+            this(recipientPhone, templateName, parameters, null);
+        }
+    }
 
     @Override
     public String queueName() {
@@ -126,10 +136,24 @@ public class NotificationEventsSqsHandler implements SqsMessageHandler {
             log.warn("WhatsAppProvider unavailable for phone={}", payload.recipientPhone());
             return;
         }
-        whatsAppProvider.sendTemplateMessage(WhatsAppTemplateRequest.builder()
+        var res = whatsAppProvider.sendTemplateMessage(WhatsAppTemplateRequest.builder()
                 .recipientPhone(payload.recipientPhone())
                 .templateName(payload.templateName() != null ? payload.templateName() : "community_alert")
                 .parameters(payload.parameters() != null ? payload.parameters() : Map.of())
                 .build());
+        if (auditLogRepository != null && payload.auditNotificationId() != null && !payload.auditNotificationId().isBlank()) {
+            auditLogRepository.findFirstByNotificationIdAndChannel(payload.auditNotificationId(), NotificationChannel.WHATSAPP)
+                    .ifPresent(audit -> {
+                        if (res != null && res.isSuccess()) {
+                            audit.setStatus(DeliveryStatus.ACCEPTED);
+                            audit.setProviderMessageId(res.getProviderMessageId());
+                            audit.setErrorReason("Accepted by WhatsApp provider (awaiting delivery webhook)");
+                        } else {
+                            audit.setStatus(DeliveryStatus.FAILED);
+                            audit.setErrorReason(res != null ? "WhatsApp not sent: " + res.getStatus() : "WhatsApp dispatch failed");
+                        }
+                        auditLogRepository.save(audit);
+                    });
+        }
     }
 }

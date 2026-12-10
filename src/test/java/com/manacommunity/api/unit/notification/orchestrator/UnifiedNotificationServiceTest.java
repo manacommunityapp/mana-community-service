@@ -93,8 +93,13 @@ public class UnifiedNotificationServiceTest {
         UnifiedNotificationResult result = service.orchestrate(request);
 
         assertNotNull(result);
-        assertTrue(result.isOverallDelivered());
+        assertTrue(result.isOverallAccepted());
+        assertFalse(result.isDeliveryConfirmed());
+        assertFalse(result.isOverallDelivered());
         assertEquals(5, result.getChannelReports().size()); // IN_APP, PUSH, SMS, WHATSAPP, EMAIL
+        assertEquals(DeliveryStatus.ACCEPTED, result.getChannelReports().stream()
+                .filter(r -> r.getChannel() == NotificationChannel.WHATSAPP)
+                .findFirst().orElseThrow().getStatus());
         verify(pushService).sendToUser(eq(101L), anyString(), anyString(), any(), anyString());
         verify(emailService).send(any());
         verify(smsService).send(any());
@@ -118,9 +123,12 @@ public class UnifiedNotificationServiceTest {
         UnifiedNotificationResult result = service.orchestrate(request);
 
         assertNotNull(result);
-        assertTrue(result.isOverallDelivered());
-        // First channel PUSH succeeds -> loop breaks out
+        assertTrue(result.isOverallAccepted());
+        assertFalse(result.isDeliveryConfirmed());
+        assertFalse(result.isOverallDelivered());
+        // First channel PUSH accepted/queued -> loop breaks out
         assertEquals(1, result.getChannelReports().size());
         assertEquals(NotificationChannel.PUSH, result.getChannelReports().get(0).getChannel());
+        assertEquals(DeliveryStatus.QUEUED, result.getChannelReports().get(0).getStatus());
     }
 }

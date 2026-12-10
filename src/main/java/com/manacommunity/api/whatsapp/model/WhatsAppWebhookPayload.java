@@ -164,5 +164,18 @@ public class WhatsAppWebhookPayload {
         private String timestamp;
         @JsonProperty("recipient_id")
         private String recipientId;
+        private List<StatusError> errors;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Builder
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class StatusError {
+        private Integer code;
+        private String title;
+        private String message;
     }
 }

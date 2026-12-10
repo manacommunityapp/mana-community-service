@@ -48,11 +48,14 @@ public class PortabilityController {
 
     @GetMapping({"/portability/score", "/my-score", "/reputation/my"})
     public ResponseEntity<ApiResponse<ResidentReputationScore>> getMyScore(
-            @AuthenticationPrincipal UserPrincipal principal) {
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(defaultValue = "false") boolean refresh) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = principal.getCommunityId();
-        ResidentReputationScore score = portabilityService.getMyScore(user.getId(), communityId)
-                .orElseGet(() -> portabilityService.computeReputationScore(user.getId(), communityId));
+        ResidentReputationScore score = refresh
+                ? portabilityService.computeReputationScore(user.getId(), communityId)
+                : portabilityService.getMyScore(user.getId(), communityId)
+                        .orElseGet(() -> portabilityService.computeReputationScore(user.getId(), communityId));
         return ResponseEntity.ok(ApiResponse.ok(score));
     }
 
@@ -78,7 +81,7 @@ public class PortabilityController {
     }
 
     @PostMapping("/federation")
-    @PreAuthorize("hasAnyRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<CommunityFederationLink>> initiateFederation(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody InitiateFederationRequest req) {
@@ -90,12 +93,14 @@ public class PortabilityController {
     }
 
     @PutMapping("/federation/{id}/approve")
-    @PreAuthorize("hasAnyRole('ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<CommunityFederationLink>> approveFederation(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        CommunityFederationLink link = portabilityService.approveFederation(id, user.getId());
+        Long communityId = principal.getCommunityId();
+        boolean superAdmin = user.hasRole("SUPER_ADMIN");
+        CommunityFederationLink link = portabilityService.approveFederation(id, communityId, user.getId(), superAdmin);
         return ResponseEntity.ok(ApiResponse.ok(link, "Federation link activated"));
     }
 }

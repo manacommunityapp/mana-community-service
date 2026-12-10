@@ -5,13 +5,18 @@ import com.manacommunity.api.notification.repository.NotificationOutboxRepositor
 import com.manacommunity.api.notification.service.NotificationEngineService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
+@Deprecated(forRemoval = true)
 @Slf4j
 @Component
+@Profile("!prod")
+@ConditionalOnProperty(name = "app.notification.legacy-engine.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class NotificationOutboxProcessor {
     private static final int BATCH_SIZE = 100;
