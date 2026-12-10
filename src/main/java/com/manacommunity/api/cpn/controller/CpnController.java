@@ -1,64 +1,128 @@
 package com.manacommunity.api.cpn.controller;
 
+import com.manacommunity.api.cpn.entity.CpnJobReferral;
+import com.manacommunity.api.cpn.entity.CpnMemberProfile;
+import com.manacommunity.api.cpn.entity.CpnMentorshipBooking;
+import com.manacommunity.api.cpn.service.CpnService;
+import com.manacommunity.api.platform.web.ApiResponse;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * Community Professional Network — member directory, job board, mentorship bookings,
- * and AI career coach stub.
+ * Community Professional & Resident-Alumni Network — directory, alumni discovery,
+ * job referrals, mentorship bookings, and network insights.
  */
 @RestController
-@Profile("!prod")
 @RequestMapping("/api/cpn")
 @RequiredArgsConstructor
 public class CpnController {
 
+    private final CpnService cpnService;
+    private final LoggedInUserService loggedInUserService;
+
     @GetMapping("/directory")
-    public ResponseEntity<List<Map<String, Object>>> getDirectory(
+    public ResponseEntity<ApiResponse<List<CpnMemberProfile>>> getDirectory(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
-            @RequestParam(required = false) String domain) {
-        throw unavailable();
+            @RequestParam(required = false) String domain,
+            @RequestParam(required = false) Boolean alumniOnly) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                cpnService.getDirectory(principal.getCommunityId(), communityId, domain, alumniOnly)));
+    }
+
+    @GetMapping("/profile/me")
+    public ResponseEntity<ApiResponse<CpnMemberProfile>> getMyProfile(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ApiResponse.ok(cpnService.getMyProfile(user, principal.getCommunityId())));
+    }
+
+    @PutMapping("/profile/me")
+    public ResponseEntity<ApiResponse<CpnMemberProfile>> upsertMyProfile(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody CpnService.UpsertProfileRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        CpnMemberProfile saved = cpnService.upsertMyProfile(user, principal.getCommunityId(), request);
+        return ResponseEntity.ok(ApiResponse.ok(saved, "CPN profile saved"));
     }
 
     @GetMapping("/jobs")
-    public ResponseEntity<List<Map<String, Object>>> getJobs(
-            @RequestParam(required = false) Long communityId) {
-        throw unavailable();
+    public ResponseEntity<ApiResponse<List<CpnJobReferral>>> getJobs(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
+            @RequestParam(required = false) String domain) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                cpnService.getJobs(principal.getCommunityId(), communityId, domain)));
+    }
+
+    @PostMapping("/jobs")
+    public ResponseEntity<ApiResponse<CpnJobReferral>> createJob(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody CpnService.CreateJobRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        CpnJobReferral created = cpnService.createJob(user, principal.getCommunityId(), request);
+        return ResponseEntity.ok(ApiResponse.ok(created, "Job referral posted"));
     }
 
     @PostMapping("/jobs/{jobId}/referral")
-    public ResponseEntity<Map<String, Object>> referJob(@PathVariable Long jobId) {
-        throw unavailable();
+    public ResponseEntity<ApiResponse<CpnJobReferral>> referJob(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long jobId) {
+        CpnJobReferral updated = cpnService.referJob(principal.getCommunityId(), jobId);
+        return ResponseEntity.ok(ApiResponse.ok(updated, "Referral recorded"));
     }
 
     @GetMapping("/mentors")
-    public ResponseEntity<List<Map<String, Object>>> getMentors(
+    public ResponseEntity<ApiResponse<List<CpnMemberProfile>>> getMentors(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) String domain) {
-        throw unavailable();
+        return ResponseEntity.ok(ApiResponse.ok(
+                cpnService.getMentors(principal.getCommunityId(), communityId, domain)));
     }
 
     @PostMapping("/mentors/{mentorId}/book")
-    public ResponseEntity<Map<String, Object>> bookMentor(
+    public ResponseEntity<ApiResponse<CpnMentorshipBooking>> bookMentor(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long mentorId,
-            @RequestBody Map<String, Object> body) {
-        throw unavailable();
+            @RequestBody CpnService.BookMentorRequest body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        CpnMentorshipBooking booking = cpnService.bookMentor(user, principal.getCommunityId(), mentorId, body);
+        return ResponseEntity.ok(ApiResponse.ok(booking, "Mentorship request sent"));
+    }
+
+    @GetMapping("/mentorships/my")
+    public ResponseEntity<ApiResponse<List<CpnMentorshipBooking>>> getMyMentorships(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ApiResponse.ok(cpnService.getMyMentorships(user.getId())));
+    }
+
+    @PutMapping("/mentorships/{bookingId}/status")
+    public ResponseEntity<ApiResponse<CpnMentorshipBooking>> updateMentorshipStatus(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long bookingId,
+            @RequestBody Map<String, String> body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        CpnMentorshipBooking updated = cpnService.updateMentorshipStatus(
+                user.getId(), bookingId, body.get("status"));
+        return ResponseEntity.ok(ApiResponse.ok(updated, "Mentorship booking updated"));
     }
 
     @GetMapping("/ai-coach")
-    public ResponseEntity<Map<String, Object>> aiCoach(@RequestParam Long userId) {
-        throw unavailable();
-    }
-
-    private static ResponseStatusException unavailable() {
-        return new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
-                "Professional network persistence and referral services are not configured");
+    public ResponseEntity<ApiResponse<CpnService.AiCoachInsight>> aiCoach(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long userId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ApiResponse.ok(
+                cpnService.buildAiCoachInsights(user.getId(), principal.getCommunityId(), userId)));
     }
 }

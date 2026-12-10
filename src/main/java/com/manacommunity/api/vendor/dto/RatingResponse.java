@@ -12,6 +12,8 @@ import java.util.List;
 public class RatingResponse {
     private Long id;
     private Long vendorId;
+    private Long communityId;
+    private String communityName;
     private UserRef user;
     private Long bookingId;
     private BigDecimal overallRating;

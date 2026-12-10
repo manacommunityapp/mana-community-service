@@ -33,6 +33,9 @@ public class CommunityFederationLink {
     @Column(name = "initiated_by", nullable = false)
     private Long initiatedBy;
 
+    @Column(name = "initiated_by_community_id")
+    private Long initiatedByCommunityId;
+
     @Column(name = "approved_by")
     private Long approvedBy;
 

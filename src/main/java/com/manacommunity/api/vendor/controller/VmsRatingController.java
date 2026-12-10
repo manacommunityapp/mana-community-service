@@ -3,6 +3,7 @@ package com.manacommunity.api.vendor.controller;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
+import com.manacommunity.api.vendor.dto.FederatedVendorRatingsResponse;
 import com.manacommunity.api.vendor.dto.RatingRequest;
 import com.manacommunity.api.vendor.dto.RatingResponse;
 import com.manacommunity.api.vendor.service.VmsRatingService;
@@ -35,6 +36,19 @@ public class VmsRatingController {
         PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by(Sort.Direction.DESC, "createdAt"));
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(ratingService.getVendorRatings(vendorId, user.getCommunity().getId(), pageable));
+    }
+
+    @GetMapping("/federated/{vendorId}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<FederatedVendorRatingsResponse> getFederatedVendorRatings(
+            @PathVariable Long vendorId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by(Sort.Direction.DESC, "createdAt"));
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user != null && user.getCommunity() != null ? user.getCommunity().getId() : principal.getCommunityId();
+        return ResponseEntity.ok(ratingService.getFederatedVendorRatings(vendorId, communityId, pageable));
     }
 
     @PutMapping("/{id}/reply")
