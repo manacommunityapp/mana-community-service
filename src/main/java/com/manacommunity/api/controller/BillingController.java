@@ -62,6 +62,9 @@ public class BillingController {
     private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.gst.GstRateService gstRateService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.service.ErpPdfGeneratorService pdfGeneratorService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -219,10 +222,18 @@ public class BillingController {
             BigDecimal sgst = BigDecimal.ZERO;
             if (applyGst) {
                 if (canonicalBillingHelper != null) {
-                    var gst = canonicalBillingHelper.computeRwaMaintenanceGst(
-                            gstSubjectCharges, waterCharges, canonicalBillingHelper.isCommunityGstRegistered(community));
-                    cgst = gst.cgst();
-                    sgst = gst.sgst();
+                    if (canonicalBillingHelper.isCommunityGstRegistered(community)) {
+                        com.manacommunity.api.finance.gst.LineGst.Rates rates = gstRateService != null
+                                ? gstRateService.ratesOn(communityId, LocalDate.now())
+                                : com.manacommunity.api.finance.gst.LineGst.Rates.standard();
+                        var gst = com.manacommunity.api.finance.gst.LineGst.compute(java.util.Map.of(
+                                com.manacommunity.api.finance.gst.LineGst.Charge.MAINTENANCE, areaCharge,
+                                com.manacommunity.api.finance.gst.LineGst.Charge.SINKING_FUND, sinkingFund,
+                                com.manacommunity.api.finance.gst.LineGst.Charge.OTHER, dgCharges,
+                                com.manacommunity.api.finance.gst.LineGst.Charge.WATER, waterCharges), rates);
+                        cgst = gst.cgst();
+                        sgst = gst.sgst();
+                    }
                 } else {
                     BillingService.GstBreakdown gst = billingService.calculateGst(gstSubjectCharges);
                     cgst = gst.cgst();

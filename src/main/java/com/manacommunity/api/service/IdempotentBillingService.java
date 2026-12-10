@@ -3,6 +3,7 @@ package com.manacommunity.api.service;
 import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
 import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
 import com.manacommunity.api.cfbos.shared.enums.SourceModule;
+import com.manacommunity.api.finance.gst.LineGst;
 import com.manacommunity.api.finance.service.CanonicalBillingHelper;
 import com.manacommunity.api.model.*;
 import com.manacommunity.api.repository.*;
@@ -21,13 +22,13 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
 public class IdempotentBillingService {
 
     private static final Logger log = LoggerFactory.getLogger(IdempotentBillingService.class);
-    private static final BigDecimal GST_RATE = new BigDecimal("0.09");
     private static final BigDecimal PENALTY_RATE = new BigDecimal("0.02");
 
     private final BillingRunRepository billingRunRepo;
@@ -45,6 +46,12 @@ public class IdempotentBillingService {
 
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private com.manacommunity.api.finance.gst.GstRateService gstRates;
+
+    @Autowired(required = false)
+    private com.manacommunity.api.finance.discount.ScheduledDiscountService scheduledDiscounts;
 
     public IdempotentBillingService(BillingRunRepository billingRunRepo,
                                     BillingRunLineItemRepository lineItemRepo,
@@ -236,6 +243,16 @@ public class IdempotentBillingService {
 
         StringBuilder errorLog = new StringBuilder();
 
+        Long communityId = run.getCommunity().getId();
+        // Discounts belong to the month's main bill, not to an extra levy raised in the same month.
+        boolean mainRun = idempotencyKey(communityId, run.getBillingMonth(), run.getBillingYear(), null)
+                .equals(run.getIdempotencyKey());
+        List<com.manacommunity.api.finance.discount.ScheduledDiscount> discounts =
+                mainRun && scheduledDiscounts != null
+                        ? scheduledDiscounts.forMonth(communityId, java.time.YearMonth.from(periodStart))
+                        : List.of();
+        LineGst.Rates rates = gstRates != null ? gstRates.ratesOn(communityId, periodStart) : LineGst.Rates.standard();
+
         for (CanonicalBillingHelper.BillableUnit unit : units) {
             AppUser resident = unit.billedTo();
             Optional<BillingRunLineItem> existingLine = lineItemRepo.findByBillingRunIdAndResidentIdAndFlatNo(
@@ -252,11 +269,13 @@ public class IdempotentBillingService {
             line.setProcessedAt(LocalDateTime.now());
 
             try {
-                BigDecimal maintenance = orZero(charges.maintenancePerSqft()).multiply(unit.areaSqft())
+                BigDecimal fullMaintenance = orZero(charges.maintenancePerSqft()).multiply(unit.areaSqft())
                         .add(orZero(charges.flatRate()))
                         .setScale(2, RoundingMode.HALF_UP);
-                BigDecimal gstSubjectCharges = maintenance.add(sinkingFund).add(parkingCharges);
-                BigDecimal taxable = gstSubjectCharges.add(waterCharges);
+                BigDecimal discount = com.manacommunity.api.finance.discount.ScheduledDiscountService
+                        .amountOff(discounts, fullMaintenance);
+                BigDecimal maintenance = fullMaintenance.subtract(discount);
+                BigDecimal taxable = maintenance.add(sinkingFund).add(parkingCharges).add(waterCharges);
 
                 BigDecimal penalty = BigDecimal.ZERO;
                 if (charges.applyPenalty()
@@ -266,10 +285,13 @@ public class IdempotentBillingService {
 
                 BigDecimal cgst = BigDecimal.ZERO;
                 BigDecimal sgst = BigDecimal.ZERO;
-                if (charges.applyGst()) {
-                    CanonicalBillingHelper.GstSplit gst = canonicalBillingHelper.computeRwaMaintenanceGst(
-                            gstSubjectCharges, waterCharges,
-                            canonicalBillingHelper.isCommunityGstRegistered(run.getCommunity()));
+                if (charges.applyGst() && canonicalBillingHelper.isCommunityGstRegistered(run.getCommunity())) {
+                    LineGst.Result gst = LineGst.compute(Map.of(
+                            LineGst.Charge.MAINTENANCE, maintenance,
+                            LineGst.Charge.SINKING_FUND, sinkingFund,
+                            LineGst.Charge.PARKING, parkingCharges,
+                            LineGst.Charge.WATER, waterCharges,
+                            LineGst.Charge.PENALTY, penalty), rates);
                     cgst = gst.cgst();
                     sgst = gst.sgst();
                 }
@@ -290,6 +312,7 @@ public class IdempotentBillingService {
                         .build());
 
                 line.setMaintenanceAmount(maintenance);
+                line.setDiscountAmount(discount);
                 line.setSinkingFund(sinkingFund);
                 line.setWaterCharges(waterCharges);
                 line.setParkingCharges(parkingCharges);

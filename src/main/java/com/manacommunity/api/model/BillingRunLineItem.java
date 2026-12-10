@@ -51,6 +51,11 @@ public class BillingRunLineItem {
     @Builder.Default
     private BigDecimal parkingCharges = BigDecimal.ZERO;
 
+    /** Scheduled discount already taken off the maintenance amount. */
+    @Column(name = "discount_amount", precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal discountAmount = BigDecimal.ZERO;
+
     @Column(name = "penalty_amount", precision = 12, scale = 2)
     @Builder.Default
     private BigDecimal penaltyAmount = BigDecimal.ZERO;

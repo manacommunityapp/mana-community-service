@@ -1,50 +1,150 @@
 package com.manacommunity.api.offers.controller;
 
+import com.manacommunity.api.offers.service.CommunityOffersService;
+import com.manacommunity.api.offers.service.CommunityOffersService.*;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.util.List;
-import java.util.Map;
 
-/**
- * Route contract for offers is reserved until offer, claim and settlement persistence
- * and transaction processing are available. These routes must not report fake success.
- */
+/** Local business deals for the caller's own society. */
 @RestController
 @RequestMapping("/api/offers")
+@PreAuthorize("isAuthenticated()")
+@RequiredArgsConstructor
 public class CommunityOffersController {
 
-    @GetMapping("/categories")
-    public ResponseEntity<List<Map<String, Object>>> getCategories(@RequestParam(required = false) Long communityId) {
-        return ResponseEntity.ok(List.of(
-                Map.of("id", "FOOD", "label", "Food & Grocery"),
-                Map.of("id", "SERVICES", "label", "Services"),
-                Map.of("id", "RETAIL", "label", "Retail"),
-                Map.of("id", "FITNESS", "label", "Fitness & Wellness"),
-                Map.of("id", "EDUCATION", "label", "Education")));
+    private final CommunityOffersService service;
+    private final LoggedInUserService loggedInUserService;
+
+    public record CouponQuestion(String code, BigDecimal orderAmount) {
     }
 
-    @GetMapping public ResponseEntity<?> getOffers(@RequestParam(required = false) Long communityId, @RequestParam(required = false) String category) { throw unavailable(); }
-    @PostMapping("/{offerId}/claim") public ResponseEntity<?> claimOffer(@PathVariable Long offerId) { throw unavailable(); }
-    @GetMapping("/my-claims") public ResponseEntity<?> myClaims(@RequestParam(required = false) Long userId) { throw unavailable(); }
-    @PostMapping("/claims/{claimId}/redeem") public ResponseEntity<?> redeemClaim(@PathVariable Long claimId, @RequestBody(required = false) Object request) { throw unavailable(); }
-    @GetMapping("/demand") public ResponseEntity<?> getDemandPools(@RequestParam(required = false) Long communityId) { throw unavailable(); }
-    @PostMapping("/demand") public ResponseEntity<?> createDemandPool(@RequestBody(required = false) Object request) { throw unavailable(); }
-    @PostMapping("/demand/{poolId}/join") public ResponseEntity<?> joinDemandPool(@PathVariable Long poolId) { throw unavailable(); }
-    @GetMapping("/businesses") public ResponseEntity<?> getBusinesses(@RequestParam(required = false) Long communityId, @RequestParam(required = false) String category, @RequestParam(required = false) String search) { throw unavailable(); }
-    @GetMapping("/businesses/{id}") public ResponseEntity<?> getBusiness(@PathVariable Long id) { throw unavailable(); }
-    @GetMapping("/market-days") public ResponseEntity<?> getMarketDays(@RequestParam(required = false) Long communityId) { throw unavailable(); }
-    @PostMapping("/market-days/{marketId}/rsvp") public ResponseEntity<?> rsvpMarket(@PathVariable Long marketId) { throw unavailable(); }
-    @PostMapping("/market-days/{marketId}/vendor-application") public ResponseEntity<?> applyAsVendor(@PathVariable Long marketId, @RequestBody(required = false) Object request) { throw unavailable(); }
-    @GetMapping("/coupons") public ResponseEntity<?> getCoupons(@RequestParam(required = false) Long communityId) { throw unavailable(); }
-    @PostMapping("/coupons/validate") public ResponseEntity<?> validateCoupon(@RequestBody(required = false) Object request) { throw unavailable(); }
-    @PostMapping("/deals/qr/verify") public ResponseEntity<?> verifyQr(@RequestBody(required = false) Object request) { throw unavailable(); }
-    @GetMapping("/settlements") public ResponseEntity<?> getSettlements(@RequestParam(required = false) Long vendorId) { throw unavailable(); }
+    public record CodeShown(String redemptionCode, String qrPayload) {
+    }
 
-    private static ResponseStatusException unavailable() {
-        return new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
-                "Community offers are unavailable until offer, claim and settlement services are configured");
+    @GetMapping("/categories")
+    public List<Category> categories(@AuthenticationPrincipal UserPrincipal p) {
+        return service.categories(user(p));
+    }
+
+    @GetMapping
+    public List<Offer> offers(@AuthenticationPrincipal UserPrincipal p) {
+        return service.offers(user(p));
+    }
+
+    @PostMapping("/{offerId}/claim")
+    public Claim claim(@PathVariable Long offerId, @AuthenticationPrincipal UserPrincipal p) {
+        return service.claim(user(p), offerId);
+    }
+
+    @GetMapping("/my-claims")
+    public List<Claim> myClaims(@AuthenticationPrincipal UserPrincipal p) {
+        return service.myClaims(user(p));
+    }
+
+    @PostMapping("/claims/{claimId}/redeem")
+    public Claim redeem(@PathVariable Long claimId, @AuthenticationPrincipal UserPrincipal p) {
+        return service.redeem(user(p), claimId);
+    }
+
+    @PostMapping("/deals/qr/verify")
+    public VoucherCheck check(@RequestBody CodeShown shown, @AuthenticationPrincipal UserPrincipal p) {
+        return service.checkVoucher(user(p), shown.redemptionCode() != null ? shown.redemptionCode() : shown.qrPayload());
+    }
+
+    @GetMapping("/demand")
+    public List<Pool> pools(@AuthenticationPrincipal UserPrincipal p) {
+        return service.pools(user(p));
+    }
+
+    @PostMapping("/demand")
+    public Pool startPool(@RequestBody PoolInput input, @AuthenticationPrincipal UserPrincipal p) {
+        return service.startPool(user(p), input);
+    }
+
+    @PostMapping("/demand/{poolId}/join")
+    public Pool join(@PathVariable Long poolId, @AuthenticationPrincipal UserPrincipal p) {
+        return service.toggleSupport(user(p), poolId);
+    }
+
+    @GetMapping("/businesses")
+    public List<Business> businesses(@AuthenticationPrincipal UserPrincipal p) {
+        return service.businesses(user(p));
+    }
+
+    @GetMapping("/businesses/{id}")
+    public Business business(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal p) {
+        return service.business(user(p), id);
+    }
+
+    @GetMapping("/coupons")
+    public List<Coupon> coupons(@AuthenticationPrincipal UserPrincipal p) {
+        return service.coupons(user(p));
+    }
+
+    @PostMapping("/coupons/validate")
+    public CouponCheck checkCoupon(@RequestBody CouponQuestion question, @AuthenticationPrincipal UserPrincipal p) {
+        return service.checkCoupon(user(p), question.code(), question.orderAmount());
+    }
+
+    // ── Office ───────────────────────────────────────────────────────────
+
+    @PostMapping("/manage/businesses")
+    public Business addBusiness(@RequestBody BusinessInput input, @AuthenticationPrincipal UserPrincipal p) {
+        return service.addBusiness(user(p), input);
+    }
+
+    @DeleteMapping("/manage/businesses/{id}")
+    public ResponseEntity<Void> removeBusiness(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal p) {
+        service.removeBusiness(user(p), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/manage/offers")
+    public Offer addOffer(@RequestBody OfferInput input, @AuthenticationPrincipal UserPrincipal p) {
+        return service.addOffer(user(p), input);
+    }
+
+    @DeleteMapping("/manage/offers/{id}")
+    public ResponseEntity<Void> removeOffer(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal p) {
+        service.removeOffer(user(p), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/manage/coupons")
+    public Coupon addCoupon(@RequestBody CouponInput input, @AuthenticationPrincipal UserPrincipal p) {
+        return service.addCoupon(user(p), input);
+    }
+
+    @DeleteMapping("/manage/coupons/{id}")
+    public ResponseEntity<Void> removeCoupon(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal p) {
+        service.removeCoupon(user(p), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    /** Paying businesses needs a commission rule that has not been agreed, so there are no payout batches. */
+    @GetMapping("/settlements")
+    public List<Object> settlements() {
+        return List.of();
+    }
+
+    /** Market days are run by the market bazaar module; these old addresses are not used. */
+    @RequestMapping("/market-days/**")
+    public void marketDays() {
+        throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "Use the market bazaar for market days");
+    }
+
+    private AppUser user(UserPrincipal principal) {
+        return loggedInUserService.resolve(principal);
     }
 }
