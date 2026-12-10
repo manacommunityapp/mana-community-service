@@ -80,6 +80,7 @@ class SportsControllerTest extends BaseWebMvcTest {
 
             mockMvc.perform(get("/api/sports/meta"))
                     .andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("max-age=300")))
                     .andExpect(jsonPath("$[0].name").value("Badminton"));
         }
 
@@ -392,6 +393,98 @@ class SportsControllerTest extends BaseWebMvcTest {
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.id").value(2))
                     .andExpect(jsonPath("$.name").value("Updated Badminton Singles String"));
+        }
+    }
+
+    @Nested
+    @DisplayName("GET /api/sports/tournaments/{id} and summary all-registrations")
+    class MultiRegisterOptimizationTests {
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("GET tournament batches active registration counts and omits redundant parent blobs on child events")
+        void getTournamentById_batchesCountsAndTrimsChildPayload() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_MAIN), eq(VIEW_SPORTS_MENU));
+
+            SportsEvent child1 = SportsEvent.builder()
+                    .id(10L)
+                    .name("Badminton Singles")
+                    .description("Very long shared description")
+                    .bannerImage("https://cdn.example.com/banner.png")
+                    .build();
+            SportsEvent child2 = SportsEvent.builder()
+                    .id(11L)
+                    .name("Table Tennis Singles")
+                    .description("Very long shared description")
+                    .bannerImage("https://cdn.example.com/banner.png")
+                    .build();
+            SportsTournament tournament = SportsTournament.builder()
+                    .id(6L)
+                    .name("Annual Sports Fest")
+                    .description("Very long shared description")
+                    .bannerImage("https://cdn.example.com/banner.png")
+                    .sportsEvents(List.of(child1, child2))
+                    .build();
+
+            when(tournamentService.getTournamentById(6L)).thenReturn(tournament);
+            when(registrationRepo.countActiveByEventIdIn(List.of(10L, 11L)))
+                    .thenReturn(List.of(new Object[]{10L, 7L}, new Object[]{11L, 3L}));
+
+            mockMvc.perform(get("/api/sports/tournaments/6"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(6))
+                    .andExpect(jsonPath("$.description").value("Very long shared description"))
+                    .andExpect(jsonPath("$.sportsEvents[0].registeredCount").value(7))
+                    .andExpect(jsonPath("$.sportsEvents[1].registeredCount").value(3))
+                    .andExpect(jsonPath("$.sportsEvents[0].description").doesNotExist())
+                    .andExpect(jsonPath("$.sportsEvents[0].bannerImage").doesNotExist());
+
+            verify(registrationRepo, times(1)).countActiveByEventIdIn(List.of(10L, 11L));
+            verify(registrationRepo, never()).countActiveByEventId(anyLong());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("GET all-registrations with participantUserId and summary=true omits PII fields")
+        void getAllTournamentRegistrations_summaryOmitsPiiAndFiltersParticipant() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), any(String[].class));
+
+            AppUser user = AppUser.builder()
+                    .id(42L)
+                    .fullName("Asha Rao")
+                    .email("asha@example.com")
+                    .phone("9876543210")
+                    .block("A")
+                    .flatNo("101")
+                    .build();
+            SportsEvent event = SportsEvent.builder().id(10L).name("Badminton Singles").build();
+            SportsEventRegistration reg = SportsEventRegistration.builder()
+                    .id(501L)
+                    .event(event)
+                    .user(user)
+                    .playerName("Asha Rao")
+                    .email("asha@example.com")
+                    .phone("9876543210")
+                    .flatNumber("A-101")
+                    .status(SportsEventRegistration.RegistrationStatus.CONFIRMED)
+                    .build();
+
+            when(eventService.getTournamentAllRegistrations(6L, 42L)).thenReturn(List.of(reg));
+
+            mockMvc.perform(get("/api/sports/tournaments/6/all-registrations")
+                            .param("participantUserId", "42")
+                            .param("summary", "true"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].id").value(501))
+                    .andExpect(jsonPath("$[0].playerName").value("Asha Rao"))
+                    .andExpect(jsonPath("$[0].user.id").value(42))
+                    .andExpect(jsonPath("$[0].email").doesNotExist())
+                    .andExpect(jsonPath("$[0].phone").doesNotExist())
+                    .andExpect(jsonPath("$[0].flatNumber").doesNotExist())
+                    .andExpect(jsonPath("$[0].user.email").doesNotExist())
+                    .andExpect(jsonPath("$[0].user.phone").doesNotExist());
+
+            verify(eventService).getTournamentAllRegistrations(6L, 42L);
         }
     }
 }

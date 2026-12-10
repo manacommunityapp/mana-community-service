@@ -2518,4 +2518,42 @@ class SportsEventServiceRegistrationTest {
         assertThat(mkvWithdrawnReg.getPartner()).isNull();
         assertThat(mkvWithdrawnReg.getPartnerConfirmationStatus()).isNull();
     }
+
+    @Test
+    void getTournamentAllRegistrations_groupsCaptaincyHydrationByEventInsteadOfPerRow() {
+        AppUser p1 = AppUser.builder().id(11L).fullName("Player One").build();
+        AppUser p2 = AppUser.builder().id(12L).fullName("Player Two").build();
+        AppUser p3 = AppUser.builder().id(13L).fullName("Player Three").build();
+
+        SportsEvent ev1 = SportsEvent.builder().id(101L).name("Cricket").build();
+        SportsEvent ev2 = SportsEvent.builder().id(102L).name("Badminton").build();
+
+        SportsEventRegistration r1 = SportsEventRegistration.builder().id(1L).event(ev1).user(p1).playerName("Player One").build();
+        SportsEventRegistration r2 = SportsEventRegistration.builder().id(2L).event(ev1).user(p2).playerName("Player Two").build();
+        SportsEventRegistration r3 = SportsEventRegistration.builder().id(3L).event(ev2).user(p3).playerName("Player Three").build();
+
+        when(regRepo.findActiveByTournamentOrEventId(6L)).thenReturn(List.of(r1, r2, r3));
+        when(auctionConfigRepo.findByEventId(anyLong())).thenReturn(Optional.empty());
+
+        List<SportsEventRegistration> result = service.getTournamentAllRegistrations(6L);
+
+        assertThat(result).hasSize(3);
+        verify(auctionConfigRepo, org.mockito.Mockito.times(1)).findByEventId(101L);
+        verify(auctionConfigRepo, org.mockito.Mockito.times(1)).findByEventId(102L);
+    }
+
+    @Test
+    void getTournamentAllRegistrations_withParticipantUserId_queriesFilteredRepo() {
+        AppUser p1 = AppUser.builder().id(42L).fullName("Resident 42").build();
+        SportsEvent ev1 = SportsEvent.builder().id(101L).name("Cricket").build();
+        SportsEventRegistration r1 = SportsEventRegistration.builder().id(1L).event(ev1).user(p1).playerName("Resident 42").build();
+
+        when(regRepo.findActiveByTournamentOrEventIdAndParticipantUserId(6L, 42L)).thenReturn(List.of(r1));
+        when(auctionConfigRepo.findByEventId(101L)).thenReturn(Optional.empty());
+
+        List<SportsEventRegistration> result = service.getTournamentAllRegistrations(6L, 42L);
+
+        assertThat(result).containsExactly(r1);
+        verify(regRepo).findActiveByTournamentOrEventIdAndParticipantUserId(6L, 42L);
+    }
 }

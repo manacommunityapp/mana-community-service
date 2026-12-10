@@ -11,6 +11,7 @@ import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.service.PermissionCheckService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -41,7 +42,9 @@ public class SportsPlayerCategoryController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(categoryService.getCategories(loggedInUser));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(300, java.util.concurrent.TimeUnit.SECONDS).cachePrivate())
+                .body(categoryService.getCategories(loggedInUser));
     }
 
     @PostMapping

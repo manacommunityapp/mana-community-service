@@ -1159,31 +1159,39 @@ public class SportsEventServiceImpl implements SportsEventService {
 
     @Override
     public List<SportsEventRegistration> getTournamentAllRegistrations(Long tournamentId) {
+        return getTournamentAllRegistrations(tournamentId, null);
+    }
+
+    @Override
+    public List<SportsEventRegistration> getTournamentAllRegistrations(Long tournamentId, Long participantUserId) {
         if (tournamentId == null) {
             return java.util.Collections.emptyList();
         }
-        List<SportsEventRegistration> regs = regRepo.findActiveByTournamentOrEventId(tournamentId);
+        List<SportsEventRegistration> regs = participantUserId != null
+                ? regRepo.findActiveByTournamentOrEventIdAndParticipantUserId(tournamentId, participantUserId)
+                : regRepo.findActiveByTournamentOrEventId(tournamentId);
         if (regs == null || regs.isEmpty()) {
             List<SportsEvent> events = eventRepo.findByTournamentId(tournamentId);
             if (events != null && !events.isEmpty()) {
                 List<Long> eventIds = events.stream().map(SportsEvent::getId).filter(java.util.Objects::nonNull).toList();
                 if (!eventIds.isEmpty()) {
-                    regs = regRepo.findActiveByEventIdIn(eventIds);
+                    regs = participantUserId != null
+                            ? regRepo.findActiveByEventIdInAndParticipantUserId(eventIds, participantUserId)
+                            : regRepo.findActiveByEventIdIn(eventIds);
                 }
             }
         }
-        if (regs != null && !regs.isEmpty()) {
-            for (SportsEventRegistration r : regs) {
-                if (r.getEvent() != null && r.getEvent().getId() != null) {
-                    hydrateCaptaincy(java.util.Collections.singletonList(r), r.getEvent().getId());
-                }
-            }
-        }
+        hydrateCaptaincyBatch(regs);
         return regs != null ? regs : java.util.Collections.emptyList();
     }
 
     @Override
     public List<SportsEventRegistration> getRegistrationsForEventIds(List<Long> eventIds) {
+        return getRegistrationsForEventIds(eventIds, null);
+    }
+
+    @Override
+    public List<SportsEventRegistration> getRegistrationsForEventIds(List<Long> eventIds, Long participantUserId) {
         if (eventIds == null || eventIds.isEmpty()) {
             return java.util.Collections.emptyList();
         }
@@ -1191,15 +1199,21 @@ public class SportsEventServiceImpl implements SportsEventService {
         if (validIds.isEmpty()) {
             return java.util.Collections.emptyList();
         }
-        List<SportsEventRegistration> regs = regRepo.findActiveByEventIdIn(validIds);
-        if (regs != null && !regs.isEmpty()) {
-            for (SportsEventRegistration r : regs) {
-                if (r.getEvent() != null && r.getEvent().getId() != null) {
-                    hydrateCaptaincy(java.util.Collections.singletonList(r), r.getEvent().getId());
-                }
-            }
-        }
+        List<SportsEventRegistration> regs = participantUserId != null
+                ? regRepo.findActiveByEventIdInAndParticipantUserId(validIds, participantUserId)
+                : regRepo.findActiveByEventIdIn(validIds);
+        hydrateCaptaincyBatch(regs);
         return regs != null ? regs : java.util.Collections.emptyList();
+    }
+
+    private void hydrateCaptaincyBatch(List<SportsEventRegistration> regs) {
+        if (regs == null || regs.isEmpty()) {
+            return;
+        }
+        java.util.Map<Long, List<SportsEventRegistration>> byEvent = regs.stream()
+                .filter(r -> r.getEvent() != null && r.getEvent().getId() != null)
+                .collect(java.util.stream.Collectors.groupingBy(r -> r.getEvent().getId()));
+        byEvent.forEach((eventId, eventRegs) -> hydrateCaptaincy(eventRegs, eventId));
     }
 
     @Override

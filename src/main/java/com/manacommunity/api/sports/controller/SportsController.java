@@ -93,15 +93,20 @@ public class SportsController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
         ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        var cacheControl = org.springframework.http.CacheControl
+                .maxAge(300, java.util.concurrent.TimeUnit.SECONDS)
+                .cachePrivate();
         if (ctx.superAdmin()) {
-            return ResponseEntity.ok(sportMetaRepo.findByActiveTrue().stream()
-                    .map(this::toSportsMetaResponse).toList());
+            return ResponseEntity.ok().cacheControl(cacheControl)
+                    .body(sportMetaRepo.findByActiveTrue().stream()
+                            .map(this::toSportsMetaResponse).toList());
         }
         if (ctx.communityId() == null) {
-            return ResponseEntity.ok(Collections.emptyList());
+            return ResponseEntity.ok().cacheControl(cacheControl).body(Collections.emptyList());
         }
-        return ResponseEntity.ok(sportMetaRepo.findActiveByCommunity(ctx.communityId()).stream()
-                .map(this::toSportsMetaResponse).toList());
+        return ResponseEntity.ok().cacheControl(cacheControl)
+                .body(sportMetaRepo.findActiveByCommunity(ctx.communityId()).stream()
+                        .map(this::toSportsMetaResponse).toList());
     }
 
     @PostMapping("/meta")
@@ -720,18 +725,21 @@ public class SportsController {
     public ResponseEntity<List<SportsRegistrationResponse>> getAllTournamentRegistrations(
             @PathVariable(required = false) Long tournamentId,
             @RequestParam(required = false) List<Long> eventIds,
+            @RequestParam(required = false) Long participantUserId,
+            @RequestParam(required = false, defaultValue = "false") boolean summary,
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_EVENT_REGISTRATIONS);
         List<SportsEventRegistration> regs;
         if (eventIds != null && !eventIds.isEmpty()) {
-            regs = eventService.getRegistrationsForEventIds(eventIds);
+            regs = eventService.getRegistrationsForEventIds(eventIds, participantUserId);
         } else if (tournamentId != null) {
-            regs = eventService.getTournamentAllRegistrations(tournamentId);
+            regs = eventService.getTournamentAllRegistrations(tournamentId, participantUserId);
         } else {
             regs = java.util.Collections.emptyList();
         }
         return ResponseEntity.ok(regs.stream()
-                .map(this::toRegistrationResponse).toList());
+                .map(r -> summary ? toSummaryRegistrationResponse(r) : toRegistrationResponse(r))
+                .toList());
     }
 
     @GetMapping({"/events/{eventId}/registrations/{registrationId}/history", "/tournaments/{eventId}/registrations/{registrationId}/history"})
@@ -852,6 +860,30 @@ public class SportsController {
 
     // ── Mappers ──────────────────────────────────────────────────────────────
 
+    private Map<Long, Integer> batchCountActiveByEventIds(List<SportsEvent> events) {
+        if (events == null || events.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<Long> eventIds = events.stream()
+                .map(SportsEvent::getId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (eventIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<Long, Integer> counts = new java.util.HashMap<>();
+        List<Object[]> rows = registrationRepo.countActiveByEventIdIn(eventIds);
+        if (rows != null) {
+            for (Object[] row : rows) {
+                if (row != null && row.length >= 2 && row[0] instanceof Number idNum && row[1] instanceof Number cntNum) {
+                    counts.put(idNum.longValue(), cntNum.intValue());
+                }
+            }
+        }
+        return counts;
+    }
+
     private SportsEventResponse toEnrichedEventResponse(SportsEvent e) {
         SportsEventResponse resp = toEventResponse(e);
         if (resp != null) {
@@ -862,7 +894,10 @@ public class SportsController {
 
     private List<SportsEventResponse> toEnrichedEventList(List<SportsEvent> events) {
         if (events == null || events.isEmpty()) return List.of();
-        List<SportsEventResponse> list = events.stream().map(this::toEventResponse).toList();
+        Map<Long, Integer> activeCounts = batchCountActiveByEventIds(events);
+        List<SportsEventResponse> list = events.stream()
+                .map(e -> toEventResponse(e, e.getId() != null ? activeCounts.getOrDefault(e.getId(), 0) : 0, false))
+                .toList();
         phaseService.enrichEventResponses(list);
         return list;
     }
@@ -878,9 +913,11 @@ public class SportsController {
                 }).toList()
                 : List.of();
 
-        List<SportsEventResponse> eventResponses = t.getSportsEvents() != null
-                ? t.getSportsEvents().stream().map(this::toEventResponse).toList()
-                : List.of();
+        List<SportsEvent> events = t.getSportsEvents() != null ? t.getSportsEvents() : List.of();
+        Map<Long, Integer> activeCounts = batchCountActiveByEventIds(events);
+        List<SportsEventResponse> eventResponses = events.stream()
+                .map(e -> toEventResponse(e, e.getId() != null ? activeCounts.getOrDefault(e.getId(), 0) : 0, true))
+                .toList();
 
         return SportsTournamentResponse.builder()
                 .id(t.getId())
@@ -915,6 +952,10 @@ public class SportsController {
     }
 
     private SportsEventResponse toEventResponse(SportsEvent e) {
+        return toEventResponse(e, null, false);
+    }
+
+    private SportsEventResponse toEventResponse(SportsEvent e, Integer precomputedCount, boolean nestedInTournament) {
         SportsEventResponse.SportRef sportRef = null;
         if (e.getSport() != null) {
             sportRef = SportsEventResponse.SportRef.builder()
@@ -926,7 +967,7 @@ public class SportsController {
         }
 
         SportsEventResponse.CommunityRef communityRef = null;
-        if (e.getCommunity() != null) {
+        if (!nestedInTournament && e.getCommunity() != null) {
             communityRef = SportsEventResponse.CommunityRef.builder()
                     .id(e.getCommunity().getId())
                     .name(e.getCommunity().getName())
@@ -938,14 +979,14 @@ public class SportsController {
             venueRef = SportsEventResponse.VenueRef.builder()
                     .id(e.getVenue().getId())
                     .name(e.getVenue().getName())
-                    .address(e.getVenue().getAddress())
-                    .city(e.getVenue().getCity())
-                    .area(e.getVenue().getArea())
+                    .address(nestedInTournament ? null : e.getVenue().getAddress())
+                    .city(nestedInTournament ? null : e.getVenue().getCity())
+                    .area(nestedInTournament ? null : e.getVenue().getArea())
                     .build();
         }
 
         SportsEventResponse.CreatedByRef createdByRef = null;
-        if (e.getCreatedBy() != null) {
+        if (!nestedInTournament && e.getCreatedBy() != null) {
             createdByRef = SportsEventResponse.CreatedByRef.builder()
                     .id(e.getCreatedBy().getId())
                     .name(e.getCreatedBy().getFullName())
@@ -958,7 +999,7 @@ public class SportsController {
                         .id(c.getId())
                         .name(c.getName())
                         .categoryType(c.getCategory_type())
-                        .description(c.getDescription())
+                        .description(nestedInTournament ? null : c.getDescription())
                         .minAge(c.getMinAge())
                         .maxAge(c.getMaxAge())
                         .gender(c.getGender())
@@ -966,7 +1007,7 @@ public class SportsController {
                         .build()).toList()
                 : List.of();
 
-        List<SponsorDto> sponsorDtos = e.getSponsors() != null
+        List<SponsorDto> sponsorDtos = !nestedInTournament && e.getSponsors() != null
                 ? e.getSponsors().stream().map(s -> {
                     SponsorDto dto = new SponsorDto();
                     dto.setCategory(s.getCategory());
@@ -977,7 +1018,7 @@ public class SportsController {
                 : List.of();
 
         SportsEventResponse.TournamentRef tournamentRef = null;
-        if (e.getTournament() != null) {
+        if (!nestedInTournament && e.getTournament() != null) {
             tournamentRef = SportsEventResponse.TournamentRef.builder()
                     .id(e.getTournament().getId())
                     .name(e.getTournament().getName())
@@ -985,6 +1026,10 @@ public class SportsController {
                             ? e.getTournament().getRegistrationStatus().name() : null)
                     .build();
         }
+
+        int registeredCount = precomputedCount != null
+                ? precomputedCount
+                : (e.getId() != null ? (int) registrationRepo.countActiveByEventId(e.getId()) : 0);
 
         return SportsEventResponse.builder()
                 .id(e.getId())
@@ -1011,7 +1056,7 @@ public class SportsController {
                 .registrationDateStart(e.getRegistrationDateStart() != null ? e.getRegistrationDateStart() : (e.getTournament() != null ? e.getTournament().getRegistrationDateStart() : null))
                 .registrationDateEnd(e.getRegistrationDateEnd() != null ? e.getRegistrationDateEnd() : (e.getTournament() != null ? e.getTournament().getRegistrationDateEnd() : null))
                 .maxParticipants(e.getMaxParticipants() != null ? e.getMaxParticipants() : (e.getTournament() != null ? e.getTournament().getMaxParticipants() : null))
-                .registeredCount(e.getId() != null ? (int) registrationRepo.countActiveByEventId(e.getId()) : 0)
+                .registeredCount(registeredCount)
                 .startTime(e.getStartTime() != null ? e.getStartTime() : (e.getTournament() != null ? e.getTournament().getStartTime() : null))
                 .dueTime(e.getDueTime() != null ? e.getDueTime() : (e.getTournament() != null ? e.getTournament().getDueTime() : null))
                 .status(e.getStatus() != null ? e.getStatus().name() : (e.getTournament() != null && e.getTournament().getRegistrationStatus() != null ? e.getTournament().getRegistrationStatus().name() : null))
@@ -1026,23 +1071,23 @@ public class SportsController {
                 .tournamentType(e.getTournamentType() != null ? e.getTournamentType().name() : null)
                 .categories(categoryRefs)
                 .sponsors(sponsorDtos)
-                .contactName(e.getContactName() != null ? e.getContactName() : (e.getTournament() != null ? e.getTournament().getContactName() : null))
-                .contactNumber(e.getContactNumber() != null ? e.getContactNumber() : (e.getTournament() != null ? e.getTournament().getContactNumber() : null))
-                .contactEmail(e.getContactEmail() != null ? e.getContactEmail() : (e.getTournament() != null ? e.getTournament().getContactEmail() : null))
-                .contacts(e.getContacts() != null
+                .contactName(nestedInTournament ? null : (e.getContactName() != null ? e.getContactName() : (e.getTournament() != null ? e.getTournament().getContactName() : null)))
+                .contactNumber(nestedInTournament ? null : (e.getContactNumber() != null ? e.getContactNumber() : (e.getTournament() != null ? e.getTournament().getContactNumber() : null)))
+                .contactEmail(nestedInTournament ? null : (e.getContactEmail() != null ? e.getContactEmail() : (e.getTournament() != null ? e.getTournament().getContactEmail() : null)))
+                .contacts(nestedInTournament ? List.of() : (e.getContacts() != null
                         ? e.getContacts().stream().map(c -> com.manacommunity.api.dto.ContactDto.builder()
                             .id(c.getId()).name(c.getName()).title(c.getTitle())
                             .number(c.getNumber()).email(c.getEmail()).build()).toList()
-                        : java.util.List.of())
-                .otherContacts(e.getOtherContacts() != null ? e.getOtherContacts() : (e.getTournament() != null ? e.getTournament().getOtherContacts() : null))
+                        : java.util.List.of()))
+                .otherContacts(nestedInTournament ? null : (e.getOtherContacts() != null ? e.getOtherContacts() : (e.getTournament() != null ? e.getTournament().getOtherContacts() : null)))
                 .auctionEnabled(e.getAuctionEnabled())
                 .captainNominationOpen(Boolean.TRUE.equals(e.getCaptainNominationOpen()))
-                .bannerImage(e.getBannerImage() != null ? e.getBannerImage() : (e.getTournament() != null ? e.getTournament().getBannerImage() : null))
+                .bannerImage(nestedInTournament ? null : (e.getBannerImage() != null ? e.getBannerImage() : (e.getTournament() != null ? e.getTournament().getBannerImage() : null)))
                 .tournamentLevel(e.getTournamentLevel())
-                .description(e.getDescription() != null ? e.getDescription() : (e.getTournament() != null ? e.getTournament().getDescription() : null))
-                .disputeCommitteeIds(e.getDisputeCommittee() != null
+                .description(nestedInTournament ? null : (e.getDescription() != null ? e.getDescription() : (e.getTournament() != null ? e.getTournament().getDescription() : null)))
+                .disputeCommitteeIds(nestedInTournament ? List.of() : (e.getDisputeCommittee() != null
                         ? e.getDisputeCommittee().stream().map(u -> u.getId()).toList()
-                        : List.of())
+                        : List.of()))
                 .tournament(tournamentRef)
                 .createdAt(e.getCreatedAt())
                 .updatedAt(e.getUpdatedAt())
@@ -1050,6 +1095,14 @@ public class SportsController {
     }
 
     private SportsRegistrationResponse toRegistrationResponse(SportsEventRegistration r) {
+        return toRegistrationResponse(r, false);
+    }
+
+    private SportsRegistrationResponse toSummaryRegistrationResponse(SportsEventRegistration r) {
+        return toRegistrationResponse(r, true);
+    }
+
+    private SportsRegistrationResponse toRegistrationResponse(SportsEventRegistration r, boolean summaryOnly) {
         SportsRegistrationResponse.EventRef eventRef = null;
         if (r.getEvent() != null) {
             SportsEvent ev = r.getEvent();
@@ -1062,34 +1115,42 @@ public class SportsController {
                         .build();
             }
 
-            String evStatusStr = ev.getStatus() != null ? ev.getStatus().name() : null;
-            String tourneyStatusStr = (tourney != null && tourney.getRegistrationStatus() != null)
-                    ? tourney.getRegistrationStatus().name() : null;
-            String effectiveStatus = evStatusStr != null ? evStatusStr : tourneyStatusStr;
+            if (summaryOnly) {
+                eventRef = SportsRegistrationResponse.EventRef.builder()
+                        .id(ev.getId())
+                        .name(ev.getName())
+                        .sport(sportRef)
+                        .build();
+            } else {
+                String evStatusStr = ev.getStatus() != null ? ev.getStatus().name() : null;
+                String tourneyStatusStr = (tourney != null && tourney.getRegistrationStatus() != null)
+                        ? tourney.getRegistrationStatus().name() : null;
+                String effectiveStatus = evStatusStr != null ? evStatusStr : tourneyStatusStr;
 
-            java.time.LocalDate regEnd = ev.getRegistrationDateEnd() != null ? ev.getRegistrationDateEnd()
-                    : (tourney != null ? tourney.getRegistrationDateEnd() : null);
-            java.time.LocalDate evStart = ev.getEventDateStart() != null ? ev.getEventDateStart()
-                    : (tourney != null ? tourney.getEventDateStart() : null);
+                java.time.LocalDate regEnd = ev.getRegistrationDateEnd() != null ? ev.getRegistrationDateEnd()
+                        : (tourney != null ? tourney.getRegistrationDateEnd() : null);
+                java.time.LocalDate evStart = ev.getEventDateStart() != null ? ev.getEventDateStart()
+                        : (tourney != null ? tourney.getEventDateStart() : null);
 
-            boolean isEventOpen = (ev.getActive() == null || ev.getActive())
-                    && (ev.getStatus() == null || ev.getStatus() == com.manacommunity.api.sports.model.SportsEventStatus.REGISTRATION_OPEN)
-                    && (tourney == null || tourney.getRegistrationStatus() == null || tourney.getRegistrationStatus() == com.manacommunity.api.sports.model.SportsEventStatus.REGISTRATION_OPEN)
-                    && (regEnd == null || !java.time.LocalDate.now().isAfter(regEnd))
-                    && (evStart == null || java.time.LocalDate.now().isBefore(evStart));
+                boolean isEventOpen = (ev.getActive() == null || ev.getActive())
+                        && (ev.getStatus() == null || ev.getStatus() == com.manacommunity.api.sports.model.SportsEventStatus.REGISTRATION_OPEN)
+                        && (tourney == null || tourney.getRegistrationStatus() == null || tourney.getRegistrationStatus() == com.manacommunity.api.sports.model.SportsEventStatus.REGISTRATION_OPEN)
+                        && (regEnd == null || !java.time.LocalDate.now().isAfter(regEnd))
+                        && (evStart == null || java.time.LocalDate.now().isBefore(evStart));
 
-            eventRef = SportsRegistrationResponse.EventRef.builder()
-                    .id(ev.getId())
-                    .name(ev.getName())
-                    .eventDateStart(evStart != null ? evStart.toString() : null)
-                    .eventDateEnd(ev.getEventDateEnd() != null ? ev.getEventDateEnd().toString() : (tourney != null && tourney.getEventDateEnd() != null ? tourney.getEventDateEnd().toString() : null))
-                    .registrationDateEnd(regEnd != null ? regEnd.toString() : null)
-                    .status(evStatusStr)
-                    .registrationStatus(effectiveStatus)
-                    .tournamentStatus(tourneyStatusStr)
-                    .isRegistrationOpen(isEventOpen)
-                    .sport(sportRef)
-                    .build();
+                eventRef = SportsRegistrationResponse.EventRef.builder()
+                        .id(ev.getId())
+                        .name(ev.getName())
+                        .eventDateStart(evStart != null ? evStart.toString() : null)
+                        .eventDateEnd(ev.getEventDateEnd() != null ? ev.getEventDateEnd().toString() : (tourney != null && tourney.getEventDateEnd() != null ? tourney.getEventDateEnd().toString() : null))
+                        .registrationDateEnd(regEnd != null ? regEnd.toString() : null)
+                        .status(evStatusStr)
+                        .registrationStatus(effectiveStatus)
+                        .tournamentStatus(tourneyStatusStr)
+                        .isRegistrationOpen(isEventOpen)
+                        .sport(sportRef)
+                        .build();
+            }
         }
 
         SportsRegistrationResponse.UserRef userRef = null;
@@ -1098,9 +1159,9 @@ public class SportsController {
                     .id(r.getUser().getId())
                     .fullName(r.getUser().getFullName())
                     .name(r.getUser().getFullName())
-                    .email(r.getUser().getEmail())
-                    .phone(r.getUser().getPhone())
-                    .flatNo(com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
+                    .email(summaryOnly ? null : r.getUser().getEmail())
+                    .phone(summaryOnly ? null : r.getUser().getPhone())
+                    .flatNo(summaryOnly ? null : com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
                             r.getUser().getBlock(), r.getUser().getFlatNo()))
                     .build();
         }
@@ -1123,9 +1184,9 @@ public class SportsController {
                     .id(r.getPartner().getId())
                     .fullName(r.getPartner().getFullName())
                     .name(r.getPartner().getFullName())
-                    .email(r.getPartner().getEmail())
-                    .phone(r.getPartner().getPhone())
-                    .flatNo(com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
+                    .email(summaryOnly ? null : r.getPartner().getEmail())
+                    .phone(summaryOnly ? null : r.getPartner().getPhone())
+                    .flatNo(summaryOnly ? null : com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
                             r.getPartner().getBlock(), r.getPartner().getFlatNo()))
                     .build();
         }
@@ -1188,44 +1249,50 @@ public class SportsController {
             partnerRelation = r.getPartnerFamilyMember().getRelation();
             partnerAge = r.getPartnerFamilyMember().getAge();
             partnerGender = r.getPartnerFamilyMember().getGender();
-            partnerPhone = r.getPartnerFamilyMember().getPhone();
-            partnerEmail = r.getPartnerFamilyMember().getEmail();
-            if (r.getPartnerFamilyMember().getUser() != null) {
-                if (partnerPhone == null || partnerPhone.isBlank()) {
-                    partnerPhone = r.getPartnerFamilyMember().getUser().getPhone();
+            if (!summaryOnly) {
+                partnerPhone = r.getPartnerFamilyMember().getPhone();
+                partnerEmail = r.getPartnerFamilyMember().getEmail();
+                if (r.getPartnerFamilyMember().getUser() != null) {
+                    if (partnerPhone == null || partnerPhone.isBlank()) {
+                        partnerPhone = r.getPartnerFamilyMember().getUser().getPhone();
+                    }
+                    if (partnerEmail == null || partnerEmail.isBlank()) {
+                        partnerEmail = r.getPartnerFamilyMember().getUser().getEmail();
+                    }
+                    partnerFlatNumber = com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
+                            r.getPartnerFamilyMember().getUser().getBlock(),
+                            r.getPartnerFamilyMember().getUser().getFlatNo());
                 }
-                if (partnerEmail == null || partnerEmail.isBlank()) {
-                    partnerEmail = r.getPartnerFamilyMember().getUser().getEmail();
-                }
-                partnerFlatNumber = com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
-                        r.getPartnerFamilyMember().getUser().getBlock(),
-                        r.getPartnerFamilyMember().getUser().getFlatNo());
             }
         } else if (r.getPartner() != null) {
             partnerName = r.getPartner().getFullName();
-            partnerPhone = r.getPartner().getPhone();
-            partnerFlatNumber = com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
-                    r.getPartner().getBlock(),
-                    r.getPartner().getFlatNo());
-            partnerEmail = r.getPartner().getEmail();
+            if (!summaryOnly) {
+                partnerPhone = r.getPartner().getPhone();
+                partnerFlatNumber = com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
+                        r.getPartner().getBlock(),
+                        r.getPartner().getFlatNo());
+                partnerEmail = r.getPartner().getEmail();
+            }
         }
-        if (partnerPhone == null && r.getPartner() != null) {
-            partnerPhone = r.getPartner().getPhone();
-        }
-        if (partnerFlatNumber == null && r.getPartner() != null) {
-            partnerFlatNumber = com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
-                    r.getPartner().getBlock(),
-                    r.getPartner().getFlatNo());
-        }
-        if (partnerEmail == null && r.getPartner() != null) {
-            partnerEmail = r.getPartner().getEmail();
+        if (!summaryOnly) {
+            if (partnerPhone == null && r.getPartner() != null) {
+                partnerPhone = r.getPartner().getPhone();
+            }
+            if (partnerFlatNumber == null && r.getPartner() != null) {
+                partnerFlatNumber = com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
+                        r.getPartner().getBlock(),
+                        r.getPartner().getFlatNo());
+            }
+            if (partnerEmail == null && r.getPartner() != null) {
+                partnerEmail = r.getPartner().getEmail();
+            }
         }
 
-        String formattedFlat = r.getUser() != null
+        String formattedFlat = summaryOnly ? null : (r.getUser() != null
                 ? com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
                         r.getUser().getBlock(),
                         r.getFlatNumber() != null && !r.getFlatNumber().isBlank() ? r.getFlatNumber() : r.getUser().getFlatNo())
-                : com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(null, r.getFlatNumber());
+                : com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(null, r.getFlatNumber()));
 
         return SportsRegistrationResponse.builder()
                 .id(r.getId())
@@ -1250,7 +1317,7 @@ public class SportsController {
                 .partnerGender(partnerGender)
                 .status(r.getStatus() != null ? r.getStatus().name() : null)
                 .playerName(resolvedPlayerName)
-                .email(r.getEmail())
+                .email(summaryOnly ? null : r.getEmail())
                 .relation(resolvedRelation)
                 .flatNumber(formattedFlat)
                 .age(resolvedAge)
@@ -1261,13 +1328,13 @@ public class SportsController {
                 .partnerConfirmationStatus(r.getPartnerConfirmationStatus() != null ? r.getPartnerConfirmationStatus().name() : null)
                 .partnerConfirmedAt(r.getPartnerConfirmedAt())
                 .partnerDeclineReason(r.getPartnerDeclineReason())
-                .cricHeroesUrl(r.getCricheroesUrl())
-                .cricHeroesId(r.getCricheroesId())
+                .cricHeroesUrl(summaryOnly ? null : r.getCricheroesUrl())
+                .cricHeroesId(summaryOnly ? null : r.getCricheroesId())
                 .verifiedAt(r.getVerifiedAt())
                 .seed(r.getSeed())
                 .registrationSource(r.getRegistrationSource() != null ? r.getRegistrationSource().name() : null)
-                .phone(r.getPhone())
-                .externalResponseId(r.getExternalResponseId())
+                .phone(summaryOnly ? null : r.getPhone())
+                .externalResponseId(summaryOnly ? null : r.getExternalResponseId())
                 .isExternalGuest(r.getIsExternalGuest())
                 .registeredAt(r.getRegisteredAt())
                 .updatedAt(r.getUpdatedAt())

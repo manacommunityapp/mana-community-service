@@ -57,7 +57,13 @@ public interface SportsEventService {
     List<SportsEventRegistration> getEventRegistrations(Long eventId);
     List<SportsEventRegistration> getEventRegistrations(Long eventId, boolean latestOnly);
     List<SportsEventRegistration> getTournamentAllRegistrations(Long tournamentId);
+    default List<SportsEventRegistration> getTournamentAllRegistrations(Long tournamentId, Long participantUserId) {
+        return getTournamentAllRegistrations(tournamentId);
+    }
     List<SportsEventRegistration> getRegistrationsForEventIds(List<Long> eventIds);
+    default List<SportsEventRegistration> getRegistrationsForEventIds(List<Long> eventIds, Long participantUserId) {
+        return getRegistrationsForEventIds(eventIds);
+    }
     List<SportsEventRegistration> getRegistrationHistory(Long eventId, Long registrationId);
     List<SportsEventRegistration> getUserRegistrations(Long userId);
     SportsEventRegistration confirmRegistration(Long registrationId);

@@ -277,6 +277,42 @@ public interface SportsEventRegistrationRepository extends JpaRepository<SportsE
     """)
     List<SportsEventRegistration> findActiveByEventIdIn(@org.springframework.data.repository.query.Param("eventIds") List<Long> eventIds);
 
+    @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "partner", "familyMember", "familyMember.user", "partnerFamilyMember", "partnerFamilyMember.user"})
+    @org.springframework.data.jpa.repository.Query("""
+        SELECT r FROM SportsEventRegistration r
+        LEFT JOIN r.partner p
+        LEFT JOIN r.partnerFamilyMember pfm
+        LEFT JOIN pfm.user pfmu
+        WHERE (r.event.tournament.id = :tournamentId OR r.event.id = :tournamentId)
+          AND (r.user.id = :userId OR p.id = :userId OR pfmu.id = :userId)
+          AND (r.status IS NULL OR r.status NOT IN (
+              com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.WITHDRAWN,
+              com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.REJECTED
+          ))
+        ORDER BY r.registeredAt DESC
+    """)
+    List<SportsEventRegistration> findActiveByTournamentOrEventIdAndParticipantUserId(
+            @org.springframework.data.repository.query.Param("tournamentId") Long tournamentId,
+            @org.springframework.data.repository.query.Param("userId") Long userId);
+
+    @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "partner", "familyMember", "familyMember.user", "partnerFamilyMember", "partnerFamilyMember.user"})
+    @org.springframework.data.jpa.repository.Query("""
+        SELECT r FROM SportsEventRegistration r
+        LEFT JOIN r.partner p
+        LEFT JOIN r.partnerFamilyMember pfm
+        LEFT JOIN pfm.user pfmu
+        WHERE r.event.id IN :eventIds
+          AND (r.user.id = :userId OR p.id = :userId OR pfmu.id = :userId)
+          AND (r.status IS NULL OR r.status NOT IN (
+              com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.WITHDRAWN,
+              com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.REJECTED
+          ))
+        ORDER BY r.registeredAt DESC
+    """)
+    List<SportsEventRegistration> findActiveByEventIdInAndParticipantUserId(
+            @org.springframework.data.repository.query.Param("eventIds") List<Long> eventIds,
+            @org.springframework.data.repository.query.Param("userId") Long userId);
+
     List<SportsEventRegistration> findByEventIdAndStatus(Long eventId, SportsEventRegistration.RegistrationStatus status);
     long countByEventIdAndStatus(Long eventId, SportsEventRegistration.RegistrationStatus status);
 
