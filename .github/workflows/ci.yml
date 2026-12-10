@@ -35,8 +35,12 @@ jobs:
           java-version: 17
           cache: maven
 
-      - name: Run Unit & Slice Tests with Maven
-        run: mvn clean test --batch-mode --no-transfer-progress
+      # Naming the tests here overrides the shorter list in pom.xml, which the deploy builds still use.
+      - name: Run All Unit & Slice Tests with Maven
+        run: >-
+          mvn clean test --batch-mode --no-transfer-progress
+          -Dtest='**/*Test,**/*Tests,!KarateRunner'
+          -Dsurefire.failIfNoSpecifiedTests=false
 
   integration-test:
     name: Run Testcontainers Integration Suite

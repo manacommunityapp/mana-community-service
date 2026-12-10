@@ -23,6 +23,18 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
 
     boolean existsByIdempotencyKey(String idempotencyKey);
 
+    /**
+     * Online orders nobody has touched since the given time. Ones where the payer reported a payment
+     * (a payment id is recorded) are left for the office to confirm.
+     */
+    @Query("SELECT p FROM PaymentOrder p " +
+           "WHERE p.status IN (com.manacommunity.api.payments.model.PaymentOrderStatus.INITIATED, " +
+           "com.manacommunity.api.payments.model.PaymentOrderStatus.PENDING) " +
+           "AND p.gatewayPaymentId IS NULL " +
+           "AND p.gateway <> com.manacommunity.api.payments.model.PaymentGateway.MANUAL " +
+           "AND p.updatedAt < :before ORDER BY p.updatedAt")
+    List<PaymentOrder> findAbandoned(@Param("before") java.time.OffsetDateTime before, Pageable pageable);
+
     boolean existsByGatewayPaymentIdAndStatus(String gatewayPaymentId, PaymentOrderStatus status);
 
     /** Net amount collected per maintenance invoice: rows of (invoice id, amount). */

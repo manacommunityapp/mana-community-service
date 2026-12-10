@@ -1,7 +1,6 @@
 package com.manacommunity.api.security;
 
-import com.manacommunity.api.fulfillment.entity.OrderFulfillmentEvent;
-import com.manacommunity.api.fulfillment.repository.OrderFulfillmentEventRepository;
+import com.manacommunity.api.fulfillment.service.OrderTrackingAccess;
 import com.manacommunity.api.repository.ConversationParticipantRepository;
 import com.manacommunity.api.socialcircle.repository.KittyPartyGameRoomRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentConfigRepository;
@@ -22,7 +21,9 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -30,11 +31,10 @@ import static org.mockito.Mockito.when;
 class LiveChannelAccessTest {
 
     private static final long SOCIETY = 7L;
-    private static final long OTHER_SOCIETY = 8L;
 
     private final AppUserRepository users = mock(AppUserRepository.class);
     private final CommunityMembershipService membership = mock(CommunityMembershipService.class);
-    private final OrderFulfillmentEventRepository orderEvents = mock(OrderFulfillmentEventRepository.class);
+    private final OrderTrackingAccess orderTracking = mock(OrderTrackingAccess.class);
     private StompSubscriptionInterceptor interceptor;
 
     @BeforeEach
@@ -42,7 +42,7 @@ class LiveChannelAccessTest {
         interceptor = new StompSubscriptionInterceptor(users, mock(ConversationParticipantRepository.class),
                 mock(SportsTournamentConfigRepository.class), mock(SportsTournamentMatchRepository.class),
                 mock(KittyPartyGameRoomRepository.class), membership);
-        ReflectionTestUtils.setField(interceptor, "fulfillmentEventRepository", orderEvents);
+        ReflectionTestUtils.setField(interceptor, "orderTrackingAccess", orderTracking);
         user(1L, "RESIDENT");
         user(2L, "GUARD");
         user(3L, "ADMIN");
@@ -50,8 +50,6 @@ class LiveChannelAccessTest {
         // Everyone here belongs to SOCIETY only.
         when(membership.isUserAuthorizedForCommunity(anyLong(), anyLong()))
                 .thenAnswer(call -> call.<Long>getArgument(1) == SOCIETY);
-        order("ORD-1", SOCIETY);
-        order("ORD-2", OTHER_SOCIETY);
     }
 
     @Test
@@ -67,18 +65,14 @@ class LiveChannelAccessTest {
     }
 
     @Test
-    void anOrderCanBeFollowedWithinItsSociety() {
+    void anOrderIsFollowedOnlyByThoseWhoMaySeeIt() {
+        when(orderTracking.of(any(), eq("ORD-1")))
+                .thenReturn(new OrderTrackingAccess.Access(SOCIETY, true, false, false, false));
+        when(orderTracking.of(any(), eq("ORD-2")))
+                .thenReturn(new OrderTrackingAccess.Access(SOCIETY, false, false, false, false));
+
         assertThat(mayListen(1L, "/topic/orders/ORD-1/status")).isTrue();
         assertThat(mayListen(1L, "/topic/orders/ORD-2/status")).isFalse();
-        assertThat(mayListen(1L, "/topic/orders/NO-SUCH-ORDER/status")).isFalse();
-    }
-
-    @Test
-    void aLaterRecordDoesNotMoveAnOrderToAnotherSociety() {
-        List<OrderFulfillmentEvent> events = List.of(event(OTHER_SOCIETY), event(SOCIETY));
-        when(orderEvents.findByOrderIdOrderByOccurredAtAsc("ORD-3")).thenReturn(events);
-
-        assertThat(mayListen(1L, "/topic/orders/ORD-3/status")).isFalse();
     }
 
     @Test
@@ -92,15 +86,6 @@ class LiveChannelAccessTest {
         user.setId(id);
         user.setRole(role);
         when(users.findById(id)).thenReturn(Optional.of(user));
-    }
-
-    private void order(String orderId, long communityId) {
-        List<OrderFulfillmentEvent> events = List.of(event(communityId));
-        when(orderEvents.findByOrderIdOrderByOccurredAtAsc(orderId)).thenReturn(events);
-    }
-
-    private static OrderFulfillmentEvent event(long communityId) {
-        return OrderFulfillmentEvent.builder().communityId(communityId).build();
     }
 
     private boolean mayListen(long userId, String destination) {
