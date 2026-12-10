@@ -20,6 +20,8 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, Long
     Optional<JournalEntry> findBySourceModuleAndSourceDocumentTypeAndSourceDocumentId(
             SourceModule sourceModule, String sourceDocumentType, Long sourceDocumentId);
 
+    List<JournalEntry> findByFiscalYearCommunityIdOrderByEntryDateDesc(Long communityId);
+
     long countByFiscalYearCommunityIdAndStatus(Long communityId, JournalEntryStatus status);
 
     @Query("SELECT je.sourceModule, COALESCE(SUM(jl.creditAmount), 0) " +

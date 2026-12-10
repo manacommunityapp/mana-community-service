@@ -27,4 +27,7 @@ public interface HrAttendanceRepository extends JpaRepository<HrAttendance, Long
 
     List<HrAttendance> findByEmployeeIdAndAttendanceDateBetweenOrderByAttendanceDateDesc(
             Long employeeId, LocalDate from, LocalDate to);
+
+    List<HrAttendance> findByOrganizationIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(
+            Long organizationId, LocalDate from, LocalDate to);
 }

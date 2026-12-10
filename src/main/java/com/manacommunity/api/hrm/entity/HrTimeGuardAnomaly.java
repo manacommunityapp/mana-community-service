@@ -56,6 +56,16 @@ public class HrTimeGuardAnomaly {
     @Column(name = "action_taken", columnDefinition = "TEXT")
     private String actionTaken;
 
+    @Column(name = "estimated_loss_amount", precision = 10, scale = 2)
+    @Builder.Default
+    private BigDecimal estimatedLossAmount = BigDecimal.ZERO;
+
+    @Column(name = "latitude")
+    private Double latitude;
+
+    @Column(name = "longitude")
+    private Double longitude;
+
     @Column(name = "event_timestamp")
     @Builder.Default
     private LocalDateTime eventTimestamp = LocalDateTime.now();

@@ -24,7 +24,7 @@ public class TurnstileAccessRuleEngineTest {
     }
 
     @Test
-    @DisplayName("Resident with high confidence match is granted open access")
+    @DisplayName("Resident with high confidence and verified liveness is granted open access")
     void testResidentAccessGranted() {
         BiometricTurnstile turnstile = BiometricTurnstile.builder()
                 .turnstileIdentifier("TS-01")
@@ -43,6 +43,28 @@ public class TurnstileAccessRuleEngineTest {
     }
 
     @Test
+    @DisplayName("Missing or failed liveness score is denied fail-closed")
+    void testMissingLivenessScoreDenied() {
+        BiometricTurnstile turnstile = BiometricTurnstile.builder()
+                .turnstileIdentifier("TS-01")
+                .status(TurnstileStatus.ONLINE)
+                .build();
+
+        BiometricUserEnrollment enrollment = BiometricUserEnrollment.builder()
+                .personType(BiometricPersonType.RESIDENT)
+                .enrollmentStatus(EnrollmentStatus.ENROLLED)
+                .build();
+
+        var nullLiveness = engine.evaluate(turnstile, Optional.of(enrollment), new BigDecimal("0.96"), null, LocalDateTime.now());
+        assertEquals(AccessDecision.DENIED_UNENROLLED, nullLiveness.decision());
+        assertFalse(nullLiveness.unlockRelay());
+
+        var spoofLiveness = engine.evaluate(turnstile, Optional.of(enrollment), new BigDecimal("0.96"), new BigDecimal("0.30"), LocalDateTime.now());
+        assertEquals(AccessDecision.DENIED_UNENROLLED, spoofLiveness.decision());
+        assertFalse(spoofLiveness.unlockRelay());
+    }
+
+    @Test
     @DisplayName("Domestic staff outside allowed entry window is denied")
     void testStaffOutsideHoursDenied() {
         BiometricTurnstile turnstile = BiometricTurnstile.builder()
@@ -58,7 +80,6 @@ public class TurnstileAccessRuleEngineTest {
                 .allowedDays("MON,TUE,WED,THU,FRI,SAT")
                 .build();
 
-        // 21:30 PM (after 18:00)
         LocalDateTime lateNight = LocalDateTime.of(2026, 10, 2, 21, 30);
 
         var result = engine.evaluate(turnstile, Optional.of(staff), new BigDecimal("0.94"), new BigDecimal("0.92"), lateNight);

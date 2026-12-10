@@ -41,6 +41,9 @@ public class InvoiceSettlementService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PaymentReceiptNotifier receipts;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     public BigDecimal paid(Long invoiceId) {
         return orders.findByReferenceTypeAndReferenceId(TYPE, invoiceId).stream()
                 .filter(o -> o.getStatus() == PaymentOrderStatus.SUCCESS
@@ -137,9 +140,10 @@ public class InvoiceSettlementService {
         BigDecimal before = paid(invoice.getId());
         order.setStatus(PaymentOrderStatus.SUCCESS);
         order.setGatewayPaymentId(gatewayPaymentId);
-        orders.save(order);
+        PaymentOrder savedOrder = orders.save(order);
         apply(invoice, before.add(order.getAmount()), false);
         announce(invoice, order.getAmount(), before.add(order.getAmount()), order.getGateway() == null ? null : order.getGateway().name());
+        publishOrderPosting(invoice, savedOrder, order.getAmount());
         return order.getAmount();
     }
 
@@ -151,9 +155,36 @@ public class InvoiceSettlementService {
         if (amount.compareTo(owed(invoice, before)) > 0) {
             throw new IllegalStateException("The invoice balance changed. Reload and try again.");
         }
-        orders.save(order(invoice, amount, gateway, payerId).status(PaymentOrderStatus.SUCCESS).build());
+        PaymentOrder savedOrder = orders.save(order(invoice, amount, gateway, payerId).status(PaymentOrderStatus.SUCCESS).build());
         apply(invoice, before.add(amount), false);
         announce(invoice, amount, before.add(amount), gateway == null ? null : gateway.name());
+        publishOrderPosting(invoice, savedOrder, amount);
+    }
+
+    private void publishOrderPosting(Invoice invoice, PaymentOrder savedOrder, BigDecimal amount) {
+        if (eventPublisher == null || savedOrder == null || savedOrder.getId() == null
+                || savedOrder.getCommunityId() == null || amount == null || amount.signum() <= 0) {
+            return;
+        }
+        PaymentGateway gw = savedOrder.getGateway() != null ? savedOrder.getGateway() : PaymentGateway.RAZORPAY;
+        com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PaymentChannel channel =
+                gw == PaymentGateway.MANUAL
+                        ? com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PaymentChannel.CASH
+                        : com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PaymentChannel.BANK;
+        eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                        .communityId(savedOrder.getCommunityId())
+                        .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.MAINTENANCE)
+                        .sourceDocumentType(gw.name() + "_ORDER")
+                        .sourceDocumentId(savedOrder.getId())
+                        .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                        .paymentChannel(channel)
+                        .baseAmount(amount)
+                        .entryDate(java.time.LocalDate.now())
+                        .narration("Maintenance invoice settled (" + gw.name() + "): "
+                                + (invoice.getInvoiceNumber() != null ? invoice.getInvoiceNumber() : invoice.getId()))
+                        .clearReceivable(true)
+                        .build()));
     }
 
     private void announce(Invoice invoice, BigDecimal received, BigDecimal ledger, String mode) {

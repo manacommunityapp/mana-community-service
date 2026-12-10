@@ -123,6 +123,24 @@ public class HrAttendanceController {
         return ResponseEntity.ok(attendanceService.getAttendanceByEmployee(orgId, employeeId, month));
     }
 
+    @GetMapping("/organizations/{orgId}/export")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<byte[]> exportAttendanceCsv(
+            @PathVariable Long orgId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "MUSTER_ROLL_FORM_D") String format,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
+        String csv = attendanceService.exportAttendanceCsv(orgId, from, to, format);
+        String filename = "attendance_" + format.toLowerCase() + "_" + from + "_to_" + to + ".csv";
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .body(csv.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     // P1: break management
     @PostMapping("/break-start")
     @PreAuthorize("isAuthenticated()")

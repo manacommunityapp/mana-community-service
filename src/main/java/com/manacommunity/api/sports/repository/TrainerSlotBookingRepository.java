@@ -14,4 +14,6 @@ public interface TrainerSlotBookingRepository extends JpaRepository<TrainerSlotB
     boolean existsBySlot_IdAndUserIdAndStatus(Long slotId, Long userId, String status);
 
     long countBySlot_IdAndStatus(Long slotId, String status);
+
+    List<TrainerSlotBooking> findByCommunityId(Long communityId);
 }

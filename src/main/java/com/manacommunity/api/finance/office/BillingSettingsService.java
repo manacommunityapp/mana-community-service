@@ -18,12 +18,21 @@ public class BillingSettingsService {
     private static final Set<String> LATE_FEE_TYPES = Set.of("NONE", "FIXED", "PERCENT");
     private static final Pattern UPI_ID = Pattern.compile("[A-Za-z0-9._-]{2,64}@[A-Za-z][A-Za-z0-9]{1,30}");
     private static final Pattern GSTIN = Pattern.compile("[0-9A-Z]{15}");
+    public static final BigDecimal DEFAULT_GST_TURNOVER_THRESHOLD = new BigDecimal("2000000.00");
 
     private final CommunityBillingSettingsRepository settings;
 
     public record Input(String societyName, String address, String gstin, String footerText, String upiId,
                         Boolean showUpiQr, Boolean autoUseAdvance, String lateFeeType, BigDecimal lateFeeValue,
-                        Integer lateFeeGraceDays, BigDecimal lateFeeCap, Integer lateFeeDueDays) {
+                        Integer lateFeeGraceDays, BigDecimal lateFeeCap, Integer lateFeeDueDays,
+                        Boolean gstRegistered, BigDecimal annualTurnover, BigDecimal gstTurnoverThreshold) {
+        public Input(String societyName, String address, String gstin, String footerText, String upiId,
+                     Boolean showUpiQr, Boolean autoUseAdvance, String lateFeeType, BigDecimal lateFeeValue,
+                     Integer lateFeeGraceDays, BigDecimal lateFeeCap, Integer lateFeeDueDays) {
+            this(societyName, address, gstin, footerText, upiId, showUpiQr, autoUseAdvance,
+                    lateFeeType, lateFeeValue, lateFeeGraceDays, lateFeeCap, lateFeeDueDays,
+                    null, null, null);
+        }
     }
 
     /** The society's settings, or the defaults if it has never saved any. */
@@ -68,14 +77,26 @@ public class BillingSettingsService {
             throw new InvalidInputException("Add the society's UPI ID to print a payment QR.");
         }
         String gstin = blank(input.gstin());
-        if (gstin != null && !GSTIN.matcher(gstin.toUpperCase()).matches()) {
+        String normalizedGstin = gstin == null ? null : gstin.toUpperCase();
+        if (normalizedGstin != null && !GSTIN.matcher(normalizedGstin).matches()) {
             throw new InvalidInputException("A GSTIN has 15 letters and digits.");
+        }
+        if (input.annualTurnover() != null && input.annualTurnover().signum() < 0) {
+            throw new InvalidInputException("Annual turnover cannot be negative.");
+        }
+        if (input.gstTurnoverThreshold() != null && input.gstTurnoverThreshold().signum() <= 0) {
+            throw new InvalidInputException("GST turnover threshold must be positive.");
         }
         CommunityBillingSettings row = settings.findById(communityId)
                 .orElseGet(() -> CommunityBillingSettings.builder().communityId(communityId).build());
         row.setSocietyName(limit(blank(input.societyName()), 150, "Society name"));
         row.setAddress(limit(blank(input.address()), 300, "Address"));
-        row.setGstin(gstin == null ? null : gstin.toUpperCase());
+        row.setGstin(normalizedGstin);
+        row.setGstRegistered(input.gstRegistered());
+        row.setAnnualTurnover(input.annualTurnover());
+        row.setGstTurnoverThreshold(input.gstTurnoverThreshold() != null
+                ? input.gstTurnoverThreshold()
+                : DEFAULT_GST_TURNOVER_THRESHOLD);
         row.setFooterText(limit(blank(input.footerText()), 300, "Footer"));
         row.setUpiId(upi);
         row.setShowUpiQr(showQr);

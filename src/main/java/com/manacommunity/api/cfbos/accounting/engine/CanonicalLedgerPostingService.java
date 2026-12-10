@@ -67,7 +67,8 @@ public class CanonicalLedgerPostingService {
         BigDecimal base = nonNegative(command.getBaseAmount());
         BigDecimal tax = nonNegative(command.getTaxAmount());
         BigDecimal fee = nonNegative(command.getFeeAmount());
-        BigDecimal gross = base.add(tax).add(fee);
+        BigDecimal tds = nonNegative(command.getWithholdingTaxAmount());
+        BigDecimal gross = base.add(tax).add(fee).add(tds);
         if (gross.signum() <= 0) {
             return Optional.empty();
         }
@@ -75,7 +76,7 @@ public class CanonicalLedgerPostingService {
             chartOfAccountsInitializer.ensureInitialized(command.getCommunityId());
         }
 
-        Optional<List<JournalEntryRequest.LineRequest>> linesOpt = buildLines(command, base, tax, fee, gross);
+        Optional<List<JournalEntryRequest.LineRequest>> linesOpt = buildLines(command, base, tax, fee, tds, gross);
         if (linesOpt.isEmpty()) {
             return Optional.empty();
         }
@@ -135,6 +136,7 @@ public class CanonicalLedgerPostingService {
             BigDecimal base,
             BigDecimal tax,
             BigDecimal fee,
+            BigDecimal tds,
             BigDecimal gross) {
 
         Long communityId = cmd.getCommunityId();
@@ -258,6 +260,57 @@ public class CanonicalLedgerPostingService {
                 BigDecimal commission = base.add(fee);
                 lines.add(debit(partnerAr.get(), commission, narration, cmd));
                 lines.add(credit(feeAcc.get(), commission, narration, cmd));
+            }
+            case VENDOR_SETTLEMENT_ACCRUED -> {
+                Optional<String> exp = resolveExpenseAccount(communityId, cmd.getSourceModule());
+                Optional<String> ap = base.signum() > 0 ? resolveAccount(communityId, "2000", "2100") : Optional.empty();
+                Optional<String> feeAcc = fee.signum() > 0 ? resolveFeeAccount(communityId) : Optional.empty();
+                Optional<String> gstAcc = tax.signum() > 0 ? resolveAccount(communityId, "2110", "2120") : Optional.empty();
+                Optional<String> tdsAcc = tds.signum() > 0 ? resolveAccount(communityId, "2130", "2110", "2000") : Optional.empty();
+                if (exp.isEmpty()
+                        || (base.signum() > 0 && ap.isEmpty())
+                        || (fee.signum() > 0 && feeAcc.isEmpty())
+                        || (tax.signum() > 0 && gstAcc.isEmpty())
+                        || (tds.signum() > 0 && tdsAcc.isEmpty())) {
+                    logMissingAccounts(cmd, "VendorSettlement(Expense/AP/Fee/Tax)");
+                    return Optional.empty();
+                }
+                BigDecimal totalGross = base.add(fee).add(tax).add(tds);
+                lines.add(debit(exp.get(), totalGross, narration, cmd));
+                if (ap.isPresent()) {
+                    lines.add(credit(ap.get(), base, "Vendor payable: " + narration, cmd));
+                }
+                if (feeAcc.isPresent()) {
+                    lines.add(credit(feeAcc.get(), fee, "Platform commission: " + narration, cmd));
+                }
+                if (gstAcc.isPresent()) {
+                    lines.add(credit(gstAcc.get(), tax, "GST on commission: " + narration, cmd));
+                }
+                if (tdsAcc.isPresent()) {
+                    lines.add(credit(tdsAcc.get(), tds, "TDS u/s 194-O payable: " + narration, cmd));
+                }
+            }
+            case KITTY_CONTRIBUTION_RECORDED -> {
+                Optional<String> poolClearing = resolveAccount(communityId, "1220", "1210", "1200");
+                Optional<String> poolLiability = resolveAccount(communityId, "2520", "2500", "2000");
+                if (poolClearing.isEmpty() || poolLiability.isEmpty()) {
+                    logMissingAccounts(cmd, "SocialCirclePool(Clearing/Liability)");
+                    return Optional.empty();
+                }
+                BigDecimal amount = base.add(fee);
+                lines.add(debit(poolClearing.get(), amount, narration, cmd));
+                lines.add(credit(poolLiability.get(), amount, narration, cmd));
+            }
+            case KITTY_PAYOUT_RECORDED -> {
+                Optional<String> poolLiability = resolveAccount(communityId, "2520", "2500", "2000");
+                Optional<String> poolClearing = resolveAccount(communityId, "1220", "1210", "1200");
+                if (poolLiability.isEmpty() || poolClearing.isEmpty()) {
+                    logMissingAccounts(cmd, "SocialCirclePool(Liability/Clearing)");
+                    return Optional.empty();
+                }
+                BigDecimal amount = base.add(fee);
+                lines.add(debit(poolLiability.get(), amount, narration, cmd));
+                lines.add(credit(poolClearing.get(), amount, narration, cmd));
             }
         }
         return Optional.of(lines);

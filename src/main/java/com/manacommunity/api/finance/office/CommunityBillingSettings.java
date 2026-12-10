@@ -25,6 +25,16 @@ public class CommunityBillingSettings {
     @Column(length = 20)
     private String gstin;
 
+    @Column(name = "gst_registered")
+    private Boolean gstRegistered;
+
+    @Column(name = "annual_turnover", precision = 14, scale = 2)
+    private BigDecimal annualTurnover;
+
+    @Column(name = "gst_turnover_threshold", precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal gstTurnoverThreshold = new BigDecimal("2000000.00");
+
     @Column(name = "footer_text", length = 300)
     private String footerText;
 
