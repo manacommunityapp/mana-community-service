@@ -528,7 +528,7 @@ public class VisitorPassService {
             if (visitorDecisionRedisPublisher != null) {
                 visitorDecisionRedisPublisher.publishDecision(pass.getCommunity().getId(), event);
             } else {
-                messagingTemplate.convertAndSend("/topic/community." + pass.getCommunity().getId() + ".visitors", event);
+                messagingTemplate.convertAndSend("/topic/community/" + pass.getCommunity().getId() + "/visitors", event);
             }
         } catch (Exception ex) {
             log.warn("Failed to broadcast visitor decision STOMP event for pass {}: {}", pass.getId(), ex.getMessage());

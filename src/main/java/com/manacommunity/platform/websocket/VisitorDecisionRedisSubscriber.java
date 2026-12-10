@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * Subscribes to the Redis {@value SportsWebSocketRedisConfig#VISITOR_DECISIONS_CHANNEL} channel
  * and forwards visitor decision updates to local STOMP subscribers on
- * {@code /topic/community.{communityId}.visitors}.
+ * {@code /topic/community/{communityId}/visitors}.
  */
 @Slf4j
 @Component
@@ -44,7 +44,7 @@ public class VisitorDecisionRedisSubscriber implements MessageListener {
             JsonNode payload = root.has("payload") ? root.get("payload") : root;
 
             if (messagingTemplate != null) {
-                messagingTemplate.convertAndSend("/topic/community." + communityId + ".visitors", payload);
+                messagingTemplate.convertAndSend("/topic/community/" + communityId + "/visitors", payload);
                 log.debug("Distributed visitor decision for communityId={} to local STOMP subscribers", communityId);
             }
         } catch (Exception e) {

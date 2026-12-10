@@ -4,6 +4,8 @@ import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.finance.posting.RegisterPostingService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +21,10 @@ import java.util.List;
 public class PettyCashService {
 
     private final PettyCashEntryRepository entries;
+
+    /** Posts to the society's accounts when the office has switched that on. */
+    @Autowired(required = false)
+    private RegisterPostingService posting;
 
     public record Input(String kind, BigDecimal amount, String entryDate, String category, String description,
                         String paidTo, String voucherNo) {
@@ -65,6 +71,9 @@ public class PettyCashService {
             saved.setVoucherNo("PC-" + saved.getId());
             saved = entries.save(saved);
         }
+        if (posting != null) {
+            posting.cashRecorded(saved);
+        }
         return saved;
     }
 
@@ -86,7 +95,11 @@ public class PettyCashService {
         entry.setStatus(PettyCashEntry.Status.VOID);
         entry.setVoidedBy(office.getFullName());
         entry.setVoidReason(reason.trim());
-        return entries.save(entry);
+        PettyCashEntry voided = entries.save(entry);
+        if (posting != null) {
+            posting.cashVoided(voided, LocalDate.now());
+        }
+        return voided;
     }
 
     @Transactional(readOnly = true)

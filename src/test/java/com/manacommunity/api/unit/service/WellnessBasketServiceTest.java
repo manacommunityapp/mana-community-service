@@ -143,17 +143,7 @@ class WellnessBasketServiceTest {
     }
 
     @Test
-    void testSubscribe_CreatesActivePreferenceAndSyncsBasket() {
-        when(userRepository.findById(101L)).thenReturn(Optional.of(testUser));
-        when(clusterRepository.findBySocietyNameIgnoreCase("Mana Premiere Residences")).thenReturn(Optional.of(testCluster));
-        when(subscriberPrefRepository.findByUserId(101L)).thenReturn(Optional.empty());
-        when(subscriberPrefRepository.save(any(WellnessSubscriberPreference.class))).thenAnswer(inv -> {
-            WellnessSubscriberPreference p = inv.getArgument(0);
-            p.setId(55L);
-            return p;
-        });
-        when(clusterRepository.findById(1L)).thenReturn(Optional.of(testCluster));
-
+    void testSubscribe_IsRefusedUntilPaymentCanBeVerified() {
         WellnessSubscribeRequest request = WellnessSubscribeRequest.builder()
                 .planType("PREMIUM")
                 .portionSize("STANDARD")
@@ -161,12 +151,12 @@ class WellnessBasketServiceTest {
                 .societyName("Mana Premiere Residences")
                 .build();
 
-        WellnessSubscriberDto dto = subscriptionService.subscribe(101L, request);
+        org.springframework.web.server.ResponseStatusException refused = assertThrows(
+                org.springframework.web.server.ResponseStatusException.class,
+                () -> subscriptionService.subscribe(101L, request));
 
-        assertNotNull(dto);
-        assertEquals("PREMIUM", dto.getPlanType());
-        assertEquals("ACTIVE", dto.getSubscriptionStatus());
-        verify(subscriberPrefRepository).save(any(WellnessSubscriberPreference.class));
+        assertEquals(503, refused.getStatusCode().value());
+        verify(subscriberPrefRepository, never()).save(any(WellnessSubscriberPreference.class));
     }
 
     @Test

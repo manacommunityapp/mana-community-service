@@ -108,6 +108,7 @@ public class ResourceBookingService {
 
         // Enforce quota rules across full recurrence series size before persisting any occurrence
         validateBusinessRules(resource, user, dates.size());
+        BookingRuleChecks.checkRepeat(ruleRepo.findByResourceIdAndIsActiveTrue(resource.getId()), dates.size(), dates.get(0));
 
         List<ResourceBookingResponse> responses = new ArrayList<>();
         Long parentBookingId = null;
@@ -181,7 +182,8 @@ public class ResourceBookingService {
         if (!isRecurring) {
             validateBusinessRules(resource, user, 1);
         }
-        BookingRuleChecks.check(ruleRepo.findByResourceIdAndIsActiveTrue(resource.getId()), user,
+        List<BusinessRule> amenityRules = ruleRepo.findByResourceIdAndIsActiveTrue(resource.getId());
+        BookingRuleChecks.check(amenityRules, user,
                 startTime, endTime, req.getNumberOfGuests(), LocalDate.now(), bookingDate);
 
         // Check overlapping conflicts (including mandatory cleaning turnaround buffer & multi-unit capacity)
@@ -250,6 +252,8 @@ public class ResourceBookingService {
         if (!workflows.isEmpty()) {
             approvalRequired = true;
         }
+        BookingRuleChecks.Conditions conditions = BookingRuleChecks.conditions(amenityRules, bookingDate);
+        approvalRequired |= conditions.needsApproval();
 
         ApprovalStatus approvalStatus = approvalRequired ? ApprovalStatus.PENDING : ApprovalStatus.NOT_REQUIRED;
         BookingStatus bookingStatus = approvalRequired ? BookingStatus.PENDING : BookingStatus.CONFIRMED;
@@ -279,6 +283,7 @@ public class ResourceBookingService {
                 .totalAmount(finalAmount)
                 .taxAmount(taxAmount)
                 .discountAmount(discountAmount)
+                .depositAmount(conditions.deposit())
                 .paymentStatus(resource.isPaymentRequired() ? PaymentStatus.PENDING : PaymentStatus.WAIVED)
                 .isRecurring(isRecurring)
                 .recurringPattern(recurringPattern)
@@ -1389,7 +1394,7 @@ public class ResourceBookingService {
                         ? resource.getMaxCapacity() : 1;
 
                 if (conflicts.size() < maxSlots) {
-                    booking.setStatus(resource.isApprovalRequired() && booking.getApprovalStatus() == ApprovalStatus.PENDING
+                    booking.setStatus(booking.getApprovalStatus() == ApprovalStatus.PENDING
                             ? BookingStatus.PENDING : BookingStatus.CONFIRMED);
                     booking.setPaymentStatus(PaymentStatus.PAID);
                     booking.setHoldExpiresAt(null);

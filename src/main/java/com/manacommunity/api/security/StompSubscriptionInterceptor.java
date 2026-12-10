@@ -2,6 +2,8 @@ package com.manacommunity.api.security;
 
 import com.manacommunity.api.constants.PermissionConstants;
 import com.manacommunity.api.events.repository.EventAuctionItemRepository;
+import com.manacommunity.api.fulfillment.entity.OrderFulfillmentEvent;
+import com.manacommunity.api.fulfillment.repository.OrderFulfillmentEventRepository;
 import com.manacommunity.api.repository.ConversationParticipantRepository;
 import com.manacommunity.api.socialcircle.repository.KittyPartyGameRoomRepository;
 import com.manacommunity.api.sports.repository.SportsAuctionConfigRepository;
@@ -59,6 +61,14 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     private static final String[] OFFICE_ROLES = {"ADMIN", "SOCIETY_ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN",
             "ESTATE_MANAGER", "FACILITY_MANAGER", "HR_ADMIN"};
 
+    /** Visitor decisions carry the visitor's details: for the gate and the office, not every resident. */
+    private static final Pattern GATE_TOPIC = Pattern.compile("^/topic/community/(\\d+)/visitors$");
+    private static final String[] GATE_ROLES = {"GUARD", "SECURITY", "SECURITY_GUARD", "SECURITY_STAFF",
+            "SECURITY_HEAD", "STAFF", "FACILITY_ADMIN", "VISITORS_ADMIN"};
+
+    private static final Pattern ORDER_STATUS_TOPIC = Pattern.compile("^/topic/orders/([A-Za-z0-9_-]+)/status$");
+    private static final String PLATFORM_OPS_TOPIC = "/topic/platform/ops";
+
     private final AppUserRepository userRepository;
     private final ConversationParticipantRepository participantRepository;
     private final SportsTournamentConfigRepository configRepository;
@@ -71,6 +81,9 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
     @Autowired(required = false)
     private EventAuctionItemRepository eventAuctionItemRepository;
+
+    @Autowired(required = false)
+    private OrderFulfillmentEventRepository fulfillmentEventRepository;
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -149,6 +162,31 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
                     .isPresent();
         }
 
+        m = GATE_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long communityId = Long.parseLong(m.group(1));
+            return membershipService.isUserAuthorizedForCommunity(userId, communityId)
+                    && (isOffice(userId) || hasAnyRole(userId, GATE_ROLES));
+        }
+
+        // An order's status messages carry only its number and new state; members of its society may follow it.
+        m = ORDER_STATUS_TOPIC.matcher(destination);
+        if (m.matches()) {
+            // The order belongs to the society of its first record.
+            return fulfillmentEventRepository != null
+                    && fulfillmentEventRepository.findByOrderIdOrderByOccurredAtAsc(m.group(1)).stream()
+                    .map(OrderFulfillmentEvent::getCommunityId)
+                    .filter(java.util.Objects::nonNull)
+                    .findFirst()
+                    .map(communityId -> membershipService.isUserAuthorizedForCommunity(userId, communityId))
+                    .orElse(false);
+        }
+
+        // Platform-wide figures: the same people as the platform operations pages.
+        if (PLATFORM_OPS_TOPIC.equals(destination)) {
+            return hasAnyRole(userId, PermissionConstants.ROLE_SUPER_ADMIN);
+        }
+
         m = OFFICE_TOPIC.matcher(destination);
         if (m.matches()) {
             long communityId = Long.parseLong(m.group(1));
@@ -217,8 +255,12 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     }
 
     private boolean isOffice(Long userId) {
+        return hasAnyRole(userId, OFFICE_ROLES);
+    }
+
+    private boolean hasAnyRole(Long userId, String... roles) {
         return userRepository.findById(userId)
-                .map(u -> java.util.Arrays.stream(OFFICE_ROLES).anyMatch(u::hasRole))
+                .map(u -> java.util.Arrays.stream(roles).anyMatch(u::hasRole))
                 .orElse(false);
     }
 
