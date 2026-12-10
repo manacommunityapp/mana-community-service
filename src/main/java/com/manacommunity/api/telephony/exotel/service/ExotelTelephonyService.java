@@ -1,8 +1,12 @@
 package com.manacommunity.api.telephony.exotel.service;
 
+import com.manacommunity.api.childsecurity.entity.EscalationLog;
+import com.manacommunity.api.childsecurity.repository.EscalationLogRepository;
 import com.manacommunity.api.resilience.GatewayFailoverRouter;
 import com.manacommunity.api.telephony.exotel.entity.ExotelCallSession;
 import com.manacommunity.api.telephony.exotel.repository.ExotelCallSessionRepository;
+import com.manacommunity.api.visitor.entity.VisitorAuditLog;
+import com.manacommunity.api.visitor.repository.VisitorAuditLogRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +39,20 @@ public class ExotelTelephonyService {
 
     @Autowired(required = false)
     private ExotelClient exotelClient;
+
+    @Autowired(required = false)
+    private EscalationLogRepository escalationLogRepository;
+
+    @Autowired(required = false)
+    private VisitorAuditLogRepository visitorAuditLogRepository;
+
+    public void setEscalationLogRepository(EscalationLogRepository escalationLogRepository) {
+        this.escalationLogRepository = escalationLogRepository;
+    }
+
+    public void setVisitorAuditLogRepository(VisitorAuditLogRepository visitorAuditLogRepository) {
+        this.visitorAuditLogRepository = visitorAuditLogRepository;
+    }
 
     @Value("${app.exotel.enabled:false}")
     private boolean exotelEnabled;
@@ -167,7 +185,52 @@ public class ExotelTelephonyService {
         if (rawPayload != null) {
             session.setRawPayload(rawPayload);
         }
-        return callRepo.save(session);
+        ExotelCallSession saved = callRepo.save(session);
+        reconcileDownstreamCallLogs(callSid, status, duration, params);
+        return saved;
+    }
+
+    private void reconcileDownstreamCallLogs(String callSid, String status, int duration, Map<String, String> params) {
+        String normalized = status == null ? "" : status.trim().toUpperCase();
+        if (escalationLogRepository != null) {
+            escalationLogRepository.findFirstByIvrCallSidOrderByIdDesc(callSid).ifPresent(esc -> {
+                switch (normalized) {
+                    case "COMPLETED", "ANSWERED" ->
+                            esc.setRemarks("Call answered/completed via Exotel (" + duration + "s)");
+                    case "NO-ANSWER", "NO_ANSWER" -> {
+                        if (esc.getOutcome() == EscalationLog.EscalationOutcome.PENDING) {
+                            esc.setOutcome(EscalationLog.EscalationOutcome.NO_RESPONSE);
+                        }
+                        esc.setRemarks("Exotel call unanswered (" + normalized + ")");
+                    }
+                    case "BUSY", "FAILED", "CANCELED", "CANCELLED" -> {
+                        if (esc.getOutcome() == EscalationLog.EscalationOutcome.PENDING) {
+                            esc.setOutcome(EscalationLog.EscalationOutcome.CALL_FAILED);
+                        }
+                        esc.setRemarks("Exotel call failed/busy (" + normalized + ")");
+                    }
+                    default -> esc.setRemarks("Exotel call status: " + normalized);
+                }
+                escalationLogRepository.save(esc);
+            });
+        }
+
+        if (visitorAuditLogRepository != null) {
+            String customField = params.getOrDefault("CustomField", params.getOrDefault("customField", ""));
+            if (customField != null && customField.startsWith("visitor:")) {
+                try {
+                    long passId = Long.parseLong(customField.substring("visitor:".length()).split(":", 2)[0]);
+                    visitorAuditLogRepository.save(VisitorAuditLog.builder()
+                            .visitorPassId(passId)
+                            .action("RESIDENT_CALL_" + normalized.replace('-', '_'))
+                            .performedBy("EXOTEL_WEBHOOK")
+                            .details("Exotel callback status=" + normalized + " (sid=" + callSid + ", duration=" + duration + "s)")
+                            .timestamp(java.time.LocalDateTime.now())
+                            .build());
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
     }
 
     @Transactional(readOnly = true)

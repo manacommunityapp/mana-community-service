@@ -62,7 +62,7 @@ public class GuardianAlertSender {
                 entry.setOutcome(EscalationOutcome.CALL_FAILED);
                 entry.setRemarks("No channel accepted the alert");
             } else {
-                entry.setRemarks("Alert accepted for delivery");
+                entry.setRemarks("Alert queued/accepted by channel (awaiting device delivery confirmation)");
             }
         }
         escalationRepo.save(entry);
@@ -73,7 +73,7 @@ public class GuardianAlertSender {
                 "child-exit:" + entry.getExitRequestId() + ":" + entry.getGuardianId());
         if (call.placed()) {
             entry.setIvrCallSid(call.callSid());
-            entry.setRemarks("Call placed: " + call.status());
+            entry.setRemarks("Call queued with Exotel (awaiting call status webhook): " + call.status());
             return;
         }
         boolean smsSent = deliverMessage(entry, title, message);

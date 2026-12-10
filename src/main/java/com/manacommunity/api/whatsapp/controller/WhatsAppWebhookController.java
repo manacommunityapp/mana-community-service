@@ -1,6 +1,10 @@
 package com.manacommunity.api.whatsapp.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manacommunity.api.notification.orchestrator.NotificationAuditLogRepository;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.DeliveryStatus;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationChannel;
+import com.manacommunity.api.notification.orchestrator.WhatsAppDeliveryLogRepository;
 import com.manacommunity.api.whatsapp.model.WhatsAppOutboundMessage;
 import com.manacommunity.api.whatsapp.model.WhatsAppWebhookPayload;
 import com.manacommunity.api.whatsapp.service.GateApprovalStateMachine;
@@ -11,11 +15,13 @@ import com.manacommunity.api.whatsapp.service.WhatsAppIdempotencyService;
 import com.manacommunity.api.whatsapp.service.WhatsAppSignatureVerifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Duration;
+import java.time.LocalDateTime;
 
 /**
  * Ingestion controller for Meta WhatsApp Cloud API webhooks.
@@ -33,6 +39,20 @@ public class WhatsAppWebhookController {
     private final GateApprovalStateMachine gateApprovalStateMachine;
     private final WhatsAppConversationalBotEngine conversationalBotEngine;
     private final ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    private WhatsAppDeliveryLogRepository deliveryLogRepository;
+
+    @Autowired(required = false)
+    private NotificationAuditLogRepository auditLogRepository;
+
+    public void setDeliveryLogRepository(WhatsAppDeliveryLogRepository deliveryLogRepository) {
+        this.deliveryLogRepository = deliveryLogRepository;
+    }
+
+    public void setAuditLogRepository(NotificationAuditLogRepository auditLogRepository) {
+        this.auditLogRepository = auditLogRepository;
+    }
 
     /**
      * Webhook verification challenge from Meta.
@@ -75,10 +95,16 @@ public class WhatsAppWebhookController {
                 if (entry.getChanges() == null) continue;
 
                 for (WhatsAppWebhookPayload.Change change : entry.getChanges()) {
-                    if (change.getValue() == null || change.getValue().getMessages() == null) continue;
-
-                    for (WhatsAppWebhookPayload.Message msg : change.getValue().getMessages()) {
-                        processMessage(msg);
+                    if (change.getValue() == null) continue;
+                    if (change.getValue().getMessages() != null) {
+                        for (WhatsAppWebhookPayload.Message msg : change.getValue().getMessages()) {
+                            processMessage(msg);
+                        }
+                    }
+                    if (change.getValue().getStatuses() != null) {
+                        for (WhatsAppWebhookPayload.Status st : change.getValue().getStatuses()) {
+                            processDeliveryStatus(st);
+                        }
                     }
                 }
             }
@@ -140,6 +166,93 @@ public class WhatsAppWebhookController {
                     senderPhone, text, null
             );
             idempotencyService.cacheResult(messageId, botReply);
+        }
+    }
+
+    private void processDeliveryStatus(WhatsAppWebhookPayload.Status st) {
+        if (st == null || st.getId() == null || st.getId().isBlank() || st.getStatus() == null) {
+            return;
+        }
+        String normalized = st.getStatus().trim().toLowerCase();
+        String dedupeKey = "wa_status:" + st.getId() + ":" + normalized;
+        if (!idempotencyService.acquireLock(dedupeKey, Duration.ofHours(24))) {
+            return;
+        }
+
+        String errorDetail = null;
+        if (st.getErrors() != null && !st.getErrors().isEmpty()) {
+            WhatsAppWebhookPayload.StatusError err = st.getErrors().get(0);
+            errorDetail = ((err.getCode() != null ? "code=" + err.getCode() + " " : "")
+                    + (err.getTitle() != null ? err.getTitle() + " " : "")
+                    + (err.getMessage() != null ? err.getMessage() : "")).trim();
+        }
+
+        if (deliveryLogRepository != null) {
+            final String finalErr = errorDetail;
+            deliveryLogRepository.findFirstByProviderMessageIdOrderByIdDesc(st.getId()).ifPresent(waLog -> {
+                switch (normalized) {
+                    case "sent" -> {
+                        if (!"DELIVERED".equals(waLog.getStatus()) && !"READ".equals(waLog.getStatus())) {
+                            waLog.setStatus("ACCEPTED");
+                        }
+                    }
+                    case "delivered" -> {
+                        if (!"READ".equals(waLog.getStatus())) {
+                            waLog.setStatus("DELIVERED");
+                        }
+                        waLog.setErrorMessage(null);
+                    }
+                    case "read" -> {
+                        waLog.setStatus("READ");
+                        waLog.setErrorMessage(null);
+                    }
+                    case "failed" -> {
+                        waLog.setStatus("FAILED");
+                        if (finalErr != null && !finalErr.isBlank()) {
+                            waLog.setErrorMessage(finalErr);
+                        }
+                    }
+                    default -> {}
+                }
+                deliveryLogRepository.save(waLog);
+            });
+        }
+
+        if (auditLogRepository != null) {
+            for (var audit : auditLogRepository.findByProviderMessageId(st.getId())) {
+                if (audit.getChannel() != NotificationChannel.WHATSAPP) continue;
+                switch (normalized) {
+                    case "sent" -> {
+                        if (audit.getStatus() != DeliveryStatus.DELIVERED && audit.getStatus() != DeliveryStatus.READ) {
+                            audit.setStatus(DeliveryStatus.ACCEPTED);
+                            audit.setErrorReason("Sent via Meta network (awaiting device delivery receipt)");
+                        }
+                    }
+                    case "delivered" -> {
+                        if (audit.getStatus() != DeliveryStatus.READ) {
+                            audit.setStatus(DeliveryStatus.DELIVERED);
+                        }
+                        if (audit.getDeliveredAt() == null) {
+                            audit.setDeliveredAt(LocalDateTime.now());
+                        }
+                        audit.setErrorReason(null);
+                    }
+                    case "read" -> {
+                        audit.setStatus(DeliveryStatus.READ);
+                        if (audit.getDeliveredAt() == null) {
+                            audit.setDeliveredAt(LocalDateTime.now());
+                        }
+                        audit.setErrorReason(null);
+                    }
+                    case "failed" -> {
+                        audit.setStatus(DeliveryStatus.FAILED);
+                        audit.setErrorReason(errorDetail != null && !errorDetail.isBlank()
+                                ? errorDetail : "WhatsApp delivery failed");
+                    }
+                    default -> {}
+                }
+                auditLogRepository.save(audit);
+            }
         }
     }
 }

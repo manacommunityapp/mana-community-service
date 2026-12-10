@@ -8,6 +8,8 @@ import com.manacommunity.api.notification.dto.SmsMessageResponse;
 import com.manacommunity.api.notification.entity.SmsCostRecord;
 import com.manacommunity.api.notification.entity.SmsMessage;
 import com.manacommunity.api.notification.enums.SmsStatus;
+import com.manacommunity.api.notification.orchestrator.NotificationAuditLogRepository;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums;
 import com.manacommunity.api.notification.provider.SmsProvider;
 import com.manacommunity.api.notification.provider.SmsSendRequest;
 import com.manacommunity.api.notification.provider.SmsSendResponse;
@@ -49,6 +51,8 @@ public class SmsServiceImpl implements SmsService {
     private SqsMessagePublisher sqsMessagePublisher;
     @Autowired(required = false)
     private SqsProperties sqsProperties;
+    @Autowired(required = false)
+    private NotificationAuditLogRepository auditLogRepository;
 
     @Override
     @Transactional
@@ -165,10 +169,25 @@ public class SmsServiceImpl implements SmsService {
             message.setProviderResponse(response.getRawResponse());
             message.setSentAt(LocalDateTime.now());
             recordCost(message);
+            reconcileAuditLogAccepted(message);
         } else {
             handleFailure(message, response.getErrorCode() + ": " + response.getErrorMessage());
         }
         smsMessageRepo.save(message);
+    }
+
+    private void reconcileAuditLogAccepted(SmsMessage message) {
+        if (auditLogRepository == null || message.getId() == null) return;
+        auditLogRepository.findByProviderMessageId(String.valueOf(message.getId())).forEach(audit -> {
+            if (audit.getChannel() == NotificationEnums.NotificationChannel.SMS) {
+                audit.setStatus(NotificationEnums.DeliveryStatus.ACCEPTED);
+                if (message.getProviderMessageId() != null && !message.getProviderMessageId().isBlank()) {
+                    audit.setProviderMessageId(message.getProviderMessageId());
+                }
+                audit.setErrorReason("Accepted by SMS provider (awaiting delivery webhook)");
+                auditLogRepository.save(audit);
+            }
+        });
     }
 
     private void handleFailure(SmsMessage message, String reason) {
@@ -178,6 +197,15 @@ public class SmsServiceImpl implements SmsService {
         if (message.getRetryCount() >= message.getMaxRetries()) {
             message.setStatus(SmsStatus.DLQ);
             message.setFailedAt(LocalDateTime.now());
+            if (auditLogRepository != null && message.getId() != null) {
+                auditLogRepository.findByProviderMessageId(String.valueOf(message.getId())).forEach(audit -> {
+                    if (audit.getChannel() == NotificationEnums.NotificationChannel.SMS) {
+                        audit.setStatus(NotificationEnums.DeliveryStatus.FAILED);
+                        audit.setErrorReason(reason);
+                        auditLogRepository.save(audit);
+                    }
+                });
+            }
             log.warn("SMS messageId={} moved to DLQ after {} retries", message.getId(), message.getRetryCount());
         } else {
             message.setStatus(SmsStatus.FAILED);

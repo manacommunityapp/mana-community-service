@@ -1,6 +1,15 @@
 package com.manacommunity.api.whatsapp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manacommunity.api.notification.orchestrator.NotificationAuditLog;
+import com.manacommunity.api.notification.orchestrator.NotificationAuditLogRepository;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.DeliveryStatus;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationChannel;
+import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationPriority;
+import com.manacommunity.api.notification.orchestrator.WhatsAppDeliveryLog;
+import com.manacommunity.api.notification.orchestrator.WhatsAppDeliveryLogRepository;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.whatsapp.controller.WhatsAppWebhookController;
 import com.manacommunity.api.whatsapp.model.WhatsAppOutboundMessage;
 import com.manacommunity.api.whatsapp.service.GateApprovalStateMachine;
@@ -24,6 +33,7 @@ import java.time.ZoneOffset;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
 
 class WhatsAppGateApprovalAndBotTest {
 
@@ -352,5 +362,100 @@ class WhatsAppGateApprovalAndBotTest {
         WhatsAppOutboundMessage recovered = timedBot.processInboundMessage(phone, "Pay dues", null);
         assertThat(recovered.getType()).isEqualTo("interactive");
         assertThat(timedBot.getSession(phone).getState()).isEqualTo(BotState.AWAITING_PAYMENT);
+    }
+
+    @Test
+    void reconcilesMetaStatusWebhooksAcrossDeliveryAndAuditLogs() throws Exception {
+        WhatsAppDeliveryLogRepository deliveryRepo = mock(WhatsAppDeliveryLogRepository.class);
+        NotificationAuditLogRepository auditRepo = mock(NotificationAuditLogRepository.class);
+        controller.setDeliveryLogRepository(deliveryRepo);
+        controller.setAuditLogRepository(auditRepo);
+
+        String wamid = "wamid.HBgLMTAw";
+        WhatsAppDeliveryLog waLog = WhatsAppDeliveryLog.builder()
+                .id(1L)
+                .recipientPhone("919876543210")
+                .templateName("community_alert")
+                .status("ACCEPTED")
+                .providerMessageId(wamid)
+                .build();
+        NotificationAuditLog audit = NotificationAuditLog.builder()
+                .id(2L)
+                .notificationId("NOTIF-WA-1")
+                .user(AppUser.builder().id(9L).build())
+                .category(NotificationCategory.GATE_ACCESS)
+                .channel(NotificationChannel.WHATSAPP)
+                .priority(NotificationPriority.HIGH)
+                .title("Visitor")
+                .status(DeliveryStatus.ACCEPTED)
+                .providerMessageId(wamid)
+                .build();
+
+        when(deliveryRepo.findFirstByProviderMessageIdOrderByIdDesc(wamid)).thenReturn(java.util.Optional.of(waLog));
+        when(auditRepo.findByProviderMessageId(wamid)).thenReturn(java.util.List.of(audit));
+
+        String deliveredJson = """
+        {
+          "object": "whatsapp_business_account",
+          "entry": [{
+            "id": "WABA-1",
+            "changes": [{
+              "field": "messages",
+              "value": {
+                "messaging_product": "whatsapp",
+                "statuses": [{
+                  "id": "wamid.HBgLMTAw",
+                  "status": "delivered",
+                  "timestamp": "1732757410",
+                  "recipient_id": "919876543210"
+                }]
+              }
+            }]
+          }]
+        }
+        """;
+        controller.handleIncomingWebhook(computeHmacSha256(deliveredJson, APP_SECRET), deliveredJson);
+
+        assertThat(waLog.getStatus()).isEqualTo("DELIVERED");
+        assertThat(audit.getStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+        assertThat(audit.getDeliveredAt()).isNotNull();
+
+        String failedWamid = "wamid.FAIL99";
+        WhatsAppDeliveryLog failedWaLog = WhatsAppDeliveryLog.builder()
+                .id(3L).recipientPhone("9198").templateName("community_alert").status("ACCEPTED").providerMessageId(failedWamid).build();
+        NotificationAuditLog failedAudit = NotificationAuditLog.builder()
+                .id(4L).notificationId("NOTIF-WA-2").user(AppUser.builder().id(9L).build())
+                .category(NotificationCategory.EMERGENCY_SOS).channel(NotificationChannel.WHATSAPP)
+                .priority(NotificationPriority.CRITICAL).title("SOS").status(DeliveryStatus.ACCEPTED).providerMessageId(failedWamid).build();
+        when(deliveryRepo.findFirstByProviderMessageIdOrderByIdDesc(failedWamid)).thenReturn(java.util.Optional.of(failedWaLog));
+        when(auditRepo.findByProviderMessageId(failedWamid)).thenReturn(java.util.List.of(failedAudit));
+
+        String failedJson = """
+        {
+          "object": "whatsapp_business_account",
+          "entry": [{
+            "id": "WABA-1",
+            "changes": [{
+              "field": "messages",
+              "value": {
+                "messaging_product": "whatsapp",
+                "statuses": [{
+                  "id": "wamid.FAIL99",
+                  "status": "failed",
+                  "timestamp": "1732757420",
+                  "recipient_id": "919876543210",
+                  "errors": [{"code": 131026, "title": "Message undeliverable", "message": "Recipient not on WhatsApp"}]
+                }]
+              }
+            }]
+          }]
+        }
+        """;
+        controller.handleIncomingWebhook(computeHmacSha256(failedJson, APP_SECRET), failedJson);
+
+        assertThat(failedWaLog.getStatus()).isEqualTo("FAILED");
+        assertThat(failedWaLog.getErrorMessage()).contains("131026").contains("Recipient not on WhatsApp");
+        assertThat(failedAudit.getStatus()).isEqualTo(DeliveryStatus.FAILED);
+        assertThat(failedAudit.getErrorReason()).contains("131026");
     }
 }

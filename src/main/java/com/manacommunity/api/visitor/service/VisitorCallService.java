@@ -100,12 +100,15 @@ public class VisitorCallService {
     }
 
     private void record(VisitorPass pass, String by, ExotelClient.CallResult result) {
+        String detail = result.placed()
+                ? "Call queued with Exotel (sid=" + result.callSid() + ", status=" + result.status() + ", awaiting status webhook)"
+                : "Call to the resident was not placed (" + result.status() + (result.error() != null ? ": " + result.error() : "") + ")";
         audit.save(VisitorAuditLog.builder()
                 .visitorPassId(pass.getId())
                 .visitorName(pass.getVisitorName())
                 .action(result.placed() ? CALLED : CALL_FAILED)
                 .performedBy(by)
-                .details(result.placed() ? "Call placed to the resident" : "Call to the resident was not placed")
+                .details(detail.length() > 500 ? detail.substring(0, 500) : detail)
                 .timestamp(LocalDateTime.now())
                 .build());
     }
