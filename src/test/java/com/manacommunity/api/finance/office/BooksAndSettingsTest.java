@@ -58,6 +58,18 @@ class BooksAndSettingsTest {
                 .isInstanceOf(UnauthorizedActionException.class);
         assertThatThrownBy(() -> settings.save(office, new BillingSettingsService.Input(null, null, "BADGSTIN", null, null, false, false,
                 "NONE", BigDecimal.ZERO, 0, null, 15))).hasMessageContaining("GSTIN");
+        assertThatThrownBy(() -> settings.save(office, new BillingSettingsService.Input(null, null, null, null, null, false, false,
+                "NONE", BigDecimal.ZERO, 0, null, 15, false, new BigDecimal("-1"), null))).hasMessageContaining("negative");
+        assertThatThrownBy(() -> settings.save(office, new BillingSettingsService.Input(null, null, null, null, null, false, false,
+                "NONE", BigDecimal.ZERO, 0, null, 15, false, BigDecimal.ZERO, BigDecimal.ZERO))).hasMessageContaining("positive");
+
+        when(settingsRepo.save(any())).thenAnswer(call -> call.getArgument(0));
+        CommunityBillingSettings gstSaved = settings.save(office, new BillingSettingsService.Input(
+                "Green Acres RWA", "1 Main Road", "29ABCDE1234F1Z5", null, null, false, false,
+                "NONE", BigDecimal.ZERO, 0, null, 15, false, new BigDecimal("1500000.00"), new BigDecimal("2000000.00")));
+        assertThat(gstSaved.getGstRegistered()).isFalse();
+        assertThat(gstSaved.getAnnualTurnover()).isEqualByComparingTo("1500000.00");
+        assertThat(gstSaved.getGstTurnoverThreshold()).isEqualByComparingTo("2000000.00");
     }
 
     // ── fixed deposits ───────────────────────────────────────────────────

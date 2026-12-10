@@ -131,6 +131,9 @@ public class SafetyAlertDispatcher {
     }
 
     private static boolean accepted(ChannelDeliveryReport report) {
-        return report.getStatus() == DeliveryStatus.DELIVERED || report.getStatus() == DeliveryStatus.QUEUED;
+        return report.getStatus() == DeliveryStatus.DELIVERED
+                || report.getStatus() == DeliveryStatus.READ
+                || report.getStatus() == DeliveryStatus.ACCEPTED
+                || report.getStatus() == DeliveryStatus.QUEUED;
     }
 }

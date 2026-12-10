@@ -52,6 +52,12 @@ mana:
     # secret (>= 32 bytes of entropy). If unset, no code is issued or accepted.
     # Rotating it invalidates codes already shown, which expire in minutes anyway.
     id-secret: ${MANA_GATE_ID_SECRET:}
+  biometric:
+    verifier:
+      # Remains disabled (fail-closed HTTP 503) unless configured with a live vision endpoint.
+      enabled: ${MANA_BIOMETRIC_VERIFIER_ENABLED:false}
+      vision-service-url: ${MANA_VISION_SERVICE_URL:http://localhost:8089}
+      vision-service-key: ${MANA_VISION_SERVICE_KEY:}
   health:
     providers:
       oauth-state-secret: ${WEARABLE_OAUTH_STATE_SECRET:}

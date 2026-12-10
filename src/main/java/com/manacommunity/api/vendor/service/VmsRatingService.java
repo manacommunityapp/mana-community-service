@@ -2,8 +2,11 @@ package com.manacommunity.api.vendor.service;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
+import com.manacommunity.api.identity.portability.entity.CommunityFederationLink;
+import com.manacommunity.api.identity.portability.repository.CommunityFederationLinkRepository;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.vendor.dto.FederatedVendorRatingsResponse;
 import com.manacommunity.api.vendor.dto.RatingRequest;
 import com.manacommunity.api.vendor.dto.RatingResponse;
 import com.manacommunity.api.vendor.entity.*;
@@ -16,12 +19,17 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class VmsRatingService {
+
+    private static final List<String> FEDERATED_RATING_LINK_TYPES = List.of("VENDOR_RATINGS", "FULL");
 
     private final VmsRatingRepository ratingRepo;
     private final VmsVendorRepository vendorRepo;
@@ -30,12 +38,70 @@ public class VmsRatingService {
     @Autowired(required = false)
     private VmsBookingRepository bookingRepo;
 
+    @Autowired(required = false)
+    private CommunityFederationLinkRepository federationLinkRepo;
+
+    public void setFederationLinkRepo(CommunityFederationLinkRepository federationLinkRepo) {
+        this.federationLinkRepo = federationLinkRepo;
+    }
+
     @Transactional(readOnly = true)
     public Page<RatingResponse> getVendorRatings(Long vendorId, Long communityId, Pageable pageable) {
         vendorRepo.findByIdAndCommunityId(vendorId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vendor", vendorId));
         return ratingRepo.findByVendorIdAndStatus(vendorId, "PUBLISHED", pageable)
                 .map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public FederatedVendorRatingsResponse getFederatedVendorRatings(Long vendorId, Long callerCommunityId, Pageable pageable) {
+        VmsVendor vendor = vendorRepo.findById(vendorId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vendor", vendorId));
+
+        Set<Long> allowedCommunities = new LinkedHashSet<>();
+        if (callerCommunityId != null) {
+            allowedCommunities.add(callerCommunityId);
+            if (federationLinkRepo != null) {
+                for (CommunityFederationLink link : federationLinkRepo.findActiveByCommunityAndLinkTypes(
+                        callerCommunityId, FEDERATED_RATING_LINK_TYPES)) {
+                    Long partner = callerCommunityId.equals(link.getCommunityIdA())
+                            ? link.getCommunityIdB() : link.getCommunityIdA();
+                    if (partner != null) allowedCommunities.add(partner);
+                }
+            }
+        }
+
+        Long vendorCommunityId = vendor.getCommunity() != null ? vendor.getCommunity().getId() : null;
+        if (vendorCommunityId == null || !allowedCommunities.contains(vendorCommunityId)) {
+            throw new ResourceNotFoundException("Vendor", vendorId);
+        }
+
+        Set<Long> matchingVendorIds = new LinkedHashSet<>();
+        matchingVendorIds.add(vendorId);
+        if (vendor.getGstNumber() != null && !vendor.getGstNumber().isBlank()) {
+            vendorRepo.findByGstNumberAndCommunityIdIn(vendor.getGstNumber(), allowedCommunities)
+                    .forEach(v -> matchingVendorIds.add(v.getId()));
+        }
+        if (vendor.getUser() != null && vendor.getUser().getId() != null) {
+            vendorRepo.findByUserIdAndCommunityIdIn(vendor.getUser().getId(), allowedCommunities)
+                    .forEach(v -> matchingVendorIds.add(v.getId()));
+        }
+
+        Page<RatingResponse> page = ratingRepo
+                .findPublishedByVendorIdsAndCommunityIds(matchingVendorIds, allowedCommunities, pageable)
+                .map(this::toResponse);
+        BigDecimal avg = ratingRepo.findAverageRatingAcrossVendorsAndCommunities(matchingVendorIds, allowedCommunities);
+        long total = ratingRepo.countPublishedAcrossVendorsAndCommunities(matchingVendorIds, allowedCommunities);
+
+        return FederatedVendorRatingsResponse.builder()
+                .vendorId(vendorId)
+                .businessName(vendor.getBusinessName())
+                .vendorCommunityId(vendorCommunityId)
+                .includedCommunityIds(allowedCommunities)
+                .aggregatedAverageRating(avg != null ? avg.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO)
+                .totalRatings(total)
+                .ratings(page)
+                .build();
     }
 
     @Transactional
@@ -135,6 +201,8 @@ public class VmsRatingService {
         return RatingResponse.builder()
                 .id(r.getId())
                 .vendorId(r.getVendor().getId())
+                .communityId(r.getCommunity() != null ? r.getCommunity().getId() : null)
+                .communityName(r.getCommunity() != null ? r.getCommunity().getName() : null)
                 .user(r.getIsAnonymous() ? null : RatingResponse.UserRef.builder()
                         .id(r.getUser().getId())
                         .fullName(r.getUser().getFullName())

@@ -7,11 +7,17 @@ import com.manacommunity.api.identity.portability.entity.ResidentReputationScore
 import com.manacommunity.api.identity.portability.repository.CommunityFederationLinkRepository;
 import com.manacommunity.api.identity.portability.repository.ResidentPortabilityTokenRepository;
 import com.manacommunity.api.identity.portability.repository.ResidentReputationScoreRepository;
+import com.manacommunity.api.model.Invoice;
+import com.manacommunity.api.model.UserEngagementScore;
+import com.manacommunity.api.repository.InvoiceRepository;
+import com.manacommunity.api.repository.UserEngagementScoreRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,10 +35,28 @@ import java.util.*;
 @RequiredArgsConstructor
 public class ResidentPortabilityService {
 
+    private static final Set<String> VALID_LINK_TYPES = Set.of(
+            "IDENTITY_SHARE", "SPORTS_LEAGUE", "VENDOR_RATINGS", "FULL"
+    );
+
     private final ResidentPortabilityTokenRepository tokenRepo;
     private final ResidentReputationScoreRepository reputationRepo;
     private final CommunityFederationLinkRepository federationRepo;
     private final AppUserRepository userRepo;
+
+    @Autowired(required = false)
+    private InvoiceRepository invoiceRepository;
+
+    @Autowired(required = false)
+    private UserEngagementScoreRepository engagementScoreRepository;
+
+    public void setInvoiceRepository(InvoiceRepository invoiceRepository) {
+        this.invoiceRepository = invoiceRepository;
+    }
+
+    public void setEngagementScoreRepository(UserEngagementScoreRepository engagementScoreRepository) {
+        this.engagementScoreRepository = engagementScoreRepository;
+    }
 
     // ── Portability token ────────────────────────────────────────────────────
 
@@ -52,13 +76,20 @@ public class ResidentPortabilityService {
 
         AppUser user = userRepo.findById(residentId).orElseThrow();
 
+        boolean kycVerified = Boolean.TRUE.equals(user.getIsActive()) && "VERIFIED".equalsIgnoreCase(user.getKycStatus());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("residentId", residentId);
-        payload.put("name", user.getName());
+        payload.put("name", user.getFullName() != null ? user.getFullName() : user.getName());
+        payload.put("verified", kycVerified);
+        payload.put("kyc_verified", kycVerified);
+        payload.put("reputationScore", rep.getScore());
         payload.put("reputation_score", rep.getScore());
+        payload.put("tenureMonths", rep.getTenureMonths());
         payload.put("tenure_months", rep.getTenureMonths());
         payload.put("badges", rep.getBadges() != null ? rep.getBadges() : List.of());
+        payload.put("paymentScore", rep.getPaymentScore());
         payload.put("payment_score", rep.getPaymentScore());
+        payload.put("participationScore", rep.getParticipation());
         payload.put("participation_score", rep.getParticipation());
         payload.put("generated_at", Instant.now().toString());
 
@@ -124,15 +155,25 @@ public class ResidentPortabilityService {
         AppUser user = userRepo.findById(residentId).orElseThrow();
 
         // Tenure: months since account created (proxy for community join)
-        long tenureMonths = ChronoUnit.MONTHS.between(
-                user.getCreatedAt().toLocalDate(),
-                LocalDate.now());
+        long tenureMonths = user.getCreatedAt() != null
+                ? Math.max(0L, ChronoUnit.MONTHS.between(user.getCreatedAt().toLocalDate(), LocalDate.now()))
+                : 0L;
 
-        // Participation score: 0–100 based on tenure (simple baseline; enriched over time)
-        BigDecimal participation = BigDecimal.valueOf(Math.min(tenureMonths * 2, 100));
+        // Participation score (0–100): up to 40 pts from tenure + up to 60 pts from real engagement activity
+        int engagementPoints = 0;
+        if (engagementScoreRepository != null && communityId != null) {
+            engagementPoints = engagementScoreRepository.findByUserIdAndCommunityId(residentId, communityId)
+                    .map(UserEngagementScore::getTotalPoints)
+                    .orElse(0);
+        }
+        long tenureComponent = Math.min(tenureMonths * 2L, 40L);
+        long engagementComponent = Math.min(engagementPoints / 5L, 60L);
+        BigDecimal participation = BigDecimal.valueOf(Math.min(tenureComponent + engagementComponent, 100L))
+                .setScale(2, RoundingMode.HALF_UP);
 
-        // Payment score: default 100 until payment data is integrated
-        BigDecimal paymentScore = BigDecimal.valueOf(100);
+        // Payment score (0–100): computed from real resident invoices & payment timeliness
+        InvoicePaymentMetrics metrics = computePaymentMetrics(residentId, communityId);
+        BigDecimal paymentScore = metrics.paymentScore();
 
         // Composite: 60% payment + 40% participation
         BigDecimal composite = paymentScore.multiply(BigDecimal.valueOf(0.6))
@@ -140,8 +181,15 @@ public class ResidentPortabilityService {
                 .setScale(2, RoundingMode.HALF_UP);
 
         List<Map<String, Object>> badges = new ArrayList<>();
-        if (tenureMonths >= 12) badges.add(Map.of("type", "TENURE_1Y", "label", "1 Year Resident", "earned_at", Instant.now().toString()));
-        if (tenureMonths >= 36) badges.add(Map.of("type", "TENURE_3Y", "label", "3 Year Resident", "earned_at", Instant.now().toString()));
+        String earnedAt = Instant.now().toString();
+        if (tenureMonths >= 12) badges.add(Map.of("type", "LONG_TENURE", "label", "1 Year Resident", "earned_at", earnedAt, "earnedAt", earnedAt));
+        if (tenureMonths >= 36) badges.add(Map.of("type", "FOUNDING_RESIDENT", "label", "3 Year Veteran", "earned_at", earnedAt, "earnedAt", earnedAt));
+        if (metrics.totalInvoices() >= 3 && metrics.overdueCount() == 0 && paymentScore.compareTo(BigDecimal.valueOf(90)) >= 0) {
+            badges.add(Map.of("type", "CONSISTENT_PAYER", "label", "Consistent Payer", "earned_at", earnedAt, "earnedAt", earnedAt));
+        }
+        if (engagementPoints >= 150) {
+            badges.add(Map.of("type", "COMMUNITY_HELPER", "label", "Active Contributor", "earned_at", earnedAt, "earnedAt", earnedAt));
+        }
 
         ResidentReputationScore score = reputationRepo
                 .findByResidentIdAndCommunityId(residentId, communityId)
@@ -175,23 +223,57 @@ public class ResidentPortabilityService {
     @Transactional
     public CommunityFederationLink initiateFederation(Long communityId, Long targetCommunityId,
                                                        String linkType, Long initiatedBy) {
+        if (communityId == null || targetCommunityId == null) {
+            throw new IllegalArgumentException("Both source and target community IDs are required");
+        }
+        if (Objects.equals(communityId, targetCommunityId)) {
+            throw new IllegalArgumentException("A community cannot federate with itself");
+        }
+        String type = (linkType == null || linkType.isBlank())
+                ? "IDENTITY_SHARE"
+                : linkType.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_LINK_TYPES.contains(type)) {
+            throw new IllegalArgumentException("Unsupported federation linkType: " + linkType);
+        }
+
         // Canonical ordering: smaller id always goes in communityIdA
         Long a = Math.min(communityId, targetCommunityId);
         Long b = Math.max(communityId, targetCommunityId);
-        String type = linkType != null ? linkType : "IDENTITY_SHARE";
+        federationRepo.findByCommunityIdAAndCommunityIdBAndLinkType(a, b, type)
+                .ifPresent(existing -> {
+                    throw new IllegalStateException("Federation link already exists with status: " + existing.getStatus());
+                });
 
         return federationRepo.save(CommunityFederationLink.builder()
                 .communityIdA(a)
                 .communityIdB(b)
                 .linkType(type)
                 .initiatedBy(initiatedBy)
+                .initiatedByCommunityId(communityId)
                 .build());
     }
 
     @Transactional
     public CommunityFederationLink approveFederation(Long linkId, Long approvedBy) {
+        return approveFederation(linkId, null, approvedBy, true);
+    }
+
+    @Transactional
+    public CommunityFederationLink approveFederation(
+            Long linkId, Long approverCommunityId, Long approvedBy, boolean isSuperAdmin) {
         CommunityFederationLink link = federationRepo.findById(linkId)
                 .orElseThrow(() -> new NoSuchElementException("Federation link not found: " + linkId));
+
+        if (!isSuperAdmin) {
+            if (approverCommunityId == null
+                    || (!approverCommunityId.equals(link.getCommunityIdA()) && !approverCommunityId.equals(link.getCommunityIdB()))) {
+                throw new AccessDeniedException("Only an admin of a participating community can approve this federation link");
+            }
+            if (link.getInitiatedByCommunityId() != null && approverCommunityId.equals(link.getInitiatedByCommunityId())) {
+                throw new AccessDeniedException("Initiating community cannot self-approve a bilateral federation request");
+            }
+        }
+
         link.setStatus("ACTIVE");
         link.setApprovedBy(approvedBy);
         link.setApprovedAt(Instant.now());
@@ -200,6 +282,66 @@ public class ResidentPortabilityService {
 
     public List<CommunityFederationLink> getFederatedCommunities(Long communityId) {
         return federationRepo.findAllByCommunity(communityId);
+    }
+
+    public Set<Long> getActiveFederatedPartnerIds(Long communityId, Collection<String> allowedLinkTypes) {
+        if (communityId == null) return Set.of();
+        List<CommunityFederationLink> links = allowedLinkTypes == null || allowedLinkTypes.isEmpty()
+                ? federationRepo.findActiveByCommunity(communityId)
+                : federationRepo.findActiveByCommunityAndLinkTypes(communityId, allowedLinkTypes);
+        Set<Long> partners = new LinkedHashSet<>();
+        for (CommunityFederationLink link : links) {
+            Long partner = communityId.equals(link.getCommunityIdA()) ? link.getCommunityIdB() : link.getCommunityIdA();
+            if (partner != null && !partner.equals(communityId)) {
+                partners.add(partner);
+            }
+        }
+        return partners;
+    }
+
+    private record InvoicePaymentMetrics(BigDecimal paymentScore, int totalInvoices, int overdueCount) {}
+
+    private InvoicePaymentMetrics computePaymentMetrics(Long residentId, Long communityId) {
+        if (invoiceRepository == null || residentId == null) {
+            return new InvoicePaymentMetrics(BigDecimal.valueOf(75.00).setScale(2, RoundingMode.HALF_UP), 0, 0);
+        }
+        List<Invoice> all = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(residentId);
+        List<Invoice> scoped = all.stream()
+                .filter(inv -> !"CANCELLED".equalsIgnoreCase(inv.getStatus()))
+                .filter(inv -> communityId == null || inv.getCommunity() == null || communityId.equals(inv.getCommunity().getId()))
+                .toList();
+
+        if (scoped.isEmpty()) {
+            return new InvoicePaymentMetrics(BigDecimal.valueOf(75.00).setScale(2, RoundingMode.HALF_UP), 0, 0);
+        }
+
+        LocalDate today = LocalDate.now();
+        int total = scoped.size();
+        int paid = 0;
+        int onTime = 0;
+        int overduePastDue = 0;
+        for (Invoice inv : scoped) {
+            String status = inv.getStatus() != null ? inv.getStatus().toUpperCase(Locale.ROOT) : "";
+            if ("PAID".equals(status)) {
+                paid++;
+                if (inv.getDueDate() == null || inv.getPaidAt() == null
+                        || !inv.getPaidAt().toLocalDate().isAfter(inv.getDueDate())) {
+                    onTime++;
+                }
+            } else if ("OVERDUE".equals(status)
+                    || (("UNPAID".equals(status) || "PARTIAL".equals(status))
+                    && inv.getDueDate() != null && inv.getDueDate().isBefore(today))) {
+                overduePastDue++;
+            }
+        }
+
+        double raw = ((paid * 85.0) + (onTime * 15.0)) / total - (overduePastDue * 10.0);
+        double clamped = Math.max(0.0, Math.min(100.0, raw));
+        return new InvoicePaymentMetrics(
+                BigDecimal.valueOf(clamped).setScale(2, RoundingMode.HALF_UP),
+                total,
+                overduePastDue
+        );
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

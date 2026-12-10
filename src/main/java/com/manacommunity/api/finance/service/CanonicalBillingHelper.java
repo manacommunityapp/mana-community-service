@@ -25,15 +25,36 @@ import java.util.Objects;
  * and Indian RWA GST cliff compliance (Notification 12/2017 Entry 77: > ₹7,500/month/unit).
  */
 @Component
-@RequiredArgsConstructor
 public class CanonicalBillingHelper {
 
     public static final BigDecimal RWA_GST_CLIFF_LIMIT = new BigDecimal("7500.00");
     public static final BigDecimal CGST_RATE_PERCENT = new BigDecimal("9.00");
     public static final BigDecimal SGST_RATE_PERCENT = new BigDecimal("9.00");
+    public static final BigDecimal DEFAULT_GST_TURNOVER_THRESHOLD = new BigDecimal("2000000.00");
     private static final BigDecimal DEFAULT_AREA_SQFT = new BigDecimal("1000.00");
+    private static final java.util.regex.Pattern GSTIN_PATTERN = java.util.regex.Pattern.compile("[0-9A-Z]{15}");
 
     private final FlatMembershipRepository flatMembershipRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.office.CommunityBillingSettingsRepository billingSettingsRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.cfbos.tax.repository.TaxConfigRepository taxConfigRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CanonicalBillingHelper(FlatMembershipRepository flatMembershipRepository) {
+        this.flatMembershipRepository = flatMembershipRepository;
+    }
+
+    public CanonicalBillingHelper(
+            FlatMembershipRepository flatMembershipRepository,
+            com.manacommunity.api.finance.office.CommunityBillingSettingsRepository billingSettingsRepository,
+            com.manacommunity.api.cfbos.tax.repository.TaxConfigRepository taxConfigRepository) {
+        this.flatMembershipRepository = flatMembershipRepository;
+        this.billingSettingsRepository = billingSettingsRepository;
+        this.taxConfigRepository = taxConfigRepository;
+    }
 
     /**
      * Resolves a resident's verified/recorded flat carpet/UDS area in sq.ft for the given community.
@@ -228,9 +249,72 @@ public class CanonicalBillingHelper {
     }
 
     public boolean isCommunityGstRegistered(Community community) {
-        // Default true unless community explicitly opts out or turnover is below ₹20L;
-        // RWA > ₹7,500 cliff still protects smaller monthly dues even when registered.
-        return community == null || !Boolean.FALSE.equals(community.getActive());
+        return isCommunityGstRegistered(community != null ? community.getId() : null);
+    }
+
+    /**
+     * Determines GST registration status for a community from explicit billing/tax configuration
+     * (never from {@code Community.active}, which is a soft-delete flag).
+     * <p>
+     * Fail-closed: returns {@code false} when no registration or above-threshold turnover is configured.
+     */
+    public boolean isCommunityGstRegistered(Long communityId) {
+        if (communityId != null && billingSettingsRepository != null) {
+            var settingsOpt = billingSettingsRepository.findById(communityId);
+            if (settingsOpt.isPresent()) {
+                return isBillingSettingsGstRegistered(settingsOpt.get());
+            }
+        }
+        return isGlobalTaxConfigGstRegistered();
+    }
+
+    public boolean isBillingSettingsGstRegistered(
+            com.manacommunity.api.finance.office.CommunityBillingSettings settings) {
+        if (settings == null) {
+            return false;
+        }
+        BigDecimal threshold = settings.getGstTurnoverThreshold() != null
+                && settings.getGstTurnoverThreshold().signum() > 0
+                ? settings.getGstTurnoverThreshold()
+                : DEFAULT_GST_TURNOVER_THRESHOLD;
+        boolean exceedsTurnoverThreshold = settings.getAnnualTurnover() != null
+                && settings.getAnnualTurnover().compareTo(threshold) > 0;
+        if (exceedsTurnoverThreshold) {
+            return true;
+        }
+        if (Boolean.FALSE.equals(settings.getGstRegistered())) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(settings.getGstRegistered())) {
+            return true;
+        }
+        return isValidGstin(settings.getGstin());
+    }
+
+    private boolean isGlobalTaxConfigGstRegistered() {
+        if (taxConfigRepository == null) {
+            return false;
+        }
+        var configs = taxConfigRepository.findAll();
+        if (configs == null || configs.isEmpty()) {
+            return false;
+        }
+        var config = configs.get(0);
+        if (Boolean.FALSE.equals(config.getIsGstRegistered())) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(config.getIsGstRegistered())) {
+            return true;
+        }
+        return isValidGstin(config.getCommunityGstin());
+    }
+
+    public static boolean isValidGstin(String gstin) {
+        if (gstin == null) {
+            return false;
+        }
+        String normalized = gstin.trim().toUpperCase();
+        return !normalized.isEmpty() && GSTIN_PATTERN.matcher(normalized).matches();
     }
 
     private static BigDecimal positiveOrZero(BigDecimal val) {

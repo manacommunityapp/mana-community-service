@@ -11,4 +11,7 @@ public class CheckInRequest {
 
     /** Media id of the selfie taken for this punch. Required when source is SELFIE. */
     private String selfieMediaId;
+
+    /** Optional base64 selfie capture for server-side biometric face verification when enabled. */
+    private String selfieBase64;
 }

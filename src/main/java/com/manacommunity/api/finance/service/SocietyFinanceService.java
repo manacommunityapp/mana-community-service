@@ -32,6 +32,9 @@ public class SocietyFinanceService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.service.BudgetService budgetService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     // ── Dashboard Summary ──────────────────────────────────────────
 
     @Transactional(readOnly = true)
@@ -565,15 +568,32 @@ public class SocietyFinanceService {
         bill.setUtrReference(dto.getUtrReference());
         bill.setPaidDate(LocalDate.now());
 
-        String voucherNo = "VBP-" + System.currentTimeMillis();
+        String voucherNo = "VBP-" + id;
         bill.setGlVoucherNumber(voucherNo);
         bill = vendorBillRepo.save(bill);
 
         // GL: Dr Vendor Payables (2030) / Cr Operating Bank (1010)
-        postGl(bill.getCommunityId(), voucherNo, "2030", "Vendor Payables",
-                dto.getAmount(), BigDecimal.ZERO, "VENDOR_BILL", String.valueOf(id));
-        postGl(bill.getCommunityId(), voucherNo, "1010", "Operating Bank",
-                BigDecimal.ZERO, dto.getAmount(), "VENDOR_BILL", String.valueOf(id));
+        if (!ledgerRepo.existsByCommunityIdAndReferenceTypeAndReferenceId(
+                bill.getCommunityId(), "VENDOR_BILL", String.valueOf(id))) {
+            postGl(bill.getCommunityId(), voucherNo, "2030", "Vendor Payables",
+                    dto.getAmount(), BigDecimal.ZERO, "VENDOR_BILL", String.valueOf(id));
+            postGl(bill.getCommunityId(), voucherNo, "1010", "Operating Bank",
+                    BigDecimal.ZERO, dto.getAmount(), "VENDOR_BILL", String.valueOf(id));
+        }
+        if (eventPublisher != null && bill.getCommunityId() != null && dto.getAmount() != null
+                && dto.getAmount().signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(bill.getCommunityId())
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.VENDOR)
+                            .sourceDocumentType("SOCIETY_VENDOR_BILL_PAID")
+                            .sourceDocumentId(bill.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYABLE_INVOICE_PAID)
+                            .baseAmount(dto.getAmount())
+                            .entryDate(LocalDate.now())
+                            .narration("Vendor bill paid: " + bill.getBillNumber())
+                            .build()));
+        }
 
         return toBillDto(bill);
     }
@@ -590,13 +610,31 @@ public class SocietyFinanceService {
         invoice.setStatus("Paid");
         invoiceRepo.save(invoice);
 
-        String voucherNo = "RCP-" + System.currentTimeMillis();
+        String voucherNo = "RCP-" + dto.getInvoiceId();
 
         // GL: Dr Operating Bank (1010) / Cr Maintenance Collections (3010)
-        postGl(communityId, voucherNo, "1010", "Operating Bank",
-                dto.getAmount(), BigDecimal.ZERO, "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()));
-        postGl(communityId, voucherNo, "3010", "Maintenance Collections",
-                BigDecimal.ZERO, dto.getAmount(), "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()));
+        if (!ledgerRepo.existsByCommunityIdAndReferenceTypeAndReferenceId(
+                communityId, "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()))) {
+            postGl(communityId, voucherNo, "1010", "Operating Bank",
+                    dto.getAmount(), BigDecimal.ZERO, "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()));
+            postGl(communityId, voucherNo, "3010", "Maintenance Collections",
+                    BigDecimal.ZERO, dto.getAmount(), "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()));
+        }
+        if (eventPublisher != null && communityId != null && dto.getAmount() != null
+                && dto.getAmount().signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(communityId)
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.BILLING)
+                            .sourceDocumentType("FINANCE_INVOICE_PAID")
+                            .sourceDocumentId(invoice.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                            .baseAmount(dto.getAmount())
+                            .entryDate(LocalDate.now())
+                            .narration("Payment received for: " + invoice.getCode())
+                            .clearReceivable(true)
+                            .build()));
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("voucherNumber", voucherNo);

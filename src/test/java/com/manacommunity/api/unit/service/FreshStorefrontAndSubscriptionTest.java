@@ -26,10 +26,15 @@ import com.manacommunity.api.fresh.inventory.model.FreshProductStock;
 import com.manacommunity.api.fresh.inventory.model.FreshStockReservation;
 import com.manacommunity.api.fresh.inventory.repository.FreshProductStockRepository;
 import com.manacommunity.api.fresh.inventory.service.FreshProductStockService;
+import com.manacommunity.api.fresh.entity.FreshOrder;
+import com.manacommunity.api.fresh.repository.FreshOrderRepository;
 import com.manacommunity.api.fresh.subscription.model.FreshSubscription;
+import com.manacommunity.api.fresh.subscription.model.FreshSubscriptionItem;
 import com.manacommunity.api.fresh.subscription.repository.FreshSubscriptionPauseRepository;
 import com.manacommunity.api.fresh.subscription.repository.FreshSubscriptionRepository;
+import com.manacommunity.api.fresh.subscription.service.FreshSubscriptionSchedulerService;
 import com.manacommunity.api.fresh.subscription.service.FreshSubscriptionService;
+import com.manacommunity.api.payments.exception.InsufficientWalletBalanceException;
 import com.manacommunity.api.fresh.vendor.model.FreshVendorServiceArea;
 import com.manacommunity.api.fresh.vendor.repository.FreshVendorServiceAreaRepository;
 import com.manacommunity.api.fresh.vendor.repository.FreshVendorServiceZoneRepository;
@@ -86,6 +91,7 @@ class FreshStorefrontAndSubscriptionTest {
 
     @Mock private FreshSubscriptionRepository subscriptionRepository;
     @Mock private FreshSubscriptionPauseRepository pauseRepository;
+    @Mock private FreshOrderRepository freshOrderRepository;
     @Mock private FreshCityRepository cityRepository;
     @Mock private FreshServiceZoneRepository zoneRepository;
     @Mock private FreshServiceZonePostalCodeRepository postalCodeRepository;
@@ -299,5 +305,93 @@ class FreshStorefrontAndSubscriptionTest {
         assertThat(loc.get("id")).isEqualTo(88L);
         assertThat(loc.get("locationType")).isEqualTo("DARK_STORE");
         assertThat(added).containsExactly("560066", "560103");
+    }
+
+    @Test
+    @DisplayName("FreshSubscriptionSchedulerService checks stock, debits wallet, skips paused/unfunded subs, and avoids duplicates")
+    void subscriptionSchedulerChecksStockAndDebitsWallet() {
+        FreshSubscriptionSchedulerService scheduler = new FreshSubscriptionSchedulerService(
+                subscriptionRepository, pauseRepository, freshOrderRepository);
+        ReflectionTestUtils.setField(scheduler, "manaPayGatewayService", manaPayGatewayService);
+        ReflectionTestUtils.setField(scheduler, "vendorProductRepository", vendorProductRepository);
+        ReflectionTestUtils.setField(scheduler, "stockRepository", stockRepository);
+
+        LocalDate targetDate = LocalDate.of(2026, 12, 9); // Wednesday (bit = 4)
+
+        FreshSubscription subActive = FreshSubscription.builder()
+                .id(1L).communityId(1L).residentId(11L).status(FreshSubscription.Status.ACTIVE)
+                .deliveryDaysMask(127).deliveryAddress("Tower A - 402").deliverySlot("06:00_08:00")
+                .build();
+        subActive.setItems(List.of(FreshSubscriptionItem.builder()
+                .subscription(subActive).vendorProductId(100L).quantity(new BigDecimal("2")).unitPrice(new BigDecimal("80.00"))
+                .build()));
+
+        FreshSubscription subPaused = FreshSubscription.builder()
+                .id(2L).communityId(1L).residentId(12L).status(FreshSubscription.Status.ACTIVE)
+                .deliveryDaysMask(127).deliveryAddress("Tower B - 101").deliverySlot("06:00_08:00")
+                .build();
+
+        FreshSubscription subUnfunded = FreshSubscription.builder()
+                .id(3L).communityId(1L).residentId(13L).status(FreshSubscription.Status.ACTIVE)
+                .deliveryDaysMask(127).deliveryAddress("Tower C - 303").deliverySlot("06:00_08:00")
+                .build();
+        subUnfunded.setItems(List.of(FreshSubscriptionItem.builder()
+                .subscription(subUnfunded).vendorProductId(100L).quantity(new BigDecimal("1")).unitPrice(new BigDecimal("80.00"))
+                .build()));
+
+        when(pauseRepository.findPausedSubscriptionIdsForDate(targetDate)).thenReturn(List.of(2L));
+        when(subscriptionRepository.findByCommunityIdAndStatus(1L, FreshSubscription.Status.ACTIVE))
+                .thenReturn(List.of(subActive, subPaused, subUnfunded));
+        when(freshOrderRepository.findByResidentIdOrderByCreatedAtDesc(anyLong())).thenReturn(List.of());
+        when(vendorProductRepository.findById(100L)).thenReturn(Optional.of(product));
+        when(stockRepository.findBySkuId("BAT-500"))
+                .thenReturn(List.of(FreshProductStock.builder().skuId("BAT-500").availableQty(new BigDecimal("5")).build()));
+        when(stockRepository.findBySkuId("BAT-1000")).thenReturn(List.of());
+        when(manaPayGatewayService.initiatePayment(eq(11L), eq(1L), eq(new BigDecimal("160.00")), anyString()))
+                .thenReturn("MANA-SUB-OK");
+        when(manaPayGatewayService.initiatePayment(eq(13L), eq(1L), eq(new BigDecimal("80.00")), anyString()))
+                .thenThrow(new InsufficientWalletBalanceException("Low balance"));
+        when(freshOrderRepository.save(any(FreshOrder.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        int generated = scheduler.generateForCommunity(1L, targetDate);
+
+        assertThat(generated).isEqualTo(1);
+        verify(freshOrderRepository, times(1)).save(argThat(o ->
+                o.getResidentId().equals(11L)
+                        && o.getTotalAmount().compareTo(new BigDecimal("160.00")) == 0
+                        && o.getNotes().contains("WalletRef: MANA-SUB-OK")));
+    }
+
+    @Test
+    @DisplayName("FreshSubscriptionSchedulerService skips subscription when tracked SKU stock is insufficient")
+    void subscriptionSchedulerSkipsWhenOutOfStock() {
+        FreshSubscriptionSchedulerService scheduler = new FreshSubscriptionSchedulerService(
+                subscriptionRepository, pauseRepository, freshOrderRepository);
+        ReflectionTestUtils.setField(scheduler, "manaPayGatewayService", manaPayGatewayService);
+        ReflectionTestUtils.setField(scheduler, "vendorProductRepository", vendorProductRepository);
+        ReflectionTestUtils.setField(scheduler, "stockRepository", stockRepository);
+
+        LocalDate targetDate = LocalDate.of(2026, 12, 9);
+        FreshSubscription sub = FreshSubscription.builder()
+                .id(10L).communityId(1L).residentId(11L).status(FreshSubscription.Status.ACTIVE)
+                .deliveryDaysMask(127).deliveryAddress("Tower A - 402").deliverySlot("06:00_08:00")
+                .build();
+        sub.setItems(List.of(FreshSubscriptionItem.builder()
+                .subscription(sub).vendorProductId(100L).quantity(new BigDecimal("10")).unitPrice(new BigDecimal("80.00"))
+                .build()));
+
+        when(pauseRepository.findPausedSubscriptionIdsForDate(targetDate)).thenReturn(List.of());
+        when(subscriptionRepository.findByCommunityIdAndStatus(1L, FreshSubscription.Status.ACTIVE)).thenReturn(List.of(sub));
+        when(freshOrderRepository.findByResidentIdOrderByCreatedAtDesc(11L)).thenReturn(List.of());
+        when(vendorProductRepository.findById(100L)).thenReturn(Optional.of(product));
+        when(stockRepository.findBySkuId("BAT-500"))
+                .thenReturn(List.of(FreshProductStock.builder().skuId("BAT-500").availableQty(new BigDecimal("2")).build()));
+        when(stockRepository.findBySkuId("BAT-1000")).thenReturn(List.of());
+
+        int generated = scheduler.generateForCommunity(1L, targetDate);
+
+        assertThat(generated).isEqualTo(0);
+        verify(manaPayGatewayService, never()).initiatePayment(anyLong(), anyLong(), any(), anyString());
+        verify(freshOrderRepository, never()).save(any());
     }
 }

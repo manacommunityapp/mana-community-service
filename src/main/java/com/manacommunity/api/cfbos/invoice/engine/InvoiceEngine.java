@@ -43,6 +43,12 @@ public class InvoiceEngine {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.service.AccountingFreezeChecker accountingFreezeChecker;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.cfbos.tax.repository.TaxConfigRepository taxConfigRepository;
+
     private static final BigDecimal DEFAULT_CGST_RATE = new BigDecimal("9.00");
     private static final BigDecimal DEFAULT_SGST_RATE = new BigDecimal("9.00");
 
@@ -60,6 +66,7 @@ public class InvoiceEngine {
 
         List<CfbosInvoice> invoices = new ArrayList<>();
         String fiscalYear = String.valueOf(run.getBillingPeriodStart().getYear());
+        boolean societyGstRegistered = isCommunityGstRegistered();
 
         for (Map.Entry<Long, List<BillingRunLine>> propEntry : propertyLinesMap.entrySet()) {
             Long propertyId = propEntry.getKey();
@@ -90,7 +97,7 @@ public class InvoiceEngine {
                     .billingPeriodEnd(run.getBillingPeriodEnd())
                     .notes("Generated from Billing Run: " + run.getRunNumber())
                     .terms("Payment due by " + dueDate)
-                    .isGstInvoice(true)
+                    .isGstInvoice(societyGstRegistered)
                     .lines(new ArrayList<>())
                     .taxLines(new ArrayList<>())
                     .build();
@@ -115,7 +122,7 @@ public class InvoiceEngine {
                         && Boolean.FALSE.equals(runLine.getChargeType().getIsTaxable());
 
                 GstCalculationResult gst = taxEngine.calculateRwaMaintenanceGst(
-                        amount, unitMonthlyTaxableTotal, true, isPureAgent);
+                        amount, unitMonthlyTaxableTotal, societyGstRegistered, isPureAgent);
                 if (gst == null) {
                     // Fallback for unit tests that mock taxEngine.calculateGst(...)
                     gst = taxEngine.calculateGst(amount, DEFAULT_CGST_RATE, DEFAULT_SGST_RATE);
@@ -229,5 +236,26 @@ public class InvoiceEngine {
         billingRunRepository.save(run);
 
         return invoices;
+    }
+
+    private boolean isCommunityGstRegistered() {
+        if (canonicalBillingHelper != null) {
+            return canonicalBillingHelper.isCommunityGstRegistered((Long) null);
+        }
+        if (taxConfigRepository == null) {
+            return false;
+        }
+        var configs = taxConfigRepository.findAll();
+        if (configs == null || configs.isEmpty()) {
+            return false;
+        }
+        var cfg = configs.get(0);
+        if (Boolean.FALSE.equals(cfg.getIsGstRegistered())) {
+            return false;
+        }
+        if (Boolean.TRUE.equals(cfg.getIsGstRegistered())) {
+            return true;
+        }
+        return com.manacommunity.api.finance.service.CanonicalBillingHelper.isValidGstin(cfg.getCommunityGstin());
     }
 }

@@ -79,6 +79,9 @@ public class MaintenanceDuesController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.service.ErpPdfGeneratorService pdfGeneratorService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     @GetMapping(value = "/receipt/{billId}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> downloadReceiptPdf(
             @PathVariable String billId,
@@ -832,34 +835,59 @@ public class MaintenanceDuesController {
             boolean whole = invoice.getTotalAmount() != null && amt.compareTo(invoice.getTotalAmount()) == 0;
             String vNum = "REC-" + (invoice.getInvoiceNumber() != null ? invoice.getInvoiceNumber() : invoice.getId())
                     + (whole ? "" : voucherSuffix);
-            GeneralLedgerEntry dr = GeneralLedgerEntry.builder()
-                    .communityId(commId)
-                    .entryDate(LocalDate.now())
-                    .voucherNumber(vNum)
-                    .accountCode("1010")
-                    .accountName("Operating Bank Account")
-                    .debit(amt)
-                    .credit(BigDecimal.ZERO)
-                    .description("Maintenance collection (" + method + ") for " + invoice.getInvoiceNumber())
-                    .referenceType("INVOICE")
-                    .referenceId(String.valueOf(invoice.getId()))
-                    .build();
+            String refId = whole
+                    ? String.valueOf(invoice.getId())
+                    : invoice.getId() + (voucherSuffix != null ? voucherSuffix : "");
+            if (!generalLedgerEntryRepository.existsByCommunityIdAndReferenceTypeAndReferenceId(
+                    commId, "INVOICE", refId)) {
+                GeneralLedgerEntry dr = GeneralLedgerEntry.builder()
+                        .communityId(commId)
+                        .entryDate(LocalDate.now())
+                        .voucherNumber(vNum)
+                        .accountCode("1010")
+                        .accountName("Operating Bank Account")
+                        .debit(amt)
+                        .credit(BigDecimal.ZERO)
+                        .description("Maintenance collection (" + method + ") for " + invoice.getInvoiceNumber())
+                        .referenceType("INVOICE")
+                        .referenceId(refId)
+                        .build();
 
-            GeneralLedgerEntry cr = GeneralLedgerEntry.builder()
-                    .communityId(commId)
-                    .entryDate(LocalDate.now())
-                    .voucherNumber(vNum)
-                    .accountCode("3010")
-                    .accountName("Maintenance Collections")
-                    .debit(BigDecimal.ZERO)
-                    .credit(amt)
-                    .description("Maintenance fee from " + (invoice.getResident() != null ? invoice.getResident().getFullName() : "resident"))
-                    .referenceType("INVOICE")
-                    .referenceId(String.valueOf(invoice.getId()))
-                    .build();
+                GeneralLedgerEntry cr = GeneralLedgerEntry.builder()
+                        .communityId(commId)
+                        .entryDate(LocalDate.now())
+                        .voucherNumber(vNum)
+                        .accountCode("3010")
+                        .accountName("Maintenance Collections")
+                        .debit(BigDecimal.ZERO)
+                        .credit(amt)
+                        .description("Maintenance fee from " + (invoice.getResident() != null ? invoice.getResident().getFullName() : "resident"))
+                        .referenceType("INVOICE")
+                        .referenceId(refId)
+                        .build();
 
-            generalLedgerEntryRepository.save(dr);
-            generalLedgerEntryRepository.save(cr);
+                generalLedgerEntryRepository.save(dr);
+                generalLedgerEntryRepository.save(cr);
+            }
+            if (eventPublisher != null && "WALLET".equalsIgnoreCase(method)
+                    && voucherSuffix != null && voucherSuffix.startsWith("-W")) {
+                Long txnId = com.manacommunity.api.cfbos.accounting.service.LedgerBackfillService
+                        .parseTrailingId(voucherSuffix.substring(2));
+                if (txnId != null) {
+                    eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                            com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                                    .communityId(commId)
+                                    .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.MAINTENANCE)
+                                    .sourceDocumentType("MAINTENANCE_WALLET_TXN")
+                                    .sourceDocumentId(txnId)
+                                    .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                                    .baseAmount(amt)
+                                    .entryDate(LocalDate.now())
+                                    .narration("Wallet settlement for " + invoice.getInvoiceNumber())
+                                    .clearReceivable(true)
+                                    .build()));
+                }
+            }
         } catch (Exception ex) {
             log.warn("Failed to post GL entry for invoice {}: {}", invoice.getId(), ex.getMessage());
         }

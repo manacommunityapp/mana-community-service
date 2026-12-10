@@ -28,6 +28,44 @@ public class BiometricTurnstileController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AntiPassbackService antiPassbackService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private KioskAttestationService kioskAttestationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TrustedBiometricVerifier trustedVerifier;
+
+    @PostMapping("/{turnstileIdentifier}/attest-device")
+    @PreAuthorize("hasAuthority('Manage Gate')")
+    public ResponseEntity<AttestDeviceResponse> attestKioskDevice(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable String turnstileIdentifier,
+            @Valid @RequestBody AttestDeviceRequest request) {
+        if (kioskAttestationService == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                    "Device attestation service is not configured");
+        }
+        BiometricKioskDevice dev = kioskAttestationService.registerDevice(
+                principal.getCommunityId(), turnstileIdentifier, request.getDeviceName(), principal.getId());
+        return ResponseEntity.ok(AttestDeviceResponse.builder()
+                .deviceId(dev.getDeviceId())
+                .turnstileIdentifier(dev.getTurnstileIdentifier())
+                .deviceName(dev.getDeviceName())
+                .communityId(dev.getCommunityId())
+                .hmacSecret(dev.getHmacSecret())
+                .build());
+    }
+
+    @GetMapping("/verifier-status")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<java.util.Map<String, Object>> getVerifierStatus() {
+        boolean configured = trustedVerifier != null && trustedVerifier.isConfigured();
+        return ResponseEntity.ok(java.util.Map.of(
+                "configured", configured,
+                "engine", configured ? "OpenCV-Vision-v1" : "UNCONFIGURED"
+        ));
+    }
+
     @PostMapping("/verify-face")
     @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<VerifyFaceResult> verifyFace(@Valid @RequestBody VerifyFaceRequest request) {

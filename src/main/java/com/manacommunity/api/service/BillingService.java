@@ -41,6 +41,9 @@ public class BillingService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.service.CanonicalBillingHelper canonicalBillingHelper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     public BillingService(ExpenseRepository expenseRepository,
                           InvoiceRepository invoiceRepository,
                           AppUserRepository appUserRepository) {
@@ -141,7 +144,23 @@ public class BillingService {
                     .status("UNPAID")
                     .build();
 
-            invoiceRepository.save(invoice);
+            Invoice saved = invoiceRepository.save(invoice);
+            if (eventPublisher != null && saved != null && saved.getId() != null
+                    && community != null && community.getId() != null
+                    && gst.total() != null && gst.total().signum() > 0) {
+                eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                        com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                                .communityId(community.getId())
+                                .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.BILLING)
+                                .sourceDocumentType("MAINTENANCE_INVOICE_ISSUED")
+                                .sourceDocumentId(saved.getId())
+                                .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.RECEIVABLE_INVOICE_ISSUED)
+                                .baseAmount(gst.taxableAmount())
+                                .taxAmount(gst.cgst().add(gst.sgst()))
+                                .entryDate(LocalDate.now())
+                                .narration("Expense batch invoice issued: " + invoiceNumber)
+                                .build()));
+            }
             generated++;
 
             // PDF generation/storage is not configured in this service; leave the URL empty

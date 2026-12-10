@@ -15,4 +15,7 @@ public interface KittyPartyContributionRepository extends JpaRepository<KittyPar
     List<KittyPartyContribution> findByCycleIdAndPeriodNumber(Long cycleId, Integer periodNumber);
 
     Optional<KittyPartyContribution> findByCycleIdAndMemberUserIdAndPeriodNumber(Long cycleId, Long memberUserId, Integer periodNumber);
+
+    @org.springframework.data.jpa.repository.Query("SELECT c FROM KittyPartyContribution c WHERE c.cycle.circle.community.id = :communityId")
+    List<KittyPartyContribution> findByCommunityId(@org.springframework.data.repository.query.Param("communityId") Long communityId);
 }

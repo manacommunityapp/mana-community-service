@@ -46,6 +46,12 @@ public class HrContractorWorker {
     @Column(name = "face_embedding_hash", length = 256)
     private String faceEmbeddingHash;
 
+    @Column(name = "embedding_vector_b64", columnDefinition = "TEXT")
+    private String embeddingVectorB64;
+
+    @Column(name = "biometric_enrollment_id")
+    private Long biometricEnrollmentId;
+
     @Column(name = "kyc_verified")
     @Builder.Default
     private Boolean kycVerified = false;

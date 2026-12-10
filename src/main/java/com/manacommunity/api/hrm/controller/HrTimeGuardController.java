@@ -13,9 +13,10 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.List;
 
-/** Attendance irregularities. Nothing is listed unless a check has really recorded it. */
+/** Attendance irregularities and real TimeGuard telemetry stats. */
 @RestController
 @RequestMapping("/api/v1/hr/timeguard")
 @RequiredArgsConstructor
@@ -26,11 +27,42 @@ public class HrTimeGuardController {
     private final HrOrganizationRepository organizations;
     private final LoggedInUserService loggedInUserService;
 
+    public record TimeGuardStats(
+            long totalAnomalies,
+            long criticalOpenCount,
+            long livenessFailures,
+            long quotaExceededCount,
+            long geoJumps,
+            long buddyPunches,
+            long offShiftAttempts,
+            BigDecimal estimatedLossPrevented
+    ) {}
+
     @GetMapping("/{orgId}/anomalies")
     public List<HrTimeGuardAnomaly> getAnomalies(@PathVariable Long orgId,
                                                  @AuthenticationPrincipal UserPrincipal principal) {
         requireOwnOrganisation(orgId, principal);
         return anomalyRepository.findByOrganizationIdOrderByEventTimestampDesc(orgId);
+    }
+
+    @GetMapping("/{orgId}/stats")
+    public TimeGuardStats getStats(@PathVariable Long orgId,
+                                   @AuthenticationPrincipal UserPrincipal principal) {
+        requireOwnOrganisation(orgId, principal);
+        List<HrTimeGuardAnomaly> all = anomalyRepository.findByOrganizationIdOrderByEventTimestampDesc(orgId);
+        long criticalOpen = all.stream()
+                .filter(a -> "CRITICAL".equalsIgnoreCase(a.getSeverity()) && "FLAGGED".equalsIgnoreCase(a.getStatus()))
+                .count();
+        long liveness = all.stream().filter(a -> "FACE_LIVENESS_FAILED".equals(a.getAnomalyType())).count();
+        long quota = all.stream().filter(a -> "AGENCY_QUOTA_EXCEEDED".equals(a.getAnomalyType())).count();
+        long geo = all.stream().filter(a -> "GEO_JUMP".equals(a.getAnomalyType())).count();
+        long buddy = all.stream().filter(a -> "BUDDY_PUNCH_SUSPECTED".equals(a.getAnomalyType())).count();
+        long offShift = all.stream().filter(a -> "OFF_SHIFT_ATTEMPT".equals(a.getAnomalyType())).count();
+        BigDecimal lossPrevented = all.stream()
+                .filter(a -> !"APPROVED_EXCEPTION".equalsIgnoreCase(a.getStatus()))
+                .map(a -> a.getEstimatedLossAmount() != null ? a.getEstimatedLossAmount() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new TimeGuardStats(all.size(), criticalOpen, liveness, quota, geo, buddy, offShift, lossPrevented);
     }
 
     @Data

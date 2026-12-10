@@ -1,13 +1,16 @@
 package com.manacommunity.api.notification.adapter;
 import com.manacommunity.api.notification.entity.NotificationOutbox;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
-@Slf4j
+@Deprecated(forRemoval = true)
 @Component
+@Profile("!prod")
+@ConditionalOnProperty(name = "app.notification.legacy-engine.enabled", havingValue = "true")
 public class SmsChannelAdapter implements ChannelAdapter {
     @Override
     public String send(NotificationOutbox outbox, String title, String body) {
-        log.info("SMS → recipientId={} body={}", outbox.getRecipientId(), body);
-        return "sms-" + outbox.getId();
+        throw new UnsupportedOperationException(
+                "Legacy synthetic SmsChannelAdapter is disabled; use UnifiedNotificationService");
     }
 }

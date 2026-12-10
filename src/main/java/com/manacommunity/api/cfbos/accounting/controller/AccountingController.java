@@ -40,6 +40,27 @@ public class AccountingController {
     @Autowired(required = false)
     private LedgerBackfillService ledgerBackfillService;
 
+    @Autowired(required = false)
+    private CentralAccountingReconciliationService reconciliationService;
+
+    @GetMapping("/reconciliation-report")
+    public ResponseEntity<CentralAccountingReconciliationService.ReconciliationReport> getReconciliationReport(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        Long scoped = com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(reconciliationService.generateReconciliationReport(scoped));
+    }
+
+    @PostMapping("/reconcile")
+    public ResponseEntity<CentralAccountingReconciliationService.ReconcileActionResult> reconcileCommunityAccounting(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
+        permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
+        Long scoped = com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
+        return ResponseEntity.ok(reconciliationService.reconcileCommunity(scoped));
+    }
+
     @PostMapping("/initialize")
     public ResponseEntity<CfbosChartOfAccountsInitializer.InitializationResult> initializeCommunityBooks(
             @AuthenticationPrincipal UserPrincipal principal,

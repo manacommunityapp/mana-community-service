@@ -305,8 +305,37 @@ public class FreshDispatchSettlementService {
         }
         publishFreshSettlementPosting(s, FinancialPostingCommand.PostingType.EXPENSE_INCURRED,
                 "FRESH_VENDOR_SETTLEMENT_APPROVED", "Fresh vendor settlement approved: " + s.getSettlementReference());
+        publishFreshCommissionAndTaxPosting(s);
 
         return toSettlementDto(s);
+    }
+
+    private void publishFreshCommissionAndTaxPosting(FreshVendorSettlement s) {
+        Long communityId = (s.getVendor() != null && s.getVendor().getCommunity() != null)
+                ? s.getVendor().getCommunity().getId() : null;
+        BigDecimal comm = s.getManaCommissionAmount() != null && s.getManaCommissionAmount().signum() > 0
+                ? s.getManaCommissionAmount() : BigDecimal.ZERO;
+        BigDecimal gst = s.getGstOnCommissionAmount() != null && s.getGstOnCommissionAmount().signum() > 0
+                ? s.getGstOnCommissionAmount() : BigDecimal.ZERO;
+        BigDecimal tds = s.getTdsDeductedAmount() != null && s.getTdsDeductedAmount().signum() > 0
+                ? s.getTdsDeductedAmount() : BigDecimal.ZERO;
+        if (eventPublisher == null || communityId == null || s.getId() == null
+                || comm.add(gst).add(tds).signum() <= 0) {
+            return;
+        }
+        eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
+                .communityId(communityId)
+                .sourceModule(SourceModule.MANA_FRESH)
+                .sourceDocumentType("FRESH_VENDOR_SETTLEMENT_COMMISSION")
+                .sourceDocumentId(s.getId())
+                .postingType(FinancialPostingCommand.PostingType.VENDOR_SETTLEMENT_ACCRUED)
+                .baseAmount(BigDecimal.ZERO)
+                .feeAmount(comm)
+                .taxAmount(gst)
+                .withholdingTaxAmount(tds)
+                .entryDate(LocalDate.now())
+                .narration("Fresh settlement commission & statutory taxes: " + s.getSettlementReference())
+                .build()));
     }
 
     @Transactional

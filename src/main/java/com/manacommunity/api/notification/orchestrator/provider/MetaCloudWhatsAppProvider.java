@@ -95,7 +95,7 @@ public class MetaCloudWhatsAppProvider implements WhatsAppProvider {
     }
 
     private WhatsAppTemplateResponse record(WhatsAppTemplateRequest request, String messageId, String error) {
-        String status = messageId != null ? "SENT" : "FAILED";
+        String status = messageId != null ? "ACCEPTED" : "FAILED";
         waLogRepository.save(WhatsAppDeliveryLog.builder()
                 .recipientPhone(request.getRecipientPhone())
                 .templateName(request.getTemplateName())

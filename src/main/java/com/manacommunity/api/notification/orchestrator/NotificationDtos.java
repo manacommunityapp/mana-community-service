@@ -52,6 +52,11 @@ public class NotificationDtos {
         private NotificationCategory category;
         private NotificationPriority priority;
         private List<ChannelDeliveryReport> channelReports;
+        /** True when at least one channel queued or accepted the notification (not confirmed delivered). */
+        private boolean overallAccepted;
+        /** True only when at least one channel has confirmed device delivery. */
+        private boolean deliveryConfirmed;
+        /** Matches {@link #deliveryConfirmed}; provider acceptance alone does not set this true. */
         private boolean overallDelivered;
     }
 

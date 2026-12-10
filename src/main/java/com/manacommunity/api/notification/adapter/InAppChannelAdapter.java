@@ -3,8 +3,13 @@ import com.manacommunity.api.notification.entity.InAppNotification;
 import com.manacommunity.api.notification.entity.NotificationOutbox;
 import com.manacommunity.api.notification.repository.InAppNotificationRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+@Deprecated(forRemoval = true)
 @Component
+@Profile("!prod")
+@ConditionalOnProperty(name = "app.notification.legacy-engine.enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class InAppChannelAdapter implements ChannelAdapter {
     private final InAppNotificationRepository inAppRepository;

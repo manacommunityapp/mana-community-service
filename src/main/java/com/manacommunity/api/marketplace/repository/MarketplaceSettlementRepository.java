@@ -31,4 +31,7 @@ public interface MarketplaceSettlementRepository extends JpaRepository<Marketpla
             "com.manacommunity.api.marketplace.entity.MarketplaceSettlementRecord.SettlementStatus.PENDING_CLEARANCE, " +
             "com.manacommunity.api.marketplace.entity.MarketplaceSettlementRecord.SettlementStatus.SCHEDULED)")
     long countOverduePlatformSettlements(@Param("cutoff") LocalDateTime cutoff);
+
+    @Query("SELECT s FROM MarketplaceSettlementRecord s WHERE s.orderId IN (SELECT o.id FROM MarketOrder o WHERE o.community.id = :communityId)")
+    List<MarketplaceSettlementRecord> findByCommunityId(@Param("communityId") Long communityId);
 }

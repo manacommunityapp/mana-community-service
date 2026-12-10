@@ -40,7 +40,13 @@ public class FinancialPostingCommand {
         /** DR Bank Account (1110) / CR Cash in Hand (1001) — cash deposit to bank */
         CASH_DEPOSITED_TO_BANK,
         /** DR Partner Commission Receivable (1210) / CR Fee Income (4002) — partner cash trips/orders */
-        PARTNER_COMMISSION_ACCRUED
+        PARTNER_COMMISSION_ACCRUED,
+        /** DR Clearing/Expense / CR AP (netPayable) + CR Fee Income (commission) + CR Output GST + CR TDS Payable */
+        VENDOR_SETTLEMENT_ACCRUED,
+        /** DR Social Circle Pool Clearing (1220) / CR Social Circle Member Pool Obligation (2520) */
+        KITTY_CONTRIBUTION_RECORDED,
+        /** DR Social Circle Member Pool Obligation (2520) / CR Social Circle Pool Clearing (1220) */
+        KITTY_PAYOUT_RECORDED
     }
 
     /** Which asset settlement leg receives or pays the funds. Defaults to {@link #BANK}. */
@@ -63,6 +69,8 @@ public class FinancialPostingCommand {
     BigDecimal taxAmount = BigDecimal.ZERO;
     @Builder.Default
     BigDecimal feeAmount = BigDecimal.ZERO;
+    @Builder.Default
+    BigDecimal withholdingTaxAmount = BigDecimal.ZERO;
     LocalDate entryDate;
     String narration;
     Long costCenterId;

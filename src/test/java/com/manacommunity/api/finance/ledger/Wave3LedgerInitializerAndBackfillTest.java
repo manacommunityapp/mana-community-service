@@ -81,7 +81,7 @@ import static org.mockito.Mockito.when;
 class Wave3LedgerInitializerAndBackfillTest {
 
     @Test
-    @DisplayName("CfbosChartOfAccountsInitializer provisions 19 accounts and 12 periods idempotently")
+    @DisplayName("CfbosChartOfAccountsInitializer provisions 25 accounts and 12 periods idempotently")
     void initializerProvisionsAccountsAndPeriodsIdempotently() {
         AccountRepository accountRepo = mock(AccountRepository.class);
         AccountGroupRepository groupRepo = mock(AccountGroupRepository.class);
@@ -114,7 +114,7 @@ class Wave3LedgerInitializerAndBackfillTest {
         CfbosChartOfAccountsInitializer.InitializationResult first = initializer.ensureInitialized(42L);
         assertThat(first.communityId()).isEqualTo(42L);
         assertThat(first.fiscalYearId()).isEqualTo(99L);
-        assertThat(first.accountsCreated()).isEqualTo(21);
+        assertThat(first.accountsCreated()).isEqualTo(25);
         assertThat(first.periodsCreated()).isEqualTo(12);
         verify(periodRepo, times(12)).save(any());
 
