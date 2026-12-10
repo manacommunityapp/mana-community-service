@@ -41,6 +41,9 @@ public class KittyPartyHousieEngine {
     @Autowired(required = false)
     private FlatMembershipRepository flatMembershipRepository;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     @Transactional
     public GameRoomResponse createRoom(Long circleId, AppUser creator, CreateRoomRequest request) {
         authorizationService.assertGameHost(circleId, creator.getId());
@@ -478,7 +481,12 @@ public class KittyPartyHousieEngine {
 
     private void broadcast(Long roomId, Object payload) {
         try {
-            messagingTemplate.convertAndSend("/topic/kitty-games/" + roomId, payload);
+            String dest = "/topic/kitty-games/" + roomId;
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(dest, payload);
+            } else {
+                messagingTemplate.convertAndSend(dest, payload);
+            }
         } catch (Exception e) {
             log.warn("Failed to broadcast STOMP message for room {}", roomId, e);
         }
