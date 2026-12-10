@@ -137,7 +137,15 @@ class ErpP1CanonicalSpineTest {
                         .appAccessStatus("FULL_ACCESS")
                         .build()));
 
-        CanonicalBillingHelper helper = new CanonicalBillingHelper(fmRepo);
+        com.manacommunity.api.finance.office.CommunityBillingSettingsRepository settingsRepo =
+                mock(com.manacommunity.api.finance.office.CommunityBillingSettingsRepository.class);
+        when(settingsRepo.findById(10L)).thenReturn(Optional.of(
+                com.manacommunity.api.finance.office.CommunityBillingSettings.builder()
+                        .communityId(10L)
+                        .gstRegistered(true)
+                        .gstin("29ABCDE1234F1Z5")
+                        .build()));
+        CanonicalBillingHelper helper = new CanonicalBillingHelper(fmRepo, settingsRepo, null);
 
         InvoiceRepository invoiceRepo = mock(InvoiceRepository.class);
         List<Invoice> saved = new ArrayList<>();
