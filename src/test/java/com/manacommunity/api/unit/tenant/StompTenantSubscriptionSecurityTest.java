@@ -311,4 +311,18 @@ class StompTenantSubscriptionSecurityTest {
         assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/conversation/50/typing"), channel)).isNotNull();
         assertThat(interceptor.preSend(createSubscribeMessage(99L, "/topic/conversation/50/typing"), channel)).isNull();
     }
+
+    @Test
+    @DisplayName("User notification topic allows only matching user and conversation edits require membership")
+    void userNotificationTopicAndConversationEditsEnforceOwnership() {
+        when(participantRepository.findByConversationIdAndUserId(50L, 10L))
+                .thenReturn(Optional.of(new com.manacommunity.api.model.ConversationParticipant()));
+        when(participantRepository.findByConversationIdAndUserId(50L, 99L))
+                .thenReturn(Optional.empty());
+
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/user/10/notifications"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(99L, "/topic/user/10/notifications"), channel)).isNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(10L, "/topic/conversation/50/edits"), channel)).isNotNull();
+        assertThat(interceptor.preSend(createSubscribeMessage(99L, "/topic/conversation/50/edits"), channel)).isNull();
+    }
 }

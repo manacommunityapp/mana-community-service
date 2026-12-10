@@ -21,6 +21,9 @@ public class ChatService {
     private final ChatMessageReadReceiptRepository receiptRepository;
     private final ConversationRepository conversationRepository;
     private final SimpMessagingTemplate messagingTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
     @Transactional
     public ChatMessage sendMessage(Long conversationId, Long senderId, MessageType type, String content, Long replyToId) {
         ChatMessage msg = new ChatMessage();
@@ -34,7 +37,12 @@ public class ChatService {
             c.setLastMessageAt(LocalDateTime.now());
             conversationRepository.save(c);
         });
-        messagingTemplate.convertAndSend("/topic/conversation/" + conversationId, msg);
+        String dest = "/topic/conversation/" + conversationId;
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(dest, msg);
+        } else {
+            messagingTemplate.convertAndSend(dest, msg);
+        }
         return msg;
     }
     @Transactional
@@ -44,8 +52,12 @@ public class ChatService {
             receipt.setMessageId(messageId);
             receipt.setUserId(userId);
             receiptRepository.save(receipt);
-            messagingTemplate.convertAndSendToUser(userId.toString(), "/queue/read-receipts",
-                    new ReadReceiptEvent(messageId, userId));
+            ReadReceiptEvent receiptEvent = new ReadReceiptEvent(messageId, userId);
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishToUser(userId.toString(), "/queue/read-receipts", receiptEvent);
+            } else {
+                messagingTemplate.convertAndSendToUser(userId.toString(), "/queue/read-receipts", receiptEvent);
+            }
         }
     }
     @Transactional
@@ -65,7 +77,12 @@ public class ChatService {
                 m.setIsEdited(true);
                 m.setEditedAt(LocalDateTime.now());
                 messageRepository.save(m);
-                messagingTemplate.convertAndSend("/topic/conversation/" + m.getConversationId() + "/edits", m);
+                String editDest = "/topic/conversation/" + m.getConversationId() + "/edits";
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(editDest, m);
+                } else {
+                    messagingTemplate.convertAndSend(editDest, m);
+                }
             }
         });
     }

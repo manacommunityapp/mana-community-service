@@ -40,6 +40,9 @@ public class PlatformOpsService {
     @Autowired(required = false)
     private WebSocketSessionTracker sessionTracker;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     // ─── Full Snapshot ──────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
@@ -335,7 +338,13 @@ public class PlatformOpsService {
             return;
         }
         try {
-            messaging.convertAndSend("/topic/platform/ops", getSnapshot());
+            String opsDest = "/topic/platform/ops";
+            PlatformOpsSnapshot snapshot = getSnapshot();
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(opsDest, snapshot);
+            } else {
+                messaging.convertAndSend(opsDest, snapshot);
+            }
         } catch (Exception e) {
             log.debug("Platform ops broadcast failed: {}", e.getMessage());
         }

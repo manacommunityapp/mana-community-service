@@ -27,6 +27,12 @@ public class TenantRateLimitFilter extends OncePerRequestFilter {
     private final TenantRateLimitService rateLimitService;
 
     @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        return uri != null && (uri.startsWith("/actuator/health") || uri.startsWith("/actuator/info"));
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
 

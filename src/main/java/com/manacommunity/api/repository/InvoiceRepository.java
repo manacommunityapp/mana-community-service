@@ -13,12 +13,17 @@ import java.util.List;
 
 public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"resident", "expense"})
     Page<Invoice> findByCommunityIdOrderByGeneratedAtDesc(Long communityId, Pageable pageable);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"resident", "expense"})
     Page<Invoice> findByCommunityIdAndStatusOrderByGeneratedAtDesc(
             Long communityId, String status, Pageable pageable);
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"resident", "expense"})
     List<Invoice> findByResidentIdOrderByGeneratedAtDesc(Long residentId);
+
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"resident", "expense"})
     Page<Invoice> findByResidentIdOrderByGeneratedAtDesc(Long residentId, Pageable pageable);
 
     List<Invoice> findByExpenseId(Long expenseId);

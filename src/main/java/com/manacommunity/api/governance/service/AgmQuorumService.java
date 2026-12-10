@@ -35,6 +35,9 @@ public class AgmQuorumService {
     private SimpMessagingTemplate messagingTemplate;
 
     @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
+    @Autowired(required = false)
     private com.manacommunity.api.resident.repository.FlatMembershipRepository flatMembershipRepo;
 
     @Autowired(required = false)
@@ -236,9 +239,14 @@ public class AgmQuorumService {
         meetingRepo.save(meeting);
 
         Map<String, Object> payload = toQuorumPayload(meeting);
-        if (messagingTemplate != null) {
+        if (stompRedisPublisher != null || messagingTemplate != null) {
             try {
-                messagingTemplate.convertAndSend("/topic/agm/" + meeting.getId() + "/quorum", payload);
+                String quorumDest = "/topic/agm/" + meeting.getId() + "/quorum";
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(quorumDest, payload);
+                } else {
+                    messagingTemplate.convertAndSend(quorumDest, payload);
+                }
             } catch (Exception ignored) {
                 // Non-fatal if WS broker is unavailable
             }

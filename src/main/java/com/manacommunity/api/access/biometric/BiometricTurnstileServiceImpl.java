@@ -58,6 +58,9 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
     private BiometricEdgeSyncService edgeSyncService;
 
     @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
+    @Autowired(required = false)
     private TrustedBiometricVerifier trustedVerifier;
 
     @Autowired(required = false)
@@ -547,30 +550,36 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
                 .build();
         accessLogRepository.save(accessLog);
 
-        messagingTemplate.convertAndSend(
-                "/topic/community/" + turnstile.getCommunity().getId() + "/turnstile",
-                (Object) Map.of(
-                        "turnstile", turnstile.getTurnstileIdentifier(),
-                        "decision", eval.decision().name(),
-                        "personName", personName,
-                        "personType", personType.name(),
-                        "confidence", match.confidence() != null ? match.confidence() : BigDecimal.ZERO,
-                        "relayUnlock", eval.unlockRelay(),
-                        "timestamp", now.toString()
-                )
+        String turnstileDest = "/topic/community/" + turnstile.getCommunity().getId() + "/turnstile";
+        Map<String, Object> turnstilePayload = Map.of(
+                "turnstile", turnstile.getTurnstileIdentifier(),
+                "decision", eval.decision().name(),
+                "personName", personName,
+                "personType", personType.name(),
+                "confidence", match.confidence() != null ? match.confidence() : BigDecimal.ZERO,
+                "relayUnlock", eval.unlockRelay(),
+                "timestamp", now.toString()
         );
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(turnstileDest, turnstilePayload);
+        } else {
+            messagingTemplate.convertAndSend(turnstileDest, (Object) turnstilePayload);
+        }
 
         if (eval.unlockRelay()) {
-            messagingTemplate.convertAndSend(
-                    "/topic/access/turnstiles/" + turnstile.getTurnstileIdentifier() + "/relay",
-                    (Object) Map.of(
-                            "turnstileIdentifier", turnstile.getTurnstileIdentifier(),
-                            "action", "PULSE_UNLOCK",
-                            "durationMs", turnstile.getRelayUnlockMs() != null ? turnstile.getRelayUnlockMs() : 3000,
-                            "personName", personName,
-                            "timestamp", now.toString()
-                    )
+            String relayDest = "/topic/access/turnstiles/" + turnstile.getTurnstileIdentifier() + "/relay";
+            Map<String, Object> relayPayload = Map.of(
+                    "turnstileIdentifier", turnstile.getTurnstileIdentifier(),
+                    "action", "PULSE_UNLOCK",
+                    "durationMs", turnstile.getRelayUnlockMs() != null ? turnstile.getRelayUnlockMs() : 3000,
+                    "personName", personName,
+                    "timestamp", now.toString()
             );
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(relayDest, relayPayload);
+            } else {
+                messagingTemplate.convertAndSend(relayDest, (Object) relayPayload);
+            }
         }
 
         return VerifyFaceResult.builder()

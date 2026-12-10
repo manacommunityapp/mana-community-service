@@ -55,6 +55,9 @@ public class AnprGateService {
     private final AnprPlateNormalizer normalizer;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     // ── Webhook handler ───────────────────────────────────────────────────────
 
     @Transactional
@@ -247,16 +250,19 @@ public class AnprGateService {
 
     private void pushSecurityAlert(Long communityId, AnprGateEvent event) {
         try {
-            messagingTemplate.convertAndSend(
-                    "/topic/community/" + communityId + "/anpr/alerts",
-                    new AnprSecurityAlert(
-                            event.getId(),
-                            event.getGateId(),
-                            event.getPlateNumber(),
-                            event.getConfidence(),
-                            event.getCreatedAt()
-                    )
+            String anprDest = "/topic/community/" + communityId + "/anpr/alerts";
+            AnprSecurityAlert alertPayload = new AnprSecurityAlert(
+                    event.getId(),
+                    event.getGateId(),
+                    event.getPlateNumber(),
+                    event.getConfidence(),
+                    event.getCreatedAt()
             );
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(anprDest, alertPayload);
+            } else {
+                messagingTemplate.convertAndSend(anprDest, alertPayload);
+            }
         } catch (Exception ex) {
             log.warn("Could not push ANPR WebSocket alert: {}", ex.getMessage());
         }

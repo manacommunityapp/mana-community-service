@@ -76,6 +76,30 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Value("${app.security.mock-auth-enabled:false}")
     private boolean mockAuthEnabled;
 
+    @Value("${app.websocket.relay.enabled:false}")
+    private boolean relayEnabled;
+
+    @Value("${app.websocket.relay.host:localhost}")
+    private String relayHost = "localhost";
+
+    @Value("${app.websocket.relay.port:61613}")
+    private int relayPort = 61613;
+
+    @Value("${app.websocket.relay.client-login:guest}")
+    private String relayClientLogin = "guest";
+
+    @Value("${app.websocket.relay.client-passcode:guest}")
+    private String relayClientPasscode = "guest";
+
+    @Value("${app.websocket.relay.system-login:guest}")
+    private String relaySystemLogin = "guest";
+
+    @Value("${app.websocket.relay.system-passcode:guest}")
+    private String relaySystemPasscode = "guest";
+
+    @Value("${app.websocket.relay.virtual-host:/}")
+    private String relayVirtualHost = "/";
+
     public WebSocketConfig(JwtTokenProvider jwtTokenProvider, Environment environment,
                            StompSubscriptionInterceptor stompSubscriptionInterceptor,
                            StompSecurityChannelInterceptor stompSecurityChannelInterceptor) {
@@ -144,9 +168,23 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
         scheduler.initialize();
         this.heartbeatScheduler = scheduler;
 
-        registry.enableSimpleBroker("/topic", "/queue")
-                .setTaskScheduler(scheduler)
-                .setHeartbeatValue(new long[]{10000L, 10000L});
+        if (relayEnabled) {
+            registry.enableStompBrokerRelay("/topic", "/queue")
+                    .setRelayHost(relayHost)
+                    .setRelayPort(relayPort)
+                    .setClientLogin(relayClientLogin)
+                    .setClientPasscode(relayClientPasscode)
+                    .setSystemLogin(relaySystemLogin)
+                    .setSystemPasscode(relaySystemPasscode)
+                    .setVirtualHost(relayVirtualHost)
+                    .setTaskScheduler(scheduler)
+                    .setSystemHeartbeatSendInterval(10000L)
+                    .setSystemHeartbeatReceiveInterval(10000L);
+        } else {
+            registry.enableSimpleBroker("/topic", "/queue")
+                    .setTaskScheduler(scheduler)
+                    .setHeartbeatValue(new long[]{10000L, 10000L});
+        }
         registry.setApplicationDestinationPrefixes("/app");
         registry.setUserDestinationPrefix("/user");
     }

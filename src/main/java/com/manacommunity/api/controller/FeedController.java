@@ -30,19 +30,25 @@ public class FeedController {
     private final EngagementService engagementService;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     private void publishFeedChange(AppUser user, String action, Long entityId) {
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         if (communityId == null) return;
-        messagingTemplate.convertAndSend(
-                "/topic/community/" + communityId + "/feed",
-                Map.of(
-                        "module", "FEED",
-                        "action", action,
-                        "communityId", communityId,
-                        "entityId", entityId,
-                        "timestamp", Instant.now().toString()
-                )
+        String dest = "/topic/community/" + communityId + "/feed";
+        Map<String, Object> payload = Map.of(
+                "module", "FEED",
+                "action", action,
+                "communityId", communityId,
+                "entityId", entityId,
+                "timestamp", Instant.now().toString()
         );
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(dest, payload);
+        } else {
+            messagingTemplate.convertAndSend(dest, payload);
+        }
     }
 
     @GetMapping({"", "/stream"})

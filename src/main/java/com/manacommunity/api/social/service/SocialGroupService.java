@@ -40,6 +40,9 @@ public class SocialGroupService {
     private final GroupExpenseSplitRepository splitRepo;
     private final SimpMessagingTemplate ws;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     @Autowired(required = false)
     private AppUserRepository userRepo;
 
@@ -237,7 +240,12 @@ public class SocialGroupService {
         payload.put("content", content);
         payload.put("type", msg.getMessageType());
         payload.put("sentAt", msg.getSentAt().toString());
-        ws.convertAndSend("/topic/groups/" + groupId + "/messages", payload);
+        String groupDest = "/topic/groups/" + groupId + "/messages";
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(groupDest, payload);
+        } else {
+            ws.convertAndSend(groupDest, payload);
+        }
         return msg;
     }
 

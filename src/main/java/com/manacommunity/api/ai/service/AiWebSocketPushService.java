@@ -30,6 +30,9 @@ public class AiWebSocketPushService {
 
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     /** Payload sent over the WebSocket to the client. */
     public record PushEvent(
             String type,        // MATCH_REMINDER, SCHEDULE_UPDATE, AI_ALERT, etc.
@@ -53,7 +56,11 @@ public class AiWebSocketPushService {
      */
     public void pushToUser(Long userId, PushEvent event) {
         String destination = "/topic/notifications/" + userId;
-        messagingTemplate.convertAndSend(destination, event);
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(destination, event);
+        } else {
+            messagingTemplate.convertAndSend(destination, event);
+        }
         log.debug("WebSocket push to user {}: type={}, title='{}'", userId, event.type(), event.title());
     }
 

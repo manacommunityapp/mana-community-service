@@ -32,6 +32,9 @@ public class GateHardwareDispatcher {
     private final SecurityAlertRepository securityAlertRepository;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     private final Map<HardwareType, GateHardwareAdapter> adapterMap = new EnumMap<>(HardwareType.class);
 
     @PostConstruct
@@ -105,10 +108,12 @@ public class GateHardwareDispatcher {
 
     private void broadcastEvent(Long communityId, GateEvent event) {
         try {
-            messagingTemplate.convertAndSend(
-                    "/topic/community/" + communityId + "/gate/events",
-                    event
-            );
+            String dest = "/topic/community/" + communityId + "/gate/events";
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(dest, event);
+            } else {
+                messagingTemplate.convertAndSend(dest, event);
+            }
         } catch (Exception e) {
             log.warn("Failed to broadcast gate event {} via STOMP: {}", event.getId(), e.getMessage());
         }
@@ -128,10 +133,12 @@ public class GateHardwareDispatcher {
         alert = securityAlertRepository.save(alert);
 
         try {
-            messagingTemplate.convertAndSend(
-                    "/topic/community/" + communityId + "/gate/alerts",
-                    alert
-            );
+            String dest = "/topic/community/" + communityId + "/gate/alerts";
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(dest, alert);
+            } else {
+                messagingTemplate.convertAndSend(dest, alert);
+            }
         } catch (Exception e) {
             log.warn("Failed to broadcast security alert {} via STOMP: {}", alert.getId(), e.getMessage());
         }

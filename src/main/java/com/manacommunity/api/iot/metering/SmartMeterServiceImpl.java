@@ -54,6 +54,9 @@ public class SmartMeterServiceImpl implements SmartMeterService {
     @Autowired(required = false)
     private FlatMembershipRepository flatMembershipRepository;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     @Override
     @Transactional
     public SmartMeterDto registerMeter(RegisterMeterRequest request) {
@@ -118,18 +121,21 @@ public class SmartMeterServiceImpl implements SmartMeterService {
         meterRepository.save(meter);
 
         // Broadcast real-time telemetry update over WebSocket
-        messagingTemplate.convertAndSend(
-                "/topic/community/" + meter.getCommunity().getId() + "/metering",
-                (Object) Map.of(
-                        "meterSerial", meter.getMeterSerialNumber(),
-                        "unitNumber", meter.getUnitNumber() != null ? meter.getUnitNumber() : "",
-                        "type", meter.getMeterType().name(),
-                        "lastReading", meter.getLastReading(),
-                        "delta", analysis.deltaConsumed(),
-                        "status", meter.getStatus().name(),
-                        "leak", meter.getLeakDetected()
-                )
+        String meteringDest = "/topic/community/" + meter.getCommunity().getId() + "/metering";
+        Map<String, Object> meteringPayload = Map.of(
+                "meterSerial", meter.getMeterSerialNumber(),
+                "unitNumber", meter.getUnitNumber() != null ? meter.getUnitNumber() : "",
+                "type", meter.getMeterType().name(),
+                "lastReading", meter.getLastReading(),
+                "delta", analysis.deltaConsumed(),
+                "status", meter.getStatus().name(),
+                "leak", meter.getLeakDetected()
         );
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(meteringDest, meteringPayload);
+        } else {
+            messagingTemplate.convertAndSend(meteringDest, (Object) meteringPayload);
+        }
 
         return IngestTelemetryResult.builder()
                 .meterSerialNumber(meter.getMeterSerialNumber())

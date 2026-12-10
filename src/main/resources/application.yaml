@@ -225,6 +225,16 @@ management:
 
 # ── Application-level email notification settings ───────────────────────
 app:
+  websocket:
+    relay:
+      enabled: ${WS_RELAY_ENABLED:false}
+      host: ${WS_RELAY_HOST:localhost}
+      port: ${WS_RELAY_PORT:61613}
+      client-login: ${WS_RELAY_CLIENT_LOGIN:guest}
+      client-passcode: ${WS_RELAY_CLIENT_PASSCODE:guest}
+      system-login: ${WS_RELAY_SYSTEM_LOGIN:guest}
+      system-passcode: ${WS_RELAY_SYSTEM_PASSCODE:guest}
+      virtual-host: ${WS_RELAY_VIRTUAL_HOST:/}
   audit:
     hmac-secret: ${APP_AUDIT_HMAC_SECRET:mana-audit-tamper-resistant-immutable-secret-key-2026}
   flyway:

@@ -1,0 +1,605 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">
+  <hashTree>
+    <TestPlan guiclass="TestPlanGui" testclass="TestPlan" testname="Mana Community Real-Backend End-to-End Load &amp; STOMP WebSocket Plan" enabled="true">
+      <stringProp name="TestPlan.comments">Targets the real Spring Boot backend (REST + Hibernate + Redis + STOMP /ws). Covers Auth, Notification Dispatch &amp; Live STOMP Delivery, Billing, Visitor Gate, and Concurrent Amenity Booking.</stringProp>
+      <boolProp name="TestPlan.functional_mode">false</boolProp>
+      <boolProp name="TestPlan.tearDown_on_shutdown">true</boolProp>
+      <boolProp name="TestPlan.serialize_threadgroups">false</boolProp>
+      <elementProp name="TestPlan.user_defined_variables" elementType="Arguments" guiclass="ArgumentsPanel" testclass="Arguments" testname="User Defined Variables" enabled="true">
+        <collectionProp name="Arguments.arguments">
+          <elementProp name="HOST" elementType="Argument">
+            <stringProp name="Argument.name">HOST</stringProp>
+            <stringProp name="Argument.value">${__P(host,127.0.0.1)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="API_PORT" elementType="Argument">
+            <stringProp name="Argument.name">API_PORT</stringProp>
+            <stringProp name="Argument.value">${__P(api_port,8085)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="PROTOCOL" elementType="Argument">
+            <stringProp name="Argument.name">PROTOCOL</stringProp>
+            <stringProp name="Argument.value">${__P(protocol,http)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="WS_PROTOCOL" elementType="Argument">
+            <stringProp name="Argument.name">WS_PROTOCOL</stringProp>
+            <stringProp name="Argument.value">${__P(ws_protocol,ws)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="THREADS" elementType="Argument">
+            <stringProp name="Argument.name">THREADS</stringProp>
+            <stringProp name="Argument.value">${__P(threads,20)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="BOOKING_THREADS" elementType="Argument">
+            <stringProp name="Argument.name">BOOKING_THREADS</stringProp>
+            <stringProp name="Argument.value">${__P(booking_threads,50)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="WS_THREADS" elementType="Argument">
+            <stringProp name="Argument.name">WS_THREADS</stringProp>
+            <stringProp name="Argument.value">${__P(ws_threads,25)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="RAMPUP" elementType="Argument">
+            <stringProp name="Argument.name">RAMPUP</stringProp>
+            <stringProp name="Argument.value">${__P(rampup,3)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="LOOP_COUNT" elementType="Argument">
+            <stringProp name="Argument.name">LOOP_COUNT</stringProp>
+            <stringProp name="Argument.value">${__P(loop_count,5)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="USER_ID" elementType="Argument">
+            <stringProp name="Argument.name">USER_ID</stringProp>
+            <stringProp name="Argument.value">${__P(user_id,1)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="COMMUNITY_ID" elementType="Argument">
+            <stringProp name="Argument.name">COMMUNITY_ID</stringProp>
+            <stringProp name="Argument.value">${__P(community_id,1)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="FACILITY_ID" elementType="Argument">
+            <stringProp name="Argument.name">FACILITY_ID</stringProp>
+            <stringProp name="Argument.value">${__P(facility_id,1)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="SLOT_ID" elementType="Argument">
+            <stringProp name="Argument.name">SLOT_ID</stringProp>
+            <stringProp name="Argument.value">${__P(slot_id,1)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="BOOKING_DATE" elementType="Argument">
+            <stringProp name="Argument.name">BOOKING_DATE</stringProp>
+            <stringProp name="Argument.value">${__P(booking_date,2026-12-11)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="AUTH_TOKEN" elementType="Argument">
+            <stringProp name="Argument.name">AUTH_TOKEN</stringProp>
+            <stringProp name="Argument.value">${__P(auth_token,)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="LOGIN_EMAIL" elementType="Argument">
+            <stringProp name="Argument.name">LOGIN_EMAIL</stringProp>
+            <stringProp name="Argument.value">${__P(login_email,perfadmin@manacommunity.com)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="LOGIN_PASSWORD" elementType="Argument">
+            <stringProp name="Argument.name">LOGIN_PASSWORD</stringProp>
+            <stringProp name="Argument.value">${__P(login_password,Password123!)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+          <elementProp name="USERS_CSV" elementType="Argument">
+            <stringProp name="Argument.name">USERS_CSV</stringProp>
+            <stringProp name="Argument.value">${__P(users_csv,)}</stringProp>
+            <stringProp name="Argument.metadata">=</stringProp>
+          </elementProp>
+        </collectionProp>
+      </elementProp>
+      <stringProp name="TestPlan.user_define_classpath"></stringProp>
+    </TestPlan>
+    <hashTree>
+      <ConfigTestElement guiclass="HttpDefaultsGui" testclass="ConfigTestElement" testname="HTTP Request Defaults" enabled="true">
+        <elementProp name="HTTPsampler.Arguments" elementType="Arguments" guiclass="HTTPArgumentsPanel" testclass="Arguments" testname="User Defined Variables" enabled="true">
+          <collectionProp name="Arguments.arguments"/>
+        </elementProp>
+        <stringProp name="HTTPSampler.domain">${HOST}</stringProp>
+        <stringProp name="HTTPSampler.port">${API_PORT}</stringProp>
+        <stringProp name="HTTPSampler.protocol">${PROTOCOL}</stringProp>
+        <stringProp name="HTTPSampler.contentEncoding">UTF-8</stringProp>
+        <stringProp name="HTTPSampler.connect_timeout">5000</stringProp>
+        <stringProp name="HTTPSampler.response_timeout">15000</stringProp>
+      </ConfigTestElement>
+      <hashTree/>
+
+      <HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="Default JSON &amp; JWT Headers" enabled="true">
+        <collectionProp name="HeaderManager.headers">
+          <elementProp name="Content-Type" elementType="Header">
+            <stringProp name="Header.name">Content-Type</stringProp>
+            <stringProp name="Header.value">application/json</stringProp>
+          </elementProp>
+          <elementProp name="Accept" elementType="Header">
+            <stringProp name="Header.name">Accept</stringProp>
+            <stringProp name="Header.value">application/json</stringProp>
+          </elementProp>
+          <elementProp name="Authorization" elementType="Header">
+            <stringProp name="Header.name">Authorization</stringProp>
+            <stringProp name="Header.value">Bearer ${__P(runtime_jwt,${AUTH_TOKEN})}</stringProp>
+          </elementProp>
+          <elementProp name="X-Community-ID" elementType="Header">
+            <stringProp name="Header.name">X-Community-ID</stringProp>
+            <stringProp name="Header.value">${COMMUNITY_ID}</stringProp>
+          </elementProp>
+        </collectionProp>
+      </HeaderManager>
+      <hashTree/>
+
+      <!-- Setup Thread Group: Real Login + Load Optional Per-Thread Resident JWT Pool -->
+      <SetupThreadGroup guiclass="SetupThreadGroupGui" testclass="SetupThreadGroup" testname="Setup: Auth Login &amp; Resident Pool" enabled="true">
+        <stringProp name="ThreadGroup.on_sample_error">stoptest</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller" enabled="true">
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+          <stringProp name="LoopController.loops">1</stringProp>
+        </elementProp>
+        <stringProp name="ThreadGroup.num_threads">1</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">1</stringProp>
+      </SetupThreadGroup>
+      <hashTree>
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Setup: POST /api/auth/login" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/auth/login</stringProp>
+          <stringProp name="HTTPSampler.method">POST</stringProp>
+          <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+          <elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+            <collectionProp name="Arguments.arguments">
+              <elementProp name="" elementType="HTTPArgument">
+                <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                <stringProp name="Argument.value">{"identifier":"${LOGIN_EMAIL}","password":"${LOGIN_PASSWORD}"}</stringProp>
+                <stringProp name="Argument.metadata">=</stringProp>
+              </elementProp>
+            </collectionProp>
+          </elementProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="Assert Login 200" enabled="true">
+            <collectionProp name="Asserion.test_strings">
+              <stringProp name="49586">200</stringProp>
+            </collectionProp>
+            <stringProp name="Assertion.test_field">Assertion.response_code</stringProp>
+            <intProp name="Assertion.test_type">8</intProp>
+          </ResponseAssertion>
+          <hashTree/>
+          <JSR223PostProcessor guiclass="TestBeanGUI" testclass="JSR223PostProcessor" testname="Extract JWT &amp; Load Resident Pool" enabled="true">
+            <stringProp name="scriptLanguage">groovy</stringProp>
+            <stringProp name="script"><![CDATA[
+import groovy.json.JsonSlurper
+
+def body = prev.getResponseDataAsString()
+def json = new JsonSlurper().parseText(body)
+def token = json.token ?: props.get("auth_token")
+if (!token) {
+    throw new IllegalStateException("Login response did not include JWT token: " + body)
+}
+props.put("runtime_jwt", token.toString())
+if (json.userId != null) {
+    props.put("runtime_user_id", json.userId.toString())
+}
+
+def csvPath = vars.get("USERS_CSV") ?: props.get("users_csv")
+def usersList = []
+if (csvPath) {
+    def f = new File(csvPath)
+    if (f.exists()) {
+        f.eachLine { line ->
+            def trimmed = line?.trim()
+            if (trimmed && !trimmed.startsWith("userId,")) {
+                def parts = trimmed.split(",", 3)
+                if (parts.length >= 2) {
+                    usersList.add([
+                        userId: parts[0].trim(),
+                        token: parts[1].trim(),
+                        flatNo: parts.length >= 3 ? parts[2].trim() : "A-101"
+                    ])
+                }
+            }
+        }
+    }
+}
+props.put("user_pool", usersList)
+log.info("Loaded runtime_jwt and resident user pool size=" + usersList.size())
+            ]]></stringProp>
+          </JSR223PostProcessor>
+          <hashTree/>
+        </hashTree>
+      </hashTree>
+
+      <!-- Tier 1: Core Health, Communities & Notification Pipeline -->
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Tier 1: Core API &amp; Notifications Pipeline" enabled="true">
+        <stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller" enabled="true">
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+          <stringProp name="LoopController.loops">${LOOP_COUNT}</stringProp>
+        </elementProp>
+        <stringProp name="ThreadGroup.num_threads">${THREADS}</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">${RAMPUP}</stringProp>
+      </ThreadGroup>
+      <hashTree>
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="API: GET /actuator/health" enabled="true">
+          <stringProp name="HTTPSampler.path">/actuator/health</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="API: GET /api/communities" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/communities</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Notifications: GET /api/notifications/summary" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/notifications/summary?page=0&amp;size=20</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Notifications: GET /api/notifications/unread-count" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/notifications/unread-count</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Notifications: POST /api/notifications/orchestrator/dispatch (IN_APP)" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/notifications/orchestrator/dispatch</stringProp>
+          <stringProp name="HTTPSampler.method">POST</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+          <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+          <elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+            <collectionProp name="Arguments.arguments">
+              <elementProp name="" elementType="HTTPArgument">
+                <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                <stringProp name="Argument.value">{"recipientUserId":${__P(runtime_user_id,${USER_ID})},"category":"GENERAL","priority":"NORMAL","strategy":"PREFERENCE_BASED","explicitChannels":["IN_APP"],"title":"Load Notification","body":"Redis STOMP fanout pipeline check"}</stringProp>
+                <stringProp name="Argument.metadata">=</stringProp>
+              </elementProp>
+            </collectionProp>
+          </elementProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+      </hashTree>
+
+      <!-- Tier 2: Billing & Monthly Invoice Reads -->
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Tier 2: Billing &amp; Invoices" enabled="true">
+        <stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller" enabled="true">
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+          <stringProp name="LoopController.loops">${LOOP_COUNT}</stringProp>
+        </elementProp>
+        <stringProp name="ThreadGroup.num_threads">${THREADS}</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">${RAMPUP}</stringProp>
+      </ThreadGroup>
+      <hashTree>
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Billing: GET /api/billing/invoices" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/billing/invoices?page=0&amp;size=20</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Billing: GET /api/billing/invoices/my" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/billing/invoices/my?page=0&amp;size=20</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Billing: GET /api/billing/gst-preview" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/billing/gst-preview?amount=2500.00</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+      </hashTree>
+
+      <!-- Tier 3: Gate Operations & Visitor Passes -->
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Tier 3: Morning Gate &amp; Visitor Passes" enabled="true">
+        <stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller" enabled="true">
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+          <stringProp name="LoopController.loops">${LOOP_COUNT}</stringProp>
+        </elementProp>
+        <stringProp name="ThreadGroup.num_threads">${THREADS}</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">${RAMPUP}</stringProp>
+      </ThreadGroup>
+      <hashTree>
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Gate: POST /api/visitors" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/visitors</stringProp>
+          <stringProp name="HTTPSampler.method">POST</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+          <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+          <elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+            <collectionProp name="Arguments.arguments">
+              <elementProp name="" elementType="HTTPArgument">
+                <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                <stringProp name="Argument.value">{"visitorName":"Perf Visitor ${__threadNum}","visitorPhone":"98${__Random(10000000,99999999)}","purpose":"GATE_LOAD_TEST","passType":"GUEST","flatNumber":"A-101","idempotencyKey":"gate-${__UUID()}"}</stringProp>
+                <stringProp name="Argument.metadata">=</stringProp>
+              </elementProp>
+            </collectionProp>
+          </elementProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="201 Created" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49587">201</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Gate: GET /api/visitors/active" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/visitors/active</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Gate: GET /api/visitors/today" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/visitors/today</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+      </hashTree>
+
+      <!-- Tier 4: Booking Engine Concurrent Contention -->
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Tier 4: Booking Engine Concurrency" enabled="true">
+        <stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller" enabled="true">
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+          <stringProp name="LoopController.loops">1</stringProp>
+        </elementProp>
+        <stringProp name="ThreadGroup.num_threads">${BOOKING_THREADS}</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">2</stringProp>
+      </ThreadGroup>
+      <hashTree>
+        <JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Bind Distinct Resident Token" enabled="true">
+          <stringProp name="scriptLanguage">groovy</stringProp>
+          <stringProp name="script"><![CDATA[
+def pool = props.get("user_pool")
+if (pool && pool.size() > 0) {
+    def entry = pool[ctx.getThreadNum() % pool.size()]
+    vars.put("THREAD_TOKEN", entry.token)
+    vars.put("THREAD_FLAT", entry.flatNo)
+} else {
+    vars.put("THREAD_TOKEN", props.get("runtime_jwt") ?: vars.get("AUTH_TOKEN"))
+    vars.put("THREAD_FLAT", "T-" + (ctx.getThreadNum() + 1))
+}
+          ]]></stringProp>
+        </JSR223PreProcessor>
+        <hashTree/>
+
+        <HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="Per-User Booking Auth Header" enabled="true">
+          <collectionProp name="HeaderManager.headers">
+            <elementProp name="Authorization" elementType="Header">
+              <stringProp name="Header.name">Authorization</stringProp>
+              <stringProp name="Header.value">Bearer ${THREAD_TOKEN}</stringProp>
+            </elementProp>
+          </collectionProp>
+        </HeaderManager>
+        <hashTree/>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Booking: GET /api/amenity-booking/slots" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/amenity-booking/slots/${FACILITY_ID}?date=${BOOKING_DATE}</stringProp>
+          <stringProp name="HTTPSampler.method">GET</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <ResponseAssertion guiclass="AssertionGui" testclass="ResponseAssertion" testname="200 OK" enabled="true"><collectionProp name="Asserion.test_strings"><stringProp name="49586">200</stringProp></collectionProp><stringProp name="Assertion.test_field">Assertion.response_code</stringProp><intProp name="Assertion.test_type">8</intProp></ResponseAssertion>
+          <hashTree/>
+        </hashTree>
+
+        <SyncTimer guiclass="TestBeanGUI" testclass="SyncTimer" testname="Synchronizing Timer (Concurrent Contention)" enabled="true">
+          <intProp name="groupSize">0</intProp>
+          <longProp name="timeoutInMs">10000</longProp>
+        </SyncTimer>
+        <hashTree/>
+
+        <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="Booking: POST /api/amenity-booking/book/${SLOT_ID}" enabled="true">
+          <stringProp name="HTTPSampler.path">/api/amenity-booking/book/${SLOT_ID}</stringProp>
+          <stringProp name="HTTPSampler.method">POST</stringProp>
+          <boolProp name="HTTPSampler.use_keepalive">true</boolProp>
+          <boolProp name="HTTPSampler.postBodyRaw">true</boolProp>
+          <elementProp name="HTTPsampler.Arguments" elementType="Arguments">
+            <collectionProp name="Arguments.arguments">
+              <elementProp name="" elementType="HTTPArgument">
+                <boolProp name="HTTPArgument.always_encode">false</boolProp>
+                <stringProp name="Argument.value">{"flatNo":"${THREAD_FLAT}"}</stringProp>
+                <stringProp name="Argument.metadata">=</stringProp>
+              </elementProp>
+            </collectionProp>
+          </elementProp>
+        </HTTPSamplerProxy>
+        <hashTree>
+          <JSR223Assertion guiclass="TestBeanGUI" testclass="JSR223Assertion" testname="Assert 200 JSON &amp; Zero 5xx" enabled="true">
+            <stringProp name="scriptLanguage">groovy</stringProp>
+            <stringProp name="script"><![CDATA[
+import groovy.json.JsonSlurper
+def code = SampleResult.getResponseCode()
+if (code != "200") {
+    AssertionResult.setFailure(true)
+    AssertionResult.setFailureMessage("Expected HTTP 200 BookingResult (success true/false), got HTTP " + code + ": " + SampleResult.getResponseDataAsString())
+    return
+}
+def json = new JsonSlurper().parseText(SampleResult.getResponseDataAsString())
+if (!(json.success instanceof Boolean)) {
+    AssertionResult.setFailure(true)
+    AssertionResult.setFailureMessage("Missing boolean success field in booking response: " + SampleResult.getResponseDataAsString())
+}
+            ]]></stringProp>
+          </JSR223Assertion>
+          <hashTree/>
+        </hashTree>
+      </hashTree>
+
+      <!-- Tier 5: Live WebSocket / STOMP + Redis Pub/Sub Delivery -->
+      <ThreadGroup guiclass="ThreadGroupGui" testclass="ThreadGroup" testname="Tier 5: Live WebSocket STOMP &amp; Redis Pub/Sub Fanout" enabled="true">
+        <stringProp name="ThreadGroup.on_sample_error">continue</stringProp>
+        <elementProp name="ThreadGroup.main_controller" elementType="LoopController" guiclass="LoopControlPanel" testclass="LoopController" testname="Loop Controller" enabled="true">
+          <boolProp name="LoopController.continue_forever">false</boolProp>
+          <stringProp name="LoopController.loops">1</stringProp>
+        </elementProp>
+        <stringProp name="ThreadGroup.num_threads">${WS_THREADS}</stringProp>
+        <stringProp name="ThreadGroup.ramp_time">2</stringProp>
+      </ThreadGroup>
+      <hashTree>
+        <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="WS+STOMP: Connect, Subscribe, Dispatch &amp; Receive" enabled="true">
+          <stringProp name="scriptLanguage">groovy</stringProp>
+          <stringProp name="script"><![CDATA[
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.WebSocket
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import groovy.json.JsonOutput
+
+def host = vars.get("HOST") ?: "127.0.0.1"
+def port = vars.get("API_PORT") ?: "8085"
+def wsProto = vars.get("WS_PROTOCOL") ?: "ws"
+def httpProto = vars.get("PROTOCOL") ?: "http"
+def adminJwt = props.get("runtime_jwt") ?: vars.get("AUTH_TOKEN")
+
+def pool = props.get("user_pool")
+def idx = ctx.getThreadNum()
+def targetUserId = (props.get("runtime_user_id") ?: vars.get("USER_ID") ?: "1").toString()
+def userJwt = adminJwt
+if (pool && pool.size() > 0) {
+    def entry = pool[idx % pool.size()]
+    targetUserId = entry.userId.toString()
+    userJwt = entry.token.toString()
+}
+
+def marker = "WS-REDIS-PING-" + idx + "-" + System.nanoTime()
+def connectedLatch = new CountDownLatch(1)
+def messageLatch = new CountDownLatch(1)
+def receivedBody = new StringBuilder()
+def buffer = new StringBuilder()
+
+def client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+def listener = new WebSocket.Listener() {
+    @Override
+    CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
+        synchronized (buffer) {
+            buffer.append(data)
+            if (last) {
+                def frame = buffer.toString()
+                buffer.setLength(0)
+                if (frame.startsWith("CONNECTED")) {
+                    connectedLatch.countDown()
+                } else if (frame.startsWith("MESSAGE") && frame.contains(marker)) {
+                    receivedBody.append(frame)
+                    messageLatch.countDown()
+                }
+            }
+        }
+        webSocket.request(1)
+        return null
+    }
+}
+
+def startMs = System.currentTimeMillis()
+WebSocket ws = client.newWebSocketBuilder()
+    .header("Authorization", "Bearer " + userJwt)
+    .connectTimeout(Duration.ofSeconds(5))
+    .buildAsync(URI.create(wsProto + "://" + host + ":" + port + "/ws"), listener)
+    .get(6, TimeUnit.SECONDS)
+
+try {
+    String connectFrame = "CONNECT\naccept-version:1.2,1.1\nAuthorization:Bearer " + userJwt + "\n\n\u0000"
+    ws.sendText(connectFrame, true).get(3, TimeUnit.SECONDS)
+    if (!connectedLatch.await(5, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("Timed out waiting for STOMP CONNECTED frame for user=" + targetUserId)
+    }
+
+    String dest = "/topic/user/" + targetUserId + "/notifications"
+    String subFrame = "SUBSCRIBE\nid:sub-" + idx + "\ndestination:" + dest + "\n\n\u0000"
+    ws.sendText(subFrame, true).get(3, TimeUnit.SECONDS)
+    Thread.sleep(150)
+
+    def payloadJson = JsonOutput.toJson([
+        recipientUserId: Long.parseLong(targetUserId),
+        category: "GENERAL",
+        priority: "NORMAL",
+        strategy: "PREFERENCE_BASED",
+        explicitChannels: ["IN_APP"],
+        title: marker,
+        body: "Live Redis Pub/Sub STOMP verification"
+    ])
+    def dispatchReq = HttpRequest.newBuilder()
+        .uri(URI.create(httpProto + "://" + host + ":" + port + "/api/notifications/orchestrator/dispatch"))
+        .header("Content-Type", "application/json")
+        .header("Authorization", "Bearer " + adminJwt)
+        .POST(HttpRequest.BodyPublishers.ofString(payloadJson))
+        .timeout(Duration.ofSeconds(5))
+        .build()
+    def dispatchResp = client.send(dispatchReq, HttpResponse.BodyHandlers.ofString())
+    if (dispatchResp.statusCode() != 200) {
+        throw new IllegalStateException("Notification dispatch returned HTTP " + dispatchResp.statusCode() + ": " + dispatchResp.body())
+    }
+
+    if (!messageLatch.await(8, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("STOMP subscriber did not receive Redis-bridged notification for " + dest + " within 8s")
+    }
+
+    String disconnectFrame = "DISCONNECT\nreceipt:bye-" + idx + "\n\n\u0000"
+    ws.sendText(disconnectFrame, true).get(2, TimeUnit.SECONDS)
+} finally {
+    try { ws.sendClose(WebSocket.NORMAL_CLOSURE, "done").get(2, TimeUnit.SECONDS) } catch (Exception ignored) {}
+}
+
+SampleResult.setSuccessful(true)
+SampleResult.setResponseCode("200")
+SampleResult.setResponseData(receivedBody.toString(), "UTF-8")
+SampleResult.setResponseMessage("OK (end-to-end STOMP Redis delivery in " + (System.currentTimeMillis() - startMs) + "ms)")
+          ]]></stringProp>
+        </JSR223Sampler>
+        <hashTree/>
+      </hashTree>
+    </hashTree>
+  </hashTree>
+</jmeterTestPlan>

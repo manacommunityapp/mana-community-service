@@ -53,6 +53,9 @@ public class IoTMeshService {
     @Autowired(required = false)
     private StringRedisTemplate redisTemplate;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     private static String sensorReadingKey(Long communityId, Long sensorId) {
         String scope = communityId != null ? String.valueOf(communityId) : "global";
         return "iot:comm:" + scope + ":sensor:" + sensorId + LAST_READING_KEY_SUFFIX;
@@ -308,10 +311,17 @@ public class IoTMeshService {
 
     public void broadcastEmergency(Long communityId, String message, String severity) {
         log.warn("EMERGENCY broadcast communityId={} severity={}: {}", communityId, severity, message);
-        ws.convertAndSend(
-                "/topic/emergency/" + communityId,
-                Map.of("type", "EMERGENCY", "message", message, "severity", severity,
-                       "broadcastAt", Instant.now().toString())
+        String dest = "/topic/emergency/" + communityId;
+        Map<String, Object> payload = Map.of(
+                "type", "EMERGENCY",
+                "message", message,
+                "severity", severity,
+                "broadcastAt", Instant.now().toString()
         );
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(dest, payload);
+        } else {
+            ws.convertAndSend(dest, payload);
+        }
     }
 }

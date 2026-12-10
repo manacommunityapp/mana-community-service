@@ -41,6 +41,9 @@ public class SosIncidentService {
     private final SosSlaEngine slaEngine;
     private final GateLockdownEngine lockdownEngine;
     private final SimpMessagingTemplate messagingTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
     private final ApplicationEventPublisher events;
 
     // ── Panic Trigger & Response Lifecycle ───────────────────────────────────
@@ -302,7 +305,12 @@ public class SosIncidentService {
                     incident.getTriggeredAt()
             );
 
-            messagingTemplate.convertAndSend("/topic/community/" + communityId + "/emergency/sos", alert);
+            String sosDest = "/topic/community/" + communityId + "/emergency/sos";
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(sosDest, alert);
+            } else {
+                messagingTemplate.convertAndSend(sosDest, alert);
+            }
         } catch (Exception ex) {
             log.warn("Could not broadcast SOS WebSocket alert: {}", ex.getMessage());
         }

@@ -57,6 +57,9 @@ public class CompactSosAndEvacuationService {
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     public void setMessagingTemplate(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
     }
@@ -222,8 +225,13 @@ public class CompactSosAndEvacuationService {
             sirenFrame.put("wakeLockRequired", true);
             sirenFrame.put("loopSirenUntilAck", true);
             sirenFrame.put("ingestChannel", channel);
+            String criticalDest = "/topic/community/" + community.getId() + "/sos/critical";
             try {
-                messagingTemplate.convertAndSend("/topic/community/" + community.getId() + "/sos/critical", (Object) sirenFrame);
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(criticalDest, sirenFrame);
+                } else if (messagingTemplate != null) {
+                    messagingTemplate.convertAndSend(criticalDest, (Object) sirenFrame);
+                }
             } catch (Exception ignored) {
                 // Non-fatal in test/disconnected broker mode
             }
@@ -348,18 +356,22 @@ public class CompactSosAndEvacuationService {
                     .build()));
         }
 
-        if (messagingTemplate != null) {
+        if (stompRedisPublisher != null || messagingTemplate != null) {
             try {
-                messagingTemplate.convertAndSend(
-                        "/topic/community/" + communityId + "/evacuation/" + normTower,
-                        (Object) Map.of(
-                                "broadcastId", broadcast.getId(),
-                                "towerBlock", normTower,
-                                "emergencyType", broadcast.getEmergencyType(),
-                                "message", message,
-                                "assemblyPoint", broadcast.getAssemblyPoint(),
-                                "totalAlerted", savedRoster.size()
-                        ));
+                String evacDest = "/topic/community/" + communityId + "/evacuation/" + normTower;
+                Map<String, Object> evacPayload = Map.of(
+                        "broadcastId", broadcast.getId(),
+                        "towerBlock", normTower,
+                        "emergencyType", broadcast.getEmergencyType(),
+                        "message", message,
+                        "assemblyPoint", broadcast.getAssemblyPoint(),
+                        "totalAlerted", savedRoster.size()
+                );
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(evacDest, evacPayload);
+                } else {
+                    messagingTemplate.convertAndSend(evacDest, (Object) evacPayload);
+                }
             } catch (Exception ignored) {
                 // Non-fatal
             }

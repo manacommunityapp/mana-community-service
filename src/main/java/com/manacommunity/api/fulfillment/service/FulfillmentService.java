@@ -25,6 +25,9 @@ public class FulfillmentService {
     private final DeliveryAssignmentRepository deliveryRepo;
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     @Transactional
     public FulfillmentEventResponse recordEvent(String orderId, String orderType, Long communityId,
                                                 String eventType, Long actorId, String actorRole, String note) {
@@ -83,10 +86,13 @@ public class FulfillmentService {
 
     public void broadcastStatusUpdate(String orderId, Long communityId, String eventType) {
         try {
-            messagingTemplate.convertAndSend(
-                    "/topic/orders/" + orderId + "/status",
-                    new OrderStatusBroadcast(orderId, eventType, Instant.now())
-            );
+            String orderDest = "/topic/orders/" + orderId + "/status";
+            OrderStatusBroadcast payload = new OrderStatusBroadcast(orderId, eventType, Instant.now());
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(orderDest, payload);
+            } else {
+                messagingTemplate.convertAndSend(orderDest, payload);
+            }
         } catch (Exception e) {
             log.warn("Failed to broadcast fulfillment status for order {}: {}", orderId, e.getMessage());
         }

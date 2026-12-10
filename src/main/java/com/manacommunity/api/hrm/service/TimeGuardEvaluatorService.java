@@ -33,6 +33,9 @@ public class TimeGuardEvaluatorService {
     private final HrAttendanceLogRepository attendanceLogRepository;
     private final HrEmployeeShiftRepository employeeShiftRepository;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     @Autowired
     public TimeGuardEvaluatorService(
             HrTimeGuardAnomalyRepository anomalyRepository,
@@ -229,9 +232,14 @@ public class TimeGuardEvaluatorService {
         HrTimeGuardAnomaly saved = anomalyRepository.save(anomaly);
         log.info("AI TimeGuard flagged anomaly: {} [{}] for {}", type, severity, personName);
 
-        if (messagingTemplate != null && commId != null) {
+        if ((stompRedisPublisher != null || messagingTemplate != null) && commId != null) {
             try {
-                messagingTemplate.convertAndSend("/topic/community/" + commId + "/timeguard", saved);
+                String timeGuardDest = "/topic/community/" + commId + "/timeguard";
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(timeGuardDest, saved);
+                } else {
+                    messagingTemplate.convertAndSend(timeGuardDest, saved);
+                }
             } catch (Exception ex) {
                 log.debug("Could not push live TimeGuard anomaly alert via WebSocket: {}", ex.getMessage());
             }

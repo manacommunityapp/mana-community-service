@@ -45,6 +45,9 @@ public class CommunityOpsDashboardController {
     @Autowired(required = false)
     private SimpUserRegistry simpUserRegistry;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     @GetMapping("/snapshot")
     public ResponseEntity<ApiResponse<CommunityOpsSnapshot>> getSnapshot(
             @PathVariable(name = "communityId", required = false) Long pathCommunityId,
@@ -84,8 +87,12 @@ public class CommunityOpsDashboardController {
             }
             try {
                 CommunityOpsSnapshot snapshot = dashboardService.buildSnapshot(community.getId());
-                messagingTemplate.convertAndSend(
-                        "/topic/community/" + community.getId() + "/ops", snapshot);
+                String opsDest = "/topic/community/" + community.getId() + "/ops";
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(opsDest, snapshot);
+                } else {
+                    messagingTemplate.convertAndSend(opsDest, snapshot);
+                }
             } catch (Exception e) {
                 log.warn("Ops snapshot push failed for community {}: {}", community.getId(), e.getMessage());
             }

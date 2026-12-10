@@ -66,7 +66,11 @@ public class ModuleRequestBulkheadFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return "OPTIONS".equalsIgnoreCase(request.getMethod());
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return true;
+        }
+        String path = normalizePath(request);
+        return matches(path, "/actuator/health", "/actuator/info", "/ws");
     }
 
     @Override
@@ -101,25 +105,31 @@ public class ModuleRequestBulkheadFilter extends OncePerRequestFilter {
         }
     }
 
-    private Module classify(HttpServletRequest request) {
+    private String normalizePath(HttpServletRequest request) {
         String path = request.getRequestURI();
         String contextPath = request.getContextPath();
         if (contextPath != null && !contextPath.isEmpty() && path.startsWith(contextPath)) {
             path = path.substring(contextPath.length());
         }
+        return path;
+    }
+
+    private Module classify(HttpServletRequest request) {
+        String path = normalizePath(request);
 
         if (matches(path, "/api/sports", "/api/tournament", "/api/tournaments",
                 "/api/player-categories", "/api/cricheroes", "/api/auction")) {
             return Module.SPORTS;
         }
-        if (matches(path, "/api/finance", "/api/wallet", "/api/payments", "/api/payment",
+        if (matches(path, "/api/finance", "/api/billing", "/api/cfbos", "/api/expenses",
+                "/api/wallet", "/api/payments", "/api/payment",
                 "/api/admin/payments", "/api/v1/loans", "/api/v1/mf", "/api/v1/fd",
                 "/api/v1/recharge", "/api/v1/gold", "/api/v1/split", "/api/v1/bbps",
                 "/api/v1/personal-finance", "/personal-finance", "/api/compliance",
                 "/api/admin/ledger", "/api/api/finance", "/api/api/v1/finance")) {
             return Module.FINANCE;
         }
-        if (matches(path, "/api/visitors", "/api/v1/gate")) {
+        if (matches(path, "/api/visitors", "/api/gate", "/api/v1/gate", "/api/anpr", "/api/biometric")) {
             return Module.VISITOR;
         }
         return Module.OTHER;

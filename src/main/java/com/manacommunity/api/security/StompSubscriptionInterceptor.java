@@ -38,10 +38,11 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
-    private static final Pattern CONVERSATION_TOPIC = Pattern.compile("^/topic/conversation/(\\d+)(?:/typing)?$");
+    private static final Pattern CONVERSATION_TOPIC = Pattern.compile("^/topic/conversation/(\\d+)(?:/(?:typing|edits))?$");
     private static final Pattern CHAT_USER_TOPIC    = Pattern.compile("^/topic/chat-user/(\\d+)$");
     private static final Pattern PRESENCE_TOPIC     = Pattern.compile("^/topic/presence/(\\d+)$");
     private static final Pattern NOTIFICATION_TOPIC = Pattern.compile("^/topic/notifications/(\\d+)$");
+    private static final Pattern USER_NOTIFICATION_TOPIC = Pattern.compile("^/topic/user/(\\d+)/notifications$");
     private static final Pattern AUCTION_TOPIC      = Pattern.compile("^/topic/auction/(\\d+)$");
     private static final Pattern SPORTS_AUCTION_TOPIC = Pattern.compile("^/topic/sports-auction/(\\d+)$");
     private static final Pattern MATCH_TOPIC        = Pattern.compile("^/topic/match(?:es)?/(\\d+)(?:/.*)?$");
@@ -130,6 +131,12 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
         }
 
         m = NOTIFICATION_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long targetUserId = Long.parseLong(m.group(1));
+            return userId.equals(targetUserId);
+        }
+
+        m = USER_NOTIFICATION_TOPIC.matcher(destination);
         if (m.matches()) {
             long targetUserId = Long.parseLong(m.group(1));
             return userId.equals(targetUserId);

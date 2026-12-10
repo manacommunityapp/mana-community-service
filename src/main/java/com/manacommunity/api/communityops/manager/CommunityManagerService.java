@@ -58,6 +58,9 @@ public class CommunityManagerService {
     private final VendorRepository vendorRepo;
     private final SimpMessagingTemplate messaging;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     private final ConcurrentHashMap<Long, CommunityManagerSnapshot> cache = new ConcurrentHashMap<>();
 
     @Transactional(readOnly = true)
@@ -69,7 +72,12 @@ public class CommunityManagerService {
     public CommunityManagerSnapshot refreshSnapshot(Long communityId) {
         CommunityManagerSnapshot snapshot = buildSnapshot(communityId);
         cache.put(communityId, snapshot);
-        messaging.convertAndSend("/topic/community/" + communityId + "/manager-dashboard", snapshot);
+        String mgrDest = "/topic/community/" + communityId + "/manager-dashboard";
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishTopic(mgrDest, snapshot);
+        } else {
+            messaging.convertAndSend(mgrDest, snapshot);
+        }
         return snapshot;
     }
 

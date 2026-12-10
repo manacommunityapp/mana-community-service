@@ -22,6 +22,7 @@ public class SportsWebSocketRedisConfig {
     public static final String VISITOR_DECISIONS_CHANNEL = "community:visitor:decisions";
     public static final String CHAT_PRESENCE_CHANNEL   = "community:chat:presence";
     public static final String CHAT_EVENTS_CHANNEL     = "community:chat:events";
+    public static final String STOMP_BROADCAST_CHANNEL = "community:stomp:broadcast";
 
     // ── Topic beans ───────────────────────────────────────────────────────────
 
@@ -34,6 +35,7 @@ public class SportsWebSocketRedisConfig {
     @Bean public ChannelTopic visitorDecisionsTopic()    { return new ChannelTopic(VISITOR_DECISIONS_CHANNEL); }
     @Bean public ChannelTopic chatPresenceTopic()        { return new ChannelTopic(CHAT_PRESENCE_CHANNEL); }
     @Bean public ChannelTopic chatEventsTopic()          { return new ChannelTopic(CHAT_EVENTS_CHANNEL); }
+    @Bean public ChannelTopic stompBroadcastTopic()      { return new ChannelTopic(STOMP_BROADCAST_CHANNEL); }
 
     // ── Single listener container for all channels ───────────────────────────
 
@@ -49,6 +51,7 @@ public class SportsWebSocketRedisConfig {
             VisitorDecisionRedisSubscriber visitorDecisionSubscriber,
             ChatPresenceRedisSubscriber   chatPresenceSubscriber,
             ChatEventRedisSubscriber      chatEventSubscriber,
+            ClusterStompRedisSubscriber   stompBroadcastSubscriber,
             ChannelTopic sportsMatchEventsTopic,
             ChannelTopic sportsAuctionEventsTopic,
             ChannelTopic sportsFeedEventsTopic,
@@ -57,7 +60,8 @@ public class SportsWebSocketRedisConfig {
             ChannelTopic iotAlertsTopic,
             ChannelTopic visitorDecisionsTopic,
             ChannelTopic chatPresenceTopic,
-            ChannelTopic chatEventsTopic) {
+            ChannelTopic chatEventsTopic,
+            ChannelTopic stompBroadcastTopic) {
 
         if (connectionFactory == null) {
             log.warn("RedisConnectionFactory not available — all Redis Pub/Sub channels disabled (fallback to local in-memory messaging).");
@@ -76,11 +80,12 @@ public class SportsWebSocketRedisConfig {
         container.addMessageListener(visitorDecisionSubscriber, visitorDecisionsTopic);
         container.addMessageListener(chatPresenceSubscriber,    chatPresenceTopic);
         container.addMessageListener(chatEventSubscriber,       chatEventsTopic);
+        container.addMessageListener(stompBroadcastSubscriber,  stompBroadcastTopic);
 
-        log.info("Initialized RedisMessageListenerContainer for channels: {}, {}, {}, {}, {}, {}, {}, {}, {}",
+        log.info("Initialized RedisMessageListenerContainer for channels: {}, {}, {}, {}, {}, {}, {}, {}, {}, {}",
                 MATCH_EVENTS_CHANNEL, AUCTION_EVENTS_CHANNEL, FEED_EVENTS_CHANNEL,
                 EVENT_AUCTION_CHANNEL, GROUP_ORDER_CHANNEL, IOT_ALERTS_CHANNEL, VISITOR_DECISIONS_CHANNEL,
-                CHAT_PRESENCE_CHANNEL, CHAT_EVENTS_CHANNEL);
+                CHAT_PRESENCE_CHANNEL, CHAT_EVENTS_CHANNEL, STOMP_BROADCAST_CHANNEL);
         return container;
     }
 }

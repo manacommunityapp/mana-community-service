@@ -39,6 +39,9 @@ public class TenantCanaryRolloutService {
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     public void setMessagingTemplate(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
     }
@@ -217,15 +220,20 @@ public class TenantCanaryRolloutService {
         flag.setUpdatedAt(Instant.now());
         flagRepo.save(flag);
 
-        if (messagingTemplate != null) {
+        if (stompRedisPublisher != null || messagingTemplate != null) {
             try {
-                messagingTemplate.convertAndSend("/topic/global/feature-flags",
-                        (Object) Map.of(
-                                "flagKey", flag.getFlagKey(),
-                                "killSwitch", true,
-                                "variant", "LEGACY",
-                                "reason", reason
-                        ));
+                String flagDest = "/topic/global/feature-flags";
+                Map<String, Object> flagPayload = Map.of(
+                        "flagKey", flag.getFlagKey(),
+                        "killSwitch", true,
+                        "variant", "LEGACY",
+                        "reason", reason
+                );
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(flagDest, flagPayload);
+                } else {
+                    messagingTemplate.convertAndSend(flagDest, (Object) flagPayload);
+                }
             } catch (Exception ignored) {
                 // Non-fatal
             }

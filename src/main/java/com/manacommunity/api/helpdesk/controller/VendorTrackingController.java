@@ -29,6 +29,9 @@ public class VendorTrackingController {
     private final LoggedInUserService loggedInUserService;
     private final ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     /**
      * Returns the vendor's last known location for a booking, scoped to caller's community.
      */
@@ -77,16 +80,22 @@ public class VendorTrackingController {
 
         // Broadcast real-time GPS coordinates to resident subscriber topic
         try {
-            SimpMessagingTemplate template = messagingTemplateProvider.getIfAvailable();
-            if (template != null) {
-                template.convertAndSend("/topic/helpdesk/tracking/" + request.getBookingId(), Map.of(
-                        "bookingId", request.getBookingId(),
-                        "vendorId", caller.getId(),
-                        "latitude", request.getLatitude(),
-                        "longitude", request.getLongitude(),
-                        "accuracy", request.getAccuracy() != null ? request.getAccuracy() : 0.0,
-                        "recordedAt", session.getRecordedAt().toString()
-                ));
+            String trackingDest = "/topic/helpdesk/tracking/" + request.getBookingId();
+            Map<String, Object> trackingPayload = Map.of(
+                    "bookingId", request.getBookingId(),
+                    "vendorId", caller.getId(),
+                    "latitude", request.getLatitude(),
+                    "longitude", request.getLongitude(),
+                    "accuracy", request.getAccuracy() != null ? request.getAccuracy() : 0.0,
+                    "recordedAt", session.getRecordedAt().toString()
+            );
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(trackingDest, trackingPayload);
+            } else {
+                SimpMessagingTemplate template = messagingTemplateProvider.getIfAvailable();
+                if (template != null) {
+                    template.convertAndSend(trackingDest, trackingPayload);
+                }
             }
         } catch (Exception e) {
             log.warn("Failed to broadcast live vendor GPS over WebSocket: {}", e.getMessage());

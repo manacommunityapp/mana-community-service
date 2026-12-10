@@ -47,6 +47,9 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
     private final SimpMessagingTemplate messagingTemplate;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsMessagePublisher sqsMessagePublisher;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -224,7 +227,11 @@ public class UnifiedNotificationServiceImpl implements UnifiedNotificationServic
                             "category", request.getCategory().name(),
                             "actionUrl", request.getActionUrl() != null ? request.getActionUrl() : ""
                     );
-                    messagingTemplate.convertAndSend(dest, (Object) payload);
+                    if (stompRedisPublisher != null) {
+                        stompRedisPublisher.publishTopic(dest, payload);
+                    } else {
+                        messagingTemplate.convertAndSend(dest, (Object) payload);
+                    }
                     return ChannelDeliveryReport.builder().channel(channel).status(DeliveryStatus.QUEUED).message("Sent via WebSocket STOMP").build();
                 }
                 case PUSH -> {

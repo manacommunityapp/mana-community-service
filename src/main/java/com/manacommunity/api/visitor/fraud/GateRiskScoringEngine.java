@@ -15,6 +15,9 @@ public class GateRiskScoringEngine {
 
     private final SimpMessagingTemplate messagingTemplate;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     public GateRiskScoringEngine(@Autowired(required = false) SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
     }
@@ -104,9 +107,15 @@ public class GateRiskScoringEngine {
                 .build();
 
         // If High Risk, trigger instant security alert broadcast
-        if (tier == GateRiskScoreResponse.RiskTier.HIGH && messagingTemplate != null && f.communityId() != null) {
+        if (tier == GateRiskScoreResponse.RiskTier.HIGH && f.communityId() != null
+                && (stompRedisPublisher != null || messagingTemplate != null)) {
             try {
-                messagingTemplate.convertAndSend("/topic/community/" + f.communityId() + "/emergency", response);
+                String emergencyDest = "/topic/community/" + f.communityId() + "/emergency";
+                if (stompRedisPublisher != null) {
+                    stompRedisPublisher.publishTopic(emergencyDest, response);
+                } else {
+                    messagingTemplate.convertAndSend(emergencyDest, response);
+                }
                 log.warn("DISPATCHED HIGH-RISK GATE ALERT: communityId={} flat={} score={}",
                         f.communityId(), f.flatNumber(), finalScore);
             } catch (Exception ex) {

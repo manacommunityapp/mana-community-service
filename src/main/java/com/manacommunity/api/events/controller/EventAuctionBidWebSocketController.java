@@ -37,6 +37,9 @@ public class EventAuctionBidWebSocketController {
     @Autowired(required = false)
     private AuctionBidRateLimiter bidRateLimiter;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     public EventAuctionBidWebSocketController(EventAuctionService auctionService,
                                               SimpMessagingTemplate messaging) {
         this.auctionService = auctionService;
@@ -131,6 +134,10 @@ public class EventAuctionBidWebSocketController {
     }
 
     private void sendAck(String userId, BidAckMessage ack) {
-        messaging.convertAndSendToUser(userId, ACK_DESTINATION, ack);
+        if (stompRedisPublisher != null) {
+            stompRedisPublisher.publishToUser(userId, ACK_DESTINATION, ack);
+        } else {
+            messaging.convertAndSendToUser(userId, ACK_DESTINATION, ack);
+        }
     }
 }

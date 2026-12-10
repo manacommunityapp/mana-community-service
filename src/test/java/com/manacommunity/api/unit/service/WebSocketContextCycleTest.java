@@ -9,6 +9,8 @@ import com.manacommunity.platform.websocket.ChatEventRedisPublisher;
 import com.manacommunity.platform.websocket.ChatEventRedisSubscriber;
 import com.manacommunity.platform.websocket.ChatPresenceRedisPublisher;
 import com.manacommunity.platform.websocket.ChatPresenceRedisSubscriber;
+import com.manacommunity.platform.websocket.ClusterStompRedisPublisher;
+import com.manacommunity.platform.websocket.ClusterStompRedisSubscriber;
 import com.manacommunity.platform.websocket.StompSecurityChannelInterceptor;
 import com.manacommunity.platform.websocket.WebSocketSessionTracker;
 import org.junit.jupiter.api.DisplayName;
@@ -44,6 +46,8 @@ class WebSocketContextCycleTest {
                     ChatPresenceRedisSubscriber.class,
                     ChatEventRedisPublisher.class,
                     ChatEventRedisSubscriber.class,
+                    ClusterStompRedisPublisher.class,
+                    ClusterStompRedisSubscriber.class,
                     ChatPresenceService.class
             );
             ctx.refresh();
@@ -52,6 +56,8 @@ class WebSocketContextCycleTest {
             assertThat(ctx.getBean(ChatPresenceService.class)).isNotNull();
             assertThat(ctx.getBean(ChatPresenceRedisPublisher.class)).isNotNull();
             assertThat(ctx.getBean(ChatEventRedisPublisher.class)).isNotNull();
+            assertThat(ctx.getBean(ClusterStompRedisPublisher.class)).isNotNull();
+            assertThat(ctx.getBean(ClusterStompRedisSubscriber.class)).isNotNull();
             assertThat(ctx.getBean(StompSecurityChannelInterceptor.class)).isNotNull();
         }
     }

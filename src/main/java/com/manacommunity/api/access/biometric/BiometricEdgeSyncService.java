@@ -27,6 +27,9 @@ public class BiometricEdgeSyncService {
     @Autowired(required = false)
     private SimpMessagingTemplate messagingTemplate;
 
+    @Autowired(required = false)
+    private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
+
     public void setMessagingTemplate(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
     }
@@ -113,12 +116,14 @@ public class BiometricEdgeSyncService {
     }
 
     private void broadcast(String topic, Map<String, Object> payload) {
-        if (messagingTemplate != null) {
-            try {
+        try {
+            if (stompRedisPublisher != null) {
+                stompRedisPublisher.publishTopic(topic, payload);
+            } else if (messagingTemplate != null) {
                 messagingTemplate.convertAndSend(topic, (Object) payload);
-            } catch (Exception ignored) {
-                // Non-fatal in unit tests / offline broker outages
             }
+        } catch (Exception ignored) {
+            // Non-fatal in unit tests / offline broker outages
         }
     }
 }
