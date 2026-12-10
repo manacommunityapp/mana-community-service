@@ -24,6 +24,12 @@ public class MarketplaceSettlementService {
     private final MarketSellerRepository sellerRepository;
     private final WalletEngine walletEngine;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.marketplace.repository.MarketOrderRepository marketOrderRepository;
+
     private static final BigDecimal DEFAULT_COMMISSION_PERCENTAGE = BigDecimal.valueOf(0.02); // 2% platform fee
 
     @Transactional
@@ -86,6 +92,8 @@ public class MarketplaceSettlementService {
                 sellerRepository.save(profile);
             });
 
+            publishMarketplaceSettlementPostings(settlement);
+
             log.info("Successfully settled {} to seller {} wallet", settlement.getNetPayoutAmount(), settlement.getSellerId());
         } catch (Exception ex) {
             log.error("Failed to credit wallet for settlement {}: {}", settlement.getSettlementReference(), ex.getMessage());
@@ -93,5 +101,49 @@ public class MarketplaceSettlementService {
         }
 
         return settlementRepository.save(settlement);
+    }
+
+    private void publishMarketplaceSettlementPostings(MarketplaceSettlementRecord settlement) {
+        if (eventPublisher == null || settlement.getId() == null || settlement.getOrderId() == null
+                || marketOrderRepository == null) {
+            return;
+        }
+        Long communityId = marketOrderRepository.findById(settlement.getOrderId())
+                .map(o -> o.getCommunity() != null ? o.getCommunity().getId() : null)
+                .orElse(null);
+        if (communityId == null) {
+            return;
+        }
+        BigDecimal net = settlement.getNetPayoutAmount() != null ? settlement.getNetPayoutAmount() : BigDecimal.ZERO;
+        BigDecimal fee = settlement.getPlatformFee() != null ? settlement.getPlatformFee() : BigDecimal.ZERO;
+        BigDecimal tax = settlement.getTaxDeduction() != null ? settlement.getTaxDeduction() : BigDecimal.ZERO;
+        if (net.add(fee).add(tax).signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(communityId)
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.MARKETPLACE)
+                            .sourceDocumentType("MARKET_SETTLEMENT_ACCRUED")
+                            .sourceDocumentId(settlement.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.VENDOR_SETTLEMENT_ACCRUED)
+                            .baseAmount(net)
+                            .feeAmount(fee)
+                            .withholdingTaxAmount(tax)
+                            .entryDate(java.time.LocalDate.now())
+                            .narration("Marketplace seller settlement accrued: " + settlement.getOrderNumber())
+                            .build()));
+        }
+        if (net.signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(communityId)
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.MARKETPLACE)
+                            .sourceDocumentType("MARKET_SETTLEMENT_PAID")
+                            .sourceDocumentId(settlement.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.EXPENSE_PAID)
+                            .baseAmount(net)
+                            .entryDate(java.time.LocalDate.now())
+                            .narration("Marketplace seller payout released: " + settlement.getOrderNumber())
+                            .build()));
+        }
     }
 }

@@ -31,6 +31,9 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
     private final TrainerSlotBookingRepository bookingRepo;
     private final CommunityRepository communityRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     // ── Apply ────────────────────────────────────────────────────────────────
 
     @Override
@@ -165,7 +168,22 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
                 .communityId(slot.getCommunityId())
                 .build();
 
-        bookingRepo.save(booking);
+        TrainerSlotBooking saved = bookingRepo.save(booking);
+
+        if (eventPublisher != null && saved.getCommunityId() != null && saved.getId() != null
+                && saved.getAmountPaid() != null && saved.getAmountPaid().signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(saved.getCommunityId())
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.SPORTS)
+                            .sourceDocumentType("TRAINER_SLOT_BOOKING")
+                            .sourceDocumentId(saved.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYMENT_CAPTURED)
+                            .baseAmount(saved.getAmountPaid())
+                            .entryDate(java.time.LocalDate.now())
+                            .narration("Trainer slot booking: " + slot.getSport() + " #" + saved.getId())
+                            .build()));
+        }
 
         // Increment booked count; mark slot full if at capacity
         slot.setBookedCount(slot.getBookedCount() + 1);
@@ -174,7 +192,7 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
         }
         slotRepo.save(slot);
 
-        return toBookingResponse(booking);
+        return toBookingResponse(saved);
     }
 
     @Override
@@ -191,7 +209,22 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
 
         booking.setStatus("CANCELLED");
         booking.setCancelledAt(LocalDateTime.now());
-        bookingRepo.save(booking);
+        TrainerSlotBooking saved = bookingRepo.save(booking);
+
+        if (eventPublisher != null && saved.getCommunityId() != null && saved.getId() != null
+                && saved.getAmountPaid() != null && saved.getAmountPaid().signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(saved.getCommunityId())
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.SPORTS)
+                            .sourceDocumentType("TRAINER_SLOT_BOOKING_CANCELLED")
+                            .sourceDocumentId(saved.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYMENT_REVERSED)
+                            .baseAmount(saved.getAmountPaid())
+                            .entryDate(java.time.LocalDate.now())
+                            .narration("Trainer slot booking cancelled #" + saved.getId())
+                            .build()));
+        }
 
         // Reopen slot if it was marked BOOKED
         TrainerSlot slot = booking.getSlot();

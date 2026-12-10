@@ -54,6 +54,9 @@ public class KittyPartyLedgerService {
     @Autowired(required = false)
     private UnifiedNotificationService unifiedNotificationService;
 
+    @Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     // Grace period in days after the start of a period before payment is considered overdue
     private static final int GRACE_PERIOD_DAYS = 10;
 
@@ -516,7 +519,8 @@ public class KittyPartyLedgerService {
         contribution.setReceiptUrl(request.getReceiptUrl());
         contribution.setNotes(request.getNotes());
         contribution.setPaymentStatus("PAID");
-        contributionRepository.save(contribution);
+        KittyPartyContribution savedContribution = contributionRepository.save(contribution);
+        publishContributionPosting(savedContribution);
 
         // Feature 8: Record Contribution in Audit Log
         recordAuditLog(
@@ -547,7 +551,10 @@ public class KittyPartyLedgerService {
         contribution.setPaymentStatus(newStatus);
         contribution.setVerifiedBy(verifier);
         contribution.setVerifiedAt(LocalDateTime.now());
-        contributionRepository.save(contribution);
+        KittyPartyContribution savedContribution = contributionRepository.save(contribution);
+        if ("VERIFIED".equalsIgnoreCase(newStatus) || "PAID".equalsIgnoreCase(newStatus)) {
+            publishContributionPosting(savedContribution);
+        }
 
         recordAuditLog(
                 contribution.getCycle(), contribution.getCycle().getCircle(),
@@ -583,7 +590,8 @@ public class KittyPartyLedgerService {
         rotation.setDisbursedAt(LocalDateTime.now());
         rotation.setExternalPayoutRef(payoutRef);
         rotation.setPayoutReceiptUrl(receiptUrl);
-        rotationRepository.save(rotation);
+        KittyPartyRotation savedRotation = rotationRepository.save(rotation);
+        publishPayoutPosting(cycle, savedRotation, targetPeriod, payoutRef);
 
         recordAuditLog(
                 cycle, cycle.getCircle(),
@@ -595,6 +603,62 @@ public class KittyPartyLedgerService {
         );
 
         log.info("Recorded disbursement for cycle {} period {} to user {}", cycleId, targetPeriod, rotation.getBeneficiaryUser().getId());
+    }
+
+    private void publishContributionPosting(KittyPartyContribution c) {
+        if (eventPublisher == null || c == null || c.getId() == null
+                || c.getRecordedAmount() == null || c.getRecordedAmount().signum() <= 0) {
+            return;
+        }
+        KittyPartyCycle cycle = c.getCycle();
+        Long communityId = (cycle != null && cycle.getCircle() != null && cycle.getCircle().getCommunity() != null)
+                ? cycle.getCircle().getCommunity().getId() : null;
+        if (communityId == null) {
+            return;
+        }
+        eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.SOCIAL_CIRCLES)
+                        .sourceDocumentType("KITTY_CONTRIBUTION")
+                        .sourceDocumentId(c.getId())
+                        .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.KITTY_CONTRIBUTION_RECORDED)
+                        .baseAmount(c.getRecordedAmount())
+                        .entryDate(LocalDate.now())
+                        .narration("Kitty contribution recorded: cycle " + cycle.getCycleName() + " period " + c.getPeriodNumber())
+                        .build()));
+    }
+
+    private void publishPayoutPosting(KittyPartyCycle cycle, KittyPartyRotation rotation, int targetPeriod, String payoutRef) {
+        if (eventPublisher == null || cycle == null || rotation == null || rotation.getId() == null
+                || cycle.getCircle() == null || cycle.getCircle().getCommunity() == null) {
+            return;
+        }
+        Long communityId = cycle.getCircle().getCommunity().getId();
+        BigDecimal collected = contributionRepository.findByCycleIdAndPeriodNumber(cycle.getId(), targetPeriod).stream()
+                .filter(c -> "PAID".equalsIgnoreCase(c.getPaymentStatus()) || "VERIFIED".equalsIgnoreCase(c.getPaymentStatus()))
+                .map(KittyPartyContribution::getRecordedAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal potAmount = collected.signum() > 0
+                ? collected
+                : (cycle.getContributionAmount() != null && cycle.getMemberCount() != null
+                        ? cycle.getContributionAmount().multiply(BigDecimal.valueOf(cycle.getMemberCount()))
+                        : BigDecimal.ZERO);
+        if (potAmount.signum() <= 0) {
+            return;
+        }
+        eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.SOCIAL_CIRCLES)
+                        .sourceDocumentType("KITTY_PAYOUT")
+                        .sourceDocumentId(rotation.getId())
+                        .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.KITTY_PAYOUT_RECORDED)
+                        .baseAmount(potAmount)
+                        .entryDate(LocalDate.now())
+                        .narration("Kitty payout disbursed (" + payoutRef + "): cycle " + cycle.getCycleName() + " period " + targetPeriod)
+                        .build()));
     }
 
     // =========================================================================

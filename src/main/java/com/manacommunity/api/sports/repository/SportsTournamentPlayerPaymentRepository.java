@@ -20,4 +20,7 @@ public interface SportsTournamentPlayerPaymentRepository extends JpaRepository<S
 
     @Query("SELECT COALESCE(SUM(p.amount), 0) FROM SportsTournamentPlayerPayment p WHERE p.tournament.id = :tournamentId")
     BigDecimal sumAmountByTournament(@Param("tournamentId") Long tournamentId);
+
+    @Query("SELECT p FROM SportsTournamentPlayerPayment p WHERE p.tournament.community.id = :communityId")
+    List<SportsTournamentPlayerPayment> findByCommunityId(@Param("communityId") Long communityId);
 }

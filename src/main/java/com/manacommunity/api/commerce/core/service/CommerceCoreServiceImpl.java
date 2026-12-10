@@ -48,6 +48,9 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.cod.CodCollectionService codCollectionService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
     /**
      * Handover OTPs are a bearer credential for physically collecting goods at
      * the gate, so they MUST come from a CSPRNG. java.util.Random is a 48-bit
@@ -744,6 +747,21 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                 .build();
 
         var saved = settlementRepository.save(settlement);
+        if (eventPublisher != null && community != null && community.getId() != null
+                && saved.getId() != null && net.add(fee).signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(community.getId())
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.MARKETPLACE)
+                            .sourceDocumentType("COMMERCE_SETTLEMENT_ACCRUED")
+                            .sourceDocumentId(saved.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.VENDOR_SETTLEMENT_ACCRUED)
+                            .baseAmount(net)
+                            .feeAmount(fee)
+                            .entryDate(LocalDate.now())
+                            .narration("Commerce settlement cycle accrued: " + settlementNum)
+                            .build()));
+        }
         return toSettlementDto(saved);
     }
 
@@ -766,7 +784,23 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         settlement.setStatus("PAID");
         if (req.getAdminNote() != null) settlement.setAdminNote(req.getAdminNote());
 
-        return toSettlementDto(settlementRepository.save(settlement));
+        var saved = settlementRepository.save(settlement);
+        if (eventPublisher != null && saved.getCommunity() != null && saved.getCommunity().getId() != null
+                && saved.getId() != null && saved.getNetPayout() != null && saved.getNetPayout().signum() > 0) {
+            eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                            .communityId(saved.getCommunity().getId())
+                            .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.MARKETPLACE)
+                            .sourceDocumentType("COMMERCE_SETTLEMENT_PAID")
+                            .sourceDocumentId(saved.getId())
+                            .postingType(com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.EXPENSE_PAID)
+                            .baseAmount(saved.getNetPayout())
+                            .entryDate(LocalDate.now())
+                            .narration("Commerce settlement paid: " + saved.getSettlementNumber()
+                                    + (req.getPayoutUtr() != null ? " (" + req.getPayoutUtr() + ")" : ""))
+                            .build()));
+        }
+        return toSettlementDto(saved);
     }
 
     @Override

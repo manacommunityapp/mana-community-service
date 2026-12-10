@@ -2,11 +2,13 @@ package com.manacommunity.api.cfbos.accounting.service;
 
 import com.manacommunity.api.cfbos.accounting.dto.JournalEntryRequest;
 import com.manacommunity.api.cfbos.accounting.engine.AccountingEngine;
+import com.manacommunity.api.cfbos.accounting.repository.JournalEntryRepository;
 import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.finance.entity.GeneralLedgerEntry;
 import com.manacommunity.api.finance.repository.GeneralLedgerEntryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +33,9 @@ public class LedgerBackfillService {
     private final GeneralLedgerEntryRepository legacyGlRepo;
     private final AccountingEngine accountingEngine;
     private final CfbosChartOfAccountsInitializer initializer;
+
+    @Autowired(required = false)
+    private JournalEntryRepository journalEntryRepository;
 
     public record BackfillResult(Long communityId, int groupsScanned, int posted, int skipped) {}
 
@@ -66,12 +71,18 @@ public class LedgerBackfillService {
 
             GeneralLedgerEntry first = group.get(0);
             String refType = first.getReferenceType() != null ? first.getReferenceType() : "GENERAL";
+            String refId = first.getReferenceId() != null ? first.getReferenceId() : String.valueOf(first.getId());
             String docType = ("LEGACY_GL_" + refType);
             if (docType.length() > 50) {
                 docType = docType.substring(0, 50);
             }
             long docId = deterministicPositiveId(entry.getKey());
             SourceModule module = mapLegacyModule(refType);
+
+            if (isAlreadyRepresentedInCanonicalLedger(module, docType, docId, refType, refId)) {
+                skipped++;
+                continue;
+            }
 
             List<JournalEntryRequest.LineRequest> lines = group.stream()
                     .map(r -> JournalEntryRequest.LineRequest.builder()
@@ -124,12 +135,94 @@ public class LedgerBackfillService {
             case "1010", "1000" -> "1110";
             case "1100" -> "1200";
             case "2030", "2150" -> "2000";
-            case "3100" -> "4100";
+            case "3010", "3100" -> "4100";
             default -> legacyCode;
         };
     }
 
-    private static long deterministicPositiveId(String key) {
+    /**
+     * Prevents duplicate CFBOS postings for {@code general_ledger_entry} groups that were already
+     * dual-written into {@code cfbos_journal_entry} with a canonical source document reference.
+     */
+    public boolean isAlreadyRepresentedInCanonicalLedger(
+            SourceModule legacyModule,
+            String legacyDocType,
+            long legacyDocId,
+            String refType,
+            String refId) {
+        if (journalEntryRepository == null) {
+            return false;
+        }
+        if (journalEntryRepository
+                .findBySourceModuleAndSourceDocumentTypeAndSourceDocumentId(legacyModule, legacyDocType, legacyDocId)
+                .isPresent()) {
+            return true;
+        }
+        Long parsedId = parseTrailingId(refId);
+        if (parsedId == null) {
+            return false;
+        }
+        String upperRef = refType != null ? refType.toUpperCase() : "";
+        return switch (upperRef) {
+            case "INVOICE" -> hasAnyCanonicalEntry(parsedId,
+                    new SourceDoc(SourceModule.BILLING, "FINANCE_INVOICE_ISSUED"),
+                    new SourceDoc(SourceModule.BILLING, "MAINTENANCE_INVOICE_ISSUED"),
+                    new SourceDoc(SourceModule.MAINTENANCE, "MAINTENANCE_MANUAL_RECEIPT"),
+                    new SourceDoc(SourceModule.MAINTENANCE, "WEBHOOK_INV"));
+            case "PAYMENT", "INVOICE_PAYMENT" -> hasAnyCanonicalEntry(parsedId,
+                    new SourceDoc(SourceModule.BILLING, "FINANCE_INVOICE_PAID"),
+                    new SourceDoc(SourceModule.MAINTENANCE, "FINANCE_INVOICE_PAID"),
+                    new SourceDoc(SourceModule.BILLING, "WEBHOOK_CFBOS_INV"),
+                    new SourceDoc(SourceModule.MAINTENANCE, "WEBHOOK_INV"),
+                    new SourceDoc(SourceModule.MAINTENANCE, "MAINTENANCE_MANUAL_RECEIPT"));
+            case "CHEQUE_CLEAR" -> hasAnyCanonicalEntry(parsedId,
+                    new SourceDoc(SourceModule.MAINTENANCE, "CHEQUE_CLEAR"));
+            case "CHEQUE_BOUNCE" -> hasAnyCanonicalEntry(parsedId,
+                    new SourceDoc(SourceModule.MAINTENANCE, "CHEQUE_BOUNCE"));
+            case "CHEQUE_BOUNCE_FEE" -> hasAnyCanonicalEntry(parsedId,
+                    new SourceDoc(SourceModule.MAINTENANCE, "CHEQUE_BOUNCE_FEE"));
+            case "CREDIT_NOTE" -> hasAnyCanonicalEntry(parsedId,
+                    new SourceDoc(SourceModule.BILLING, "CREDIT_NOTE"));
+            case "VENDOR_BILL" -> hasAnyCanonicalEntry(parsedId,
+                    new SourceDoc(SourceModule.VENDOR, "SOCIETY_VENDOR_BILL_PAID"));
+            default -> false;
+        };
+    }
+
+    private record SourceDoc(SourceModule module, String docType) {}
+
+    private boolean hasAnyCanonicalEntry(Long docId, SourceDoc... candidates) {
+        for (SourceDoc c : candidates) {
+            if (journalEntryRepository
+                    .findBySourceModuleAndSourceDocumentTypeAndSourceDocumentId(c.module(), c.docType(), docId)
+                    .isPresent()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static Long parseTrailingId(String refId) {
+        if (refId == null || refId.isBlank()) {
+            return null;
+        }
+        String trimmed = refId.trim();
+        try {
+            return Long.parseLong(trimmed);
+        } catch (NumberFormatException ignored) {
+            int dash = trimmed.lastIndexOf('-');
+            if (dash >= 0 && dash < trimmed.length() - 1) {
+                try {
+                    return Long.parseLong(trimmed.substring(dash + 1));
+                } catch (NumberFormatException ignored2) {
+                    return null;
+                }
+            }
+            return null;
+        }
+    }
+
+    public static long deterministicPositiveId(String key) {
         long h = UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).getMostSignificantBits();
         return h == Long.MIN_VALUE ? 1L : Math.abs(h);
     }
