@@ -1,13 +1,16 @@
 package com.manacommunity.api.notification.adapter;
 import com.manacommunity.api.notification.entity.NotificationOutbox;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
-@Slf4j
+@Deprecated(forRemoval = true)
 @Component
+@Profile("!prod")
+@ConditionalOnProperty(name = "app.notification.legacy-engine.enabled", havingValue = "true")
 public class WhatsAppChannelAdapter implements ChannelAdapter {
     @Override
     public String send(NotificationOutbox outbox, String title, String body) {
-        log.info("WhatsApp → recipientId={} body={}", outbox.getRecipientId(), body);
-        return "wa-" + outbox.getId();
+        throw new UnsupportedOperationException(
+                "Legacy synthetic WhatsAppChannelAdapter is disabled; use UnifiedNotificationService");
     }
 }
