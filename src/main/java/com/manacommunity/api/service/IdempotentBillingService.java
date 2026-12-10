@@ -38,6 +38,9 @@ public class IdempotentBillingService {
     private final CommunityRepository communityRepo;
     private final LedgerService ledgerService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.office.CommunityBillingSettingsRepository billingSettings;
+
     @Autowired(required = false)
     private CanonicalBillingHelper canonicalBillingHelper;
 
@@ -132,8 +135,27 @@ public class IdempotentBillingService {
                     .orElseThrow(() -> new IllegalArgumentException(
                             "No account in this community has the email " + vacant.payerEmail().trim()));
         }
+        if (payer == null && vacant.include()) {
+            payer = societysVacantPayer(communityId);
+        }
         return canonicalBillingHelper.resolveVacantUnits(communityId, occupied,
                 flatRepo.findByCommunityId(communityId), payer);
+    }
+
+    /**
+     * The account the society chose for flats with no owner. If that account has since gone, those flats
+     * are reported as unbilled and the rest of the run goes ahead.
+     */
+    private AppUser societysVacantPayer(Long communityId) {
+        if (billingSettings == null) {
+            return null;
+        }
+        return billingSettings.findById(communityId)
+                .map(com.manacommunity.api.finance.office.CommunityBillingSettings::getVacantFlatsPayerEmail)
+                .filter(email -> !email.isBlank())
+                .flatMap(appUserRepo::findByEmailIgnoreCase)
+                .filter(u -> u.getCommunity() != null && communityId.equals(u.getCommunity().getId()))
+                .orElse(null);
     }
 
     /** The run already created for this period, if any. */

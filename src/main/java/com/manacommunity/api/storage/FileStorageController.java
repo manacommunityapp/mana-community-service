@@ -1,5 +1,7 @@
 package com.manacommunity.api.storage;
 
+import com.manacommunity.api.visitor.service.GatePhotoStore;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.media.repository.MediaRepository;
 import com.manacommunity.api.storage.entity.StoredFile;
 import com.manacommunity.api.storage.repository.StoredFileRepository;
@@ -134,6 +136,12 @@ public class FileStorageController {
 
         Long uploadedBy = file.getUploadedBy();
         if (uploadedBy != null && uploadedBy.equals(principal.getId())) return true;
+
+        // Photos of people taken at the gate are for the gate and the office, not every neighbour.
+        if (file.getOriginalName() != null && file.getOriginalName().startsWith(GatePhotoStore.NAME_PREFIX)
+                && !appUserRepository.findById(principal.getId()).map(AccessRules::isGateOrOffice).orElse(false)) {
+            return false;
+        }
 
         Long callerCommunityId = ctx.communityId();
         if (callerCommunityId == null) return false;

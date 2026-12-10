@@ -69,7 +69,7 @@ public class GroupInviteController {
         AppUser guard = loggedInUserService.resolve(principal);
         String photo = body != null ? body.get("photo") : null;
         return ResponseEntity.ok(groupInviteService.checkInGuest(
-                id, guestId, guard.getFullName(), photo, communityOf(principal)));
+                id, guestId, guard.getFullName(), photo, communityOf(principal), guard.getId()));
     }
 
     private Long communityOf(UserPrincipal principal) {

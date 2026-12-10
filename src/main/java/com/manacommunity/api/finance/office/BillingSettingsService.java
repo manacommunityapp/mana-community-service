@@ -1,5 +1,7 @@
 package com.manacommunity.api.finance.office;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
@@ -25,15 +27,27 @@ public class BillingSettingsService {
     public record Input(String societyName, String address, String gstin, String footerText, String upiId,
                         Boolean showUpiQr, Boolean autoUseAdvance, String lateFeeType, BigDecimal lateFeeValue,
                         Integer lateFeeGraceDays, BigDecimal lateFeeCap, Integer lateFeeDueDays,
-                        Boolean gstRegistered, BigDecimal annualTurnover, BigDecimal gstTurnoverThreshold) {
+                        Boolean gstRegistered, BigDecimal annualTurnover, BigDecimal gstTurnoverThreshold,
+                        String vacantFlatsPayerEmail) {
+        public Input(String societyName, String address, String gstin, String footerText, String upiId,
+                     Boolean showUpiQr, Boolean autoUseAdvance, String lateFeeType, BigDecimal lateFeeValue,
+                     Integer lateFeeGraceDays, BigDecimal lateFeeCap, Integer lateFeeDueDays,
+                     Boolean gstRegistered, BigDecimal annualTurnover, BigDecimal gstTurnoverThreshold) {
+            this(societyName, address, gstin, footerText, upiId, showUpiQr, autoUseAdvance, lateFeeType, lateFeeValue,
+                    lateFeeGraceDays, lateFeeCap, lateFeeDueDays, gstRegistered, annualTurnover, gstTurnoverThreshold, null);
+        }
+
         public Input(String societyName, String address, String gstin, String footerText, String upiId,
                      Boolean showUpiQr, Boolean autoUseAdvance, String lateFeeType, BigDecimal lateFeeValue,
                      Integer lateFeeGraceDays, BigDecimal lateFeeCap, Integer lateFeeDueDays) {
             this(societyName, address, gstin, footerText, upiId, showUpiQr, autoUseAdvance,
                     lateFeeType, lateFeeValue, lateFeeGraceDays, lateFeeCap, lateFeeDueDays,
-                    null, null, null);
+                    null, null, null, null);
         }
     }
+
+    @Autowired(required = false)
+    private AppUserRepository users;
 
     /** The society's settings, or the defaults if it has never saved any. */
     @Transactional(readOnly = true)
@@ -106,9 +120,22 @@ public class BillingSettingsService {
         row.setLateFeeGraceDays(grace);
         row.setLateFeeCap(cap);
         row.setLateFeeDueDays(dueDays);
+        // Left out means unchanged, so an older app cannot clear it; an empty value does clear it.
+        if (input.vacantFlatsPayerEmail() != null) {
+            row.setVacantFlatsPayerEmail(accountEmail(communityId, blank(input.vacantFlatsPayerEmail())));
+        }
         row.setUpdatedAt(LocalDateTime.now());
         row.setUpdatedBy(office.getId());
         return settings.save(row);
+    }
+
+    private String accountEmail(Long communityId, String email) {
+        if (email != null && users != null && users.findByEmailIgnoreCase(email)
+                .filter(u -> u.getCommunity() != null && communityId.equals(u.getCommunity().getId()))
+                .isEmpty()) {
+            throw new InvalidInputException("No account in your society has the email " + email + ".");
+        }
+        return email;
     }
 
     private static String limit(String value, int max, String what) {

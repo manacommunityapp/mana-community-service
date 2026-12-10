@@ -53,7 +53,9 @@ public class KycController {
 
     @PostMapping("/aadhaar/verify")
     public ResponseEntity<ApiResponse<KycVerificationRequest>> verifyAadhaar(
-            @RequestBody AadhaarVerifyRequest req) {
+            @RequestBody AadhaarVerifyRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        kycService.requireOwnRequest(req.getRequestId(), loggedInUserService.resolve(principal).getId());
         KycVerificationRequest result = kycService.verifyAadhaarOtp(req.getRequestId(), req.getOtp());
         String message = "VERIFIED".equals(result.getStatus()) ? "KYC verified" : "OTP verification failed";
         return ResponseEntity.ok(ApiResponse.ok(result, message));
@@ -62,7 +64,9 @@ public class KycController {
     @PostMapping("/{requestId}/verify-otp")
     public ResponseEntity<ApiResponse<KycVerificationRequest>> verifyAadhaarByPath(
             @PathVariable Long requestId,
-            @RequestBody java.util.Map<String, String> body) {
+            @RequestBody java.util.Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        kycService.requireOwnRequest(requestId, loggedInUserService.resolve(principal).getId());
         String otp = body != null ? body.get("otp") : null;
         KycVerificationRequest result = kycService.verifyAadhaarOtp(requestId, otp);
         String message = "VERIFIED".equals(result.getStatus()) ? "KYC verified" : "OTP verification failed";

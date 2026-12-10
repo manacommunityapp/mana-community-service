@@ -1,5 +1,7 @@
 package com.manacommunity.api.healthcare.controller;
 
+import com.manacommunity.api.user.service.LoggedInUserService;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.healthcare.entity.Referral;
 import com.manacommunity.api.healthcare.service.ReferralService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -17,6 +19,7 @@ import java.util.Map;
 public class ReferralController {
 
     private final ReferralService referralService;
+    private final LoggedInUserService loggedInUserService;
 
     @PostMapping
     public ResponseEntity<Referral> create(
@@ -29,7 +32,9 @@ public class ReferralController {
     @PutMapping({"/{id}/appointment-booked", "/{id}/accept"})
     public ResponseEntity<Referral> bookAppointment(
             @PathVariable Long id,
-            @RequestBody(required = false) Map<String, String> body) {
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requireOwnSociety(id, principal);
         LocalDate date = (body != null && body.get("appointmentDate") != null)
                 ? LocalDate.parse(body.get("appointmentDate"))
                 : LocalDate.now();
@@ -39,7 +44,9 @@ public class ReferralController {
     @PutMapping({"/{id}/outcome", "/{id}/complete"})
     public ResponseEntity<Referral> updateOutcome(
             @PathVariable Long id,
-            @RequestBody(required = false) Map<String, String> body) {
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requireOwnSociety(id, principal);
         String outcomeNotes = body != null ? body.get("outcomeNotes") : null;
         String feedback = body != null ? body.get("feedbackToReferrer") : null;
         String status = body != null ? body.getOrDefault("status", "COMPLETED") : "COMPLETED";
@@ -61,5 +68,10 @@ public class ReferralController {
             @PathVariable Long patientUserId,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(referralService.getByPatient(principal.getCommunityId(), patientUserId));
+    }
+
+    private void requireOwnSociety(Long id, UserPrincipal principal) {
+        referralService.communityOf(id).ifPresent(owner ->
+                AccessRules.requireSociety(loggedInUserService.resolve(principal), owner, "Referral"));
     }
 }

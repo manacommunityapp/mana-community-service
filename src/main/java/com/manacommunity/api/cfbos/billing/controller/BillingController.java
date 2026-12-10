@@ -16,7 +16,9 @@ import java.util.List;
 public class BillingController {
     private final BillingService billingService;
 
+    // Billing runs do not record a society, so only a platform administrator can work with them.
     @PostMapping({"/runs", "/runs/generate"})
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<BillingRunResponse> executeBillingRun(
             @RequestBody BillingRunRequest request,
             @RequestParam(required = false) List<PropertyContext> properties) {
@@ -25,11 +27,13 @@ public class BillingController {
     }
 
     @GetMapping("/runs/{id}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<BillingRunResponse> getBillingRun(@PathVariable Long id) {
         return ResponseEntity.ok(billingService.getBillingRunById(id));
     }
 
     @GetMapping("/runs")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<List<BillingRunResponse>> getAllRuns() {
         return ResponseEntity.ok(billingService.getAllBillingRuns());
     }
