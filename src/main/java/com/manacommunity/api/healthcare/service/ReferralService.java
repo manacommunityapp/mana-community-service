@@ -59,4 +59,9 @@ public class ReferralService {
         HealthDataIsolationGuard.assertNotCommunityFeedContext();
         return repo.findByCommunityIdAndStatus(communityId, "PENDING");
     }
+
+    /** The society a record belongs to; empty if there is no such record. */
+    public java.util.Optional<Long> communityOf(Long id) {
+        return repo.findById(id).map(r -> r.getCommunityId());
+    }
 }

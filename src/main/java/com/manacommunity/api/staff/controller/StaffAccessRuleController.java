@@ -1,5 +1,7 @@
 package com.manacommunity.api.staff.controller;
 
+import com.manacommunity.api.staff.repository.StaffAccessRuleRepository;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.staff.entity.StaffAccessRule;
 import com.manacommunity.api.staff.service.StaffAccessRuleService;
 import com.manacommunity.api.user.model.AppUser;
@@ -22,10 +24,15 @@ public class StaffAccessRuleController {
 
     private final StaffAccessRuleService staffAccessRuleService;
     private final LoggedInUserService loggedInUserService;
+    private final StaffAccessRuleRepository rules;
 
     @GetMapping("/{staffId}")
-    public ResponseEntity<List<StaffAccessRule>> getRules(@PathVariable Long staffId) {
-        return ResponseEntity.ok(staffAccessRuleService.getRules(staffId));
+    public ResponseEntity<List<StaffAccessRule>> getRules(@PathVariable Long staffId,
+                                                          @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(staffAccessRuleService.getRules(staffId).stream()
+                .filter(rule -> AccessRules.inSociety(caller, rule.getCommunityId()))
+                .toList());
     }
 
     @PostMapping
@@ -43,7 +50,9 @@ public class StaffAccessRuleController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteRule(@PathVariable Long id) {
+    public ResponseEntity<Void> deleteRule(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        rules.findById(id).ifPresent(rule -> AccessRules.requireSociety(
+                loggedInUserService.resolve(principal), rule.getCommunityId(), "Rule"));
         staffAccessRuleService.deleteRule(id);
         return ResponseEntity.noContent().build();
     }

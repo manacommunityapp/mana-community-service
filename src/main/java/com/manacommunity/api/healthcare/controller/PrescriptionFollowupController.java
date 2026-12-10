@@ -1,5 +1,7 @@
 package com.manacommunity.api.healthcare.controller;
 
+import com.manacommunity.api.user.service.LoggedInUserService;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.healthcare.entity.PrescriptionFollowup;
 import com.manacommunity.api.healthcare.service.PrescriptionFollowupService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -15,6 +17,7 @@ import java.util.List;
 public class PrescriptionFollowupController {
 
     private final PrescriptionFollowupService followupService;
+    private final LoggedInUserService loggedInUserService;
 
     @PostMapping
     public ResponseEntity<PrescriptionFollowup> create(
@@ -25,7 +28,9 @@ public class PrescriptionFollowupController {
     }
 
     @PutMapping("/{id}/complete")
-    public ResponseEntity<PrescriptionFollowup> complete(@PathVariable Long id) {
+    public ResponseEntity<PrescriptionFollowup> complete(@PathVariable Long id,
+                                                         @AuthenticationPrincipal UserPrincipal principal) {
+        requireOwnSociety(id, principal);
         return ResponseEntity.ok(followupService.markComplete(id));
     }
 
@@ -34,7 +39,11 @@ public class PrescriptionFollowupController {
             @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) String date,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long cid = communityId != null ? communityId : (principal != null ? principal.getCommunityId() : null);
+        Long cid = principal != null ? principal.getCommunityId() : null;
+        if (communityId != null && !communityId.equals(cid)) {
+            AccessRules.requireSociety(loggedInUserService.resolve(principal), communityId, "Society");
+            cid = communityId;
+        }
         return ResponseEntity.ok(followupService.getPendingForCommunity(cid));
     }
 
@@ -43,5 +52,10 @@ public class PrescriptionFollowupController {
             @PathVariable Long patientUserId,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(followupService.getForPatient(principal.getCommunityId(), patientUserId));
+    }
+
+    private void requireOwnSociety(Long id, UserPrincipal principal) {
+        followupService.communityOf(id).ifPresent(owner ->
+                AccessRules.requireSociety(loggedInUserService.resolve(principal), owner, "Follow-up"));
     }
 }

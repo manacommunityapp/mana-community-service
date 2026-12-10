@@ -66,6 +66,10 @@ public class CommunityBillingSettings {
     @Builder.Default
     private int lateFeeDueDays = 15;
 
+    /** Account billed for registered flats that have no owner on record, such as the builder's. */
+    @Column(name = "vacant_flats_payer_email", length = 255)
+    private String vacantFlatsPayerEmail;
+
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 

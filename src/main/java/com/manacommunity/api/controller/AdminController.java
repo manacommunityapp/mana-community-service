@@ -1,5 +1,6 @@
 package com.manacommunity.api.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.dto.admin.*;
 import com.manacommunity.api.platform.dpdp.DataRightsRequest;
 import com.manacommunity.api.platform.dpdp.DataRightsRequestRepository;
@@ -67,6 +68,7 @@ public class AdminController {
         int validRows = 0;
         int invalidRows = 0;
         List<Map<String, Object>> errors = new ArrayList<>();
+        com.manacommunity.api.user.model.AppUser uploader = loggedInUserService.resolve(principal);
 
         for (int i = 0; i < records.size(); i++) {
             Map<String, Object> row = records.get(i);
@@ -87,6 +89,7 @@ public class AdminController {
                 req.setRole(Objects.toString(row.get("role"), "RESIDENT").trim());
                 req.setCommunityId(communityId);
                 req.setIsActive(true);
+                AccessRules.requireMayGrant(uploader, List.of(req.getRole()));
                 adminUserService.createUser(req);
                 validRows++;
             } catch (Exception ex) {

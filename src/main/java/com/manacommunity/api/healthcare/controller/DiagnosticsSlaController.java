@@ -1,5 +1,7 @@
 package com.manacommunity.api.healthcare.controller;
 
+import com.manacommunity.api.user.service.LoggedInUserService;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.healthcare.entity.DiagnosticsSla;
 import com.manacommunity.api.healthcare.service.DiagnosticsSlaService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -16,6 +18,7 @@ import java.util.Map;
 public class DiagnosticsSlaController {
 
     private final DiagnosticsSlaService slaService;
+    private final LoggedInUserService loggedInUserService;
 
     @PostMapping
     public ResponseEntity<DiagnosticsSla> create(
@@ -26,21 +29,27 @@ public class DiagnosticsSlaController {
     }
 
     @PutMapping("/{id}/delivered")
-    public ResponseEntity<DiagnosticsSla> markDelivered(@PathVariable Long id) {
+    public ResponseEntity<DiagnosticsSla> markDelivered(@PathVariable Long id,
+                                                        @AuthenticationPrincipal UserPrincipal principal) {
+        requireOwnSociety(id, principal);
         return ResponseEntity.ok(slaService.markReportDelivered(id));
     }
 
     @PutMapping("/{id}/escalate")
     public ResponseEntity<DiagnosticsSla> escalate(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requireOwnSociety(id, principal);
         return ResponseEntity.ok(slaService.escalate(id, body.get("notes")));
     }
 
     @PutMapping("/{id}/status")
     public ResponseEntity<DiagnosticsSla> updateStatus(
             @PathVariable Long id,
-            @RequestBody Map<String, String> body) {
+            @RequestBody Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requireOwnSociety(id, principal);
         String status = body != null ? body.get("status") : null;
         String notesOrUrl = body != null ? (body.get("resultsUrl") != null ? body.get("resultsUrl") : body.get("notes")) : null;
         return ResponseEntity.ok(slaService.updateStatus(id, status, notesOrUrl));
@@ -66,5 +75,10 @@ public class DiagnosticsSlaController {
             @PathVariable Long patientId,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(slaService.getByPatient(principal.getCommunityId(), patientId));
+    }
+
+    private void requireOwnSociety(Long id, UserPrincipal principal) {
+        slaService.communityOf(id).ifPresent(owner ->
+                AccessRules.requireSociety(loggedInUserService.resolve(principal), owner, "Diagnostics record"));
     }
 }
