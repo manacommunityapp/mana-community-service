@@ -22,6 +22,8 @@ public class PaymentLifecycleStateMachine {
         Map.of(
             INITIATED,          Set.of(PENDING, FAILED, EXPIRED),
             PENDING,            Set.of(SUCCESS, FAILED, EXPIRED),
+            // The payer tries again, or the gateway reports late how the attempt ended.
+            EXPIRED,            Set.of(INITIATED, SUCCESS, FAILED),
             SUCCESS,            Set.of(REFUND_PENDING),
             REFUND_PENDING,     Set.of(REFUNDED, PARTIALLY_REFUNDED, SUCCESS),
             PARTIALLY_REFUNDED, Set.of(REFUND_PENDING, REFUNDED)

@@ -122,7 +122,7 @@ public class UnifiedPaymentOrderService {
         BigDecimal grossAmount = req.getAmount().add(convenienceFee);
 
         return repository.findByIdempotencyKey(req.getIdempotencyKey())
-            .map(existing -> sameRequest(existing, req))
+            .map(existing -> reopenIfExpired(sameRequest(existing, req)))
             .orElseGet(() -> {
                 PaymentOrder order = PaymentOrder.builder()
                     .communityId(req.getCommunityId())
@@ -187,6 +187,18 @@ public class UnifiedPaymentOrderService {
             order.setGateway(fallbackGateway);
             return initiator.apply(order);
         }
+    }
+
+    /** An abandoned order the payer has come back to starts again, with a new order at the gateway. */
+    private PaymentOrder reopenIfExpired(PaymentOrder order) {
+        if (order.getStatus() != PaymentOrderStatus.EXPIRED) {
+            return order;
+        }
+        stateMachine.assertTransition(order.getStatus(), PaymentOrderStatus.INITIATED);
+        log.info("[PaymentOrder] reopening expired id={} previousGatewayOrder={}", order.getId(), order.getGatewayOrderId());
+        order.setStatus(PaymentOrderStatus.INITIATED);
+        order.setGatewayOrderId(null);
+        return repository.save(order);
     }
 
     /** A repeated key may only return the order it was first used for. */
@@ -256,7 +268,8 @@ public class UnifiedPaymentOrderService {
         Optional<PaymentOrder> found = repository.findByGatewayAndGatewayOrderId(gateway, gatewayOrderId);
         if (found.isEmpty()) return false;
         PaymentOrder order = found.get();
-        if (order.getStatus() == PaymentOrderStatus.PENDING) {
+        // A payment can arrive after the order was given up on; the money still has to be booked.
+        if (order.getStatus() == PaymentOrderStatus.PENDING || order.getStatus() == PaymentOrderStatus.EXPIRED) {
             markSuccess(order.getIdempotencyKey(), gatewayPaymentId, gatewayOrderId);
         }
         return true;
@@ -355,7 +368,6 @@ public class UnifiedPaymentOrderService {
         PaymentOrder order = findByKeyOrThrow(idempotencyKey);
         stateMachine.assertTransition(order.getStatus(), PaymentOrderStatus.EXPIRED);
         order.setStatus(PaymentOrderStatus.EXPIRED);
-        order.setWebhookReceivedAt(OffsetDateTime.now());
         return repository.save(order);
     }
 

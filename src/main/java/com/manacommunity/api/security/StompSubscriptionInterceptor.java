@@ -2,8 +2,7 @@ package com.manacommunity.api.security;
 
 import com.manacommunity.api.constants.PermissionConstants;
 import com.manacommunity.api.events.repository.EventAuctionItemRepository;
-import com.manacommunity.api.fulfillment.entity.OrderFulfillmentEvent;
-import com.manacommunity.api.fulfillment.repository.OrderFulfillmentEventRepository;
+import com.manacommunity.api.fulfillment.service.OrderTrackingAccess;
 import com.manacommunity.api.repository.ConversationParticipantRepository;
 import com.manacommunity.api.socialcircle.repository.KittyPartyGameRoomRepository;
 import com.manacommunity.api.sports.repository.SportsAuctionConfigRepository;
@@ -83,7 +82,7 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     private EventAuctionItemRepository eventAuctionItemRepository;
 
     @Autowired(required = false)
-    private OrderFulfillmentEventRepository fulfillmentEventRepository;
+    private OrderTrackingAccess orderTrackingAccess;
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -169,16 +168,12 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
                     && (isOffice(userId) || hasAnyRole(userId, GATE_ROLES));
         }
 
-        // An order's status messages carry only its number and new state; members of its society may follow it.
+        // An order's status can be followed by whoever may see its tracking.
         m = ORDER_STATUS_TOPIC.matcher(destination);
         if (m.matches()) {
-            // The order belongs to the society of its first record.
-            return fulfillmentEventRepository != null
-                    && fulfillmentEventRepository.findByOrderIdOrderByOccurredAtAsc(m.group(1)).stream()
-                    .map(OrderFulfillmentEvent::getCommunityId)
-                    .filter(java.util.Objects::nonNull)
-                    .findFirst()
-                    .map(communityId -> membershipService.isUserAuthorizedForCommunity(userId, communityId))
+            String orderId = m.group(1);
+            return orderTrackingAccess != null && userRepository.findById(userId)
+                    .map(user -> orderTrackingAccess.of(user, orderId).canView())
                     .orElse(false);
         }
 
