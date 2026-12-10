@@ -20,6 +20,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/mana_community
       SPRING_DATASOURCE_USERNAME: mana
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:-mana_dev_password}
+      REDIS_HOST: redis
 
       # AI Agent — Ollama (local, free)
       OLLAMA_BASE_URL: http://ollama:11434
@@ -40,8 +41,26 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       ollama:
         condition: service_started
+    restart: unless-stopped
+    networks:
+      - mana-net
+
+  # ── Redis (rate limiting, caching, sports realtime pub/sub) ──────────
+  # Not published to the host: the app reaches it via REDIS_HOST=redis on
+  # the mana-net docker network. Publishing 6379 here would collide with
+  # a native Redis/Memurai install already using that port on the host.
+  redis:
+    image: redis:7-alpine
+    container_name: mana-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
     networks:
       - mana-net
