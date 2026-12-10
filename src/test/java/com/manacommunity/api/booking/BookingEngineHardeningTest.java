@@ -70,7 +70,7 @@ class BookingEngineHardeningTest {
     @Mock private ResourceBookingRepository resourceBookingRepo;
     @Mock private ResourceRepository resourceRepo;
     @Mock private BookingEquipmentRepository equipmentRepo;
-    @Mock private com.manacommunity.api.booking.repository.BookingWaitlistRepository resourceWaitlistRepo;
+    @Mock private com.manacommunity.api.booking.repository.ResourceWaitlistRepository resourceWaitlistRepo;
     @Mock private BusinessRuleRepository ruleRepo;
     @Mock private PricingRuleRepository pricingRepo;
     @Mock private ApprovalWorkflowRepository workflowRepo;

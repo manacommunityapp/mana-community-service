@@ -7,7 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import java.time.LocalDate;
 import java.util.List;
 
-public interface BookingWaitlistRepository extends JpaRepository<BookingWaitlist, Long> {
+public interface ResourceWaitlistRepository extends JpaRepository<BookingWaitlist, Long> {
 
     List<BookingWaitlist> findByResourceIdAndRequestedDateAndStatusOrderByPositionAsc(
             Long resourceId, LocalDate date, WaitlistStatus status);

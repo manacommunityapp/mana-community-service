@@ -24,6 +24,11 @@ public class CommunityResidentWallet {
     @Builder.Default
     private BigDecimal balance = BigDecimal.ZERO;
 
+    /** The part of the balance kept for maintenance bills. The rest is a general advance. */
+    @Column(name = "maintenance_balance", nullable = false, precision = 12, scale = 2)
+    @Builder.Default
+    private BigDecimal maintenanceBalance = BigDecimal.ZERO;
+
     @Column(name = "credit_limit", nullable = false, precision = 12, scale = 2)
     @Builder.Default
     private BigDecimal creditLimit = BigDecimal.ZERO;
@@ -46,4 +51,15 @@ public class CommunityResidentWallet {
     @Column(name = "updated_at", nullable = false)
     @Builder.Default
     private OffsetDateTime updatedAt = OffsetDateTime.now();
+
+    /** The maintenance advance, never more than what is actually in the wallet. */
+    public BigDecimal maintenanceAdvance() {
+        BigDecimal kept = maintenanceBalance == null ? BigDecimal.ZERO : maintenanceBalance;
+        return kept.min(balance).max(BigDecimal.ZERO);
+    }
+
+    /** What can be spent on anything. */
+    public BigDecimal generalAdvance() {
+        return balance.subtract(maintenanceAdvance()).max(BigDecimal.ZERO);
+    }
 }
