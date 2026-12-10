@@ -31,15 +31,29 @@ public class HrShiftSwapController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<HrShiftSwapRequest> requestSwap(
             @RequestParam Long orgId,
-            @RequestParam Long targetEmployeeId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate myShiftDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate targetShiftDate,
+            @RequestParam(required = false) Long targetEmployeeId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate myShiftDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate targetShiftDate,
             @RequestParam(required = false) String reason,
+            @RequestBody(required = false) Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         HrEmployee requester = employeeService.findByOrgAndManaUser(orgId, user.getId());
+        Long resolvedTargetId = targetEmployeeId != null
+                ? targetEmployeeId
+                : body != null && body.get("targetEmployeeId") != null ? Long.valueOf(body.get("targetEmployeeId").toString()) : null;
+        LocalDate resolvedMyDate = myShiftDate != null ? myShiftDate
+                : body != null && body.get("requesterShiftDate") != null ? LocalDate.parse(body.get("requesterShiftDate").toString())
+                : body != null && body.get("myShiftDate") != null ? LocalDate.parse(body.get("myShiftDate").toString()) : null;
+        LocalDate resolvedTargetDate = targetShiftDate != null ? targetShiftDate
+                : body != null && body.get("targetShiftDate") != null ? LocalDate.parse(body.get("targetShiftDate").toString()) : null;
+        String resolvedReason = reason != null ? reason
+                : body != null && body.get("reason") != null ? body.get("reason").toString() : null;
+        if (resolvedTargetId == null || resolvedMyDate == null || resolvedTargetDate == null) {
+            throw new IllegalArgumentException("targetEmployeeId, myShiftDate/requesterShiftDate, and targetShiftDate are required");
+        }
         return ResponseEntity.ok(swapService.requestSwap(
-                orgId, requester.getId(), targetEmployeeId, myShiftDate, targetShiftDate, reason));
+                orgId, requester.getId(), resolvedTargetId, resolvedMyDate, resolvedTargetDate, resolvedReason));
     }
 
     @PostMapping("/{swapId}/colleague-respond")
@@ -51,8 +65,8 @@ public class HrShiftSwapController {
             @RequestParam(required = false) String rejectionReason,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(swapService.colleagueRespond(swapId, accepted, rejectionReason));
+        HrEmployee responder = employeeService.findByOrgAndManaUser(orgId, user.getId());
+        return ResponseEntity.ok(swapService.colleagueRespond(orgId, swapId, responder.getId(), accepted, rejectionReason));
     }
 
     @PostMapping("/{swapId}/manager-approve")
@@ -64,8 +78,8 @@ public class HrShiftSwapController {
             @RequestParam(required = false) String reason,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(swapService.managerRespond(swapId, approved, user.getId(), reason));
+        employeeService.verifyManagerAccess(orgId, user.getId());
+        return ResponseEntity.ok(swapService.managerRespond(orgId, swapId, approved, user.getId(), reason));
     }
 
     @GetMapping("/my")
@@ -94,7 +108,7 @@ public class HrShiftSwapController {
             @PathVariable Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(swapService.getPendingManagerApprovals(orgId));
     }
 }

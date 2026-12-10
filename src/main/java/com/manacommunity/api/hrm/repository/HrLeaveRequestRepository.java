@@ -20,9 +20,16 @@ public interface HrLeaveRequestRepository extends JpaRepository<HrLeaveRequest, 
     Optional<HrLeaveRequest> findByIdAndOrganizationId(Long id, Long organizationId);
 
     @Query("SELECT lr FROM HrLeaveRequest lr WHERE lr.employee.id = :employeeId " +
-            "AND lr.approvalStatus IN ('PENDING', 'APPROVED') " +
+            "AND lr.approvalStatus IN ('PENDING', 'L1_APPROVED', 'APPROVED') " +
             "AND lr.fromDate <= :toDate AND lr.toDate >= :fromDate")
     List<HrLeaveRequest> findOverlapping(Long employeeId, LocalDate fromDate, LocalDate toDate);
+
+    List<HrLeaveRequest> findByEmployeeIdAndOrganizationIdAndApprovalStatusAndFromDateLessThanEqualAndToDateGreaterThanEqual(
+            Long employeeId,
+            Long organizationId,
+            LeaveApprovalStatus approvalStatus,
+            LocalDate periodEnd,
+            LocalDate periodStart);
 
     long countByOrganizationIdAndApprovalStatus(Long organizationId, LeaveApprovalStatus status);
 

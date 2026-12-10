@@ -28,6 +28,9 @@ public class KycController {
     private final KycIdNumberProtector idNumberProtector;
     private final LoggedInUserService loggedInUserService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.storage.FileStorageService fileStorageService;
+
     @GetMapping({"/status", "/my-status"})
     public ResponseEntity<ApiResponse<KycVerificationRequest>> getStatus(
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -77,6 +80,38 @@ public class KycController {
                 user.getId(), req.getCommunityId(), req.getIdType(),
                 req.getIdNumberHash(), req.getIdNumberLast4(), req.getDocumentUrl());
         return ResponseEntity.ok(ApiResponse.ok(result, "Document submitted for review"));
+    }
+
+    @PostMapping(value = "/document/upload", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<ApiResponse<KycVerificationRequest>> uploadDocument(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(value = "idType", required = false, defaultValue = "PASSPORT") String idType) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("KYC document file is required");
+        }
+        if (file.getSize() > 5L * 1024 * 1024) {
+            throw new IllegalArgumentException("KYC document must not exceed 5 MB");
+        }
+        String ct = file.getContentType();
+        if (ct == null || !(ct.startsWith("image/") || "application/pdf".equalsIgnoreCase(ct))) {
+            throw new IllegalArgumentException("Only image or PDF KYC documents are allowed");
+        }
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = principal != null && principal.getCommunityId() != null
+                ? principal.getCommunityId()
+                : (user.getCommunity() != null ? user.getCommunity().getId() : null);
+        String documentUrl;
+        if (fileStorageService != null) {
+            com.manacommunity.api.storage.StoredFileDto stored = fileStorageService.store(
+                    file, user.getId(), "kyc/user-" + user.getId());
+            documentUrl = stored.url();
+        } else {
+            documentUrl = "/api/files/kyc/user-" + user.getId() + "/" + java.util.UUID.randomUUID();
+        }
+        KycVerificationRequest result = kycService.submitUploadedDocument(
+                user.getId(), communityId, idType, documentUrl);
+        return ResponseEntity.ok(ApiResponse.ok(result, "Document uploaded for review"));
     }
 
     // ── Document submission (mobile onboarding) ───────────────────────────

@@ -35,9 +35,7 @@ public class HrExpenseController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
-        @SuppressWarnings("unchecked")
-        List<HrExpenseItem> items = body.containsKey("items")
-            ? (List<HrExpenseItem>) body.get("items") : List.of();
+        List<HrExpenseItem> items = parseExpenseItems(body.get("items"));
         HrExpenseClaim claim = new HrExpenseClaim();
         claim.setClaimTitle((String) body.get("claimTitle"));
         claim.setClaimType((String) body.get("claimType"));
@@ -50,6 +48,36 @@ public class HrExpenseController {
         return ResponseEntity.ok(expenseService.createClaim(orgId, emp.getId(), claim, items));
     }
 
+    private List<HrExpenseItem> parseExpenseItems(Object rawItems) {
+        if (!(rawItems instanceof List<?> rawList) || rawList.isEmpty()) {
+            return List.of();
+        }
+        List<HrExpenseItem> parsed = new java.util.ArrayList<>(rawList.size());
+        for (Object entry : rawList) {
+            if (entry instanceof HrExpenseItem existing) {
+                parsed.add(existing);
+                continue;
+            }
+            if (!(entry instanceof Map<?, ?> map)) {
+                continue;
+            }
+            String desc = map.get("description") != null ? map.get("description").toString() : "";
+            BigDecimal amount = map.get("amount") != null ? new BigDecimal(map.get("amount").toString()) : BigDecimal.ZERO;
+            java.time.LocalDate expenseDate = map.get("expenseDate") != null
+                    ? java.time.LocalDate.parse(map.get("expenseDate").toString()) : null;
+            String receiptUrl = map.get("receiptUrl") != null ? map.get("receiptUrl").toString() : null;
+            String category = map.get("category") != null ? map.get("category").toString() : null;
+            parsed.add(HrExpenseItem.builder()
+                    .description(desc)
+                    .amount(amount)
+                    .expenseDate(expenseDate)
+                    .receiptUrl(receiptUrl)
+                    .category(category)
+                    .build());
+        }
+        return parsed;
+    }
+
     @PostMapping("/organizations/{orgId}/claims/{claimId}/submit")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<HrExpenseClaim> submitClaim(
@@ -57,8 +85,8 @@ public class HrExpenseController {
             @PathVariable Long claimId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(expenseService.submitClaim(orgId, claimId));
+        HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
+        return ResponseEntity.ok(expenseService.submitClaim(orgId, claimId, emp.getId()));
     }
 
     @PostMapping("/organizations/{orgId}/claims/{claimId}/approve")
@@ -69,7 +97,7 @@ public class HrExpenseController {
             @RequestBody(required = false) Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         BigDecimal approvedAmount = body != null && body.get("approvedAmount") != null
             ? new BigDecimal(body.get("approvedAmount").toString()) : null;
@@ -84,7 +112,7 @@ public class HrExpenseController {
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(expenseService.rejectClaim(orgId, claimId, body.get("reason"), emp.getId()));
     }
@@ -109,7 +137,7 @@ public class HrExpenseController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(expenseService.getPendingClaims(orgId, PageRequest.of(page, size)));
     }
 
@@ -131,7 +159,7 @@ public class HrExpenseController {
             @PathVariable Long requestId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(expenseService.approveTravelRequest(orgId, requestId, emp.getId()));
     }
@@ -156,7 +184,7 @@ public class HrExpenseController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(expenseService.getPendingTravelRequests(orgId, PageRequest.of(page, size)));
     }
 }

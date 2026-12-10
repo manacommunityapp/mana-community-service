@@ -3,12 +3,14 @@ package com.manacommunity.api.hrm.service;
 import com.manacommunity.api.hrm.entity.*;
 import com.manacommunity.api.hrm.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -21,10 +23,13 @@ public class HrShiftSwapService {
     @Transactional
     public HrShiftSwapRequest requestSwap(Long orgId, Long requesterEmployeeId, Long targetEmployeeId,
                                            LocalDate requesterDate, LocalDate targetDate, String reason) {
-        HrEmployee requester = employeeRepository.findById(requesterEmployeeId)
-                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Requester not found"));
-        HrEmployee target = employeeRepository.findById(targetEmployeeId)
-                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Target employee not found"));
+        if (Objects.equals(requesterEmployeeId, targetEmployeeId)) {
+            throw new IllegalArgumentException("Cannot request a shift swap with yourself");
+        }
+        HrEmployee requester = employeeRepository.findByIdAndOrganizationId(requesterEmployeeId, orgId)
+                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Requester not found in organization"));
+        HrEmployee target = employeeRepository.findByIdAndOrganizationId(targetEmployeeId, orgId)
+                .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Target employee not found in organization"));
 
         employeeShiftRepository.findByEmployeeIdAndShiftDate(requesterEmployeeId, requesterDate)
                 .orElseThrow(() -> new IllegalArgumentException("You don't have a shift on " + requesterDate));
@@ -43,8 +48,20 @@ public class HrShiftSwapService {
 
     @Transactional
     public HrShiftSwapRequest colleagueRespond(Long swapId, boolean accepted, String rejectionReason) {
+        return colleagueRespond(null, swapId, null, accepted, rejectionReason);
+    }
+
+    @Transactional
+    public HrShiftSwapRequest colleagueRespond(
+            Long orgId, Long swapId, Long responderEmployeeId, boolean accepted, String rejectionReason) {
         HrShiftSwapRequest swap = swapRepository.findById(swapId)
                 .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Swap request not found"));
+        if (orgId != null && !Objects.equals(swap.getOrganizationId(), orgId)) {
+            throw new AccessDeniedException("Swap request does not belong to this organization");
+        }
+        if (responderEmployeeId != null && !Objects.equals(swap.getTargetEmployee().getId(), responderEmployeeId)) {
+            throw new AccessDeniedException("Only the target colleague can respond to this shift swap request");
+        }
         if (!"PENDING_COLLEAGUE".equals(swap.getStatus())) {
             throw new IllegalStateException("Swap is not awaiting colleague response");
         }
@@ -56,8 +73,20 @@ public class HrShiftSwapService {
 
     @Transactional
     public HrShiftSwapRequest managerRespond(Long swapId, boolean approved, Long approverId, String reason) {
+        return managerRespond(null, swapId, approved, approverId, reason);
+    }
+
+    @Transactional
+    public HrShiftSwapRequest managerRespond(
+            Long orgId, Long swapId, boolean approved, Long approverId, String reason) {
         HrShiftSwapRequest swap = swapRepository.findById(swapId)
                 .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Swap request not found"));
+        if (orgId != null && !Objects.equals(swap.getOrganizationId(), orgId)) {
+            throw new AccessDeniedException("Swap request does not belong to this organization");
+        }
+        if (Objects.equals(swap.getRequesterEmployee().getManaUserId(), approverId)) {
+            throw new AccessDeniedException("Requester cannot manager-approve their own shift swap");
+        }
         if (!"PENDING_MANAGER".equals(swap.getStatus())) {
             throw new IllegalStateException("Swap is not awaiting manager approval");
         }

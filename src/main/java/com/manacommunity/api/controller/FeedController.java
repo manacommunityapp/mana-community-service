@@ -57,6 +57,16 @@ public class FeedController {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/mine")
+    public ResponseEntity<Page<PostResponse>> getMyPosts(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        AppUser currentUser = loggedInUserService.resolve(principal);
+        int safeSize = Math.min(Math.max(size, 1), 50);
+        return ResponseEntity.ok(feedService.getMyPosts(currentUser, Math.max(page, 0), safeSize));
+    }
+
     @GetMapping("/{id:[0-9]+}")
     public ResponseEntity<PostResponse> getPostById(
             @AuthenticationPrincipal UserPrincipal principal,

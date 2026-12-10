@@ -77,7 +77,7 @@ class SmartLockAndAccessEdgeCasesTest {
                 turnstile, Optional.of(staff), new BigDecimal("0.98"), new BigDecimal("0.42"), noon);
         assertThat(spoofAttempt.unlockRelay()).isFalse();
         assertThat(spoofAttempt.decision()).isEqualTo(AccessDecision.DENIED_UNENROLLED);
-        assertThat(spoofAttempt.reason()).contains("liveness failed");
+        assertThat(spoofAttempt.reason()).contains("liveness").contains("missing or failed");
 
         // Poor lighting -> confidence 0.68 < 0.80 -> DENIED
         var lowLight = ruleEngine.evaluate(

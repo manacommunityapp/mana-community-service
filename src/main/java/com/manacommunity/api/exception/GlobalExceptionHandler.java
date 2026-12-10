@@ -491,6 +491,15 @@ public class GlobalExceptionHandler {
                 "This record was updated by someone else. Please reload and try again.", request, null);
     }
 
+    /** Cache outage fallback rate-limiter tripped — return 503 instead of queueing onto PostgreSQL. */
+    @ExceptionHandler(com.manacommunity.api.resilience.RedisFallbackOverloadedException.class)
+    public ResponseEntity<ErrorResponse> handleRedisFallbackOverloaded(
+            com.manacommunity.api.resilience.RedisFallbackOverloadedException ex, HttpServletRequest request) {
+        log.warn("Redis fallback DB load shed at {}: {}", request.getRequestURI(), ex.getMessage());
+        return build(HttpStatus.SERVICE_UNAVAILABLE, "SERVER_BUSY",
+                "Server busy, please try again shortly.", request, null);
+    }
+
     /** DB constraint hit (unique/foreign-key/length). Never echo the raw SQL to the UI. */
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ErrorResponse> handleDataIntegrity(

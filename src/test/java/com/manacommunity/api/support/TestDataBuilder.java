@@ -32,6 +32,7 @@ public final class TestDataBuilder {
         return Community.builder()
                 .id(id)
                 .name("Test Community")
+                .type("APARTMENT")
                 .inviteCode(inviteCode)
                 .build();
     }

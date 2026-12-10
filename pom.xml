@@ -546,6 +546,7 @@
                         <!-- 5. Release Safety, Feature Flags, Chaos & Post-Mortem Resilience -->
                         <include>**/resilience/HikariPoolExhaustionAndGatewayTimeoutTest.java</include>
                         <include>**/resilience/RedisFailureRecoveryAndMultiInstanceBroadcastTest.java</include>
+                        <include>**/resilience/RedisResilienceAndStampedeTest.java</include>
                         <include>**/unit/devops/TenantCanaryAndChaosGameDayTest.java</include>
                         <include>**/unit/devops/LatencyBudgetAndSyntheticCanaryTest.java</include>
                         <include>**/unit/service/OpsResilienceServicesTest.java</include>
@@ -662,6 +663,7 @@
                         <include>**/helpdesk/unit/HelpdeskSlaEngineTest.java</include>
                         <include>**/hrm/AttendanceGeofenceTest.java</include>
                         <include>**/hrm/ContractorWorkforceServiceTest.java</include>
+                        <include>**/hrm/HrmOperationalFlowsTest.java</include>
                         <include>**/insurance/InsuranceHubTest.java</include>
                         <include>**/inventory/InventoryConcurrencyTest.java</include>
                         <include>**/iot/edge/ResidentMeterServiceTest.java</include>
@@ -722,6 +724,9 @@
                         <include>**/slice/controller/SportsTournamentSchedulerControllerTest.java</include>
                         <include>**/slice/controller/UserControllerTest.java</include>
                         <include>**/slice/controller/UserProfileControllerTest.java</include>
+                        <include>**/slice/repository/AppUserRepositoryTest.java</include>
+                        <include>**/slice/repository/EventCommunityRepositoryTest.java</include>
+                        <include>**/slice/repository/SportsTournamentMatchRepositoryTest.java</include>
                         <include>**/social/events/FestivalTicketingAndRedemptionEngineTest.java</include>
                         <include>**/social/privacy/DirectoryPrivacyEngineTest.java</include>
                         <include>**/social/service/SocialGroupServiceTest.java</include>
@@ -790,6 +795,7 @@
                         <include>**/unit/payments/RazorpayPaymentServiceTest.java</include>
                         <include>**/unit/security/DuplicateApiPrefixFilterTest.java</include>
                         <include>**/unit/security/ResilienceAndAntiFakeFallbackTest.java</include>
+                        <include>**/unit/service/AmenityWaitlistAndHelpdeskSlaTest.java</include>
                         <include>**/unit/service/CapacityPlanningServiceTest.java</include>
                         <include>**/unit/service/CommunityBlockConfigServiceImplTest.java</include>
                         <include>**/unit/service/CommunityModuleServiceTest.java</include>
@@ -833,6 +839,7 @@
                         <include>**/unit/service/PoojaScheduleServiceImplTest.java</include>
                         <include>**/unit/service/RechargeServiceTest.java</include>
                         <include>**/unit/service/SchedulerAndSessionCleanupTest.java</include>
+                        <include>**/unit/service/SmartLockAndAccessEdgeCasesTest.java</include>
                         <include>**/unit/service/SmartLockBiometricEdgeAndApbTest.java</include>
                         <include>**/unit/service/SocialNetworkHardeningTest.java</include>
                         <include>**/unit/service/SocietyRbacAndCrossTenantIsolationTest.java</include>
