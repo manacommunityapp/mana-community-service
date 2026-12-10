@@ -7,6 +7,7 @@ import com.manacommunity.api.sports.dto.SportsAuctionConfigRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionStatsResponse;
+import com.manacommunity.api.sports.dto.SportsAuctionUndoResponse;
 import com.manacommunity.api.sports.model.SportsAuctionBid;
 import com.manacommunity.api.sports.model.SportsAuctionConfig;
 import com.manacommunity.api.sports.model.SportsAuctionConfigCategory;
@@ -52,7 +53,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -512,6 +518,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             player = queued.get(0);
         }
 
+        return toPlayerWithBidResponse(config, player);
+    }
+
+    private PlayerWithBidResponse toPlayerWithBidResponse(SportsAuctionConfig config, SportsAuctionPlayer player) {
         java.util.Optional<Long> maxBidOpt = bidRepo.findMaxBidForPlayer(player.getId());
         int effectiveBase = (player.getBasePrice() != null && player.getBasePrice() > 0)
                 ? player.getBasePrice()
@@ -654,6 +664,15 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         log.info("Bid placed: player={} team={} amount={}", player.getPlayerName(),
             team.getTeamName(), req.bidAmount());
         SportsAuctionBid saved = bidRepo.save(bid);
+        logRepo.save(SportsAuctionSessionLog.builder()
+                .config(config)
+                .action("BID_PLACED")
+                .player(player)
+                .team(team)
+                .amount(saved.getBidAmount())
+                .performedBy(userRepo.getReferenceById(biddingUserId))
+                .notes("bidId=" + saved.getId())
+                .build());
 
         if (auctionCacheService != null) {
             auctionCacheService.invalidate(config.getId());
@@ -791,7 +810,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             .team(team)
             .amount(soldPrice)
             .performedBy(userRepo.getReferenceById(adminUserId))
-            .notes(player.getPlayerName() + " sold to " + team.getTeamName() + " for ₹" + soldPrice)
+            .notes(player.getPlayerName() + " sold to " + team.getTeamName() + " for ₹" + soldPrice
+                    + "; rtmUsed=" + appliedRtm)
             .build());
 
         log.info("SOLD: {} → {} for ₹{}", player.getPlayerName(), team.getTeamName(), soldPrice);
@@ -865,6 +885,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             }
         });
 
+        int previousQueueOrder = player.getQueueOrder();
         if (config.getUnsoldRule() == SportsAuctionConfig.UnsoldRule.ROTATION_AUCTION) {
             // Rotation: move player to end of queue
             int maxOrder = playerRepo.findQueuedByConfig(config.getId())
@@ -877,6 +898,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
 
         logRepo.save(SportsAuctionSessionLog.builder()
             .config(config).action("PLAYER_PASSED").player(player)
+            .notes("previousQueueOrder=" + previousQueueOrder)
             .performedBy(userRepo.getReferenceById(adminUserId)).build());
 
         SportsAuctionPlayer saved = playerRepo.save(player);
@@ -890,6 +912,189 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 player.getStatus().name(), player.getQueueOrder()));
 
         return saved;
+    }
+
+    @Override
+    @Transactional
+    public SportsAuctionUndoResponse undoLastAction(Long configId, Long adminUserId) {
+        SportsAuctionConfig config = configRepo.findByIdForUpdate(configId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionConfig", configId));
+        if (config.getStatus() != SportsAuctionConfig.AuctionStatus.LIVE) {
+            throw new AuctionStateException("Undo is available only while the auction is live");
+        }
+
+        List<SportsAuctionSessionLog> logs = logRepo.findByConfigIdOrderByIdDesc(configId);
+        Set<Long> alreadyUndoneLogIds = new HashSet<>();
+        for (SportsAuctionSessionLog logEntry : logs) {
+            if ("AUCTION_UNDO".equals(logEntry.getAction())) {
+                Long undoneId = readLongNoteValue(logEntry.getNotes(), "undoLogId");
+                if (undoneId != null) alreadyUndoneLogIds.add(undoneId);
+            }
+        }
+
+        SportsAuctionSessionLog target = logs.stream()
+                .filter(entry -> !"AUCTION_UNDO".equals(entry.getAction()))
+                .filter(entry -> !alreadyUndoneLogIds.contains(entry.getId()))
+                .findFirst()
+                .orElseThrow(() -> new AuctionStateException("There is no auction action available to undo"));
+
+        String action = target.getAction();
+        if (!Set.of("BID_PLACED", "PLAYER_SOLD", "PLAYER_PASSED").contains(action)) {
+            throw new AuctionStateException("The latest auction action (" + action + ") cannot be undone safely");
+        }
+        if (target.getPlayer() == null) {
+            throw new AuctionStateException("The latest auction action has no player to restore");
+        }
+
+        SportsAuctionPlayer player = playerRepo.findByIdForUpdate(target.getPlayer().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionPlayer", target.getPlayer().getId()));
+        if (player.getConfig() == null || !configId.equals(player.getConfig().getId())) {
+            throw new AuctionStateException("The latest action belongs to a different auction");
+        }
+
+        Long rtmTeamId = null;
+        boolean rtmCardRestored = false;
+        if ("BID_PLACED".equals(action)) {
+            Long bidId = readLongNoteValue(target.getNotes(), "bidId");
+            if (bidId == null || player.getStatus() != SportsAuctionPlayer.PlayerStatus.SELLING) {
+                throw new AuctionStateException("This bid cannot be undone because the live player state has changed");
+            }
+            SportsAuctionBid bid = bidRepo.findById(bidId)
+                    .orElseThrow(() -> new AuctionStateException("The bid was already removed"));
+            if (bid.getPlayer() == null || !player.getId().equals(bid.getPlayer().getId())) {
+                throw new AuctionStateException("The latest bid belongs to a different player");
+            }
+            SportsAuctionBid topBid = bidRepo.findTopBidsForPlayer(player.getId(), PageRequest.of(0, 1))
+                    .stream().findFirst()
+                    .orElseThrow(() -> new AuctionStateException("There are no bids left to undo"));
+            if (!bidId.equals(topBid.getId())) {
+                throw new AuctionStateException("A newer bid exists; undo that bid first");
+            }
+            bidRepo.delete(bid);
+        } else if ("PLAYER_SOLD".equals(action)) {
+            if (player.getStatus() != SportsAuctionPlayer.PlayerStatus.SOLD
+                    || target.getTeam() == null || player.getAssignedTeam() == null
+                    || !target.getTeam().getId().equals(player.getAssignedTeam().getId())
+                    || target.getAmount() == null || !target.getAmount().equals(player.getSoldPrice())) {
+                throw new AuctionStateException("This sale cannot be undone because the player or team state has changed");
+            }
+            SportsAuctionTeam winningTeam = teamRepo.findByIdForUpdate(target.getTeam().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", target.getTeam().getId()));
+            long salePrice = target.getAmount();
+            long remaining = winningTeam.getRemainingBudget() == null ? 0L : winningTeam.getRemainingBudget();
+            long spent = winningTeam.getSpent() == null ? 0L : winningTeam.getSpent();
+            long totalBudget = winningTeam.getTotalBudget() == null ? Long.MAX_VALUE : winningTeam.getTotalBudget();
+            if (spent < salePrice || remaining + salePrice > totalBudget) {
+                throw new AuctionStateException("Team budget no longer matches this sale; undo was stopped to protect accounting");
+            }
+            winningTeam.setRemainingBudget(remaining + salePrice);
+            winningTeam.setSpent(spent - salePrice);
+            teamRepo.save(winningTeam);
+            rtmTeamId = Boolean.TRUE.equals(player.getRtmUsed()) ? winningTeam.getId() : null;
+            rtmCardRestored = rtmTeamId != null;
+            player.setStatus(SportsAuctionPlayer.PlayerStatus.SELLING);
+            player.setAssignedTeam(null);
+            player.setSoldPrice(null);
+            player.setRtmUsed(false);
+            player.setSoldAt(null);
+        } else {
+            Long previousQueueOrder = readLongNoteValue(target.getNotes(), "previousQueueOrder");
+            if (previousQueueOrder == null) {
+                throw new AuctionStateException("This older pass action has no saved queue position and cannot be undone safely");
+            }
+            if (player.getStatus() != SportsAuctionPlayer.PlayerStatus.PASSED
+                    && player.getStatus() != SportsAuctionPlayer.PlayerStatus.QUEUED
+                    && player.getStatus() != SportsAuctionPlayer.PlayerStatus.SELLING) {
+                throw new AuctionStateException("This pass cannot be undone because the player state has changed");
+            }
+            player.setStatus(SportsAuctionPlayer.PlayerStatus.SELLING);
+            player.setQueueOrder(Math.toIntExact(previousQueueOrder));
+        }
+
+        // A sale/pass normally advances to the next player immediately. Re-queue that
+        // unbid player before restoring the previous player as the sole live player.
+        if (!"BID_PLACED".equals(action)) {
+            List<SportsAuctionPlayer> sellingPlayers = playerRepo.findByConfigIdAndStatusOrderByQueueOrderAsc(
+                    configId, SportsAuctionPlayer.PlayerStatus.SELLING);
+            for (SportsAuctionPlayer selling : sellingPlayers) {
+                if (selling.getId().equals(player.getId())) continue;
+                SportsAuctionPlayer nextPlayer = playerRepo.findByIdForUpdate(selling.getId())
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionPlayer", selling.getId()));
+                if (!bidRepo.findTopBidsForPlayer(nextPlayer.getId(), PageRequest.of(0, 1)).isEmpty()) {
+                    throw new AuctionStateException("The next player already has bids; undo those bids before undoing this result");
+                }
+                nextPlayer.setStatus(SportsAuctionPlayer.PlayerStatus.QUEUED);
+                playerRepo.save(nextPlayer);
+            }
+        }
+
+        playerRepo.save(player);
+        restoreReservedBudgets(configId);
+        PlayerWithBidResponse restoredCurrentPlayer = toPlayerWithBidResponse(config, player);
+        SportsAuctionSessionLog undoLog = logRepo.save(SportsAuctionSessionLog.builder()
+                .config(config)
+                .action("AUCTION_UNDO")
+                .player(player)
+                .team(rtmTeamId != null ? teamRepo.getReferenceById(rtmTeamId) : target.getTeam())
+                .performedBy(userRepo.getReferenceById(adminUserId))
+                .notes("undoLogId=" + target.getId() + "; undoneAction=" + action)
+                .build());
+
+        invalidateAuctionCaches(configId);
+        SportsAuctionUndoResponse response = new SportsAuctionUndoResponse(
+                undoLog.getId(), target.getId(), action, player.getId(), player.getPlayerName(),
+                rtmTeamId, rtmCardRestored, restoredCurrentPlayer);
+        SportsAuctionWebSocketService.PlayerUndoPayload payload = new SportsAuctionWebSocketService.PlayerUndoPayload(
+                response.undoLogId(), response.undoneLogId(), response.undoneAction(), response.playerId(),
+                response.playerName(), response.rtmTeamId(), response.rtmCardRestored(), response.currentPlayer());
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            auctionWs.broadcastPlayerUndone(configId, payload);
+                        }
+                    });
+        } else {
+            auctionWs.broadcastPlayerUndone(configId, payload);
+        }
+        return response;
+    }
+
+    private void restoreReservedBudgets(Long configId) {
+        Map<Long, Long> reservationsByTeam = new HashMap<>();
+        List<SportsAuctionPlayer> sellingPlayers = playerRepo.findByConfigIdAndStatusOrderByQueueOrderAsc(
+                configId, SportsAuctionPlayer.PlayerStatus.SELLING);
+        for (SportsAuctionPlayer sellingPlayer : sellingPlayers) {
+            bidRepo.findTopBidsForPlayer(sellingPlayer.getId(), PageRequest.of(0, 1)).stream()
+                    .filter(bid -> bid.getTeam() != null)
+                    .forEach(bid -> reservationsByTeam.merge(
+                            bid.getTeam().getId(), bid.getBidAmount() == null ? 0L : bid.getBidAmount(), Long::sum));
+        }
+
+        teamRepo.findByConfigIdOrderByTeamName(configId).stream()
+                .sorted(Comparator.comparing(SportsAuctionTeam::getId))
+                .forEach(teamSummary -> {
+                    SportsAuctionTeam team = teamRepo.findByIdForUpdate(teamSummary.getId())
+                            .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", teamSummary.getId()));
+                    team.setReservedBudget(reservationsByTeam.getOrDefault(team.getId(), 0L));
+                    teamRepo.save(team);
+                });
+    }
+
+    private Long readLongNoteValue(String notes, String key) {
+        if (notes == null || key == null) return null;
+        String marker = key + "=";
+        for (String part : notes.split("[;\\s]+")) {
+            if (part.startsWith(marker)) {
+                try {
+                    return Long.parseLong(part.substring(marker.length()));
+                } catch (NumberFormatException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     @Override

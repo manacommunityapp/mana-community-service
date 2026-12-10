@@ -51,6 +51,10 @@ public class SportsAuctionWebSocketService {
         send(configId, new AuctionEvent("PLAYER_WITHDRAWN", payload));
     }
 
+    public void broadcastPlayerUndone(Long configId, PlayerUndoPayload payload) {
+        send(configId, new AuctionEvent("PLAYER_UNDONE", payload));
+    }
+
     public void broadcastAuctionReset(Long configId, AuctionResetPayload payload) {
         send(configId, new AuctionEvent("AUCTION_RESET", payload));
     }
@@ -89,6 +93,10 @@ public class SportsAuctionWebSocketService {
 
     public record PlayerWithdrawnPayload(Long playerId, String playerName, Long teamId,
                                           String teamName, Long refundAmount, boolean wasSold) {}
+
+    public record PlayerUndoPayload(Long undoLogId, Long undoneLogId, String undoneAction,
+                                    Long playerId, String playerName, Long rtmTeamId,
+                                    boolean rtmCardRestored, PlayerWithBidResponse currentPlayer) {}
 
     public record AuctionResetPayload(Long configId, String status, int playerCount,
                                       int bidCount, int teamCount) {}
