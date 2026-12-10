@@ -2,6 +2,7 @@ package com.manacommunity.api.sports.repository;
 
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -17,6 +18,10 @@ public interface SportsAuctionTeamRepository extends JpaRepository<SportsAuction
     @Query("SELECT t FROM SportsAuctionTeam t WHERE t.id = :id")
     java.util.Optional<SportsAuctionTeam> findByIdForUpdate(@Param("id") Long id);
     List<SportsAuctionTeam> findByConfigIdOrderByTeamName(Long configId);
+
+    @EntityGraph(attributePaths = "players")
+    @Query("SELECT DISTINCT t FROM SportsAuctionTeam t WHERE t.config.id = :configId ORDER BY t.teamName")
+    List<SportsAuctionTeam> findByConfigIdWithPlayers(@Param("configId") Long configId);
 
     @Query("SELECT t FROM SportsAuctionTeam t WHERE t.event.id = :eventId ORDER BY t.teamName")
     List<SportsAuctionTeam> findByEventIdOrderByTeamName(@Param("eventId") Long eventId);
