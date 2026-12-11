@@ -1408,7 +1408,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         if (req.getStrikeRate() != null) statsJson.append("\"strikeRate\":").append(req.getStrikeRate()).append(",");
         if (req.getEconomy() != null) statsJson.append("\"economy\":").append(req.getEconomy()).append(",");
         if (req.getAvgScore() != null) statsJson.append("\"avgScore\":").append(req.getAvgScore()).append(",");
-        
+        if (req.getNotes() != null && !req.getNotes().isBlank()) {
+            statsJson.append("\"notes\":\"").append(escapeJson(req.getNotes())).append("\",");
+        }
+
         String finalStats = "{}";
         if (statsJson.length() > 1) {
             statsJson.deleteCharAt(statsJson.length() - 1); // remove trailing comma
@@ -1437,6 +1440,14 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             .build();
 
         return playerRepo.save(player);
+    }
+
+    private static String escapeJson(String raw) {
+        return raw.replace("\\", "\\\\")
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+                .replace("\r", "\\r")
+                .replace("\t", "\\t");
     }
 
     private void notifyAuctionTeamOwners(SportsAuctionConfig config, NotificationType type,

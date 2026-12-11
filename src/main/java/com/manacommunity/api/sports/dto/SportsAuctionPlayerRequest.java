@@ -34,4 +34,7 @@ public class SportsAuctionPlayerRequest {
     private Double avgScore;
     private String bestBowling;
     private String cricHeroesUrl;
+
+    /** Free-text stats/notes for sports that don't use the cricket-specific fields above. */
+    private String notes;
 }
