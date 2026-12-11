@@ -29,4 +29,5 @@ public class SportsAuctionPlayerResponse {
     private String cricHeroesId;
     private String cricHeroesUrl;
     private LocalDateTime verifiedAt;
+    private String profilePicUrl;
 }

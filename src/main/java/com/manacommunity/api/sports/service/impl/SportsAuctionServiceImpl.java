@@ -548,7 +548,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             player.getStatsJson(), currentBid, nextBid, nextIncrement,
             currentBidTeam, player.getQueueOrder(), player.getStatus().name(),
             player.getInnings(), player.getBestBowling(),
-            player.getCricheroesId(), player.getCricheroesUrl(), player.getVerifiedAt()
+            player.getCricheroesId(), player.getCricheroesUrl(), player.getVerifiedAt(),
+            com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(player.getUser(), player.getPlayerName())
         );
     }
 
@@ -1595,7 +1596,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 nextIncrement, currentBidTeam, selling.getQueueOrder(),
                 selling.getStatus().name(),
                 selling.getInnings(), selling.getBestBowling(),
-                selling.getCricheroesId(), selling.getCricheroesUrl(), selling.getVerifiedAt()
+                selling.getCricheroesId(), selling.getCricheroesUrl(), selling.getVerifiedAt(),
+                com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(selling.getUser(), selling.getPlayerName())
             );
         }
 
@@ -1632,7 +1634,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             pickedEffectiveBase,
             null, picked.getQueueOrder(), picked.getStatus().name(),
             picked.getInnings(), picked.getBestBowling(),
-            picked.getCricheroesId(), picked.getCricheroesUrl(), picked.getVerifiedAt()
+            picked.getCricheroesId(), picked.getCricheroesUrl(), picked.getVerifiedAt(),
+            com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(picked.getUser(), picked.getPlayerName())
         );
 
         if (auctionCacheService != null) {
