@@ -17,7 +17,7 @@ public record SportsAuctionConfigRequest(
     @NotNull @Min(100)         Integer bidIncrementDefault,
     @NotNull @Min(0)           Long    bidIncrementThreshold,
     @NotNull @Min(100)         Integer bidIncrementAbove,
-    @NotNull @Min(10) @Max(120)Integer bidTimerSeconds,
+    @NotNull @Min(10) @Max(6000)Integer bidTimerSeconds,
 
     Boolean     rtmEnabled,
     String      unsoldRule,
