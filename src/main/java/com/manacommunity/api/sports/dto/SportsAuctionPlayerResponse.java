@@ -30,4 +30,5 @@ public class SportsAuctionPlayerResponse {
     private String cricHeroesUrl;
     private LocalDateTime verifiedAt;
     private String profilePicUrl;
+    private String flatNumber;
 }

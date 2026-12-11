@@ -3,10 +3,7 @@ package com.manacommunity.api.unit.sports;
 import com.manacommunity.api.sports.util.AuctionPlayerPhoto;
 import com.manacommunity.api.user.model.AppUser;
 import org.hibernate.LazyInitializationException;
-import org.hibernate.proxy.HibernateProxy;
-import org.hibernate.proxy.LazyInitializer;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -54,17 +51,6 @@ class AuctionPlayerPhotoTest {
     }
 
     /** The sold, pass, withdraw and add-player responses are built after the session has closed. */
-    @Test
-    void doesNotTouchAUserThatHasNotBeenLoaded() {
-        AppUser notLoaded = mock(AppUser.class, Mockito.withSettings().extraInterfaces(HibernateProxy.class));
-        LazyInitializer initializer = mock(LazyInitializer.class);
-        when(initializer.isUninitialized()).thenReturn(true);
-        when(((HibernateProxy) notLoaded).getHibernateLazyInitializer()).thenReturn(initializer);
-        when(notLoaded.getProfilePicUrl()).thenThrow(new LazyInitializationException("no session"));
-
-        assertThat(AuctionPlayerPhoto.urlFor(notLoaded, "Charan Bandi")).isNull();
-    }
-
     @Test
     void hasNoPictureRatherThanFailingWhenTheSessionIsClosed() {
         AppUser closed = mock(AppUser.class);

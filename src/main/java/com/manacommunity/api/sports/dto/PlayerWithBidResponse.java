@@ -22,7 +22,9 @@ public record PlayerWithBidResponse(
     String  cricHeroesUrl,
     LocalDateTime verifiedAt,
     /** Link to the player's profile picture, or null when initials should be shown. */
-    String  profilePicUrl
+    String  profilePicUrl,
+    /** Block and flat of the player's household, or null. */
+    String  flatNumber
 ) {
     /** Without a picture, for callers that only deal with the bidding state. */
     public PlayerWithBidResponse(
@@ -33,6 +35,6 @@ public record PlayerWithBidResponse(
     ) {
         this(playerId, playerName, category, playerRole, age, basePrice, statsJson, currentBid, nextBid,
              nextIncrement, currentBidTeamName, queueOrder, status, innings, bestBowling, cricHeroesId,
-             cricHeroesUrl, verifiedAt, null);
+             cricHeroesUrl, verifiedAt, null, null);
     }
 }

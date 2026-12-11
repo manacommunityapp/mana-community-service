@@ -1,7 +1,6 @@
 package com.manacommunity.api.sports.util;
 
 import com.manacommunity.api.user.model.AppUser;
-import org.hibernate.Hibernate;
 import org.hibernate.LazyInitializationException;
 
 /**
@@ -14,9 +13,10 @@ import org.hibernate.LazyInitializationException;
  * <p>A registration made for a family member is saved against the account holder's user, so the
  * account's picture is used only when the player is the account holder.
  *
- * <p>The player's user is loaded lazily, and open-in-view is off, so outside a transaction it
- * cannot be read. Responses built there (sold, pass, withdraw, add player) simply carry no picture
- * rather than failing; the player list and the live player are built where the user is available.
+ * <p>The player's user is loaded lazily, and open-in-view is off. Inside a transaction it loads on
+ * demand (the live player). Outside one it cannot be read, so responses built there (sold, pass,
+ * withdraw, add player) simply carry no picture rather than failing. The user must not be skipped
+ * just because it has not been loaded yet: that would drop the picture from the live player too.
  */
 public final class AuctionPlayerPhoto {
 
@@ -26,7 +26,7 @@ public final class AuctionPlayerPhoto {
     }
 
     public static String urlFor(AppUser user, String playerName) {
-        if (user == null || !Hibernate.isInitialized(user)) {
+        if (user == null) {
             return null;
         }
         String url;
