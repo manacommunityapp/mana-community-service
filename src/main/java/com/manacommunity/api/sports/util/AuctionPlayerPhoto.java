@@ -1,6 +1,8 @@
 package com.manacommunity.api.sports.util;
 
 import com.manacommunity.api.user.model.AppUser;
+import org.hibernate.Hibernate;
+import org.hibernate.LazyInitializationException;
 
 /**
  * Decides which picture, if any, is shown for a player in the auction pool and on the live stage.
@@ -11,6 +13,10 @@ import com.manacommunity.api.user.model.AppUser;
  *
  * <p>A registration made for a family member is saved against the account holder's user, so the
  * account's picture is used only when the player is the account holder.
+ *
+ * <p>The player's user is loaded lazily, and open-in-view is off, so outside a transaction it
+ * cannot be read. Responses built there (sold, pass, withdraw, add player) simply carry no picture
+ * rather than failing; the player list and the live player are built where the user is available.
  */
 public final class AuctionPlayerPhoto {
 
@@ -20,10 +26,15 @@ public final class AuctionPlayerPhoto {
     }
 
     public static String urlFor(AppUser user, String playerName) {
-        if (user == null) {
+        if (user == null || !Hibernate.isInitialized(user)) {
             return null;
         }
-        String url = user.getProfilePicUrl();
+        String url;
+        try {
+            url = user.getProfilePicUrl();
+        } catch (LazyInitializationException e) {
+            return null;
+        }
         if (url == null) {
             return null;
         }
@@ -31,7 +42,11 @@ public final class AuctionPlayerPhoto {
         if (url.isEmpty() || url.length() > MAX_URL_LENGTH || url.regionMatches(true, 0, "data:", 0, 5)) {
             return null;
         }
-        return sameName(playerName, user.getFullName()) ? url : null;
+        try {
+            return sameName(playerName, user.getFullName()) ? url : null;
+        } catch (LazyInitializationException e) {
+            return null;
+        }
     }
 
     private static boolean sameName(String a, String b) {
