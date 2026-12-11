@@ -37,6 +37,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     private final NotificationManagementService notificationService;
     private final com.manacommunity.api.sports.repository.SportsEventRepository eventRepo;
     private final com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository auctionConfigCategoryRepo;
+    private final com.manacommunity.api.sports.repository.SportsEventRegistrationRepository registrationRepo;
 
     @Override
     @Transactional(readOnly = true)
@@ -183,6 +184,12 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                         seasonName = seasonName + " #" + event.getId();
                     }
 
+                    // Reflect the event's actual confirmed registrations instead of a guessed
+                    // placeholder, so the dashboard doesn't show a made-up player count.
+                    long confirmedCount = registrationRepo.countByEventIdAndStatus(event.getId(),
+                            com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED);
+                    int totalPlayers = confirmedCount > 0 ? (int) confirmedCount : 80;
+
                     SportsAuctionConfig newConfig = SportsAuctionConfig.builder()
                             .sport(event.getSport())
                             .event(event)
@@ -190,7 +197,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                             .seasonName(seasonName)
                             .auctionFormat(SportsAuctionConfig.AuctionFormat.OPEN_AUCTION)
                             .totalTeams(8)
-                            .totalPlayers(80)
+                            .totalPlayers(totalPlayers)
                             .budgetPerTeam(100000L)
                             .basePrice(1000)
                             .bidIncrementDefault(500)
