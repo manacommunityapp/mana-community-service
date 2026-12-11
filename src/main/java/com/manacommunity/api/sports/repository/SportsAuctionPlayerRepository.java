@@ -47,6 +47,8 @@ public interface SportsAuctionPlayerRepository extends JpaRepository<SportsAucti
     long countByConfigId(Long configId);
     long countByConfigIdAndStatus(Long configId, SportsAuctionPlayer.PlayerStatus status);
 
+    long countByAssignedTeamIdAndStatusIn(Long teamId, java.util.Collection<SportsAuctionPlayer.PlayerStatus> statuses);
+
     @EntityGraph(attributePaths = {"assignedTeam", "user"})
     List<SportsAuctionPlayer> findByConfigId(Long configId);
 

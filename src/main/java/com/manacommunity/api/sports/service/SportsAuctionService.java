@@ -6,6 +6,7 @@ import com.manacommunity.api.sports.dto.SportsAuctionConfigResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionStatsResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionUndoResponse;
+import com.manacommunity.api.sports.dto.SportsAuctionActionResponse;
 
 
 import com.manacommunity.api.dto.*;
@@ -40,6 +41,7 @@ public interface SportsAuctionService {
     SportsAuctionPlayer soldPlayer(SoldPlayerRequest req, Long adminUserId);
     SportsAuctionPlayer passPlayer(Long playerId, Long adminUserId);
     SportsAuctionUndoResponse undoLastAction(Long configId, Long adminUserId);
+    List<SportsAuctionActionResponse> getActionHistory(Long configId);
     java.util.Map<String, Object> resetAuction(Long configId, Long adminUserId);
     SportsAuctionPlayer withdrawPlayer(Long playerId, Long adminUserId);
     int requeueUnsoldPlayers(Long configId, Long adminUserId);

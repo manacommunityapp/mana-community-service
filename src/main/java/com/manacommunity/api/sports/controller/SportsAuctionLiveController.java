@@ -109,6 +109,16 @@ public class SportsAuctionLiveController {
         return ResponseEntity.ok(auctionService.undoLastAction(configId, loggedInUser.getId()));
     }
 
+    @GetMapping("/{configId}/history")
+    public ResponseEntity<List<com.manacommunity.api.sports.dto.SportsAuctionActionResponse>> getActionHistory(
+            @PathVariable Long configId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
+        return ResponseEntity.ok(auctionService.getActionHistory(configId));
+    }
+
     @PostMapping("/{configId}/requeue-unsold")
     public ResponseEntity<java.util.Map<String, Object>> requeueUnsold(
             @PathVariable Long configId,
@@ -206,6 +216,7 @@ public class SportsAuctionLiveController {
                 .reservedBudget(t.getReservedBudget())
                 .availableBudget(t.getAvailableBudget())
                 .spent(t.getSpent())
+                .rtmCardsRemaining(t.getRtmCardsRemaining())
                 .captainNomination(t.getCaptainNomination())
                 .captainConfirmation(t.getCaptainConfirmation())
                 .createdAt(t.getCreatedAt())

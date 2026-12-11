@@ -144,6 +144,7 @@ public class SportsAuctionTeamController {
                 .reservedBudget(t.getReservedBudget())
                 .availableBudget(t.getAvailableBudget())
                 .spent(t.getSpent())
+                .rtmCardsRemaining(t.getRtmCardsRemaining())
                 .captainNomination(t.getCaptainNomination())
                 .captainConfirmation(t.getCaptainConfirmation())
                 .createdAt(t.getCreatedAt())

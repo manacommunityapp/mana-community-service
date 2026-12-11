@@ -22,6 +22,7 @@ public class SportsAuctionTeamResponse {
     private Long reservedBudget;
     private Long availableBudget;
     private Long spent;
+    private Integer rtmCardsRemaining;
     private Boolean captainNomination;
     private Boolean captainConfirmation;
     private LocalDateTime createdAt;
