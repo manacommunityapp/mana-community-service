@@ -1130,6 +1130,9 @@ public class EventService {
         if (bookingRegRepo != null) {
             EventBookingRegistration b = bookingRegRepo.findById(registrationId)
                     .orElseThrow(() -> new ResourceNotFoundException("Registration", registrationId));
+            com.manacommunity.api.security.AccessRules.requireOwnerOrEventStaff(
+                    b.getUser() != null ? b.getUser().getId() : b.getCreatedBy(),
+                    b.getCommunity() != null ? b.getCommunity().getId() : null, "Registration");
             b.setCheckedIn(checkedIn);
             b.setCheckedInAt(checkedIn ? LocalDateTime.now() : null);
             bookingRegRepo.save(b);
