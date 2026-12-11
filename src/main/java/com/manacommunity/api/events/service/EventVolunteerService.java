@@ -9,6 +9,7 @@ import com.manacommunity.api.events.repository.EventVolunteerRepository;
 import com.manacommunity.api.exception.AlreadyRegisteredException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
@@ -77,6 +78,7 @@ public class EventVolunteerService {
     public EventVolunteerResponse checkIn(Long id) {
         EventVolunteer v = volunteerRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Volunteer", id));
+        requireSelfOrStaff(v);
         v.setVolunteerStatus(EventVolunteer.VolunteerStatus.CHECKED_IN);
         v.setCheckInTime(LocalDateTime.now());
         return toResponse(volunteerRepo.save(v));
@@ -86,9 +88,17 @@ public class EventVolunteerService {
     public EventVolunteerResponse checkOut(Long id) {
         EventVolunteer v = volunteerRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Volunteer", id));
+        requireSelfOrStaff(v);
         v.setVolunteerStatus(EventVolunteer.VolunteerStatus.CHECKED_OUT);
         v.setCheckOutTime(LocalDateTime.now());
         return toResponse(volunteerRepo.save(v));
+    }
+
+    private static void requireSelfOrStaff(EventVolunteer v) {
+        Community community = v.getCommunity() != null ? v.getCommunity()
+                : v.getEvent() != null ? v.getEvent().getCommunity() : null;
+        AccessRules.requireOwnerOrEventStaff(v.getUser() != null ? v.getUser().getId() : v.getUserId(),
+                community != null ? community.getId() : null, "Volunteer");
     }
 
     @Transactional

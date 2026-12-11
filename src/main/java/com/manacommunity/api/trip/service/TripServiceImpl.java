@@ -142,11 +142,7 @@ public class TripServiceImpl implements TripService {
         TripBooking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + bookingId));
         Optional<Trip> tripOpt = tripRepository.findById(booking.getTripId());
-        // The traveller, whoever organises the trip, or the society office.
-        if (!tripOpt.map(t -> AccessRules.isCaller(t.getOrganizerUserId())).orElse(false)) {
-            AccessRules.requireOwnerOrOffice(booking.getUserId(),
-                    tripOpt.map(Trip::getCommunityId).orElse(null), "Booking");
-        }
+        requireMayChange(booking, tripOpt);
 
         booking.setStatus("CANCELLED");
         bookingRepository.save(booking);
@@ -182,8 +178,16 @@ public class TripServiceImpl implements TripService {
     public TripBooking checkInPassenger(String bookingId) {
         TripBooking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + bookingId));
+        requireMayChange(booking, tripRepository.findById(booking.getTripId()));
         booking.setCheckedIn(true);
         booking.setCheckedInAt(LocalDateTime.now());
         return bookingRepository.save(booking);
+    }
+
+    /** The traveller, whoever organises the trip, or the society office. */
+    private static void requireMayChange(TripBooking booking, Optional<Trip> trip) {
+        if (!trip.map(t -> AccessRules.isCaller(t.getOrganizerUserId())).orElse(false)) {
+            AccessRules.requireOwnerOrOffice(booking.getUserId(), trip.map(Trip::getCommunityId).orElse(null), "Booking");
+        }
     }
 }
