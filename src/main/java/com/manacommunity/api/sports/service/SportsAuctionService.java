@@ -55,4 +55,5 @@ public interface SportsAuctionService {
     PlayerWithBidResponse pickRandomPlayer(Long configId);
     
     SportsAuctionPlayer createPlayer(Long configId, SportsAuctionPlayerRequest req);
+    void deletePlayer(Long playerId);
 }
