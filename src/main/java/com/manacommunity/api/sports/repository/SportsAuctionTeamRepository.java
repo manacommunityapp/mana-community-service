@@ -35,6 +35,7 @@ public interface SportsAuctionTeamRepository extends JpaRepository<SportsAuction
     long sumSpentByConfigId(@org.springframework.data.repository.query.Param("configId") Long configId);
 
     java.util.Optional<SportsAuctionTeam> findByConfigIdAndOwnerUserId(Long configId, Long ownerUserId);
+    @EntityGraph(attributePaths = "players")
     List<SportsAuctionTeam> findByConfigIdAndCaptainNominationTrue(Long configId);
     List<SportsAuctionTeam> findByOwnerUserIdOrCaptainUserId(Long ownerUserId, Long captainUserId);
 }
