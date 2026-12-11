@@ -609,12 +609,14 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             throw new AuctionStateException("Team does not belong to auction config " + config.getId());
         }
 
-        long teamCount = Math.max(1, config.getTotalTeams());
-        long maxSquadSize = (long) Math.ceil((double) config.getTotalPlayers() / teamCount);
-        long acquiredPlayers = playerRepo.countByAssignedTeamIdAndStatusIn(team.getId(),
-                List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED));
-        if (acquiredPlayers >= maxSquadSize) {
-            throw new AuctionStateException("Team squad is full (maximum " + maxSquadSize + " players)");
+        if (config.getTotalTeams() != null && config.getTotalTeams() > 0
+                && config.getTotalPlayers() != null && config.getTotalPlayers() > 0) {
+            long maxSquadSize = (long) Math.ceil((double) config.getTotalPlayers() / config.getTotalTeams());
+            long acquiredPlayers = playerRepo.countByAssignedTeamIdAndStatusIn(team.getId(),
+                    List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED));
+            if (acquiredPlayers >= maxSquadSize) {
+                throw new AuctionStateException("Team squad is full (maximum " + maxSquadSize + " players)");
+            }
         }
 
         // Budget check accounting for already-reserved bids across active auctions/lots
@@ -787,11 +789,14 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             throw new AuctionStateException("Team does not belong to player's auction config");
         }
 
-        long squadMax = (long) Math.ceil((double) player.getConfig().getTotalPlayers()
-                / Math.max(1, player.getConfig().getTotalTeams()));
-        if (playerRepo.countByAssignedTeamIdAndStatusIn(team.getId(),
-                List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED)) >= squadMax)
-            throw new AuctionStateException("Team squad is full (maximum " + squadMax + " players)");
+        Integer cfgTotalTeams = player.getConfig().getTotalTeams();
+        Integer cfgTotalPlayers = player.getConfig().getTotalPlayers();
+        if (cfgTotalTeams != null && cfgTotalTeams > 0 && cfgTotalPlayers != null && cfgTotalPlayers > 0) {
+            long squadMax = (long) Math.ceil((double) cfgTotalPlayers / cfgTotalTeams);
+            if (playerRepo.countByAssignedTeamIdAndStatusIn(team.getId(),
+                    List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED)) >= squadMax)
+                throw new AuctionStateException("Team squad is full (maximum " + squadMax + " players)");
+        }
 
         boolean appliedRtm = rtmRequested && Boolean.TRUE.equals(player.getConfig().getRtmEnabled());
         if (appliedRtm && (team.getRtmCardsRemaining() == null || team.getRtmCardsRemaining() <= 0))
