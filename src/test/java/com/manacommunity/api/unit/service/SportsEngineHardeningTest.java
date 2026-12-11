@@ -349,7 +349,7 @@ class SportsEngineHardeningTest {
         AppUser bidder = new AppUser();
         bidder.setId(300L);
 
-        when(auctionConfigRepo.findById(1L)).thenReturn(Optional.of(cfg));
+        when(auctionConfigRepo.findByIdForUpdate(1L)).thenReturn(Optional.of(cfg));
         when(playerRepo.findByIdForUpdate(10L)).thenReturn(Optional.of(p1));
         when(teamRepo.findByIdForUpdate(20L)).thenReturn(Optional.of(team));
         when(bidRepo.findTopBidsForPlayer(10L, PageRequest.of(0, 1))).thenReturn(List.of());
@@ -406,6 +406,7 @@ class SportsEngineHardeningTest {
 
         // 1. Opening current player returns 0 currentBid and effective player basePrice (2500) as nextBid
         when(auctionConfigRepo.findById(1L)).thenReturn(Optional.of(cfg));
+        when(auctionConfigRepo.findByIdForUpdate(1L)).thenReturn(Optional.of(cfg));
         when(playerRepo.findSellingPlayer(1L)).thenReturn(Optional.of(p1));
         when(bidRepo.findMaxBidForPlayer(10L)).thenReturn(Optional.empty());
         var current = service.getCurrentPlayer(1L);

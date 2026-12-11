@@ -4,6 +4,8 @@ import com.manacommunity.api.sports.dto.SportsAuctionTeamRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionTeamResponse;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
+import com.manacommunity.api.sports.model.SportsAuctionPlayer;
+import com.manacommunity.api.sports.dto.SportsAuctionTeamPlayerResponse;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.sports.service.SportsAuctionService;
 import com.manacommunity.api.sports.service.SportsAuctionTeamService;
@@ -145,6 +147,13 @@ public class SportsAuctionTeamController {
                 .captainNomination(t.getCaptainNomination())
                 .captainConfirmation(t.getCaptainConfirmation())
                 .createdAt(t.getCreatedAt())
+                .players(t.getPlayers() == null ? List.of() : t.getPlayers().stream()
+                        .filter(player -> player.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN)
+                        .map(player -> new SportsAuctionTeamPlayerResponse(
+                                player.getId(), player.getPlayerName(), player.getPlayerName(),
+                                player.getPlayerRole(), player.getPlayerRole(), player.getCategory(),
+                                player.getSoldPrice(), player.getStatus() != null ? player.getStatus().name() : null))
+                        .toList())
                 .build();
     }
 }

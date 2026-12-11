@@ -50,6 +50,12 @@ public interface SportsAuctionPlayerRepository extends JpaRepository<SportsAucti
     @EntityGraph(attributePaths = {"assignedTeam", "user"})
     List<SportsAuctionPlayer> findByConfigId(Long configId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM SportsAuctionPlayer p WHERE p.config.id = :configId ORDER BY p.queueOrder ASC, p.id ASC")
+    List<SportsAuctionPlayer> findAllByConfigIdForUpdate(@Param("configId") Long configId);
+
+    long countByConfigIdAndStatusNot(Long configId, SportsAuctionPlayer.PlayerStatus status);
+
     @EntityGraph(attributePaths = {"assignedTeam", "user"})
     List<SportsAuctionPlayer> findByAssignedTeamIdIn(java.util.Collection<Long> teamIds);
 
