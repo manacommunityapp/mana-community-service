@@ -24,7 +24,7 @@ public interface FamilyMemberRepository extends JpaRepository<FamilyMember, Long
      */
     @Query("""
             SELECT fm FROM FamilyMember fm
-            JOIN fm.user u
+            JOIN FETCH fm.user u
             WHERE fm.community.id = :communityId
               AND fm.status = 'ACTIVE'
               AND (

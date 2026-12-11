@@ -1338,10 +1338,11 @@ public class SportsEventServiceImpl implements SportsEventService {
                             && p.getUser().getId().equals(saved.getUser().getId())
                             && (resolvedPlayerName.isEmpty() || p.getPlayerName() == null || p.getPlayerName().trim().equalsIgnoreCase(resolvedPlayerName)));
             if (!exists) {
-                String cat = "Batsmen";
-                if ("Bowler".equalsIgnoreCase(saved.getRole())) cat = "Bowler";
-                else if ("All-rounder".equalsIgnoreCase(saved.getRole())) cat = "All-rounder";
-                else if ("Wicket Keeper".equalsIgnoreCase(saved.getRole())) cat = "Wicket Keeper";
+                List<String> configCategories = AuctionPlayerDefaults.isCricket(config) ? List.of()
+                        : auctionConfigCategoryRepo.findByConfigId(config.getId()).stream()
+                                .map(com.manacommunity.api.sports.model.SportsAuctionConfigCategory::getCategoryName)
+                                .toList();
+                String cat = AuctionPlayerDefaults.category(config, saved.getRole(), configCategories);
 
                 long count = playerRepo.countByConfigId(config.getId());
                 SportsAuctionPlayer player = SportsAuctionPlayer.builder()
@@ -1350,7 +1351,7 @@ public class SportsEventServiceImpl implements SportsEventService {
                         .user(saved.getUser())
                         .playerName(!resolvedPlayerName.isEmpty() ? resolvedPlayerName : "Player")
                         .category(cat)
-                        .playerRole(saved.getRole() != null ? saved.getRole() : "Batsman")
+                        .playerRole(AuctionPlayerDefaults.role(config, saved.getRole()))
                         .age(saved.getAge() != null ? saved.getAge() : 30)
                         .basePrice(config.getBasePrice() != null ? config.getBasePrice() : 1000)
                         .cricheroesUrl(saved.getCricheroesUrl())
