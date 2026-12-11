@@ -204,6 +204,33 @@ class SportsAuctionAssignPlayerTest {
 
     // ── Captains ──────────────────────────────────────────────────────────────
 
+    @Test
+    @DisplayName("a player who registered with the role Captain is not drawn, even when no team is theirs")
+    void playersRegisteredAsCaptainAreNotDrawn() {
+        onTheBlock.setStatus(PlayerStatus.QUEUED);
+        SportsAuctionPlayer captain = player(301L, "Meera Nair", PlayerStatus.QUEUED);
+        captain.setPlayerRole("Captain");
+        SportsAuctionPlayer viceCaptain = player(302L, "Isha Rao", PlayerStatus.QUEUED);
+        viceCaptain.setPlayerRole("Vice Captain");
+        SportsAuctionPlayer unsoldCaptain = player(303L, "Dev Nair", PlayerStatus.PASSED);
+        unsoldCaptain.setPlayerRole("captain");
+        SportsAuctionPlayer soldCaptain = player(304L, "Arjun Das", PlayerStatus.SOLD);
+        soldCaptain.setPlayerRole("Captain");
+
+        when(teamRepo.findByConfigIdOrderByTeamName(1L)).thenReturn(List.of());
+        when(playerRepo.findSellingPlayer(1L)).thenReturn(Optional.empty());
+        when(playerRepo.findByConfigId(1L)).thenReturn(List.of(captain, viceCaptain, unsoldCaptain, soldCaptain));
+        when(playerRepo.findQueuedByConfig(1L)).thenReturn(List.of(viceCaptain));
+        when(playerRepo.findByIdForUpdate(302L)).thenReturn(Optional.of(viceCaptain));
+
+        auctionService.pickRandomPlayer(1L);
+
+        assertThat(captain.getStatus()).isEqualTo(PlayerStatus.WITHDRAWN);
+        assertThat(unsoldCaptain.getStatus()).isEqualTo(PlayerStatus.WITHDRAWN);
+        assertThat(soldCaptain.getStatus()).isEqualTo(PlayerStatus.SOLD);
+        assertThat(viceCaptain.getStatus()).isEqualTo(PlayerStatus.SELLING);
+    }
+
     private AppUser account(Long id, String fullName) {
         AppUser user = new AppUser();
         user.setId(id);

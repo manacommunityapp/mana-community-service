@@ -1423,7 +1423,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                     ? reg.getPlayerName().trim()
                     : (reg.getUser() != null ? reg.getUser().getFullName() : null);
             if (name == null || name.isBlank() || !known.add(playerKey(reg.getUser(), name))) continue;
-            if (AuctionCaptains.isCaptainEntry(reg.getUser(), name, captainIds)) continue;
+            if (AuctionCaptains.isCaptainRole(reg.getRole())
+                    || AuctionCaptains.isCaptainEntry(reg.getUser(), name, captainIds)) continue;
 
             playerRepo.save(SportsAuctionPlayer.builder()
                     .config(config)
@@ -1448,12 +1449,12 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     }
 
     /**
-     * Captains lead their teams, so they are not auctioned. Withdraws a captain's own queued or
-     * unsold entry from the pool. Safe to repeat; it also fixes pools built before the team existed.
+     * Captains lead their teams, so they are not auctioned. Withdraws the queued or unsold entry of
+     * anyone who registered as "Captain" or who owns or captains a team. Safe to repeat; it also
+     * fixes pools built before the team existed.
      */
     private int withdrawCaptainPlayers(SportsAuctionConfig config) {
         java.util.Set<Long> captainIds = AuctionCaptains.captainUserIds(teamRepo.findByConfigIdOrderByTeamName(config.getId()));
-        if (captainIds.isEmpty()) return 0;
         List<SportsAuctionPlayer> captains = playerRepo.findByConfigId(config.getId()).stream()
                 .filter(p -> p.getStatus() == SportsAuctionPlayer.PlayerStatus.QUEUED
                         || p.getStatus() == SportsAuctionPlayer.PlayerStatus.PASSED)

@@ -29,6 +29,15 @@ class AuctionCaptainsTest {
     }
 
     @Test
+    void aPlayerWhoRegisteredAsCaptainIsNotAuctioned() {
+        assertThat(AuctionCaptains.isCaptainRole("Captain")).isTrue();
+        assertThat(AuctionCaptains.isCaptainRole(" captain ")).isTrue();
+        assertThat(AuctionCaptains.isCaptainRole("Vice Captain")).isFalse();
+        assertThat(AuctionCaptains.isCaptainRole("Standard Player")).isFalse();
+        assertThat(AuctionCaptains.isCaptainRole(null)).isFalse();
+    }
+
+    @Test
     void theCaptainsOwnEntryIsLeftOut() {
         assertThat(AuctionCaptains.isCaptainEntry(user(7L, "Chethan Kumar"), "Chethan Kumar", Set.of(7L))).isTrue();
         assertThat(AuctionCaptains.isCaptainEntry(user(7L, "Chethan  Kumar"), " chethan kumar ", Set.of(7L))).isTrue();

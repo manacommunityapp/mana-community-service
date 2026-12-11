@@ -9,10 +9,12 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Captains lead their teams, so they are not auctioned as players.
+ * Captains lead their teams, so they are not auctioned as players. Two kinds of entry are captains:
+ * a player who registered with the role "Captain", and the account that owns or captains a team.
  *
  * <p>A captain's account can also hold registrations for family members; those are different
  * people and stay in the pool. Only the entry whose name is the captain's own is left out.
+ * "Vice Captain" is a player like any other.
  */
 public final class AuctionCaptains {
 
@@ -33,6 +35,11 @@ public final class AuctionCaptains {
         return ids;
     }
 
+    /** The role a player picks at registration to say they are their team's captain. */
+    public static boolean isCaptainRole(String role) {
+        return role != null && role.trim().equalsIgnoreCase("captain");
+    }
+
     /** True when {@code playerName} is the captain's own registration rather than a family member's. */
     public static boolean isCaptainEntry(AppUser user, String playerName, Set<Long> captainUserIds) {
         if (user == null || user.getId() == null || !captainUserIds.contains(user.getId())) {
@@ -43,7 +50,8 @@ public final class AuctionCaptains {
     }
 
     public static boolean isCaptainEntry(SportsAuctionPlayer player, Set<Long> captainUserIds) {
-        return isCaptainEntry(player.getUser(), player.getPlayerName(), captainUserIds);
+        return isCaptainRole(player.getPlayerRole())
+                || isCaptainEntry(player.getUser(), player.getPlayerName(), captainUserIds);
     }
 
     private static String normalize(String name) {
