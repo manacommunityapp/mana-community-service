@@ -1,5 +1,6 @@
 package com.manacommunity.api.sports.controller;
 import com.manacommunity.api.sports.dto.PlayerWithBidResponse;
+import com.manacommunity.api.sports.dto.AssignPlayerRequest;
 import com.manacommunity.api.sports.dto.SoldPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionBidResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerResponse;
@@ -84,6 +85,18 @@ public class SportsAuctionLiveController {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requirePlayerAccess(req.playerId(), loggedInUser);
         SportsAuctionPlayer player = auctionService.soldPlayer(req, loggedInUser.getId());
+        return ResponseEntity.ok(SportsAuctionPlayerController.toResponse(player));
+    }
+
+    @PostMapping("/assign")
+    public ResponseEntity<SportsAuctionPlayerResponse> assignPlayer(
+            @Valid @RequestBody AssignPlayerRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        log.info("Assigning player playerId={} teamId={} amount={}", req.playerId(), req.teamId(), req.amount());
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(req.playerId(), loggedInUser);
+        SportsAuctionPlayer player = auctionService.assignPlayer(req, loggedInUser.getId());
         return ResponseEntity.ok(SportsAuctionPlayerController.toResponse(player));
     }
 
