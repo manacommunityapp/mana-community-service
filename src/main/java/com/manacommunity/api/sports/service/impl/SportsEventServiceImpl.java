@@ -1425,6 +1425,12 @@ public class SportsEventServiceImpl implements SportsEventService {
                         seasonName = seasonName + " #" + event.getId();
                     }
 
+                    // Reflect the event's actual confirmed registrations instead of a guessed
+                    // placeholder, so the dashboard doesn't show a made-up player count.
+                    long confirmedCount = regRepo.countByEventIdAndStatus(event.getId(),
+                            com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED);
+                    int totalPlayers = confirmedCount > 0 ? (int) confirmedCount : 80;
+
                     SportsAuctionConfig newConfig = SportsAuctionConfig.builder()
                             .sport(sport)
                             .event(event)
@@ -1432,7 +1438,7 @@ public class SportsEventServiceImpl implements SportsEventService {
                             .seasonName(seasonName)
                             .auctionFormat(SportsAuctionConfig.AuctionFormat.OPEN_AUCTION)
                             .totalTeams(8)
-                            .totalPlayers(80)
+                            .totalPlayers(totalPlayers)
                             .budgetPerTeam(100000L)
                             .basePrice(1000)
                             .bidIncrementDefault(500)

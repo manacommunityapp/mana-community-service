@@ -1442,6 +1442,19 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         return playerRepo.save(player);
     }
 
+    @Override
+    @Transactional
+    public void deletePlayer(Long playerId) {
+        SportsAuctionPlayer player = playerRepo.findById(playerId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionPlayer", playerId));
+        if (player.getStatus() != SportsAuctionPlayer.PlayerStatus.QUEUED) {
+            throw new AuctionStateException(
+                    "Cannot delete " + player.getPlayerName() + ": only players still queued (not yet sold, "
+                            + "selling or withdrawn) can be removed from the pool. Withdraw it first instead.");
+        }
+        playerRepo.delete(player);
+    }
+
     private static String escapeJson(String raw) {
         return raw.replace("\\", "\\\\")
                 .replace("\"", "\\\"")

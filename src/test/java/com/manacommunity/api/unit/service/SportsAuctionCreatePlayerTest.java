@@ -1,5 +1,6 @@
 package com.manacommunity.api.unit.service;
 
+import com.manacommunity.api.exception.AuctionStateException;
 import com.manacommunity.api.security.AuditService;
 import com.manacommunity.api.service.NotificationManagementService;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerRequest;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 /**
@@ -97,5 +99,29 @@ class SportsAuctionCreatePlayerTest {
         auctionService.createPlayer(2L, req);
         verify(playerRepo).save(captor.capture());
         assertThat(captor.getValue().getStatsJson()).isEqualTo("{}");
+    }
+
+    @Test
+    @DisplayName("deletePlayer removes a QUEUED player from the pool")
+    void deletePlayer_whenQueued_deletesIt() {
+        SportsAuctionPlayer player = SportsAuctionPlayer.builder()
+                .id(3L).playerName("Manohara Reddy").status(SportsAuctionPlayer.PlayerStatus.QUEUED).build();
+        when(playerRepo.findById(3L)).thenReturn(Optional.of(player));
+
+        auctionService.deletePlayer(3L);
+
+        verify(playerRepo).delete(player);
+    }
+
+    @Test
+    @DisplayName("deletePlayer refuses to remove a player that has already been sold")
+    void deletePlayer_whenSold_throws() {
+        SportsAuctionPlayer player = SportsAuctionPlayer.builder()
+                .id(3L).playerName("Manohara Reddy").status(SportsAuctionPlayer.PlayerStatus.SOLD).build();
+        when(playerRepo.findById(3L)).thenReturn(Optional.of(player));
+
+        assertThatThrownBy(() -> auctionService.deletePlayer(3L))
+                .isInstanceOf(AuctionStateException.class);
+        verify(playerRepo, never()).delete(any());
     }
 }

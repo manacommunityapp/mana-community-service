@@ -115,6 +115,20 @@ class SportsCaptainAppointmentAutoProvisionTest {
         }
 
         @Test
+        @DisplayName("auto-provisioned config's totalPlayers reflects the event's confirmed registrations")
+        void testNominateCaptainAutoProvisionUsesConfirmedRegistrationCount() {
+            when(regRepo.countByEventIdAndStatus(771L, SportsEventRegistration.RegistrationStatus.CONFIRMED))
+                    .thenReturn(17L);
+
+            sportsEventService.nominateCaptain(904L, true, "Team Bangalore");
+
+            org.mockito.ArgumentCaptor<SportsAuctionConfig> captor =
+                    org.mockito.ArgumentCaptor.forClass(SportsAuctionConfig.class);
+            verify(auctionConfigRepo).save(captor.capture());
+            assertThat(captor.getValue().getTotalPlayers()).isEqualTo(17);
+        }
+
+        @Test
         @DisplayName("nominateCaptain succeeds when requesting user owns the registration")
         void testNominateCaptainByOwner() {
             SportsEventRegistration result = sportsEventService.nominateCaptain(904L, 50L, false, true, "Team Bangalore");
@@ -154,6 +168,7 @@ class SportsCaptainAppointmentAutoProvisionTest {
         @Mock private com.manacommunity.api.service.NotificationManagementService notificationService;
         @Mock private SportsEventRepository eventRepo;
         @Mock private com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository auctionConfigCategoryRepo;
+        @Mock private SportsEventRegistrationRepository registrationRepo;
 
         private SportsAuctionTeamServiceImpl auctionTeamService;
         private SportsEvent event;
@@ -168,7 +183,8 @@ class SportsCaptainAppointmentAutoProvisionTest {
                     auditService,
                     notificationService,
                     eventRepo,
-                    auctionConfigCategoryRepo
+                    auctionConfigCategoryRepo,
+                    registrationRepo
             );
 
             SportsMeta sport = SportsMeta.builder().id(10L).name("Cricket").build();
@@ -215,6 +231,20 @@ class SportsCaptainAppointmentAutoProvisionTest {
 
             verify(auctionConfigCategoryRepo, times(4))
                     .save(any(com.manacommunity.api.sports.model.SportsAuctionConfigCategory.class));
+        }
+
+        @Test
+        @DisplayName("auto-provisioned config's totalPlayers reflects the event's confirmed registrations, not a guessed default")
+        void testAutoProvisionedConfigUsesConfirmedRegistrationCount() {
+            when(registrationRepo.countByEventIdAndStatus(771L, SportsEventRegistration.RegistrationStatus.CONFIRMED))
+                    .thenReturn(23L);
+
+            auctionTeamService.nominateCaptain(771L, 50L, true, "Warriors");
+
+            org.mockito.ArgumentCaptor<SportsAuctionConfig> captor =
+                    org.mockito.ArgumentCaptor.forClass(SportsAuctionConfig.class);
+            verify(configRepo).save(captor.capture());
+            assertThat(captor.getValue().getTotalPlayers()).isEqualTo(23);
         }
     }
 }
