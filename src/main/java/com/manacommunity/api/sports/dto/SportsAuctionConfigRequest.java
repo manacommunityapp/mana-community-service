@@ -8,16 +8,16 @@ public record SportsAuctionConfigRequest(
     @NotBlank String seasonName,
     @NotBlank String auctionFormat,
 
-    @Min(2) @Max(20)  Integer totalTeams,
-    @Min(1)           Integer totalPlayers,
-    @Min(1000)        Long    budgetPerTeam,
+    @NotNull @Min(2) @Max(20)  Integer totalTeams,
+    @NotNull @Min(1)           Integer totalPlayers,
+    @NotNull @Min(1000)        Long    budgetPerTeam,
 
     // Bidding rules — all configurable
-    @Min(100)         Integer basePrice,
-    @Min(100)         Integer bidIncrementDefault,
-    @Min(0)           Long    bidIncrementThreshold,
-    @Min(100)         Integer bidIncrementAbove,
-    @Min(10) @Max(120)Integer bidTimerSeconds,
+    @NotNull @Min(100)         Integer basePrice,
+    @NotNull @Min(100)         Integer bidIncrementDefault,
+    @NotNull @Min(0)           Long    bidIncrementThreshold,
+    @NotNull @Min(100)         Integer bidIncrementAbove,
+    @NotNull @Min(10) @Max(120)Integer bidTimerSeconds,
 
     Boolean     rtmEnabled,
     String      unsoldRule,
