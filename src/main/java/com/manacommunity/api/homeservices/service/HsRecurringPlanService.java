@@ -1,5 +1,6 @@
 package com.manacommunity.api.homeservices.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.homeservices.entity.HsBooking;
 import com.manacommunity.api.homeservices.entity.HsRecurringPlan;
 import com.manacommunity.api.homeservices.repository.HsRecurringPlanRepository;
@@ -33,6 +34,7 @@ public class HsRecurringPlanService {
     @Transactional
     public HsRecurringPlan pause(Long planId) {
         HsRecurringPlan p = planRepo.findById(planId).orElseThrow();
+        AccessRules.requireOwnerOrOffice(p.getUserId(), p.getCommunityId(), "Plan");
         p.setStatus("PAUSED");
         p.setUpdatedAt(Instant.now());
         return planRepo.save(p);
@@ -41,6 +43,7 @@ public class HsRecurringPlanService {
     @Transactional
     public HsRecurringPlan cancel(Long planId) {
         HsRecurringPlan p = planRepo.findById(planId).orElseThrow();
+        AccessRules.requireOwnerOrOffice(p.getUserId(), p.getCommunityId(), "Plan");
         p.setStatus("CANCELLED");
         p.setUpdatedAt(Instant.now());
         return planRepo.save(p);

@@ -1,5 +1,6 @@
 package com.manacommunity.api.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.dto.InvoiceCategoryDto;
 import com.manacommunity.api.model.InvoiceCategory;
 import com.manacommunity.api.repository.InvoiceCategoryRepository;
@@ -88,6 +89,7 @@ public class InvoiceCategoryService {
     @Transactional
     public void deleteCategory(Long id) {
         repository.findById(id).ifPresent(c -> {
+            AccessRules.requireCallersSociety(c.getCommunityId(), "Category");
             c.setActive(false);
             repository.save(c);
         });

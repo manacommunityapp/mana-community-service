@@ -1,5 +1,6 @@
 package com.manacommunity.api.cfbos.penalty.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.cfbos.invoice.entity.CfbosInvoice;
 import com.manacommunity.api.cfbos.invoice.repository.CfbosInvoiceRepository;
 import com.manacommunity.api.cfbos.penalty.dto.PenaltyDto;
@@ -31,6 +32,7 @@ public class PenaltyService {
     public Optional<PenaltyDto> assessPenalty(Long invoiceId) {
         CfbosInvoice invoice = invoiceRepository.findById(invoiceId)
                 .orElseThrow(() -> new CfbosResourceNotFoundException("Invoice", invoiceId));
+        AccessRules.requireCallersSociety(invoice.getCommunityId(), "Invoice");
         return penaltyEngine.calculatePenalty(invoice, LocalDate.now()).map(this::toDto);
     }
 

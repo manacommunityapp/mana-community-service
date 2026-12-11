@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
 import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
 import com.manacommunity.api.cfbos.shared.enums.SourceModule;
@@ -84,6 +85,7 @@ public class EventDonationService {
     public EventDonationResponse update(Long id, EventDonationRequest req) {
         EventDonation d = donationRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Donation", id));
+        requireOwn(d);
         d.setDonorName(req.getDonorName());
         d.setDonorEmail(req.getDonorEmail());
         d.setDonorPhone(req.getDonorPhone());
@@ -100,6 +102,7 @@ public class EventDonationService {
 
     @Transactional
     public void delete(Long id) {
+        donationRepo.findById(id).ifPresent(donation -> requireOwn(donation));
         donationRepo.deleteById(id);
     }
 
@@ -392,5 +395,12 @@ public class EventDonationService {
         if (value == null || value.isBlank()) return def;
         try { return Enum.valueOf(enumClass, value.toUpperCase()); }
         catch (IllegalArgumentException e) { return def; }
+    }
+
+    private static void requireOwn(EventDonation record) {
+        Long society = record.getCommunity() != null ? record.getCommunity().getId()
+                : record.getEvent() != null && record.getEvent().getCommunity() != null
+                        ? record.getEvent().getCommunity().getId() : null;
+        AccessRules.requireCallersSociety(society, "Donation");
     }
 }

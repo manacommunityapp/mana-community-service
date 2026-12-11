@@ -1,5 +1,7 @@
 package com.manacommunity.api.maintenance.controller;
 
+import com.manacommunity.api.security.AccessRules;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.maintenance.entity.MaintenanceSchedule;
 import com.manacommunity.api.maintenance.repository.MaintenanceScheduleRepository;
@@ -26,6 +28,7 @@ public class MaintenanceScheduleController {
     private final LoggedInUserService loggedInUserService;
     private final com.manacommunity.api.maintenance.scheduler.MaintenanceScheduleAutoTicketScheduler ticketScheduler;
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PostMapping("/trigger-due-tickets")
     public ResponseEntity<java.util.Map<String, Object>> triggerDueTickets() {
         int count = ticketScheduler.generateDueTickets();
@@ -44,6 +47,7 @@ public class MaintenanceScheduleController {
                 repo.findByCommunityIdAndIsActiveTrueOrderByNextDueDateAsc(caller.getCommunity().getId()));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PostMapping
     public ResponseEntity<MaintenanceSchedule> createSchedule(
             @AuthenticationPrincipal UserPrincipal principal,
@@ -61,12 +65,14 @@ public class MaintenanceScheduleController {
         return ResponseEntity.status(HttpStatus.CREATED).body(schedule);
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<MaintenanceSchedule> updateSchedule(
             @PathVariable Long id,
             @RequestBody ScheduleRequest request) {
         MaintenanceSchedule schedule = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("MaintenanceSchedule", id));
+        AccessRules.requireCallersSociety(schedule.getCommunityId(), "Schedule");
         if (request.getTitle() != null) schedule.setTitle(request.getTitle());
         if (request.getCategory() != null) schedule.setCategory(request.getCategory());
         if (request.getRecurrenceType() != null) schedule.setRecurrenceType(request.getRecurrenceType());
@@ -76,9 +82,11 @@ public class MaintenanceScheduleController {
         return ResponseEntity.ok(repo.save(schedule));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteSchedule(@PathVariable Long id) {
         repo.findById(id).ifPresent(s -> {
+            AccessRules.requireCallersSociety(s.getCommunityId(), "Schedule");
             s.setIsActive(false);
             repo.save(s);
         });

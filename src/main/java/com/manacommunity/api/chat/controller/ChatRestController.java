@@ -1,4 +1,5 @@
 package com.manacommunity.api.chat.controller;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.chat.entity.ChatMessage;
 import com.manacommunity.api.chat.service.ChatService;
 import lombok.RequiredArgsConstructor;
@@ -8,8 +9,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.util.List;
+// No app uses these: chat goes through the conversation service, which checks who is taking part.
+// These do not, so they are kept to the platform administrator.
 @RestController
 @RequestMapping("/api/chat")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RequiredArgsConstructor
 public class ChatRestController {
     private final ChatService chatService;

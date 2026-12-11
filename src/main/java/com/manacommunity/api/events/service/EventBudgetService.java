@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.events.dto.EventBudgetRequest;
 import com.manacommunity.api.events.dto.EventBudgetResponse;
 import com.manacommunity.api.events.entity.EventBudget;
@@ -37,6 +38,7 @@ public class EventBudgetService {
     public EventBudgetResponse getByEvent(Long eventId) {
         EventBudget budget = budgetRepository.findByEventIdWithLineItems(eventId)
                 .orElseThrow(() -> new ResourceNotFoundException("No budget found for event " + eventId));
+        requireOwn(budget.getEvent());
         return toResponse(budget, sumActuals(eventId));
     }
 
@@ -44,6 +46,7 @@ public class EventBudgetService {
     public EventBudgetResponse createOrUpdate(Long eventId, EventBudgetRequest request) {
         EventCommunity event = eventRepository.findById(eventId)
                 .orElseThrow(() -> new ResourceNotFoundException("Event not found: " + eventId));
+        requireOwn(event);
 
         EventBudget budget = budgetRepository.findByEventId(eventId)
                 .orElseGet(() -> EventBudget.builder()
@@ -75,6 +78,7 @@ public class EventBudgetService {
     public void delete(Long eventId) {
         EventBudget budget = budgetRepository.findByEventId(eventId)
                 .orElseThrow(() -> new ResourceNotFoundException("No budget found for event " + eventId));
+        requireOwn(budget.getEvent());
         budgetRepository.delete(budget);
     }
 
@@ -109,5 +113,10 @@ public class EventBudgetService {
                 .createdAt(b.getCreatedAt())
                 .updatedAt(b.getUpdatedAt())
                 .build();
+    }
+
+    private static void requireOwn(EventCommunity event) {
+        AccessRules.requireCallersSociety(
+                event == null || event.getCommunity() == null ? null : event.getCommunity().getId(), "Budget");
     }
 }
