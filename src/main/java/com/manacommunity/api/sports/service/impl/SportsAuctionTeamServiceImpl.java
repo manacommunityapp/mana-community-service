@@ -203,7 +203,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                             .bidIncrementDefault(500)
                             .bidIncrementThreshold(10000L)
                             .bidIncrementAbove(1000)
-                            .bidTimerSeconds(30)
+                            .bidTimerSeconds(60)
                             .rtmEnabled(false)
                             .unsoldRule(SportsAuctionConfig.UnsoldRule.ROTATION_AUCTION)
                             .status(SportsAuctionConfig.AuctionStatus.DRAFT)
