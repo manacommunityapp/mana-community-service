@@ -21,22 +21,16 @@ public interface SportsAuctionPlayerRepository extends JpaRepository<SportsAucti
     @Query("SELECT p FROM SportsAuctionPlayer p WHERE p.id = :id")
     Optional<SportsAuctionPlayer> findByIdForUpdate(@Param("id") Long id);
 
-    /** Next player in queue for this auction, excluding team captains and owners */
+    /** Next player in queue for this auction. Captains/owners are auctionable like anyone else. */
     @Query("SELECT p FROM SportsAuctionPlayer p WHERE p.config.id = :cid AND p.status = 'QUEUED' " +
-           "AND (p.user IS NULL OR (p.user.id NOT IN (SELECT t.captainUser.id FROM SportsAuctionTeam t WHERE t.config.id = :cid AND t.captainUser IS NOT NULL) " +
-           "AND p.user.id NOT IN (SELECT t.ownerUser.id FROM SportsAuctionTeam t WHERE t.config.id = :cid AND t.ownerUser IS NOT NULL))) " +
            "ORDER BY p.queueOrder ASC")
     List<SportsAuctionPlayer> findQueuedByConfig(@Param("cid") Long configId);
 
-    /** Player currently being sold, excluding team captains and owners */
-    @Query("SELECT p FROM SportsAuctionPlayer p WHERE p.config.id = :cid AND p.status = 'SELLING' " +
-           "AND (p.user IS NULL OR (p.user.id NOT IN (SELECT t.captainUser.id FROM SportsAuctionTeam t WHERE t.config.id = :cid AND t.captainUser IS NOT NULL) " +
-           "AND p.user.id NOT IN (SELECT t.ownerUser.id FROM SportsAuctionTeam t WHERE t.config.id = :cid AND t.ownerUser IS NOT NULL)))")
+    /** Player currently being sold. Captains/owners are auctionable like anyone else. */
+    @Query("SELECT p FROM SportsAuctionPlayer p WHERE p.config.id = :cid AND p.status = 'SELLING'")
     Optional<SportsAuctionPlayer> findSellingPlayer(@Param("cid") Long configId);
 
-    @Query("SELECT COUNT(p) FROM SportsAuctionPlayer p WHERE p.config.id = :cid AND p.status = 'QUEUED' " +
-           "AND (p.user IS NULL OR (p.user.id NOT IN (SELECT t.captainUser.id FROM SportsAuctionTeam t WHERE t.config.id = :cid AND t.captainUser IS NOT NULL) " +
-           "AND p.user.id NOT IN (SELECT t.ownerUser.id FROM SportsAuctionTeam t WHERE t.config.id = :cid AND t.ownerUser IS NOT NULL)))")
+    @Query("SELECT COUNT(p) FROM SportsAuctionPlayer p WHERE p.config.id = :cid AND p.status = 'QUEUED'")
     long countQueuedByConfig(@Param("cid") Long configId);
 
     @Query("SELECT COUNT(p) FROM SportsAuctionPlayer p WHERE p.config.id = :cid AND p.status = 'SOLD'")
