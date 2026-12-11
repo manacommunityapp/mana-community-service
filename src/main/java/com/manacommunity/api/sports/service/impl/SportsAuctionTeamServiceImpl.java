@@ -103,7 +103,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     @Override
     @Transactional
     public SportsAuctionTeam confirmCaptain(Long teamId, boolean confirm, Long callerUserId, boolean isAdmin) {
-        SportsAuctionTeam team = teamRepo.findById(teamId)
+        SportsAuctionTeam team = teamRepo.findByIdWithPlayers(teamId)
                 .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", teamId));
 
         if (!isAdmin) {

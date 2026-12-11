@@ -54,7 +54,7 @@ class SportsAuctionTeamLifecycleGuardsTest {
         AppUser owner = AppUser.builder().id(1L).build();
         SportsAuctionTeam team = SportsAuctionTeam.builder()
                 .id(10L).ownerUser(owner).captainUser(owner).captainNomination(false).build();
-        when(teamRepo.findById(10L)).thenReturn(Optional.of(team));
+        when(teamRepo.findByIdWithPlayers(10L)).thenReturn(Optional.of(team));
 
         assertThatThrownBy(() -> auctionTeamService.confirmCaptain(10L, true, 1L, false))
                 .isInstanceOf(InvalidInputException.class);
@@ -67,7 +67,7 @@ class SportsAuctionTeamLifecycleGuardsTest {
         AppUser owner = AppUser.builder().id(1L).build();
         SportsAuctionTeam team = SportsAuctionTeam.builder()
                 .id(10L).ownerUser(owner).captainUser(owner).captainNomination(true).build();
-        when(teamRepo.findById(10L)).thenReturn(Optional.of(team));
+        when(teamRepo.findByIdWithPlayers(10L)).thenReturn(Optional.of(team));
         when(teamRepo.save(any(SportsAuctionTeam.class))).thenAnswer(inv -> inv.getArgument(0));
 
         SportsAuctionTeam saved = auctionTeamService.confirmCaptain(10L, true, 1L, false);
