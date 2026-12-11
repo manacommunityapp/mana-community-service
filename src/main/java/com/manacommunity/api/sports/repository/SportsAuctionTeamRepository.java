@@ -20,6 +20,10 @@ public interface SportsAuctionTeamRepository extends JpaRepository<SportsAuction
     List<SportsAuctionTeam> findByConfigIdOrderByTeamName(Long configId);
 
     @EntityGraph(attributePaths = "players")
+    @Query("SELECT t FROM SportsAuctionTeam t WHERE t.id = :id")
+    java.util.Optional<SportsAuctionTeam> findByIdWithPlayers(@Param("id") Long id);
+
+    @EntityGraph(attributePaths = "players")
     @Query("SELECT DISTINCT t FROM SportsAuctionTeam t WHERE t.config.id = :configId ORDER BY t.teamName")
     List<SportsAuctionTeam> findByConfigIdWithPlayers(@Param("configId") Long configId);
 
@@ -34,7 +38,10 @@ public interface SportsAuctionTeamRepository extends JpaRepository<SportsAuction
     @org.springframework.data.jpa.repository.Query("SELECT COALESCE(SUM(t.spent), 0) FROM SportsAuctionTeam t WHERE t.config.id = :configId")
     long sumSpentByConfigId(@org.springframework.data.repository.query.Param("configId") Long configId);
 
+    @EntityGraph(attributePaths = "players")
     java.util.Optional<SportsAuctionTeam> findByConfigIdAndOwnerUserId(Long configId, Long ownerUserId);
+    @EntityGraph(attributePaths = "players")
     List<SportsAuctionTeam> findByConfigIdAndCaptainNominationTrue(Long configId);
+    @EntityGraph(attributePaths = "players")
     List<SportsAuctionTeam> findByOwnerUserIdOrCaptainUserId(Long ownerUserId, Long captainUserId);
 }

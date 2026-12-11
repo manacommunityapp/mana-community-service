@@ -414,6 +414,7 @@ class SportsEngineHardeningTest {
         assertThat(current.nextBid()).isEqualTo(2500L);
 
         // 2. Reject cross-config team
+        when(playerRepo.findById(10L)).thenReturn(Optional.of(p1));
         when(playerRepo.findByIdForUpdate(10L)).thenReturn(Optional.of(p1));
         when(bidRepo.findTopBidsForPlayer(10L, PageRequest.of(0, 1))).thenReturn(List.of());
         when(teamRepo.findByIdForUpdate(99L)).thenReturn(Optional.of(wrongConfigTeam));

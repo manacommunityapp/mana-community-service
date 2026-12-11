@@ -40,6 +40,17 @@ public class SportsAuctionPlayerController {
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(saved));
     }
 
+    @DeleteMapping("/{playerId}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','AUCTION_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
+    public ResponseEntity<Void> deletePlayer(
+            @PathVariable Long playerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(playerId, loggedInUser);
+        auctionService.deletePlayer(playerId);
+        return ResponseEntity.noContent().build();
+    }
+
     static SportsAuctionPlayerResponse toResponse(SportsAuctionPlayer p) {
         return SportsAuctionPlayerResponse.builder()
                 .id(p.getId())

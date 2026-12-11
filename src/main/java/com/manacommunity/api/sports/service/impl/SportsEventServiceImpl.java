@@ -93,6 +93,7 @@ public class SportsEventServiceImpl implements SportsEventService {
     private final AuditService auditService;
     private final com.manacommunity.api.user.repository.FamilyMemberRepository familyMemberRepository;
     private final SportsPlayerRankingRepository rankingRepo;
+    private final com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository auctionConfigCategoryRepo;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.sports.service.SportsDashboardCacheService dashboardCacheService;
@@ -1416,10 +1417,19 @@ public class SportsEventServiceImpl implements SportsEventService {
                         sport = sportMetaRepo.findAll().stream().findFirst().orElse(null);
                     }
                     Long sportId = sport != null ? sport.getId() : 1L;
-                    String seasonName = baseSeason;
+                    // Marked distinctly from a season name an admin would pick themselves, so this
+                    // placeholder never collides with createConfig()'s existsBySportIdAndSeasonName
+                    // check when the admin later does the real "Setup Auction" for this event.
+                    String seasonName = baseSeason + " (Auto-created, pending setup)";
                     if (auctionConfigRepo.existsBySportIdAndSeasonName(sportId, seasonName)) {
-                        seasonName = baseSeason + " (Event #" + event.getId() + ")";
+                        seasonName = seasonName + " #" + event.getId();
                     }
+
+                    // Reflect the event's actual confirmed registrations instead of a guessed
+                    // placeholder, so the dashboard doesn't show a made-up player count.
+                    long confirmedCount = regRepo.countByEventIdAndStatus(event.getId(),
+                            com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED);
+                    int totalPlayers = confirmedCount > 0 ? (int) confirmedCount : 80;
 
                     SportsAuctionConfig newConfig = SportsAuctionConfig.builder()
                             .sport(sport)
@@ -1428,7 +1438,7 @@ public class SportsEventServiceImpl implements SportsEventService {
                             .seasonName(seasonName)
                             .auctionFormat(SportsAuctionConfig.AuctionFormat.OPEN_AUCTION)
                             .totalTeams(8)
-                            .totalPlayers(80)
+                            .totalPlayers(totalPlayers)
                             .budgetPerTeam(100000L)
                             .basePrice(1000)
                             .bidIncrementDefault(500)
@@ -1441,8 +1451,23 @@ public class SportsEventServiceImpl implements SportsEventService {
                             .createdBy(user)
                             .build();
 
-                    return auctionConfigRepo.save(newConfig);
+                    SportsAuctionConfig savedConfig = auctionConfigRepo.save(newConfig);
+                    String sportName = sport != null ? sport.getName() : null;
+                    defaultCategoriesForSport(sportName).forEach(cat ->
+                            auctionConfigCategoryRepo.save(new com.manacommunity.api.sports.model.SportsAuctionConfigCategory(savedConfig, cat)));
+                    return savedConfig;
                 });
+    }
+
+    /** Mirrors AuctionConfigModal.tsx's DEFAULT_CATEGORY_PRESETS so an auto-provisioned
+     *  config (see getOrCreateAuctionConfig above) isn't left with an empty category list. */
+    private static List<String> defaultCategoriesForSport(String sportName) {
+        String key = sportName == null ? "" : sportName.toLowerCase().trim();
+        if (key.contains("cricket")) return List.of("Batsmen", "Bowlers", "All-rounders", "Wicket-Keepers");
+        if (key.contains("badminton")) return List.of("Men's Singles", "Women's Singles", "Men's Doubles", "Mixed Doubles");
+        if (key.contains("football")) return List.of("Forwards", "Midfielders", "Defenders", "Goalkeepers");
+        if (key.contains("volleyball")) return List.of("Attackers / Spikers", "Setters", "Blockers", "Liberos");
+        return List.of("General");
     }
 
     @Override
