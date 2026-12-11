@@ -1224,7 +1224,12 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             throw new AuctionStateException("Pause the auction before resetting it");
         }
 
+        int addedCount = addMissingConfirmedRegistrations(config);
         List<SportsAuctionPlayer> players = playerRepo.findAllByConfigIdForUpdate(configId);
+        // A squad's size limit is derived from totalPlayers, so it must cover the whole pool.
+        if (config.getTotalPlayers() == null || config.getTotalPlayers() < players.size()) {
+            config.setTotalPlayers(players.size());
+        }
         int bidCount = bidRepo.deleteByConfigId(configId);
         int order = 0;
         for (SportsAuctionPlayer player : players) {
@@ -1254,7 +1259,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         logRepo.save(SportsAuctionSessionLog.builder()
                 .config(config).action("AUCTION_RESET")
                 .performedBy(userRepo.getReferenceById(adminUserId))
-                .notes("Reset for testing: " + players.size() + " players, " + bidCount
+                .notes("Reset for testing: " + players.size() + " players (" + addedCount
+                        + " added from registrations), " + bidCount
                         + " bids cleared, " + configuredTeams.size() + " team budgets restored; status "
                         + previousStatus + " → DRAFT")
                 .build());
@@ -1265,7 +1271,55 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                         players.size(), bidCount, configuredTeams.size()));
         return java.util.Map.of("configId", configId, "status", "DRAFT",
                 "playersReset", players.size(), "bidsCleared", bidCount,
-                "teamsReset", configuredTeams.size());
+                "teamsReset", configuredTeams.size(), "playersAdded", addedCount);
+    }
+
+    /** Registrations confirmed before the auction config existed never reached its player pool. */
+    private int addMissingConfirmedRegistrations(SportsAuctionConfig config) {
+        if (config.getEvent() == null) return 0;
+        var registrations = registrationRepo.findByEventIdAndStatus(config.getEvent().getId(),
+                com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED);
+        List<SportsAuctionPlayer> existing = playerRepo.findByConfigId(config.getId());
+        Set<String> known = existing.stream()
+                .map(p -> playerKey(p.getUser(), p.getPlayerName()))
+                .collect(Collectors.toCollection(HashSet::new));
+        List<String> categories = auctionConfigCategoryRepo.findByConfigId(config.getId()).stream()
+                .map(SportsAuctionConfigCategory::getCategoryName)
+                .toList();
+
+        int order = existing.size();
+        int added = 0;
+        for (var reg : registrations) {
+            String name = reg.getPlayerName() != null && !reg.getPlayerName().isBlank()
+                    ? reg.getPlayerName().trim()
+                    : (reg.getUser() != null ? reg.getUser().getFullName() : null);
+            if (name == null || name.isBlank() || !known.add(playerKey(reg.getUser(), name))) continue;
+
+            playerRepo.save(SportsAuctionPlayer.builder()
+                    .config(config)
+                    .community(config.getCommunity() != null ? config.getCommunity() : config.getEvent().getCommunity())
+                    .user(reg.getUser())
+                    .playerName(name)
+                    .category(AuctionPlayerDefaults.category(config, reg.getRole(), categories))
+                    .playerRole(AuctionPlayerDefaults.role(config, reg.getRole()))
+                    .age(reg.getAge())
+                    .basePrice(config.getBasePrice())
+                    .cricheroesUrl(reg.getCricheroesUrl())
+                    .cricheroesId(reg.getCricheroesId())
+                    .verifiedAt(reg.getVerifiedAt())
+                    .statsJson("{}")
+                    .queueOrder(++order)
+                    .status(SportsAuctionPlayer.PlayerStatus.QUEUED)
+                    .uploadedAt(LocalDateTime.now())
+                    .build());
+            added++;
+        }
+        return added;
+    }
+
+    private static String playerKey(AppUser user, String playerName) {
+        return (user != null ? user.getId() : null) + "|"
+                + (playerName == null ? "" : playerName.trim().toLowerCase());
     }
 
     private void invalidateAuctionCaches(Long configId) {
