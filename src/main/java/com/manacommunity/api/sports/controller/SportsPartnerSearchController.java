@@ -128,7 +128,7 @@ public class SportsPartnerSearchController {
 
         // ── 2. FamilyMember search ─────────────────────────────────────────
         if (!trimmedQuery.isEmpty()) {
-            List<FamilyMember> familyMembers = familyMemberRepository.searchByNameInCommunity(communityId, trimmedQuery);
+            List<FamilyMember> familyMembers = familyMemberRepository.searchByNameOrFlatInCommunity(communityId, trimmedQuery);
             for (FamilyMember fm : familyMembers) {
                 Integer age = computeFamilyMemberAge(fm);
                 String gender = normalise(fm.getGender());

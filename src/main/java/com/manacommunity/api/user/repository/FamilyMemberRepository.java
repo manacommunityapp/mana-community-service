@@ -18,18 +18,23 @@ public interface FamilyMemberRepository extends JpaRepository<FamilyMember, Long
     Optional<FamilyMember> findByIdAndUserId(Long id, Long userId);
 
     /**
-     * Full-text search across family members in a community by name.
+     * Search family members in a community by name or by their primary user's flat number / block.
      * Used by the partner-search endpoint to surface family members
      * alongside flat owners/tenants in the doubles partner selector.
      */
     @Query("""
             SELECT fm FROM FamilyMember fm
+            JOIN fm.user u
             WHERE fm.community.id = :communityId
               AND fm.status = 'ACTIVE'
-              AND LOWER(fm.name) LIKE LOWER(CONCAT('%', :query, '%'))
+              AND (
+                LOWER(fm.name) LIKE LOWER(CONCAT('%', :query, '%'))
+                OR LOWER(COALESCE(u.flatNo, '')) LIKE LOWER(CONCAT('%', :query, '%'))
+                OR LOWER(COALESCE(u.block, '')) LIKE LOWER(CONCAT('%', :query, '%'))
+              )
             ORDER BY fm.name ASC
             """)
-    List<FamilyMember> searchByNameInCommunity(
+    List<FamilyMember> searchByNameOrFlatInCommunity(
             @Param("communityId") Long communityId,
             @Param("query") String query);
 }
