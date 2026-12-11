@@ -36,6 +36,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     private final com.manacommunity.api.security.AuditService auditService;
     private final NotificationManagementService notificationService;
     private final com.manacommunity.api.sports.repository.SportsEventRepository eventRepo;
+    private final com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository auctionConfigCategoryRepo;
 
     @Override
     @Transactional(readOnly = true)
@@ -113,6 +114,11 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             }
         }
 
+        if (confirm && !Boolean.TRUE.equals(team.getCaptainNomination())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Cannot confirm captaincy before the nomination is submitted.");
+        }
+
         team.setCaptainConfirmation(confirm);
         SportsAuctionTeam saved = teamRepo.save(team);
 
@@ -169,9 +175,12 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                             ? event.getName().trim()
                             : ("Season " + event.getId());
                     Long sportId = event.getSport() != null ? event.getSport().getId() : 1L;
-                    String seasonName = baseSeason;
+                    // Marked distinctly from a season name an admin would pick themselves, so this
+                    // placeholder never collides with createConfig()'s existsBySportIdAndSeasonName
+                    // check when the admin later does the real "Setup Auction" for this event.
+                    String seasonName = baseSeason + " (Auto-created, pending setup)";
                     if (configRepo.existsBySportIdAndSeasonName(sportId, seasonName)) {
-                        seasonName = baseSeason + " (Event #" + event.getId() + ")";
+                        seasonName = seasonName + " #" + event.getId();
                     }
 
                     SportsAuctionConfig newConfig = SportsAuctionConfig.builder()
@@ -194,7 +203,11 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                             .createdBy(user)
                             .build();
 
-                    return configRepo.save(newConfig);
+                    SportsAuctionConfig savedConfig = configRepo.save(newConfig);
+                    String sportName = event.getSport() != null ? event.getSport().getName() : null;
+                    defaultCategoriesForSport(sportName).forEach(cat ->
+                            auctionConfigCategoryRepo.save(new com.manacommunity.api.sports.model.SportsAuctionConfigCategory(savedConfig, cat)));
+                    return savedConfig;
                 });
 
         SportsAuctionTeam team = teamRepo.findByConfigIdAndOwnerUserId(config.getId(), userId)
@@ -262,10 +275,13 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     @Override
     @Transactional
     public void leaveTeam(Long teamId, Long userId) {
-        SportsAuctionTeam team = teamRepo.findById(teamId)
+        SportsAuctionTeam team = teamRepo.findByIdForUpdate(teamId)
                 .orElseThrow(() -> new ResourceNotFoundException("AuctionTeam", teamId));
         if (team.getOwnerUser() != null && team.getOwnerUser().getId().equals(userId)) {
             throw new com.manacommunity.api.exception.InvalidInputException("Team owner cannot leave. Use dissolve instead.");
+        }
+        if (team.getConfig() != null && team.getConfig().getStatus() == SportsAuctionConfig.AuctionStatus.LIVE) {
+            throw new com.manacommunity.api.exception.AuctionStateException("Cannot leave a team while the auction is live.");
         }
         var players = team.getPlayers();
         if (players != null) {
@@ -274,7 +290,8 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                     long sold = player.getSoldPrice() != null ? player.getSoldPrice() : 0L;
                     player.setAssignedTeam(null);
                     player.setStatus(com.manacommunity.api.sports.model.SportsAuctionPlayer.PlayerStatus.QUEUED);
-                    team.setRemainingBudget(team.getRemainingBudget() + sold);
+                    long currentRemaining = team.getRemainingBudget() != null ? team.getRemainingBudget() : 0L;
+                    team.setRemainingBudget(currentRemaining + sold);
                     team.setSpent(Math.max(0L, (team.getSpent() != null ? team.getSpent() : 0L) - sold));
                     player.setSoldPrice(null);
                 }
@@ -287,10 +304,13 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     @Override
     @Transactional
     public void dissolveTeam(Long teamId, Long ownerUserId) {
-        SportsAuctionTeam team = teamRepo.findById(teamId)
+        SportsAuctionTeam team = teamRepo.findByIdForUpdate(teamId)
                 .orElseThrow(() -> new ResourceNotFoundException("AuctionTeam", teamId));
         if (team.getOwnerUser() == null || !team.getOwnerUser().getId().equals(ownerUserId)) {
             throw new com.manacommunity.api.exception.InvalidInputException("Only the team owner can dissolve this team.");
+        }
+        if (team.getConfig() != null && team.getConfig().getStatus() == SportsAuctionConfig.AuctionStatus.LIVE) {
+            throw new com.manacommunity.api.exception.AuctionStateException("Cannot dissolve a team while the auction is live.");
         }
         var players = team.getPlayers();
         if (players != null) {
@@ -302,5 +322,16 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
         }
         teamRepo.delete(team);
         log.info("Team {} dissolved by owner {}", teamId, ownerUserId);
+    }
+
+    /** Mirrors AuctionConfigModal.tsx's DEFAULT_CATEGORY_PRESETS so an auto-provisioned
+     *  config (see nominateCaptain above) isn't left with an empty category list. */
+    private static List<String> defaultCategoriesForSport(String sportName) {
+        String key = sportName == null ? "" : sportName.toLowerCase().trim();
+        if (key.contains("cricket")) return List.of("Batsmen", "Bowlers", "All-rounders", "Wicket-Keepers");
+        if (key.contains("badminton")) return List.of("Men's Singles", "Women's Singles", "Men's Doubles", "Mixed Doubles");
+        if (key.contains("football")) return List.of("Forwards", "Midfielders", "Defenders", "Goalkeepers");
+        if (key.contains("volleyball")) return List.of("Attackers / Spikers", "Setters", "Blockers", "Liberos");
+        return List.of("General");
     }
 }

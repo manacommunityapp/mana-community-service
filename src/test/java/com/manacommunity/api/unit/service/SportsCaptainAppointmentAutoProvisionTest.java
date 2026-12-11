@@ -69,7 +69,8 @@ class SportsCaptainAppointmentAutoProvisionTest {
                     mock(com.manacommunity.api.sports.repository.SportsEventFormatRepository.class),
                     auditService,
                     mock(com.manacommunity.api.user.repository.FamilyMemberRepository.class),
-                    mock(com.manacommunity.api.sports.repository.SportsPlayerRankingRepository.class)
+                    mock(com.manacommunity.api.sports.repository.SportsPlayerRankingRepository.class),
+                    mock(com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository.class)
             );
 
             SportsMeta sport = SportsMeta.builder().id(10L).name("Cricket").build();
@@ -152,6 +153,7 @@ class SportsCaptainAppointmentAutoProvisionTest {
         @Mock private com.manacommunity.api.security.AuditService auditService;
         @Mock private com.manacommunity.api.service.NotificationManagementService notificationService;
         @Mock private SportsEventRepository eventRepo;
+        @Mock private com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository auctionConfigCategoryRepo;
 
         private SportsAuctionTeamServiceImpl auctionTeamService;
         private SportsEvent event;
@@ -165,7 +167,8 @@ class SportsCaptainAppointmentAutoProvisionTest {
                     userRepo,
                     auditService,
                     notificationService,
-                    eventRepo
+                    eventRepo,
+                    auctionConfigCategoryRepo
             );
 
             SportsMeta sport = SportsMeta.builder().id(10L).name("Cricket").build();
@@ -198,6 +201,20 @@ class SportsCaptainAppointmentAutoProvisionTest {
             assertThat(team.getTeamName()).isEqualTo("Warriors");
             verify(configRepo).save(any(SportsAuctionConfig.class));
             verify(teamRepo).save(any(SportsAuctionTeam.class));
+        }
+
+        @Test
+        @DisplayName("auto-provisioned config gets a marked season name (won't collide with the admin's real Setup Auction) and seeded categories")
+        void testAutoProvisionedConfigGetsMarkedSeasonNameAndCategories() {
+            auctionTeamService.nominateCaptain(771L, 50L, true, "Warriors");
+
+            org.mockito.ArgumentCaptor<SportsAuctionConfig> captor =
+                    org.mockito.ArgumentCaptor.forClass(SportsAuctionConfig.class);
+            verify(configRepo).save(captor.capture());
+            assertThat(captor.getValue().getSeasonName()).contains("(Auto-created, pending setup)");
+
+            verify(auctionConfigCategoryRepo, times(4))
+                    .save(any(com.manacommunity.api.sports.model.SportsAuctionConfigCategory.class));
         }
     }
 }
