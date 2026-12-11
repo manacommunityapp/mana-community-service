@@ -26,6 +26,11 @@ public final class AccessRules {
     private static final Set<String> OFFICE_AUTHORITIES = Set.of("ROLE_ADMIN", "ROLE_SOCIETY_ADMIN",
             "ROLE_COMMUNITY_ADMIN", "ROLE_ESTATE_MANAGER", "ROLE_FACILITY_MANAGER", "ROLE_FACILITY_ADMIN");
 
+    /** People who run events or check others in at them. */
+    private static final Set<String> EVENT_STAFF_AUTHORITIES = Set.of("ROLE_EVENT_ADMIN", "ROLE_EVENTS_ADMIN",
+            "ROLE_GUARD", "ROLE_SECURITY", "ROLE_SECURITY_GUARD", "ROLE_STAFF",
+            "Create Event", "Manage Event Registration", "Manage Event Dashboard", "View Event People");
+
     private AccessRules() {
     }
 
@@ -95,6 +100,19 @@ public final class AccessRules {
         }
         boolean office = caller.getAuthorities().stream().anyMatch(a -> OFFICE_AUTHORITIES.contains(a.getAuthority()));
         if (!office || !isCallersSociety(communityId)) {
+            throw new ResourceNotFoundException(record + " not found");
+        }
+    }
+
+    /** For attendance at an event: the person themselves, or the staff or office of their society. */
+    public static void requireOwnerOrEventStaff(Long ownerId, Long communityId, String record) {
+        UserPrincipal caller = signedIn();
+        if (caller == null || isPlatformAdmin(caller) || (ownerId != null && ownerId.equals(caller.getId()))) {
+            return;
+        }
+        boolean staff = caller.getAuthorities().stream().anyMatch(a -> OFFICE_AUTHORITIES.contains(a.getAuthority())
+                || EVENT_STAFF_AUTHORITIES.contains(a.getAuthority()));
+        if (!staff || !isCallersSociety(communityId)) {
             throw new ResourceNotFoundException(record + " not found");
         }
     }

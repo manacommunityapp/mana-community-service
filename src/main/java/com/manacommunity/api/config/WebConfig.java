@@ -5,7 +5,10 @@ import com.manacommunity.api.platform.idempotency.IdempotencyInterceptor;
 import com.manacommunity.api.versioning.AppVersionGatingInterceptor;
 import com.manacommunity.api.versioning.DeprecationHeaderInterceptor;
 import com.manacommunity.platform.ratelimit.RateLimitInterceptor;
+import com.manacommunity.api.security.RecordSocietyGuard;
+import jakarta.persistence.EntityManagerFactory;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -26,6 +29,7 @@ public class WebConfig implements WebMvcConfigurer {
     private final DeprecationHeaderInterceptor deprecationHeaderInterceptor;
     private final AppVersionGatingInterceptor appVersionGatingInterceptor;
     private final TenantGuardInterceptor tenantGuardInterceptor;
+    private final ObjectProvider<EntityManagerFactory> entityManagerFactory;
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
@@ -44,5 +48,7 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(deprecationHeaderInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(appVersionGatingInterceptor).addPathPatterns("/api/**");
+        entityManagerFactory.ifAvailable(factory ->
+                registry.addInterceptor(new RecordSocietyGuard(factory)).addPathPatterns("/api/**"));
     }
 }
