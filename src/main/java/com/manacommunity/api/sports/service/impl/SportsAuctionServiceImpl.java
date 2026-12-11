@@ -43,6 +43,7 @@ import com.manacommunity.api.exception.AuctionStateException;
 import com.manacommunity.api.model.*;
 import com.manacommunity.api.repository.*;
 import com.manacommunity.api.sports.service.SportsAuctionService;
+import com.manacommunity.api.sports.util.SquadLimitRule;
 import com.manacommunity.api.sports.service.SportsAuctionWebSocketService;
 import com.manacommunity.api.service.NotificationManagementService;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -269,8 +270,46 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 config.getUnsoldRule() != null ? config.getUnsoldRule().name() : null,
                 config.getStatus() != null ? config.getStatus().name() : null,
                 categories,
-                committee
+                committee,
+                config.getSquadLimit() != null ? config.getSquadLimit() : 0
         );
+    }
+
+    /** The limit has to fit inside a squad: the biggest a team can be is totalPlayers / totalTeams, rounded up. */
+    private static void validateSquadLimit(Integer limit, Integer totalTeams, Integer totalPlayers) {
+        if (!SquadLimitRule.isActive(limit) || totalTeams == null || totalTeams <= 0
+                || totalPlayers == null || totalPlayers <= 0) {
+            return;
+        }
+        long maxSquad = (long) Math.ceil((double) totalPlayers / totalTeams);
+        if (limit > maxSquad) {
+            throw new AuctionStateException("Squad limit " + limit + " is more than a team can hold (" + maxSquad
+                    + " players for " + totalTeams + " teams and " + totalPlayers + " players).");
+        }
+    }
+
+    /**
+     * With a squad limit, a team that has reached it must wait until every other team has too,
+     * before it can bid for (or be sold) extra players.
+     */
+    private void assertSquadLimitAllows(SportsAuctionConfig config, SportsAuctionTeam team) {
+        Integer limit = config.getSquadLimit();
+        if (!SquadLimitRule.isActive(limit)) {
+            return;
+        }
+        List<SportsAuctionPlayer.PlayerStatus> owned =
+                List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED);
+        long teamCount = playerRepo.countByAssignedTeamIdAndStatusIn(team.getId(), owned);
+        if (teamCount < limit) {
+            return;
+        }
+        List<Long> others = teamRepo.findByConfigIdOrderByTeamName(config.getId()).stream()
+                .filter(other -> !other.getId().equals(team.getId()))
+                .map(other -> playerRepo.countByAssignedTeamIdAndStatusIn(other.getId(), owned))
+                .toList();
+        if (SquadLimitRule.mustWait(limit, teamCount, others)) {
+            throw new AuctionStateException(SquadLimitRule.message(limit, SquadLimitRule.teamsStillBelow(limit, others)));
+        }
     }
 
     // ── CREATE AUCTION CONFIG ─────────────────────────────────────
@@ -279,6 +318,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     public SportsAuctionConfig createConfig(SportsAuctionConfigRequest req, Long adminUserId) {
         if (configRepo.existsBySportIdAndSeasonName(req.sportId(), req.seasonName()))
             throw new AuctionStateException("Auction already exists for this sport and season");
+
+        validateSquadLimit(req.squadLimit(), req.totalTeams(), req.totalPlayers());
 
         AppUser adminUser = userRepo.findById(adminUserId).orElse(null);
         SportsEvent sportsEvent = req.eventId() != null ? eventRepo.findById(req.eventId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsEvent", req.eventId())) : null;
@@ -300,6 +341,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             .bidIncrementThreshold(req.bidIncrementThreshold())
             .bidIncrementAbove(req.bidIncrementAbove())
             .bidTimerSeconds(req.bidTimerSeconds())
+            .squadLimit(SquadLimitRule.isActive(req.squadLimit()) ? req.squadLimit() : null)
             .rtmEnabled(Boolean.TRUE.equals(req.rtmEnabled()))
             .unsoldRule(SportsAuctionConfig.UnsoldRule.valueOf(
                 req.unsoldRule() != null ? req.unsoldRule() : "ROTATION_AUCTION"))
@@ -377,6 +419,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         config.setBidIncrementThreshold(req.bidIncrementThreshold());
         config.setBidIncrementAbove(req.bidIncrementAbove());
         config.setBidTimerSeconds(req.bidTimerSeconds());
+        if (req.squadLimit() != null) {
+            config.setSquadLimit(SquadLimitRule.isActive(req.squadLimit()) ? req.squadLimit() : null);
+        }
+        validateSquadLimit(config.getSquadLimit(), config.getTotalTeams(), config.getTotalPlayers());
         config.setRtmEnabled(Boolean.TRUE.equals(req.rtmEnabled()));
         if (req.unsoldRule() != null)
             config.setUnsoldRule(SportsAuctionConfig.UnsoldRule.valueOf(req.unsoldRule()));
@@ -619,6 +665,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 throw new AuctionStateException("Team squad is full (maximum " + maxSquadSize + " players)");
             }
         }
+        assertSquadLimitAllows(config, team);
 
         // Budget check accounting for already-reserved bids across active auctions/lots
         long sameTeamCredit = (previousTopBid != null && prevTeamId != null && prevTeamId.equals(team.getId()))
@@ -798,6 +845,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                     List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED)) >= squadMax)
                 throw new AuctionStateException("Team squad is full (maximum " + squadMax + " players)");
         }
+        assertSquadLimitAllows(player.getConfig(), team);
 
         boolean appliedRtm = rtmRequested && Boolean.TRUE.equals(player.getConfig().getRtmEnabled());
         if (appliedRtm && (team.getRtmCardsRemaining() == null || team.getRtmCardsRemaining() <= 0))

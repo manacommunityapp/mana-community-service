@@ -23,5 +23,8 @@ public record SportsAuctionConfigRequest(
     String      unsoldRule,
 
     java.util.List<String> categories,          // ["BATSMEN","BOWLERS","ALL_ROUNDERS"]
-    java.util.List<String> committeeMembers     // ["Ramesh","Sandeep","Chetan","Sunil"]
+    java.util.List<String> committeeMembers,    // ["Ramesh","Sandeep","Chetan","Sunil"]
+
+    /** Players every team must have before any team may buy more. 0 turns it off; null leaves it as is. */
+    @Min(0) Integer squadLimit
 ) {}
