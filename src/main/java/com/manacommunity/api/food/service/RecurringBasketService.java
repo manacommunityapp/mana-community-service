@@ -1,5 +1,6 @@
 package com.manacommunity.api.food.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.food.entity.RecurringBasket;
 import com.manacommunity.api.food.entity.RecurringBasket.BasketFrequency;
 import com.manacommunity.api.food.entity.RecurringBasket.BasketStatus;
@@ -69,7 +70,12 @@ public class RecurringBasketService {
     public void cancelBasket(Long id) { updateStatus(id, BasketStatus.CANCELLED); }
 
     private void updateStatus(Long id, BasketStatus status) {
-        basketRepo.findById(id).ifPresent(b -> { b.setStatus(status); b.setUpdatedAt(Instant.now()); basketRepo.save(b); });
+        basketRepo.findById(id).ifPresent(b -> {
+            AccessRules.requireOwnerOrOffice(b.getUserId(), b.getCommunityId(), "Basket");
+            b.setStatus(status);
+            b.setUpdatedAt(Instant.now());
+            basketRepo.save(b);
+        });
     }
 
     public List<RecurringBasket> getBaskets(Long userId) {

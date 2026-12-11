@@ -1,5 +1,6 @@
 package com.manacommunity.api.email.builder.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.email.builder.dto.EmailThemeRequest;
 import com.manacommunity.api.email.builder.dto.EmailThemeResponse;
 import com.manacommunity.api.email.builder.service.EmailTemplateBuilderService;
@@ -31,12 +32,14 @@ public class EmailThemeBuilderController {
         return ResponseEntity.ok(themes);
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @PostMapping
     public ResponseEntity<EmailThemeResponse> create(@Valid @RequestBody EmailThemeRequest request) {
         var saved = themeService.save(request);
         return ResponseEntity.ok(EmailThemeResponse.from(saved));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @PutMapping("/{id}")
     public ResponseEntity<EmailThemeResponse> update(@PathVariable Long id,
                                                      @Valid @RequestBody EmailThemeRequest request) {
@@ -45,12 +48,14 @@ public class EmailThemeBuilderController {
         return ResponseEntity.ok(EmailThemeResponse.from(saved));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         themeService.delete(id);
         return ResponseEntity.noContent().build();
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     @PostMapping("/{themeId}/apply")
     public ResponseEntity<Void> applyToTemplate(@PathVariable Long themeId,
                                                  @RequestParam Long templateId) {

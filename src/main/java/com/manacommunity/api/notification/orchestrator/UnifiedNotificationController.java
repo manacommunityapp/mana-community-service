@@ -30,16 +30,19 @@ public class UnifiedNotificationController {
     @Autowired(required = false)
     private NotificationProviderReadinessService providerReadinessService;
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
     @PostMapping("/dispatch")
     public ResponseEntity<UnifiedNotificationResult> dispatch(@Valid @RequestBody UnifiedNotificationRequest request) {
         return ResponseEntity.ok(notificationService.orchestrate(request));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
     @PostMapping("/events")
     public ResponseEntity<List<UnifiedNotificationResult>> handleDomainEvent(@Valid @RequestBody DomainEvent event) {
         return ResponseEntity.ok(notificationService.handleDomainEvent(event));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
     @PostMapping("/retry/{auditLogId}")
     public ResponseEntity<UnifiedNotificationResult> retryDelivery(@PathVariable Long auditLogId) {
         return ResponseEntity.ok(notificationService.retryDelivery(auditLogId));

@@ -1,5 +1,6 @@
 package com.manacommunity.api.marketplace.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.kyc.service.KycIdNumberProtector;
@@ -143,6 +144,8 @@ public class MarketSellerService {
     public SellerProfileResponse processKycDecision(Long sellerId, KycDecisionRequest request) {
         MarketSellerProfile profile = sellerRepository.findById(sellerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Seller profile not found: " + sellerId));
+        AccessRules.requireCallersSociety(
+                profile.getCommunity() == null ? null : profile.getCommunity().getId(), "Seller profile");
 
         profile.setKycStatus(request.getDecision());
         if (request.getDecision() == MarketSellerProfile.KycStatus.VERIFIED) {

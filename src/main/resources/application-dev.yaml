@@ -103,16 +103,16 @@ app:
   storage:
     type: ${APP_STORAGE_TYPE:s3}
     s3:
-      bucket: ${S3_BUCKET:manacommunityhub}
-      region: ${S3_REGION:eu-north-1}
+      bucket: ${S3_BUCKET:manacommunitydev}
+      region: ${S3_REGION:ap-south-1}
       access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
       secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
 
   # â”€â”€ Centralized Media Service (S3-backed for Lightsail Dev) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   media:
     s3:
-      bucket: ${MEDIA_S3_BUCKET:manacommunityhub}
-      region: ${MEDIA_S3_REGION:eu-north-1}
+      bucket: ${MEDIA_S3_BUCKET:manacommunitydev}
+      region: ${MEDIA_S3_REGION:ap-south-1}
       access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
       secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
       presigned-put-expiry-minutes: ${MEDIA_PRESIGNED_EXPIRY:15}

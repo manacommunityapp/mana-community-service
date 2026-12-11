@@ -86,5 +86,5 @@ public class SportsAuctionPlayer {
     @Column(name = "verified_at")
     private LocalDateTime verifiedAt;
 
-    public enum PlayerStatus { QUEUED, SELLING, SOLD, PASSED, RETAINED }
+    public enum PlayerStatus { QUEUED, SELLING, SOLD, PASSED, RETAINED, WITHDRAWN }
 }

@@ -1,5 +1,6 @@
 package com.manacommunity.api.transaction.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.transaction.engine.TransactionCoreEngine;
 import com.manacommunity.api.transaction.enums.TransactionDomain;
 import com.manacommunity.api.transaction.model.TransactionEscrowReleaseRequest;
@@ -15,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RequestMapping("/api/v1/transaction")
 @RequiredArgsConstructor
 @Tag(name = "MANA Transaction Core", description = "Central transaction core orchestrating payments, ledger, settlement, invoice, receipt, refund, and reconciliation across all 9 domains")

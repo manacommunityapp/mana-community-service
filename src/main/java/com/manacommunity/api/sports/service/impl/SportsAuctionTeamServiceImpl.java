@@ -40,7 +40,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     @Override
     @Transactional(readOnly = true)
     public List<SportsAuctionTeam> getTeams(Long configId) {
-        return teamRepo.findByConfigIdOrderByTeamName(configId);
+        return teamRepo.findByConfigIdWithPlayers(configId);
     }
 
     @Override

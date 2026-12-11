@@ -897,14 +897,15 @@ public class SportsMatchPersistenceService {
             match.setGroup(groupMap.get(m.groupName()));
         }
 
-        // 4. Teams - update if existing are null or TBD and incoming provides real teams
-        if (match.getTeamA() == null && isRealParticipantName(m.homeName())) {
-            SportsAuctionTeam teamA = resolveOrCreateTeam(config, m.homeName(), "#6366f1");
-            if (teamA != null) match.setTeamA(teamA);
+        // 4. Teams - participant edits must update the associations as well as matchNotes.
+        // SetupSchedule sends synthetic participant IDs (P1, P2, ...), while other
+        // schedule clients may send persisted SportsAuctionTeam IDs. Resolve either
+        // form and allow an explicit rename when a persisted team ID is retained.
+        if (hasParticipantInput(m.homeId(), m.homeName())) {
+            match.setTeamA(resolveIncomingTeam(config, m.homeId(), m.homeName(), "#6366f1"));
         }
-        if (match.getTeamB() == null && isRealParticipantName(m.awayName())) {
-            SportsAuctionTeam teamB = resolveOrCreateTeam(config, m.awayName(), "#f97316");
-            if (teamB != null) match.setTeamB(teamB);
+        if (hasParticipantInput(m.awayId(), m.awayName())) {
+            match.setTeamB(resolveIncomingTeam(config, m.awayId(), m.awayName(), "#f97316"));
         }
 
         // 5. Notes
@@ -1261,6 +1262,29 @@ public class SportsMatchPersistenceService {
     private boolean isRealParticipantName(String name) {
         return name != null && !name.isBlank() && !"TBD".equalsIgnoreCase(name)
                 && !"BYE".equalsIgnoreCase(name) && !"dummy".equalsIgnoreCase(name);
+    }
+
+    private boolean hasParticipantInput(String participantId, String participantName) {
+        return (participantId != null && !participantId.isBlank())
+                || (participantName != null && !participantName.isBlank());
+    }
+
+    private SportsAuctionTeam resolveIncomingTeam(
+            SportsTournamentConfig config, String participantId, String participantName, String defaultColor) {
+        SportsAuctionTeam team = tryResolveTeam(participantId);
+        if (team != null) {
+            if (isRealParticipantName(participantName)) {
+                String updatedName = participantName.trim();
+                if (!updatedName.equals(team.getTeamName())) {
+                    team.setTeamName(updatedName);
+                    team = teamRepo.save(team);
+                }
+            }
+            return team;
+        }
+        return isRealParticipantName(participantName)
+                ? resolveOrCreateTeam(config, participantName, defaultColor)
+                : null;
     }
 
     private SportsAuctionTeam resolveOrCreateTeam(SportsTournamentConfig config, String teamName, String defaultColor) {

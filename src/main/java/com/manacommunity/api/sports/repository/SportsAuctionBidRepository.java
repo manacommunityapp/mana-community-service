@@ -3,6 +3,7 @@ package com.manacommunity.api.sports.repository;
 import com.manacommunity.api.sports.model.SportsAuctionBid;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -23,5 +24,9 @@ public interface SportsAuctionBidRepository extends JpaRepository<SportsAuctionB
     /** Last bid entry — tells us which team currently leads */
     @Query("SELECT b FROM SportsAuctionBid b WHERE b.player.id = :pid ORDER BY b.bidAmount DESC")
     List<SportsAuctionBid> findTopBidsForPlayer(@Param("pid") Long playerId, Pageable pageable);
+
+    @Modifying
+    @Query("DELETE FROM SportsAuctionBid b WHERE b.config.id = :configId")
+    int deleteByConfigId(@Param("configId") Long configId);
     
 }

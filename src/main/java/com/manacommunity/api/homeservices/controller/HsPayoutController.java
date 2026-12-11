@@ -1,5 +1,7 @@
 package com.manacommunity.api.homeservices.controller;
 
+import com.manacommunity.api.security.AccessRules;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.homeservices.entity.HsWorkerPayout;
 import com.manacommunity.api.homeservices.service.HsPayoutService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -20,16 +22,22 @@ public class HsPayoutController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.homeservices.service.SplitSettlementLedgerService settlementService;
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PostMapping
     public ResponseEntity<HsWorkerPayout> create(@RequestBody HsWorkerPayout payout,
             @AuthenticationPrincipal UserPrincipal p) {
+        // A new record: an id in the request would overwrite an existing payout.
+        payout.setId(null);
         payout.setCommunityId(p.getCommunityId());
         return ResponseEntity.ok(payoutService.create(payout));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @GetMapping("/worker/{workerId}")
     public ResponseEntity<List<HsWorkerPayout>> statement(@PathVariable Long workerId) {
-        return ResponseEntity.ok(payoutService.workerStatement(workerId));
+        return ResponseEntity.ok(payoutService.workerStatement(workerId).stream()
+                .filter(payout -> AccessRules.isCallersSociety(payout.getCommunityId()))
+                .toList());
     }
 
     @GetMapping("/unpaid")
@@ -37,6 +45,7 @@ public class HsPayoutController {
         return ResponseEntity.ok(payoutService.unpaidPayouts(p.getCommunityId()));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PutMapping("/{id}/paid")
     public ResponseEntity<HsWorkerPayout> markPaid(@PathVariable Long id) {
         return ResponseEntity.ok(payoutService.markPaid(id));
@@ -62,6 +71,7 @@ public class HsPayoutController {
         return ResponseEntity.ok(settlementService.initiateAndReserve(req));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PostMapping("/multi-tender/{orderRef}/complete")
     public ResponseEntity<com.manacommunity.api.homeservices.entity.MultiTenderSettlement> completeSplitOrder(
             @PathVariable String orderRef,
@@ -71,6 +81,7 @@ public class HsPayoutController {
         return ResponseEntity.ok(settlementService.markCapturedAndEligibleOnCompletion(orderRef, done));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PostMapping("/multi-tender/{orderRef}/compensate")
     public ResponseEntity<com.manacommunity.api.homeservices.service.SplitSettlementLedgerService.SettlementWithLedger> compensateSplitOrder(
             @PathVariable String orderRef,

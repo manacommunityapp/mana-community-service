@@ -73,6 +73,10 @@ public class SportsAuctionTeam {
     @Column(nullable = false)
     private Long spent;
 
+    @Builder.Default
+    @Column(name = "rtm_cards_remaining", nullable = false)
+    private Integer rtmCardsRemaining = 2;
+
     public long getAvailableBudget() {
         long rem = remainingBudget != null ? remainingBudget : 0L;
         long res = reservedBudget != null ? reservedBudget : 0L;

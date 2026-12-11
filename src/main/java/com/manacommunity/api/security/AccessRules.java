@@ -1,5 +1,9 @@
 package com.manacommunity.api.security;
 
+import java.util.Set;
+import org.springframework.security.core.context.SecurityContextHolder;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.config.tenant.TenantContext;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.user.model.AppUser;
@@ -19,7 +23,19 @@ public final class AccessRules {
             "ESTATE_MANAGER", "FACILITY_MANAGER", "FACILITY_ADMIN", "VISITORS_ADMIN", "GUARD", "SECURITY",
             "SECURITY_GUARD", "SECURITY_STAFF", "SECURITY_HEAD", "STAFF"};
 
+    private static final Set<String> OFFICE_AUTHORITIES = Set.of("ROLE_ADMIN", "ROLE_SOCIETY_ADMIN",
+            "ROLE_COMMUNITY_ADMIN", "ROLE_ESTATE_MANAGER", "ROLE_FACILITY_MANAGER", "ROLE_FACILITY_ADMIN");
+
     private AccessRules() {
+    }
+
+    private static UserPrincipal signedIn() {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.getPrincipal() instanceof UserPrincipal user ? user : null;
+    }
+
+    private static boolean isPlatformAdmin(UserPrincipal caller) {
+        return caller.getAuthorities().stream().anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
     }
 
     /** People who work the gate or run the society's office. */
@@ -42,6 +58,43 @@ public final class AccessRules {
     /** Answers "not found" for another society's record, so that its existence is not confirmed. */
     public static void requireSociety(AppUser caller, Long communityId, String record) {
         if (!inSociety(caller, communityId)) {
+            throw new ResourceNotFoundException(record + " not found");
+        }
+    }
+
+    /**
+     * For a service that has just loaded a record: refuses unless whoever made the request belongs to the
+     * record's society. Work not started by a signed-in person, such as a scheduled job, is let through;
+     * every address that leads here requires sign-in.
+     */
+    public static void requireCallersSociety(Long communityId, String record) {
+        if (!isCallersSociety(communityId)) {
+            throw new ResourceNotFoundException(record + " not found");
+        }
+    }
+
+    public static boolean isCallersSociety(Long communityId) {
+        UserPrincipal caller = signedIn();
+        if (caller == null || isPlatformAdmin(caller)) {
+            return true;
+        }
+        Long active = TenantContext.getCommunityId();
+        return communityId != null && (communityId.equals(caller.getCommunityId()) || communityId.equals(active));
+    }
+
+    public static boolean isCaller(Long userId) {
+        UserPrincipal caller = signedIn();
+        return caller != null && userId != null && userId.equals(caller.getId());
+    }
+
+    /** For something one person owns: only they, or the office of their society, may change it. */
+    public static void requireOwnerOrOffice(Long ownerId, Long communityId, String record) {
+        UserPrincipal caller = signedIn();
+        if (caller == null || isPlatformAdmin(caller) || Objects.equals(caller.getId(), ownerId)) {
+            return;
+        }
+        boolean office = caller.getAuthorities().stream().anyMatch(a -> OFFICE_AUTHORITIES.contains(a.getAuthority()));
+        if (!office || !isCallersSociety(communityId)) {
             throw new ResourceNotFoundException(record + " not found");
         }
     }

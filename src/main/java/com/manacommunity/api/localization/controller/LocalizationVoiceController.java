@@ -1,5 +1,6 @@
 package com.manacommunity.api.localization.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.localization.dto.LocalizationDtos.*;
 import com.manacommunity.api.localization.service.OtaLocalizationService;
 import com.manacommunity.api.localization.service.VoiceGateEntryService;
@@ -29,6 +30,7 @@ public class LocalizationVoiceController {
         return ResponseEntity.ok(localizationService.getBundle(locale, namespace));
     }
 
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @PostMapping("/i18n/bundles")
     public ResponseEntity<OtaBundleDto> publishBundle(@RequestBody PublishBundleRequest request) {
         return ResponseEntity.ok(localizationService.publishBundle(request));
