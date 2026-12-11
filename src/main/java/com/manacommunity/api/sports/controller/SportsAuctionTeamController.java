@@ -47,7 +47,9 @@ public class SportsAuctionTeamController {
         permissionCheckService.requireAnyPermission(principal, VIEW_TEAMS_DASHBOARD, VIEW_PLAYER_POOL);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requireConfigAccess(configId, loggedInUser);
-        return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream().map(this::toResponse).toList());
+        return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream()
+                .filter(t -> Boolean.TRUE.equals(t.getCaptainNomination()) && Boolean.TRUE.equals(t.getCaptainConfirmation()))
+                .map(this::toResponse).toList());
     }
 
     @GetMapping("/nominated/{eventId}")
