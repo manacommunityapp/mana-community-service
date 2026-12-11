@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
 import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
 import com.manacommunity.api.cfbos.shared.enums.SourceModule;
@@ -75,6 +76,7 @@ public class EventExpenseService {
     public EventExpenseResponse update(Long id, EventExpenseRequest req) {
         EventExpense e = expenseRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Expense", id));
+        requireOwn(e);
         e.setDescription(req.getDescription());
         e.setCategory(req.getCategory());
         e.setAmount(req.getAmount());
@@ -139,6 +141,7 @@ public class EventExpenseService {
 
     @Transactional
     public void delete(Long id) {
+        expenseRepo.findById(id).ifPresent(expense -> requireOwn(expense));
         expenseRepo.deleteById(id);
     }
 
@@ -165,5 +168,12 @@ public class EventExpenseService {
         if (value == null || value.isBlank()) return def;
         try { return Enum.valueOf(enumClass, value); }
         catch (IllegalArgumentException e) { return def; }
+    }
+
+    private static void requireOwn(EventExpense record) {
+        Long society = record.getCommunity() != null ? record.getCommunity().getId()
+                : record.getEvent() != null && record.getEvent().getCommunity() != null
+                        ? record.getEvent().getCommunity().getId() : null;
+        AccessRules.requireCallersSociety(society, "Expense");
     }
 }

@@ -1,5 +1,6 @@
 package com.manacommunity.api.handover.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.handover.entity.CorpusFundTransaction;
 import com.manacommunity.api.handover.entity.CorpusFundTransaction.*;
 import com.manacommunity.api.handover.entity.CutoverSnapshot;
@@ -86,6 +87,7 @@ public class CorpusCutoverService {
     public CutoverSnapshot freezeOpeningBalance(Long snapshotId, String frozenByName) {
         CutoverSnapshot snap = snapshotRepo.findById(snapshotId)
                 .orElseThrow(() -> new RuntimeException("Snapshot not found"));
+        AccessRules.requireCallersSociety(snap.getCommunityId(), "Snapshot");
         snap.setOpeningBalanceFrozen(true);
         snap.setFrozenAt(LocalDateTime.now());
         snap.setFrozenByName(frozenByName);
@@ -104,6 +106,7 @@ public class CorpusCutoverService {
     public CorpusFundTransaction disputeTransaction(Long txnId, String reason, String raisedBy) {
         CorpusFundTransaction txn = txnRepo.findById(txnId)
                 .orElseThrow(() -> new RuntimeException("Transaction not found"));
+        AccessRules.requireCallersSociety(txn.getCommunityId(), "Transaction");
         txn.setStatus(TransactionStatus.DISPUTED);
         txn.setDisputeReason(reason);
         txn.setDisputeRaisedBy(raisedBy);
@@ -115,6 +118,7 @@ public class CorpusCutoverService {
     public CorpusFundTransaction resolveDispute(Long txnId, String resolution) {
         CorpusFundTransaction txn = txnRepo.findById(txnId)
                 .orElseThrow(() -> new RuntimeException("Transaction not found"));
+        AccessRules.requireCallersSociety(txn.getCommunityId(), "Transaction");
         txn.setStatus(TransactionStatus.VERIFIED);
         txn.setDisputeResolution(resolution);
         txn.setDisputeResolvedAt(LocalDateTime.now());

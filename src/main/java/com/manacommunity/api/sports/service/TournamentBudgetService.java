@@ -1,5 +1,6 @@
 package com.manacommunity.api.sports.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.sports.dto.TournamentBudgetRequest;
 import com.manacommunity.api.sports.dto.TournamentBudgetResponse;
@@ -37,6 +38,7 @@ public class TournamentBudgetService {
     public TournamentBudgetResponse getByTournament(Long tournamentId) {
         TournamentBudget budget = budgetRepository.findByTournamentIdWithLineItems(tournamentId)
                 .orElseThrow(() -> new ResourceNotFoundException("No budget found for tournament " + tournamentId));
+        AccessRules.requireCallersSociety(budget.getCommunityId(), "Budget");
         return toResponse(budget, paymentRepository.sumAmountByTournament(tournamentId));
     }
 
@@ -44,6 +46,8 @@ public class TournamentBudgetService {
     public TournamentBudgetResponse createOrUpdate(Long tournamentId, TournamentBudgetRequest request) {
         SportsTournament tournament = tournamentRepository.findById(tournamentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tournament not found: " + tournamentId));
+        AccessRules.requireCallersSociety(
+                tournament.getCommunity() == null ? null : tournament.getCommunity().getId(), "Tournament");
 
         TournamentBudget budget = budgetRepository.findByTournamentId(tournamentId)
                 .orElseGet(() -> TournamentBudget.builder()
@@ -75,6 +79,7 @@ public class TournamentBudgetService {
     public void delete(Long tournamentId) {
         TournamentBudget budget = budgetRepository.findByTournamentId(tournamentId)
                 .orElseThrow(() -> new ResourceNotFoundException("No budget found for tournament " + tournamentId));
+        AccessRules.requireCallersSociety(budget.getCommunityId(), "Budget");
         budgetRepository.delete(budget);
     }
 

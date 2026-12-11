@@ -1,5 +1,6 @@
 package com.manacommunity.api.homeservices.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.homeservices.entity.HsRecurringPlan;
 import com.manacommunity.api.homeservices.service.HsRecurringPlanService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -23,6 +24,7 @@ public class HsRecurringPlanController {
     @PostMapping
     public ResponseEntity<HsRecurringPlan> create(@RequestBody HsRecurringPlan plan,
             @AuthenticationPrincipal UserPrincipal p) {
+        plan.setId(null);
         plan.setCommunityId(p.getCommunityId());
         plan.setUserId(p.getUserId());
         return ResponseEntity.ok(planService.create(plan));
@@ -77,6 +79,7 @@ public class HsRecurringPlanController {
         return ResponseEntity.ok(morningEngine.settleDeliveryOutcome(instanceId, delivered, reason));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PostMapping("/deliveries/sweep-refund")
     public ResponseEntity<java.util.Map<String, Object>> sweepUnmarkedRefunds(
             @RequestBody(required = false) java.util.Map<String, String> body) {

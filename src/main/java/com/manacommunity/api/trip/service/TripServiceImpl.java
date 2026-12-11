@@ -1,5 +1,6 @@
 package com.manacommunity.api.trip.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.trip.entity.Trip;
 import com.manacommunity.api.trip.entity.TripBooking;
@@ -140,11 +141,16 @@ public class TripServiceImpl implements TripService {
     public Map<String, Object> cancelBooking(String bookingId, String reason) {
         TripBooking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + bookingId));
+        Optional<Trip> tripOpt = tripRepository.findById(booking.getTripId());
+        // The traveller, whoever organises the trip, or the society office.
+        if (!tripOpt.map(t -> AccessRules.isCaller(t.getOrganizerUserId())).orElse(false)) {
+            AccessRules.requireOwnerOrOffice(booking.getUserId(),
+                    tripOpt.map(Trip::getCommunityId).orElse(null), "Booking");
+        }
 
         booking.setStatus("CANCELLED");
         bookingRepository.save(booking);
 
-        Optional<Trip> tripOpt = tripRepository.findById(booking.getTripId());
         if (tripOpt.isPresent()) {
             Trip trip = tripOpt.get();
             int newSeats = Math.max(0, trip.getBookedSeats() - booking.getParticipantCount());

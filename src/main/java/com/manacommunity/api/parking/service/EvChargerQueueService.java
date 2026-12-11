@@ -1,5 +1,6 @@
 package com.manacommunity.api.parking.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.parking.entity.EvCharger;
 import com.manacommunity.api.parking.entity.EvChargingSession;
 import com.manacommunity.api.parking.repository.EvChargerRepository;
@@ -90,6 +91,7 @@ public class EvChargerQueueService {
     public SessionEndResult endSession(Long sessionId) {
         EvChargingSession session = sessionRepository.findById(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Session not found"));
+        AccessRules.requireOwnerOrOffice(session.getUserId(), session.getCommunityId(), "Charging session");
 
         session.setEndTime(Instant.now());
         Duration duration = Duration.between(session.getStartTime(), Instant.now());

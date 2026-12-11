@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.events.entity.EventTicketCategoryMaster;
 import com.manacommunity.api.events.repository.TicketCategoryMasterRepository;
 import com.manacommunity.api.exception.InvalidInputException;
@@ -67,7 +68,10 @@ public class TicketCategoryService {
 
     @Transactional
     public void deleteCategory(Long id) {
-        masterRepo.findById(id).ifPresent(masterRepo::delete);
+        masterRepo.findById(id).ifPresent(category -> {
+            AccessRules.requireCallersSociety(category.getCommunityId(), "Ticket category");
+            masterRepo.delete(category);
+        });
     }
 
     private void seedDefaults(Long communityId) {

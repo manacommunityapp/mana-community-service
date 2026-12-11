@@ -1,5 +1,6 @@
 package com.manacommunity.api.parking.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.parking.entity.EvCharger;
 import com.manacommunity.api.parking.entity.EvChargingSession;
 import com.manacommunity.api.parking.entity.ParkingBay;
@@ -84,6 +85,7 @@ public class ParkingEvController {
     @PostMapping("/ev/auto-cutoff")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     public ResponseEntity<List<EvChargerQueueService.AutoCutoffResult>> autoCutoff(@RequestParam(defaultValue = "1") Long communityId) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(evService.runAutoCutoff(communityId));
     }
 

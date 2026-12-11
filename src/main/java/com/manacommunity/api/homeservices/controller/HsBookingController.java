@@ -1,5 +1,6 @@
 package com.manacommunity.api.homeservices.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.homeservices.entity.HsBooking;
 import com.manacommunity.api.homeservices.service.HsBookingService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -26,6 +27,7 @@ public class HsBookingController {
         return ResponseEntity.ok(bookingService.communityPending(p.getCommunityId()));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PutMapping("/{id}/assign")
     public ResponseEntity<HsBooking> assign(@PathVariable Long id,
             @RequestBody Map<String, Long> body,
@@ -33,6 +35,7 @@ public class HsBookingController {
         return ResponseEntity.ok(bookingService.assignWorker(id, body.get("workerId")));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
     @PutMapping("/{id}/auto-assign")
     public ResponseEntity<HsBooking> autoAssign(@PathVariable Long id) {
         return ResponseEntity.ok(bookingService.autoAllocateWorker(id));
