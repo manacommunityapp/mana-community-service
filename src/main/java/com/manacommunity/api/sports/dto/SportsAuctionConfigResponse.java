@@ -21,5 +21,7 @@ public record SportsAuctionConfigResponse(
     String  unsoldRule,
     String  status,
     java.util.List<String> categories,
-    java.util.List<String> committeeMembers
+    java.util.List<String> committeeMembers,
+    /** Players every team must have before any team may buy more; 0 means no limit. */
+    int squadLimit
 ) {}

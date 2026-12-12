@@ -74,6 +74,8 @@ public class SportsAuctionPlayerController {
                 .cricHeroesId(p.getCricheroesId())
                 .cricHeroesUrl(p.getCricheroesUrl())
                 .verifiedAt(p.getVerifiedAt())
+                .profilePicUrl(com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(p.getUser(), p.getPlayerName()))
+                .flatNumber(com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(p.getUser()))
                 .build();
     }
 }

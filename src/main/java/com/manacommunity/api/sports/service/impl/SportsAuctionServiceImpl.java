@@ -42,7 +42,10 @@ import com.manacommunity.api.dto.*;
 import com.manacommunity.api.exception.AuctionStateException;
 import com.manacommunity.api.model.*;
 import com.manacommunity.api.repository.*;
+import com.manacommunity.api.sports.dto.AssignPlayerRequest;
+import com.manacommunity.api.sports.util.AuctionCaptains;
 import com.manacommunity.api.sports.service.SportsAuctionService;
+import com.manacommunity.api.sports.util.SquadLimitRule;
 import com.manacommunity.api.sports.service.SportsAuctionWebSocketService;
 import com.manacommunity.api.service.NotificationManagementService;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -269,8 +272,54 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 config.getUnsoldRule() != null ? config.getUnsoldRule().name() : null,
                 config.getStatus() != null ? config.getStatus().name() : null,
                 categories,
-                committee
+                committee,
+                config.getSquadLimit() != null ? config.getSquadLimit() : 0
         );
+    }
+
+    /** The limit has to fit inside a squad: the biggest a team can be is totalPlayers / totalTeams, rounded up. */
+    private static void validateSquadLimit(Integer limit, Integer totalTeams, Integer totalPlayers) {
+        if (!SquadLimitRule.isActive(limit) || totalTeams == null || totalTeams <= 0
+                || totalPlayers == null || totalPlayers <= 0) {
+            return;
+        }
+        long maxSquad = (long) Math.ceil((double) totalPlayers / totalTeams);
+        if (limit > maxSquad) {
+            throw new AuctionStateException("Squad limit " + limit + " is more than a team can hold (" + maxSquad
+                    + " players for " + totalTeams + " teams and " + totalPlayers + " players).");
+        }
+    }
+
+    /**
+     * With a squad limit, a team that has reached it must wait until every other team has too,
+     * before it can bid for (or be sold) extra players.
+     */
+    private void assertSquadLimitAllows(SportsAuctionConfig config, SportsAuctionTeam team) {
+        Integer limit = config.getSquadLimit();
+        if (!SquadLimitRule.isActive(limit)) {
+            return;
+        }
+        List<SportsAuctionPlayer.PlayerStatus> owned =
+                List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED);
+        long teamCount = playerRepo.countByAssignedTeamIdAndStatusIn(team.getId(), owned);
+        if (teamCount < limit) {
+            return;
+        }
+        // Only the teams on the auction screens count; a team still waiting for its captain's confirmation
+        // is not one of them and would otherwise hold everyone up for good.
+        java.util.LinkedHashMap<String, Long> others = new java.util.LinkedHashMap<>();
+        for (SportsAuctionTeam other : teamRepo.findByConfigIdOrderByTeamName(config.getId())) {
+            if (other.getId().equals(team.getId()) || !AuctionCaptains.takesPartInAuction(other)) continue;
+            others.put(other.getTeamName() != null ? other.getTeamName() : "Team " + other.getId(),
+                    playerRepo.countByAssignedTeamIdAndStatusIn(other.getId(), owned));
+        }
+        if (SquadLimitRule.mustWait(limit, teamCount, others.values())) {
+            List<String> below = others.entrySet().stream()
+                    .filter(e -> e.getValue() < limit)
+                    .map(e -> e.getKey() + " (" + e.getValue() + ")")
+                    .toList();
+            throw new AuctionStateException(SquadLimitRule.message(limit, below));
+        }
     }
 
     // ── CREATE AUCTION CONFIG ─────────────────────────────────────
@@ -279,6 +328,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     public SportsAuctionConfig createConfig(SportsAuctionConfigRequest req, Long adminUserId) {
         if (configRepo.existsBySportIdAndSeasonName(req.sportId(), req.seasonName()))
             throw new AuctionStateException("Auction already exists for this sport and season");
+
+        validateSquadLimit(req.squadLimit(), req.totalTeams(), req.totalPlayers());
 
         AppUser adminUser = userRepo.findById(adminUserId).orElse(null);
         SportsEvent sportsEvent = req.eventId() != null ? eventRepo.findById(req.eventId()).orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsEvent", req.eventId())) : null;
@@ -300,6 +351,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             .bidIncrementThreshold(req.bidIncrementThreshold())
             .bidIncrementAbove(req.bidIncrementAbove())
             .bidTimerSeconds(req.bidTimerSeconds())
+            .squadLimit(SquadLimitRule.isActive(req.squadLimit()) ? req.squadLimit() : null)
             .rtmEnabled(Boolean.TRUE.equals(req.rtmEnabled()))
             .unsoldRule(SportsAuctionConfig.UnsoldRule.valueOf(
                 req.unsoldRule() != null ? req.unsoldRule() : "ROTATION_AUCTION"))
@@ -377,6 +429,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         config.setBidIncrementThreshold(req.bidIncrementThreshold());
         config.setBidIncrementAbove(req.bidIncrementAbove());
         config.setBidTimerSeconds(req.bidTimerSeconds());
+        if (req.squadLimit() != null) {
+            config.setSquadLimit(SquadLimitRule.isActive(req.squadLimit()) ? req.squadLimit() : null);
+        }
+        validateSquadLimit(config.getSquadLimit(), config.getTotalTeams(), config.getTotalPlayers());
         config.setRtmEnabled(Boolean.TRUE.equals(req.rtmEnabled()));
         if (req.unsoldRule() != null)
             config.setUnsoldRule(SportsAuctionConfig.UnsoldRule.valueOf(req.unsoldRule()));
@@ -445,6 +501,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             if (playerCount == 0) {
                 throw new AuctionStateException("Cannot start auction: Player pool is empty.");
             }
+            withdrawCaptainPlayers(config);
         }
 
         config.setStatus(newStatus);
@@ -548,7 +605,9 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             player.getStatsJson(), currentBid, nextBid, nextIncrement,
             currentBidTeam, player.getQueueOrder(), player.getStatus().name(),
             player.getInnings(), player.getBestBowling(),
-            player.getCricheroesId(), player.getCricheroesUrl(), player.getVerifiedAt()
+            player.getCricheroesId(), player.getCricheroesUrl(), player.getVerifiedAt(),
+            com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(player.getUser(), player.getPlayerName()),
+            com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(player.getUser())
         );
     }
 
@@ -618,6 +677,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 throw new AuctionStateException("Team squad is full (maximum " + maxSquadSize + " players)");
             }
         }
+        assertSquadLimitAllows(config, team);
 
         // Budget check accounting for already-reserved bids across active auctions/lots
         long sameTeamCredit = (previousTopBid != null && prevTeamId != null && prevTeamId.equals(team.getId()))
@@ -797,6 +857,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                     List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED)) >= squadMax)
                 throw new AuctionStateException("Team squad is full (maximum " + squadMax + " players)");
         }
+        assertSquadLimitAllows(player.getConfig(), team);
 
         boolean appliedRtm = rtmRequested && Boolean.TRUE.equals(player.getConfig().getRtmEnabled());
         if (appliedRtm && (team.getRtmCardsRemaining() == null || team.getRtmCardsRemaining() <= 0))
@@ -818,6 +879,15 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             team.setReservedBudget(Math.max(0L, curReserved - soldPrice));
         }
 
+        return completeSale(player, team, soldPrice, appliedRtm, adminUserId, false);
+    }
+
+    /**
+     * The end of a sale, once the budget checks have passed and any reservation is released:
+     * charge the team, mark the player sold, then log, notify and broadcast it.
+     */
+    private SportsAuctionPlayer completeSale(SportsAuctionPlayer player, SportsAuctionTeam team, Long soldPrice,
+                                             boolean appliedRtm, Long adminUserId, boolean assignedByOrganiser) {
         team.setRemainingBudget(team.getRemainingBudget() - soldPrice);
         team.setSpent((team.getSpent() == null ? 0L : team.getSpent()) + soldPrice);
         if (appliedRtm) team.setRtmCardsRemaining(team.getRtmCardsRemaining() - 1);
@@ -838,7 +908,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             .amount(soldPrice)
             .performedBy(userRepo.getReferenceById(adminUserId))
             .notes(player.getPlayerName() + " sold to " + team.getTeamName() + " for ₹" + soldPrice
-                    + "; rtmUsed=" + appliedRtm)
+                    + "; rtmUsed=" + appliedRtm + (assignedByOrganiser ? "; assigned by organiser" : ""))
             .build());
 
         log.info("SOLD: {} → {} for ₹{}", player.getPlayerName(), team.getTeamName(), soldPrice);
@@ -880,6 +950,72 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 player.getCategory(), player.getPlayerRole()));
 
         return savedPlayer;
+    }
+
+    // ── ASSIGN PLAYER (organiser picks the team and the amount) ───
+    @Override
+    @Transactional
+    public SportsAuctionPlayer assignPlayer(AssignPlayerRequest req, Long adminUserId) {
+        SportsAuctionPlayer unlockedPlayer = playerRepo.findById(req.playerId())
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionPlayer", req.playerId()));
+        Long configId = unlockedPlayer.getConfig() != null ? unlockedPlayer.getConfig().getId() : null;
+        if (configId == null) throw new AuctionStateException("Player has no auction configuration");
+        SportsAuctionConfig config = configRepo.findByIdForUpdate(configId)
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionConfig", configId));
+        if (config.getStatus() != SportsAuctionConfig.AuctionStatus.LIVE)
+            throw new AuctionStateException("Auction is not LIVE");
+        SportsAuctionPlayer player = playerRepo.findByIdForUpdate(req.playerId())
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionPlayer", req.playerId()));
+
+        if (!List.of(SportsAuctionPlayer.PlayerStatus.SELLING, SportsAuctionPlayer.PlayerStatus.QUEUED,
+                SportsAuctionPlayer.PlayerStatus.PASSED).contains(player.getStatus()))
+            throw new AuctionStateException("Player " + player.getPlayerName() + " cannot be assigned in status " + player.getStatus());
+
+        long amount = req.amount();
+        int effectiveBase = (player.getBasePrice() != null && player.getBasePrice() > 0)
+                ? player.getBasePrice() : config.getBasePrice();
+        if (amount < effectiveBase)
+            throw new AuctionStateException("The amount must be at least the base price of ₹" + effectiveBase);
+
+        // A leading bid on the player on the block holds part of a team's budget; it is released
+        // because the player is going to the team and amount the organiser entered instead.
+        SportsAuctionBid topBid = bidRepo.findTopBidsForPlayer(player.getId(), PageRequest.of(0, 1))
+                .stream().findFirst().orElse(null);
+        Long topTeamId = topBid != null && topBid.getTeam() != null ? topBid.getTeam().getId() : null;
+
+        // Lock teams in id order, like bidding does.
+        java.util.TreeSet<Long> teamIds = new java.util.TreeSet<>();
+        teamIds.add(req.teamId());
+        if (topTeamId != null) teamIds.add(topTeamId);
+        java.util.Map<Long, SportsAuctionTeam> locked = new java.util.HashMap<>();
+        for (Long id : teamIds) {
+            locked.put(id, teamRepo.findByIdForUpdate(id)
+                    .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionTeam", id)));
+        }
+        SportsAuctionTeam team = locked.get(req.teamId());
+        if (team.getConfig() == null || !team.getConfig().getId().equals(configId))
+            throw new AuctionStateException("Team does not belong to player's auction config");
+
+        Integer cfgTotalTeams = config.getTotalTeams();
+        Integer cfgTotalPlayers = config.getTotalPlayers();
+        if (cfgTotalTeams != null && cfgTotalTeams > 0 && cfgTotalPlayers != null && cfgTotalPlayers > 0) {
+            long squadMax = (long) Math.ceil((double) cfgTotalPlayers / cfgTotalTeams);
+            if (playerRepo.countByAssignedTeamIdAndStatusIn(team.getId(),
+                    List.of(SportsAuctionPlayer.PlayerStatus.SOLD, SportsAuctionPlayer.PlayerStatus.RETAINED)) >= squadMax)
+                throw new AuctionStateException("Team squad is full (maximum " + squadMax + " players)");
+        }
+        assertSquadLimitAllows(config, team);
+
+        if (topBid != null && topTeamId != null) {
+            SportsAuctionTeam topTeam = locked.get(topTeamId);
+            long reserved = topTeam.getReservedBudget() != null ? topTeam.getReservedBudget() : 0L;
+            topTeam.setReservedBudget(Math.max(0L, reserved - topBid.getBidAmount()));
+            teamRepo.save(topTeam);
+        }
+        if (team.getAvailableBudget() < amount)
+            throw new AuctionStateException("Team budget insufficient. Available: ₹" + team.getAvailableBudget());
+
+        return completeSale(player, team, amount, false, adminUserId, true);
     }
 
     private void publishAuctionPush(String type, Long auctionId, String playerName,
@@ -1287,6 +1423,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 .map(SportsAuctionConfigCategory::getCategoryName)
                 .toList();
 
+        java.util.Set<Long> captainIds = AuctionCaptains.captainUserIds(teamRepo.findByConfigIdOrderByTeamName(config.getId()));
         int order = existing.size();
         int added = 0;
         for (var reg : registrations) {
@@ -1294,6 +1431,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                     ? reg.getPlayerName().trim()
                     : (reg.getUser() != null ? reg.getUser().getFullName() : null);
             if (name == null || name.isBlank() || !known.add(playerKey(reg.getUser(), name))) continue;
+            if (AuctionCaptains.isCaptainRole(reg.getRole())
+                    || AuctionCaptains.isCaptainEntry(reg.getUser(), name, captainIds)) continue;
 
             playerRepo.save(SportsAuctionPlayer.builder()
                     .config(config)
@@ -1315,6 +1454,26 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             added++;
         }
         return added;
+    }
+
+    /**
+     * Captains lead their teams, so they are not auctioned. Withdraws the queued or unsold entry of
+     * anyone who registered as "Captain" or who owns or captains a team. Safe to repeat; it also
+     * fixes pools built before the team existed.
+     */
+    private int withdrawCaptainPlayers(SportsAuctionConfig config) {
+        java.util.Set<Long> captainIds = AuctionCaptains.captainUserIds(teamRepo.findByConfigIdOrderByTeamName(config.getId()));
+        List<SportsAuctionPlayer> captains = playerRepo.findByConfigId(config.getId()).stream()
+                .filter(p -> p.getStatus() == SportsAuctionPlayer.PlayerStatus.QUEUED
+                        || p.getStatus() == SportsAuctionPlayer.PlayerStatus.PASSED)
+                .filter(p -> AuctionCaptains.isCaptainEntry(p, captainIds))
+                .toList();
+        if (captains.isEmpty()) return 0;
+        captains.forEach(p -> p.setStatus(SportsAuctionPlayer.PlayerStatus.WITHDRAWN));
+        playerRepo.saveAll(captains);
+        invalidateAuctionCaches(config.getId());
+        log.info("Kept {} captain(s) out of auction {}", captains.size(), config.getId());
+        return captains.size();
     }
 
     private static String playerKey(AppUser user, String playerName) {
@@ -1379,14 +1538,28 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         SportsAuctionConfig config = configRepo.findById(configId)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("SportsAuctionConfig", configId));
 
-        long poolRows = playerRepo.countByConfigId(configId);
-        long poolPlayers = playerRepo.countByConfigIdAndStatusNot(configId, SportsAuctionPlayer.PlayerStatus.WITHDRAWN);
-        long totalPlayers = poolPlayers;
-        if (poolRows == 0) {
+        // Captains lead their teams and are not auctioned, and only teams with a confirmed captain take
+        // part: the counts leave out both, as the auction screens do.
+        List<SportsAuctionTeam> allTeams = teamRepo.findByConfigIdOrderByTeamName(configId);
+        java.util.Set<Long> captainIds = AuctionCaptains.captainUserIds(allTeams);
+        List<SportsAuctionPlayer> pool = playerRepo.findByConfigId(configId);
+        List<SportsAuctionPlayer> auctionable = pool.stream()
+                .filter(p -> p.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN)
+                .filter(p -> !AuctionCaptains.isCaptainEntry(p, captainIds))
+                .toList();
+
+        long totalPlayers = auctionable.size();
+        if (pool.isEmpty()) {
             if (config.getEvent() != null) {
-                totalPlayers = registrationRepo.countByEventIdAndStatus(
-                        config.getEvent().getId(),
-                        com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED);
+                totalPlayers = registrationRepo.findByEventIdAndStatus(
+                                config.getEvent().getId(),
+                                com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED)
+                        .stream()
+                        .filter(r -> !AuctionCaptains.isCaptainRole(r.getRole()))
+                        .filter(r -> !AuctionCaptains.isCaptainEntry(r.getUser(),
+                                r.getPlayerName() != null && !r.getPlayerName().isBlank() ? r.getPlayerName()
+                                        : (r.getUser() != null ? r.getUser().getFullName() : null), captainIds))
+                        .count();
             } else {
                 Long communityId = resolveConfigCommunityId(config);
                 Long sportId = config.getSport().getId();
@@ -1396,13 +1569,13 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             }
         }
 
-        // Live stats directly from database using specific count/sum queries
-        long soldPlayers = playerRepo.countByConfigIdAndStatus(configId, SportsAuctionPlayer.PlayerStatus.SOLD);
-        long queuedPlayers = playerRepo.countQueuedByConfig(configId);
-        
-        long totalTeams = teamRepo.countByConfigId(configId);
-        long totalBudget = teamRepo.sumBudgetByConfigId(configId);
-        long totalSpent = teamRepo.sumSpentByConfigId(configId);
+        long soldPlayers = pool.stream().filter(p -> p.getStatus() == SportsAuctionPlayer.PlayerStatus.SOLD).count();
+        long queuedPlayers = auctionable.stream().filter(p -> p.getStatus() == SportsAuctionPlayer.PlayerStatus.QUEUED).count();
+
+        List<SportsAuctionTeam> playing = allTeams.stream().filter(AuctionCaptains::takesPartInAuction).toList();
+        long totalTeams = playing.size();
+        long totalBudget = playing.stream().mapToLong(t -> t.getTotalBudget() != null ? t.getTotalBudget() : 0L).sum();
+        long totalSpent = playing.stream().mapToLong(t -> t.getSpent() != null ? t.getSpent() : 0L).sum();
 
         return new SportsAuctionStatsResponse(totalPlayers, soldPlayers, queuedPlayers, totalTeams, totalBudget, totalSpent);
     }
@@ -1595,9 +1768,13 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 nextIncrement, currentBidTeam, selling.getQueueOrder(),
                 selling.getStatus().name(),
                 selling.getInnings(), selling.getBestBowling(),
-                selling.getCricheroesId(), selling.getCricheroesUrl(), selling.getVerifiedAt()
+                selling.getCricheroesId(), selling.getCricheroesUrl(), selling.getVerifiedAt(),
+                com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(selling.getUser(), selling.getPlayerName()),
+            com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(selling.getUser())
             );
         }
+
+        withdrawCaptainPlayers(config);
 
         // Pick a random QUEUED player
         List<SportsAuctionPlayer> queued = playerRepo.findQueuedByConfig(configId);
@@ -1632,7 +1809,9 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             pickedEffectiveBase,
             null, picked.getQueueOrder(), picked.getStatus().name(),
             picked.getInnings(), picked.getBestBowling(),
-            picked.getCricheroesId(), picked.getCricheroesUrl(), picked.getVerifiedAt()
+            picked.getCricheroesId(), picked.getCricheroesUrl(), picked.getVerifiedAt(),
+            com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(picked.getUser(), picked.getPlayerName()),
+            com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(picked.getUser())
         );
 
         if (auctionCacheService != null) {

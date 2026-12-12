@@ -1,5 +1,6 @@
 package com.manacommunity.api.sports.service;
 import com.manacommunity.api.sports.dto.PlayerWithBidResponse;
+import com.manacommunity.api.sports.dto.AssignPlayerRequest;
 import com.manacommunity.api.sports.dto.SoldPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigResponse;
@@ -39,6 +40,9 @@ public interface SportsAuctionService {
     // Live Auction actions
     SportsAuctionBid placeBid(BidRequest req, Long biddingUserId);
     SportsAuctionPlayer soldPlayer(SoldPlayerRequest req, Long adminUserId);
+
+    /** Assigns a player to a team at an entered amount, without bidding. */
+    SportsAuctionPlayer assignPlayer(AssignPlayerRequest req, Long adminUserId);
     SportsAuctionPlayer passPlayer(Long playerId, Long adminUserId);
     SportsAuctionUndoResponse undoLastAction(Long configId, Long adminUserId);
     List<SportsAuctionActionResponse> getActionHistory(Long configId);

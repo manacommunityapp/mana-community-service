@@ -65,6 +65,10 @@ public class SportsAuctionConfig {
     @Column(nullable = false)
     private Integer bidTimerSeconds;
 
+    /** Players every team must have before any team may buy more; null or 0 means no limit. */
+    @Column(name = "squad_limit")
+    private Integer squadLimit;
+
     @Column(nullable = false)
     private Boolean rtmEnabled;
 
