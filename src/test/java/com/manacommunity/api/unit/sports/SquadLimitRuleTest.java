@@ -40,7 +40,9 @@ class SquadLimitRuleTest {
 
     @Test
     void messageNamesTheLimitAndTheTeamsStillBelow() {
-        assertThat(SquadLimitRule.message(5, 1)).contains("5 players").contains("1 team is still below 5");
-        assertThat(SquadLimitRule.message(5, 3)).contains("3 teams are still below 5");
+        assertThat(SquadLimitRule.message(5, List.of("Rising Stars (4)")))
+                .contains("5 players").contains("Still below 5: Rising Stars (4).");
+        assertThat(SquadLimitRule.message(5, List.of("Rising Stars (4)", "Spikers (0)")))
+                .contains("Still below 5: Rising Stars (4), Spikers (0).");
     }
 }

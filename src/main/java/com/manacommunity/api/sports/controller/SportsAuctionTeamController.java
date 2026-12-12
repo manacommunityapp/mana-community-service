@@ -48,7 +48,7 @@ public class SportsAuctionTeamController {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requireConfigAccess(configId, loggedInUser);
         return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream()
-                .filter(t -> Boolean.TRUE.equals(t.getCaptainNomination()) && Boolean.TRUE.equals(t.getCaptainConfirmation()))
+                .filter(com.manacommunity.api.sports.util.AuctionCaptains::takesPartInAuction)
                 .map(this::toResponse).toList());
     }
 

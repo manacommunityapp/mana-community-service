@@ -305,12 +305,20 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         if (teamCount < limit) {
             return;
         }
-        List<Long> others = teamRepo.findByConfigIdOrderByTeamName(config.getId()).stream()
-                .filter(other -> !other.getId().equals(team.getId()))
-                .map(other -> playerRepo.countByAssignedTeamIdAndStatusIn(other.getId(), owned))
-                .toList();
-        if (SquadLimitRule.mustWait(limit, teamCount, others)) {
-            throw new AuctionStateException(SquadLimitRule.message(limit, SquadLimitRule.teamsStillBelow(limit, others)));
+        // Only the teams on the auction screens count; a team still waiting for its captain's confirmation
+        // is not one of them and would otherwise hold everyone up for good.
+        java.util.LinkedHashMap<String, Long> others = new java.util.LinkedHashMap<>();
+        for (SportsAuctionTeam other : teamRepo.findByConfigIdOrderByTeamName(config.getId())) {
+            if (other.getId().equals(team.getId()) || !AuctionCaptains.takesPartInAuction(other)) continue;
+            others.put(other.getTeamName() != null ? other.getTeamName() : "Team " + other.getId(),
+                    playerRepo.countByAssignedTeamIdAndStatusIn(other.getId(), owned));
+        }
+        if (SquadLimitRule.mustWait(limit, teamCount, others.values())) {
+            List<String> below = others.entrySet().stream()
+                    .filter(e -> e.getValue() < limit)
+                    .map(e -> e.getKey() + " (" + e.getValue() + ")")
+                    .toList();
+            throw new AuctionStateException(SquadLimitRule.message(limit, below));
         }
     }
 

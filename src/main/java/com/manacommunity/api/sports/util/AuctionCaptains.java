@@ -21,6 +21,15 @@ public final class AuctionCaptains {
     private AuctionCaptains() {
     }
 
+    /**
+     * Whether a team takes part in the auction: its captain was nominated and confirmed. These are the
+     * teams the auction screens list; a team still waiting for confirmation is not on them and must
+     * not hold the others up (for example, under the squad limit).
+     */
+    public static boolean takesPartInAuction(SportsAuctionTeam team) {
+        return Boolean.TRUE.equals(team.getCaptainNomination()) && Boolean.TRUE.equals(team.getCaptainConfirmation());
+    }
+
     /** The accounts that own or captain any of the teams. */
     public static Set<Long> captainUserIds(Collection<SportsAuctionTeam> teams) {
         Set<Long> ids = new HashSet<>();

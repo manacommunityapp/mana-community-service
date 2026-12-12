@@ -86,7 +86,8 @@ class SportsAuctionAssignPlayerTest {
 
     private SportsAuctionTeam team(Long id, String name) {
         return SportsAuctionTeam.builder().id(id).config(config).teamName(name)
-                .totalBudget(10_000L).remainingBudget(10_000L).spent(0L).rtmCardsRemaining(2).build();
+                .totalBudget(10_000L).remainingBudget(10_000L).spent(0L).rtmCardsRemaining(2)
+                .captainNomination(true).captainConfirmation(true).build();
     }
 
     private SportsAuctionPlayer player(Long id, String name, PlayerStatus status) {
@@ -200,6 +201,33 @@ class SportsAuctionAssignPlayerTest {
 
         assertThatThrownBy(() -> assign(1L, 500)).isInstanceOf(AuctionStateException.class)
                 .hasMessageContaining("Squad limit reached");
+    }
+
+    @Test
+    @DisplayName("a team whose captain is not confirmed does not hold the others up")
+    void anUnconfirmedTeamIsNotCounted() {
+        config.setSquadLimit(2);
+        SportsAuctionTeam pending = team(3L, "Pending Team");
+        pending.setCaptainConfirmation(false); // nominated, not yet confirmed: not on the auction screens
+        when(teamRepo.findByConfigIdOrderByTeamName(1L)).thenReturn(List.of(alpha, beta, pending));
+        List<PlayerStatus> owned = List.of(PlayerStatus.SOLD, PlayerStatus.RETAINED);
+        when(playerRepo.countByAssignedTeamIdAndStatusIn(1L, owned)).thenReturn(2L);
+        when(playerRepo.countByAssignedTeamIdAndStatusIn(2L, owned)).thenReturn(2L);
+        when(playerRepo.countByAssignedTeamIdAndStatusIn(3L, owned)).thenReturn(0L);
+
+        assertThat(assign(1L, 500).getStatus()).isEqualTo(PlayerStatus.SOLD);
+    }
+
+    @Test
+    @DisplayName("the refusal names the teams that are still below the limit")
+    void theRefusalNamesTheTeamsBelow() {
+        config.setSquadLimit(2);
+        List<PlayerStatus> owned = List.of(PlayerStatus.SOLD, PlayerStatus.RETAINED);
+        when(playerRepo.countByAssignedTeamIdAndStatusIn(1L, owned)).thenReturn(2L);
+        when(playerRepo.countByAssignedTeamIdAndStatusIn(2L, owned)).thenReturn(1L);
+
+        assertThatThrownBy(() -> assign(1L, 500)).isInstanceOf(AuctionStateException.class)
+                .hasMessageContaining("Still below 2: Beta (1).");
     }
 
     // ── Captains ──────────────────────────────────────────────────────────────

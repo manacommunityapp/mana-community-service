@@ -29,8 +29,9 @@ public final class SquadLimitRule {
         return isActive(limit) && teamPlayerCount >= limit && teamsStillBelow(limit, otherTeamsPlayerCounts) > 0;
     }
 
-    public static String message(int limit, long teamsBelow) {
-        return "Squad limit reached: every team must have " + limit + " players before extra players can be auctioned ("
-                + teamsBelow + (teamsBelow == 1 ? " team is" : " teams are") + " still below " + limit + ").";
+    /** @param teamsBelow the other teams still below the limit, each as "Name (players so far)" */
+    public static String message(int limit, java.util.List<String> teamsBelow) {
+        return "Squad limit reached: every team must have " + limit + " players before extra players can be auctioned."
+                + " Still below " + limit + ": " + String.join(", ", teamsBelow) + ".";
     }
 }
