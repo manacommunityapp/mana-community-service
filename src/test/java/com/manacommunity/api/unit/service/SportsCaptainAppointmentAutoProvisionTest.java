@@ -184,7 +184,8 @@ class SportsCaptainAppointmentAutoProvisionTest {
                     notificationService,
                     eventRepo,
                     auctionConfigCategoryRepo,
-                    registrationRepo
+                    registrationRepo,
+                    org.mockito.Mockito.mock(com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository.class)
             );
 
             SportsMeta sport = SportsMeta.builder().id(10L).name("Cricket").build();
