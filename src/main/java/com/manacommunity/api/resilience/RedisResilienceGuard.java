@@ -265,6 +265,15 @@ public class RedisResilienceGuard {
         }
 
         try {
+            // A caller that missed the local cache just before the previous load finished gets here
+            // as a new leader. With Redis out, that freshly loaded value is the answer.
+            if (isCircuitOpen()) {
+                Optional<T> justLoaded = getLocalFresh(key, type);
+                if (justLoaded.isPresent()) {
+                    leaderFuture.complete(justLoaded.get());
+                    return justLoaded.get();
+                }
+            }
             requireDbFallbackPermitOrThrow();
             T loaded = dbLoader.get();
             if (loaded != null) {

@@ -103,6 +103,27 @@ class RedisResilienceAndStampedeTest {
     }
 
     @Test
+    @DisplayName("A caller arriving just after a load finishes reuses it instead of querying again")
+    void lateCallerReusesTheValueJustLoadedWhileCircuitIsOpen() {
+        RedisResilienceGuard guard = new RedisResilienceGuard(
+                5, Duration.ofSeconds(30), 500, Duration.ofSeconds(5), Duration.ofSeconds(60), 10, Clock.systemUTC());
+        for (int i = 0; i < 5; i++) {
+            guard.executeRedisWithStatus(() -> {
+                throw new RedisConnectionFailureException("Redis down");
+            });
+        }
+        assertThat(guard.isCircuitOpen()).isTrue();
+        AtomicInteger dbLoads = new AtomicInteger();
+
+        String first = guard.loadCoalescedFromDb("key", String.class, () -> "load " + dbLoads.incrementAndGet());
+        String late = guard.loadCoalescedFromDb("key", String.class, () -> "load " + dbLoads.incrementAndGet());
+
+        assertThat(first).isEqualTo("load 1");
+        assertThat(late).isEqualTo("load 1");
+        assertThat(dbLoads.get()).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("Local memory cache serves live snapshots with zero Redis/DB calls during OPEN circuit, and singleflight + rate limit block DB stampede with 503")
     void localCacheSingleflightAndRateLimitPreventStampede() throws Exception {
         AtomicLong nowMillis = new AtomicLong(5_000_000L);

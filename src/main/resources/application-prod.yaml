@@ -39,8 +39,10 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      timeout: ${REDIS_TIMEOUT:150ms}
-      connect-timeout: ${REDIS_CONNECT_TIMEOUT:150ms}
+      # Not below a second or two: the first connection is made while the application is still
+      # starting on a busy host, and a timeout there stops the server from booting.
+      timeout: ${REDIS_TIMEOUT:2s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
 
 
   # ── SMTP transport (Brevo relay for Dev) ────────────────────────────────
