@@ -65,6 +65,31 @@ class SportsAuctionTeamContactServiceTest {
         assertThat(rows.get(2).flatNumber()).contains("202");
     }
 
+    @Test
+    void findsAPlayerWithoutAnAccountByNameOnlyWhenTheNameIsUnique() {
+        AppUser asha = AppUser.builder().id(1L).fullName("Asha").phone("9000000001").flatNo("101").build();
+        AppUser other = AppUser.builder().id(2L).fullName("Kiran").phone("9000000002").build();
+        SportsAuctionConfig config = SportsAuctionConfig.builder().id(7L)
+                .event(SportsEvent.builder().id(10L).build()).build();
+        SportsAuctionTeam team = SportsAuctionTeam.builder().id(5L).config(config)
+                .players(List.of(
+                        player(31L, "Asha", null, SportsAuctionPlayer.PlayerStatus.SOLD),
+                        player(32L, "Ravi", null, SportsAuctionPlayer.PlayerStatus.SOLD)))
+                .build();
+        when(teamRepo.findByIdWithPlayers(5L)).thenReturn(Optional.of(team));
+        when(registrationRepo.findByEventIdAndStatus(10L, SportsEventRegistration.RegistrationStatus.CONFIRMED))
+                .thenReturn(List.of(
+                        SportsEventRegistration.builder().user(asha).playerName("Asha").build(),
+                        SportsEventRegistration.builder().user(asha).playerName("Ravi").phone("9333333333").build(),
+                        SportsEventRegistration.builder().user(other).playerName("Ravi").phone("9444444444").build()));
+
+        List<SportsAuctionTeamContactResponse> rows = service.contacts(5L);
+
+        assertThat(rows.get(0).phone()).isEqualTo("9000000001");
+        assertThat(rows.get(0).flatNumber()).contains("101");
+        assertThat(rows.get(1).phone()).isNull();
+    }
+
     private static SportsAuctionPlayer player(Long id, String name, AppUser user, SportsAuctionPlayer.PlayerStatus status) {
         return SportsAuctionPlayer.builder().id(id).playerName(name).user(user).status(status).build();
     }
