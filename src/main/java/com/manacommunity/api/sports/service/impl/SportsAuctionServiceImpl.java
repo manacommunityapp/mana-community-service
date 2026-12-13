@@ -134,6 +134,14 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
 
     @Override
     @Transactional(readOnly = true)
+    public void requireCaptainCandidate(Long configId, Long userId) {
+        if (userId == null) return;
+        requireConfigAccess(configId, userRepo.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("AppUser", userId)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public void requireConfigAccess(Long configId, AppUser user) {
         if (configId == null) return;
         SportsAuctionConfig config = configRepo.findById(configId)
@@ -1776,15 +1784,15 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
 
         withdrawCaptainPlayers(config);
 
-        // Pick a random QUEUED player
+        // Pick a random QUEUED player, holding back passed ones until the others have had a turn
         List<SportsAuctionPlayer> queued = playerRepo.findQueuedByConfig(configId);
         if (queued.isEmpty()) {
             throw new AuctionStateException("No more players in queue. Auction pool is empty.");
         }
 
-        java.util.Random random = new java.util.Random();
-        int randomIndex = random.nextInt(queued.size());
-        SportsAuctionPlayer picked = queued.get(randomIndex);
+        List<SportsAuctionPlayer> candidates = com.manacommunity.api.sports.util.AuctionPickPool.candidates(
+                queued, logRepo.findByConfigIdOrderByIdDesc(configId));
+        SportsAuctionPlayer picked = candidates.get(new java.util.Random().nextInt(candidates.size()));
 
         // Lock the chosen player row before mutating status
         picked = playerRepo.findByIdForUpdate(picked.getId())

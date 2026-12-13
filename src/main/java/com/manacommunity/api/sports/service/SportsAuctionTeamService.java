@@ -7,6 +7,11 @@ import java.util.List;
 public interface SportsAuctionTeamService {
     List<SportsAuctionTeam> getTeams(Long configId);
     List<SportsAuctionTeam> getNominatedCaptains(Long eventId);
+    /** Every team of the auction, including those still without a confirmed captain. */
+    List<SportsAuctionTeam> getAllTeams(Long configId);
+    Long getTeamConfigId(Long teamId);
+    SportsAuctionTeam withdrawCaptain(Long teamId);
+    SportsAuctionTeam assignCaptain(Long teamId, Long userId);
     SportsAuctionTeam createTeam(SportsAuctionTeamRequest req, Long adminUserId);
     SportsAuctionTeam confirmCaptain(Long teamId, boolean confirm, Long callerUserId, boolean isAdmin);
     default SportsAuctionTeam nominateCaptain(Long eventId, Long userId, boolean nominate, String teamName) {

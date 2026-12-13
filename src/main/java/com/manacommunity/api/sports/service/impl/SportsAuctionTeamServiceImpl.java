@@ -11,6 +11,8 @@ import com.manacommunity.api.security.AuditService;
 
 import com.manacommunity.api.sports.dto.SportsAuctionTeamRequest;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.exception.AuctionStateException;
+import com.manacommunity.api.sports.model.SportsAuctionPlayer;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.model.*;
 import com.manacommunity.api.user.repository.AppUserRepository;
@@ -38,11 +40,148 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     private final com.manacommunity.api.sports.repository.SportsEventRepository eventRepo;
     private final com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository auctionConfigCategoryRepo;
     private final com.manacommunity.api.sports.repository.SportsEventRegistrationRepository registrationRepo;
+    private final com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository playerRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsAuctionCacheService auctionCacheService;
 
     @Override
     @Transactional(readOnly = true)
     public List<SportsAuctionTeam> getTeams(Long configId) {
         return teamRepo.findByConfigIdWithPlayers(configId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SportsAuctionTeam> getAllTeams(Long configId) {
+        return teamRepo.findByConfigIdWithPlayers(configId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Long getTeamConfigId(Long teamId) {
+        return teamRepo.findById(teamId)
+                .map(team -> team.getConfig().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", teamId));
+    }
+
+    @Override
+    @Transactional
+    public SportsAuctionTeam withdrawCaptain(Long teamId) {
+        SportsAuctionTeam team = teamForCaptainChange(teamId);
+        if (team.getPlayers() != null && team.getPlayers().stream()
+                .anyMatch(p -> p.getStatus() == SportsAuctionPlayer.PlayerStatus.SOLD)) {
+            throw new AuctionStateException(
+                    "This team has already bought players. Assign a new captain instead of only withdrawing.");
+        }
+        String previous = team.getOwnerName();
+        team.setOwnerUser(null);
+        team.setCaptainUser(null);
+        team.setOwnerName(null);
+        team.setCaptainNomination(false);
+        team.setCaptainConfirmation(false);
+        SportsAuctionTeam saved = teamRepo.save(team);
+        recordCaptainChange(saved, previous, "captain withdrawn");
+        return saved;
+    }
+
+    @Override
+    @Transactional
+    public SportsAuctionTeam assignCaptain(Long teamId, Long userId) {
+        SportsAuctionTeam team = teamForCaptainChange(teamId);
+        AppUser captain = userRepo.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("AppUser", userId));
+        SportsAuctionConfig config = team.getConfig();
+        requireNotCaptainElsewhere(config.getId(), userId, team.getId());
+        withdrawOwnPlayerEntry(config, captain);
+
+        String previous = team.getOwnerName();
+        if (previous != null && (previous + "'s Team").equals(team.getTeamName())) {
+            team.setTeamName(captain.getFullName() + "'s Team");
+        }
+        appoint(team, captain);
+        SportsAuctionTeam saved = teamRepo.save(team);
+        recordCaptainChange(saved, previous, "captain=" + saved.getOwnerName());
+        notifyAppointed(saved, captain);
+        return saved;
+    }
+
+    private SportsAuctionTeam teamForCaptainChange(Long teamId) {
+        SportsAuctionTeam team = teamRepo.findByIdWithPlayers(teamId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", teamId));
+        var status = team.getConfig().getStatus();
+        if (status == SportsAuctionConfig.AuctionStatus.LIVE) {
+            throw new AuctionStateException("Pause the auction before changing a captain");
+        }
+        if (status == SportsAuctionConfig.AuctionStatus.COMPLETED
+                || status == SportsAuctionConfig.AuctionStatus.CANCELLED) {
+            throw new AuctionStateException("Captains cannot be changed on a " + status + " auction");
+        }
+        if (team.getReservedBudget() != null && team.getReservedBudget() > 0) {
+            throw new AuctionStateException("This team holds the leading bid. Finish the current player first.");
+        }
+        return team;
+    }
+
+    private void requireNotCaptainElsewhere(Long configId, Long userId, Long exceptTeamId) {
+        teamRepo.findByConfigIdOrderByTeamName(configId).stream()
+                .filter(other -> !other.getId().equals(exceptTeamId))
+                .filter(com.manacommunity.api.sports.util.AuctionCaptains::takesPartInAuction)
+                .filter(other -> com.manacommunity.api.sports.util.AuctionCaptains
+                        .captainUserIds(List.of(other)).contains(userId))
+                .findFirst()
+                .ifPresent(other -> {
+                    throw new com.manacommunity.api.exception.InvalidInputException(
+                            "This person already captains " + other.getTeamName());
+                });
+    }
+
+    /** A captain is not auctioned, so their own entry leaves the pool. Family members stay in it. */
+    private void withdrawOwnPlayerEntry(SportsAuctionConfig config, AppUser captain) {
+        for (SportsAuctionPlayer player : playerRepo.findByConfigId(config.getId())) {
+            if (!com.manacommunity.api.sports.util.AuctionCaptains.isCaptainEntry(
+                    player.getUser(), player.getPlayerName(), java.util.Set.of(captain.getId()))) continue;
+            if (player.getStatus() == SportsAuctionPlayer.PlayerStatus.SOLD
+                    || player.getStatus() == SportsAuctionPlayer.PlayerStatus.SELLING) {
+                throw new AuctionStateException(player.getPlayerName()
+                        + " is already sold or on the block. Withdraw that player entry first.");
+            }
+            if (player.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN) {
+                player.setStatus(SportsAuctionPlayer.PlayerStatus.WITHDRAWN);
+                playerRepo.save(player);
+            }
+        }
+    }
+
+    private static void appoint(SportsAuctionTeam team, AppUser captain) {
+        team.setOwnerUser(captain);
+        team.setCaptainUser(captain);
+        team.setOwnerName(captain.getFullName());
+        team.setCaptainNomination(true);
+        team.setCaptainConfirmation(true);
+    }
+
+    private void recordCaptainChange(SportsAuctionTeam team, String previousCaptain, String change) {
+        auditService.record(AuditAction.CAPTAIN_CONFIRMED, AuditModule.AUCTION,
+                "SportsAuctionTeam", String.valueOf(team.getId()),
+                "captain=" + previousCaptain, change);
+        invalidateAuctionCache(team.getConfig().getId());
+    }
+
+    private void invalidateAuctionCache(Long configId) {
+        if (auctionCacheService != null) auctionCacheService.invalidate(configId);
+    }
+
+    private void notifyAppointed(SportsAuctionTeam team, AppUser captain) {
+        try {
+            notificationService.createNotification(
+                    captain.getId(), NotificationType.CAPTAIN_CONFIRMED, NotificationCategory.AUCTION,
+                    "Captain Confirmed — " + team.getTeamName(),
+                    "You are the captain of " + team.getTeamName(),
+                    null, ReferenceType.AUCTION_TEAM, team.getId(),
+                    NotificationPriority.NORMAL, null, null);
+        } catch (Exception e) {
+            log.warn("Failed to persist captain-appointed notification", e);
+        }
     }
 
     @Override
@@ -61,6 +200,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
         
         Long ownerUserId = req.ownerUserId() != null ? req.ownerUserId() : adminUserId;
         AppUser teamOwner = userRepo.findById(ownerUserId).orElseThrow(() -> new ResourceNotFoundException("AppUser", ownerUserId));
+        boolean captainChosen = req.ownerUserId() != null;
         SportsAuctionTeam team = SportsAuctionTeam.builder()
             .config(config)
             .community(config.getCommunity() != null ? config.getCommunity() : (config.getEvent() != null ? config.getEvent().getCommunity() : null))
@@ -78,6 +218,22 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             .captainConfirmation(false)
             .build();
 
+        if (captainChosen) {
+            requireNotCaptainElsewhere(config.getId(), teamOwner.getId(), null);
+            withdrawOwnPlayerEntry(config, teamOwner);
+            // Someone with an unconfirmed nomination keeps that team row instead of getting a second one.
+            team = teamRepo.findByConfigIdAndOwnerUserId(config.getId(), teamOwner.getId())
+                    .map(nominated -> {
+                        nominated.setTeamName(req.teamName());
+                        nominated.setColorHex(req.colorHex());
+                        nominated.setTotalBudget(req.totalBudget());
+                        nominated.setRemainingBudget(req.totalBudget());
+                        return nominated;
+                    })
+                    .orElse(team);
+            appoint(team, teamOwner);
+        }
+
         SportsAuctionTeam savedTeam = teamRepo.save(team);
         auditService.record(
             com.manacommunity.api.security.AuditAction.TEAM_CREATED,
@@ -85,6 +241,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             "SportsAuctionTeam", String.valueOf(savedTeam.getId()),
             null,
             "name=" + savedTeam.getTeamName() + ", budget=" + savedTeam.getTotalBudget());
+        invalidateAuctionCache(config.getId());
 
         try {
             notificationService.createNotification(

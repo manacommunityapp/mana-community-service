@@ -77,7 +77,8 @@ class SportsCaptainNominationLifecycleTest {
                 mock(com.manacommunity.api.service.NotificationManagementService.class),
                 eventRepo,
                 mock(com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository.class),
-                regRepo
+                regRepo,
+                mock(SportsAuctionPlayerRepository.class)
         );
 
         SportsMeta sport = SportsMeta.builder().id(10L).name("Cricket").build();

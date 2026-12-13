@@ -29,6 +29,7 @@ public interface SportsAuctionService {
     List<SportsAuctionConfigResponse> getConfigResponsesBySportAndCommunity(Long sportId, Long communityId);
     List<SportsAuctionConfigResponse> getConfigResponsesByCommunity(Long communityId);
     List<SportsAuctionConfigResponse> getAllConfigResponses();
+    void requireCaptainCandidate(Long configId, Long userId);
     void requireConfigAccess(Long configId, AppUser user);
     void requirePlayerAccess(Long playerId, AppUser user);
     void requireTeamAccess(Long teamId, AppUser user);
