@@ -39,6 +39,7 @@ public class SportsAuctionTeamController {
     private final SportsAuctionService auctionService;
     private final LoggedInUserService loggedInUserService;
     private final PermissionCheckService permissionCheckService;
+    private final com.manacommunity.api.sports.service.SportsAuctionTeamContactService teamContactService;
 
     @GetMapping("/{configId}")
     public ResponseEntity<List<SportsAuctionTeamResponse>> getTeams(
@@ -50,6 +51,50 @@ public class SportsAuctionTeamController {
         return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream()
                 .filter(com.manacommunity.api.sports.util.AuctionCaptains::takesPartInAuction)
                 .map(this::toResponse).toList());
+    }
+
+    /** Captain management: every team, including those waiting for a captain. */
+    @GetMapping("/{configId}/all")
+    public ResponseEntity<List<SportsAuctionTeamResponse>> getAllTeams(
+            @PathVariable Long configId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
+        auctionService.requireConfigAccess(configId, loggedInUserService.resolve(principal));
+        return ResponseEntity.ok(auctionTeamService.getAllTeams(configId).stream().map(this::toResponse).toList());
+    }
+
+    @PutMapping("/{teamId}/captain")
+    public ResponseEntity<SportsAuctionTeamResponse> assignCaptain(
+            @PathVariable Long teamId,
+            @RequestParam Long userId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
+        log.info("Assigning captain userId={} to teamId={}", userId, teamId);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireTeamAccess(teamId, loggedInUser);
+        auctionService.requireCaptainCandidate(auctionTeamService.getTeamConfigId(teamId), userId);
+        return ResponseEntity.ok(toResponse(auctionTeamService.assignCaptain(teamId, userId)));
+    }
+
+    @DeleteMapping("/{teamId}/captain")
+    public ResponseEntity<SportsAuctionTeamResponse> withdrawCaptain(
+            @PathVariable Long teamId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
+        log.info("Withdrawing captain of teamId={}", teamId);
+        auctionService.requireTeamAccess(teamId, loggedInUserService.resolve(principal));
+        return ResponseEntity.ok(toResponse(auctionTeamService.withdrawCaptain(teamId)));
+    }
+
+    /** Flats and phone numbers of a squad: organisers only. */
+    @GetMapping("/{teamId}/contacts")
+    public ResponseEntity<List<com.manacommunity.api.sports.dto.SportsAuctionTeamContactResponse>> getTeamContacts(
+            @PathVariable Long teamId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal,
+                CREATE_EDIT_TEAMS_DASHBOARD, SportsPermissions.CREATE_EDIT_AUCTION_RESULTS);
+        auctionService.requireTeamAccess(teamId, loggedInUserService.resolve(principal));
+        return ResponseEntity.ok(teamContactService.contacts(teamId));
     }
 
     @GetMapping("/nominated/{eventId}")
@@ -78,6 +123,7 @@ public class SportsAuctionTeamController {
         log.info("Creating auction team configId={}", req.configId());
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requireConfigAccess(req.configId(), loggedInUser);
+        auctionService.requireCaptainCandidate(req.configId(), req.ownerUserId());
         SportsAuctionTeam created = auctionTeamService.createTeam(req, loggedInUser.getId());
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(created));
     }
