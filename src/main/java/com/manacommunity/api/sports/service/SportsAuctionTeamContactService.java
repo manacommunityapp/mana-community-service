@@ -69,12 +69,9 @@ public class SportsAuctionTeamContactService {
 
     private SportsAuctionTeamContactResponse contact(Long playerId, String name, AppUser user,
                                                      List<SportsEventRegistration> registrations, boolean captain) {
-        SportsEventRegistration registration = registrations.stream()
-                .filter(r -> sameName(r.getPlayerName() != null ? r.getPlayerName()
-                        : (r.getUser() != null ? r.getUser().getFullName() : null), name))
-                .filter(r -> Objects.equals(userId(r.getUser()), userId(user)))
-                .findFirst()
-                .orElse(null);
+        SportsEventRegistration registration = registrationFor(name, user, registrations);
+        // A player added by hand or from a file has no account; the registration supplies it.
+        if (user == null && registration != null) user = registration.getUser();
 
         String flat = registration != null ? registration.getFlatNumber() : null;
         String phone = registration != null ? registration.getPhone() : null;
@@ -92,6 +89,20 @@ public class SportsAuctionTeamContactService {
         return new SportsAuctionTeamContactResponse(playerId, name,
                 SportsFormatUtils.formatBlockAndFlat(user != null ? user.getBlock() : null, flat),
                 isBlank(phone) ? null : phone.trim(), captain);
+    }
+
+    /**
+     * The registration of this person. Without an account to go by, the name must belong to exactly
+     * one registration, so that one resident is never given another's number.
+     */
+    private static SportsEventRegistration registrationFor(String name, AppUser user,
+                                                           List<SportsEventRegistration> registrations) {
+        List<SportsEventRegistration> named = registrations.stream()
+                .filter(r -> sameName(r.getPlayerName() != null ? r.getPlayerName()
+                        : (r.getUser() != null ? r.getUser().getFullName() : null), name))
+                .filter(r -> user == null || Objects.equals(userId(r.getUser()), user.getId()))
+                .toList();
+        return user != null || named.size() == 1 ? named.stream().findFirst().orElse(null) : null;
     }
 
     private static Long userId(AppUser user) {
