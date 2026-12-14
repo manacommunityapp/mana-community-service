@@ -30,7 +30,7 @@ public class TenantRateLimitService {
 
     public TenantRateLimitService(
             @Autowired(required = false) StringRedisTemplate redisTemplate,
-            @Value("${mana.tenant.rate-limit.default-per-minute:600}") int defaultRequestsPerMinute
+            @Value("${mana.tenant.rate-limit.default-per-minute:30000}") int defaultRequestsPerMinute
     ) {
         this.redisTemplate = redisTemplate;
         this.defaultRequestsPerMinute = defaultRequestsPerMinute;

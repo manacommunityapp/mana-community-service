@@ -52,6 +52,7 @@ public class Role {
     @NotAudited
     @Builder.Default
     @OneToMany(mappedBy = "roleEntity", cascade = CascadeType.ALL, fetch = FetchType.EAGER, orphanRemoval = true)
+    @org.hibernate.annotations.BatchSize(size = 100)
     private Set<RolePermission> permissions = new HashSet<>();
 
     public Long getId() {

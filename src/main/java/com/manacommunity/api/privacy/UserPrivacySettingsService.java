@@ -23,6 +23,21 @@ public class UserPrivacySettingsService {
         return toDto(settings);
     }
 
+    /** The same as {@link #getSettings} for many users, in one query. */
+    @Transactional(readOnly = true)
+    public java.util.Map<Long, UserPrivacySettingsDto> getSettingsFor(java.util.Collection<Long> userIds) {
+        java.util.Map<Long, UserPrivacySettings> saved = new java.util.HashMap<>();
+        for (UserPrivacySettings settings : repo.findByUserIdIn(userIds)) {
+            saved.put(settings.getUserId(), settings);
+        }
+        java.util.Map<Long, UserPrivacySettingsDto> result = new java.util.HashMap<>();
+        for (Long userId : userIds) {
+            UserPrivacySettings settings = saved.get(userId);
+            result.put(userId, toDto(settings != null ? settings : defaultSettings(userId)));
+        }
+        return result;
+    }
+
     @Transactional
     public UserPrivacySettingsDto updateSettings(Long userId, UserPrivacySettingsDto dto) {
         UserPrivacySettings settings = repo.findByUserId(userId)
