@@ -34,8 +34,7 @@ public class WatchlistService {
     }
 
     public WatchlistEntry update(Long id, WatchlistRequest req, AppUser user) {
-        WatchlistEntry entry = watchlistRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Watchlist entry not found"));
+        WatchlistEntry entry = entryOfOwnCommunity(id, user);
         entry.setName(req.getName());
         entry.setPhone(req.getPhone());
         entry.setVehicleNumber(req.getVehicleNumber());
@@ -47,9 +46,20 @@ public class WatchlistService {
     }
 
     public WatchlistEntry updateStatus(Long id, String status, AppUser user) {
-        WatchlistEntry entry = watchlistRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Watchlist entry not found"));
+        WatchlistEntry entry = entryOfOwnCommunity(id, user);
         entry.setStatus(status);
         return watchlistRepository.save(entry);
+    }
+
+    private WatchlistEntry entryOfOwnCommunity(Long id, AppUser user) {
+        WatchlistEntry entry = watchlistRepository.findById(id)
+                .orElseThrow(() -> new RuntimeException("Watchlist entry not found"));
+        boolean sameCommunity = entry.getCommunity() != null && user.getCommunity() != null
+                && entry.getCommunity().getId().equals(user.getCommunity().getId());
+        if (!sameCommunity && !user.hasRole(com.manacommunity.api.constants.PermissionConstants.ROLE_SUPER_ADMIN)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "That entry belongs to another community");
+        }
+        return entry;
     }
 }

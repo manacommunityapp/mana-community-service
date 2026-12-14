@@ -1,5 +1,8 @@
 package com.manacommunity.api.communityops.watchlist;
 
+import com.manacommunity.api.constants.StaffAccess;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -10,6 +13,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/watchlist")
+@PreAuthorize(StaffAccess.SECURITY_DESK)
 @RequiredArgsConstructor
 public class WatchlistController {
 
@@ -35,7 +39,8 @@ public class WatchlistController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deactivate(@PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        service.deactivate(id, principal.getUserId());
+        service.deactivate(id, principal.getUserId(),
+                ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal));
         return ResponseEntity.noContent().build();
     }
 
