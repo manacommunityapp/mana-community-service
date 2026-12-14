@@ -56,11 +56,16 @@ public final class SportsPermissions {
     public static final String CREATE_EDIT_KARATE_CLASSES  = "Create/Edit Karate Classes";
     public static final String DELETE_KARATE_CLASSES       = "Delete Karate Classes";
 
+    // Fan Picks
+    public static final String VIEW_FAN_PICKS   = "View Fan Picks";
+    public static final String MANAGE_FAN_PICKS = "Manage Fan Picks";
+
     public static final List<String> VIEW_ALL = List.of(
             VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU,
             VIEW_AUCTION_CONFIG, VIEW_LIVE_AUCTION,
             VIEW_TEAMS_DASHBOARD, VIEW_PLAYER_POOL,
-            VIEW_EVENT_REGISTRATIONS, VIEW_AUCTION_RESULTS
+            VIEW_EVENT_REGISTRATIONS, VIEW_AUCTION_RESULTS,
+            VIEW_FAN_PICKS
     );
 
     public static final List<String> ALL = List.of(
@@ -73,6 +78,7 @@ public final class SportsPermissions {
             VIEW_EVENT_REGISTRATIONS, CREATE_EDIT_EVENT_REGISTRATIONS, DELETE_EVENT_REGISTRATIONS,
             VIEW_AUCTION_RESULTS, CREATE_EDIT_AUCTION_RESULTS, DELETE_AUCTION_RESULTS,
             VIEW_SPORTS_ANALYTICS, CREATE_EDIT_SPORTS_ANALYTICS, DELETE_SPORTS_ANALYTICS,
-            VIEW_KARATE_CLASSES, CREATE_EDIT_KARATE_CLASSES, DELETE_KARATE_CLASSES
+            VIEW_KARATE_CLASSES, CREATE_EDIT_KARATE_CLASSES, DELETE_KARATE_CLASSES,
+            VIEW_FAN_PICKS, MANAGE_FAN_PICKS
     );
 }
