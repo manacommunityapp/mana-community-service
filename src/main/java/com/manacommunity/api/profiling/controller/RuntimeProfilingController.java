@@ -20,7 +20,8 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/runtime-profiling")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
+// JVM, thread and browser internals describe the whole platform, not one society.
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 public class RuntimeProfilingController {
 
     private final JvmProfilingService jvmService;
@@ -54,7 +55,6 @@ public class RuntimeProfilingController {
     }
 
     @PostMapping("/seed-demo")
-    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<?> seedDemoData() {
         demoEndpointGuard.requireEnabled();
         LocalDateTime now = LocalDateTime.now();

@@ -11,5 +11,5 @@ public interface CutoverSnapshotRepository extends JpaRepository<CutoverSnapshot
 
     Optional<CutoverSnapshot> findBySnapshotCode(String snapshotCode);
 
-    Optional<CutoverSnapshot> findTopByProjectIdOrderByCreatedAtDesc(Long projectId);
+    Optional<CutoverSnapshot> findTopByCommunityIdOrderByCreatedAtDesc(Long communityId);
 }

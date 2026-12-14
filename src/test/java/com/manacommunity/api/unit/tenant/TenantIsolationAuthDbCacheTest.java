@@ -112,7 +112,7 @@ class TenantIsolationAuthDbCacheTest {
         verify(hibernateFilter).setParameter("communityId", 202L);
 
         aspect.applyPostgresRlsContext(202L);
-        verify(jdbcTemplate).update("SELECT set_config('app.current_community_id', ?, true)", "202");
+        verify(jdbcTemplate).queryForObject("SELECT set_config('app.current_community_id', ?, true)", String.class, "202");
     }
 
     @Test

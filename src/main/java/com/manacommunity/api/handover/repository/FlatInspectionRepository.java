@@ -10,6 +10,8 @@ import java.util.List;
 @Repository
 public interface FlatInspectionRepository extends JpaRepository<FlatInspection, Long> {
 
+    List<FlatInspection> findByCommunityId(Long communityId);
+
     List<FlatInspection> findByFlatNumberAndTowerName(String flatNumber, String towerName);
 
     @Query("SELECT i FROM FlatInspection i WHERE i.possessionSignOffBlocked = true ORDER BY i.scheduledAt DESC")

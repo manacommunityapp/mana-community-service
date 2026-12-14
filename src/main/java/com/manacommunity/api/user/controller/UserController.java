@@ -662,6 +662,12 @@ public class UserController {
         }
         AccessRules.requireMayManage(admin, user);
         AccessRules.requireMayGrant(admin, distinctRoles);
+        // The account has one set of roles. Replacing it from a society it is only visiting would strip its own.
+        if (!admin.hasRole(ROLE_SUPER_ADMIN) && user.getCommunity() != null
+                && user.isAwayFrom(user.getCommunity().getId())) {
+            throw new com.manacommunity.api.exception.UnauthorizedActionException(
+                    "This account's roles are held in another community.");
+        }
 
         // Resolve ALL role entities and build the authoritative userRoles set.
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
@@ -677,6 +683,7 @@ public class UserController {
                 .sorted()
                 .collect(java.util.stream.Collectors.joining(", "));
         user.setRole(normRole);
+        user.setRoleCommunityId(communityId);
         user.setUserRoles(resolvedRoles);
 
         // Primary roleEntity FK (backward compat — points to the first resolved role).

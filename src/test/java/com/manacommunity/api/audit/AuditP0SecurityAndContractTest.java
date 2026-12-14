@@ -358,13 +358,21 @@ class AuditP0SecurityAndContractTest {
 
     @Test
     @DisplayName("RateLimitFilter resolves rightmost trusted proxy client IP instead of spoofable leftmost header")
-    void rateLimitFilterUsesRightmostForwardedIp() {
-        RateLimitFilter filter = new RateLimitFilter(true, 100, true);
-        MockHttpServletRequest req = new MockHttpServletRequest();
-        req.addHeader("X-Forwarded-For", "1.2.3.4, 198.51.100.42");
-        req.setRemoteAddr("10.0.0.5");
+    void rateLimitFilterUsesRightmostForwardedIp() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter(true, 1, true);
+        List<Integer> statuses = new java.util.ArrayList<>();
+        // A new leftmost value each time must not buy a new allowance.
+        for (String spoofed : List.of("1.2.3.4", "5.6.7.8")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/anything");
+            req.addHeader("X-Forwarded-For", spoofed + ", 198.51.100.42");
+            req.setRemoteAddr("10.0.0.5");
+            org.springframework.mock.web.MockHttpServletResponse res =
+                    new org.springframework.mock.web.MockHttpServletResponse();
+            filter.doFilter(req, res, (r, s) -> {
+            });
+            statuses.add(res.getStatus());
+        }
 
-        String ip = ReflectionTestUtils.invokeMethod(filter, "clientIp", req);
-        assertThat(ip).isEqualTo("198.51.100.42");
+        assertThat(statuses).containsExactly(200, 429);
     }
 }

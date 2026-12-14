@@ -282,7 +282,7 @@ public class FoodLoyaltyService {
     public Map<String, Object> purchase(Long communityId, BigDecimal amount, Long giftedToUserId, LocalDate validUntil,
                                                  AppUser user) {
         Community community = user.getCommunity();
-        String cardNumber = "GC-" + System.currentTimeMillis() + "-" + ((int) (Math.random() * 9000) + 1000);
+        String cardNumber = "GC-" + System.currentTimeMillis() + "-" + (1000 + new java.security.SecureRandom().nextInt(9000));
         FoodLoyaltyGiftCard card = FoodLoyaltyGiftCard.builder()
                 .cardNumber(cardNumber)
                 .originalAmount(amount)

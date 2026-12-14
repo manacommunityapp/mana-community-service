@@ -8,6 +8,10 @@ import com.manacommunity.api.model.Organization;
 import com.manacommunity.api.model.common.TenantBaseEntity;
 import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.repository.OrganizationRepository;
+import com.manacommunity.api.resident.repository.FlatMembershipRepository;
+import com.manacommunity.api.security.CommunityMembershipService;
+import com.manacommunity.api.security.SecurityErrorWriter;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import jakarta.servlet.FilterChain;
@@ -38,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -115,10 +120,16 @@ class HierarchicalMultiTenancyTest {
     class TenantFilterTests {
 
         private TenantFilter filter;
+        private final SecurityErrorWriter securityErrorWriter = mock(SecurityErrorWriter.class);
 
         @BeforeEach
         void setUp() {
-            filter = new TenantFilter();
+            // A real membership service over empty repositories: the only membership anyone has is their own community.
+            filter = new TenantFilter(
+                    new CommunityMembershipService(mock(AppUserRepository.class),
+                            mock(FlatMembershipRepository.class), mock(CommunityRepository.class)),
+                    securityErrorWriter,
+                    mock(AppUserRepository.class));
             SecurityContextHolder.clearContext();
         }
 
@@ -128,7 +139,7 @@ class HierarchicalMultiTenancyTest {
         }
 
         @Test
-        @DisplayName("REGRESSION: a resident of community A sending X-Community-Id: B resolves to A")
+        @DisplayName("REGRESSION: a resident of community A sending X-Community-Id: B is refused")
         void headerCannotOverridePrincipalCommunity() throws ServletException, IOException {
             authenticateAs(7L, 100L, "ROLE_USER");
 
@@ -136,8 +147,7 @@ class HierarchicalMultiTenancyTest {
             request.addHeader(TenantFilter.COMMUNITY_HEADER, "200");
 
             // Before the fix this captured 200 — the caller read community 200's data.
-            assertThat(runFilter(request)).isEqualTo(100L);
-            assertThat(TenantContext.getCommunityId()).isNull();
+            assertRefused(request);
         }
 
         @Test
@@ -148,7 +158,7 @@ class HierarchicalMultiTenancyTest {
             MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/finance/invoices");
             request.addHeader(TenantFilter.LEGACY_TENANT_HEADER, "community_654");
 
-            assertThat(runFilter(request)).isEqualTo(100L);
+            assertRefused(request);
         }
 
         @Test
@@ -171,14 +181,14 @@ class HierarchicalMultiTenancyTest {
         }
 
         @Test
-        @DisplayName("A principal with no community stays null however the header is set")
+        @DisplayName("A principal with no community cannot claim one with a header")
         void principalWithoutCommunityStaysNull() throws ServletException, IOException {
             authenticateAs(7L, null, "ROLE_USER");
 
             MockHttpServletRequest request = new MockHttpServletRequest();
             request.addHeader(TenantFilter.COMMUNITY_HEADER, "9");
 
-            assertThat(runFilter(request)).isNull();
+            assertRefused(request);
         }
 
         @Test
@@ -252,6 +262,14 @@ class HierarchicalMultiTenancyTest {
             assertThat(orgId.get()).isEqualTo(TenantContext.DEFAULT_ORG_ID);
         }
 
+        private void assertRefused(MockHttpServletRequest request) throws ServletException, IOException {
+            FilterChain chain = mock(FilterChain.class);
+            filter.doFilter(request, new MockHttpServletResponse(), chain);
+            verify(chain, never()).doFilter(any(), any());
+            verify(securityErrorWriter).write(any(), any(), eq(HttpStatus.FORBIDDEN), eq("TENANT_ACCESS_DENIED"), any());
+            assertThat(TenantContext.getCommunityId()).isNull();
+        }
+
         /** Runs the filter and returns the community id seen downstream of it. */
         private Long runFilter(MockHttpServletRequest request) throws ServletException, IOException {
             AtomicReference<Long> captured = new AtomicReference<>();
@@ -268,7 +286,10 @@ class HierarchicalMultiTenancyTest {
                     ? null
                     : Community.builder().id(communityId).name("Community " + communityId).build();
             AppUser user = AppUser.builder().id(userId).email("u" + userId + "@example.com")
-                    .community(community).build();
+                    .community(community)
+                    .role(Arrays.stream(authorities).map(a -> a.replaceFirst("^ROLE_", ""))
+                            .collect(java.util.stream.Collectors.joining(",")))
+                    .build();
             List<SimpleGrantedAuthority> granted = Arrays.stream(authorities)
                     .map(SimpleGrantedAuthority::new)
                     .toList();

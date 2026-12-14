@@ -67,11 +67,6 @@ public class TenantFilter extends OncePerRequestFilter {
         this.securityErrorWriter = securityErrorWriter;
         this.userRepository = userRepository;
     }
-
-    public TenantFilter() {
-        this(null, null, null);
-    }
-
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
@@ -108,41 +103,26 @@ public class TenantFilter extends OncePerRequestFilter {
             if (authenticatedUser != null) {
                 resolvedUserId = authenticatedUser.getId();
                 UserPrincipal userPrincipal = auth.getPrincipal() instanceof UserPrincipal up ? up : null;
-                boolean isSuperAdmin = auth.getAuthorities().stream()
-                        .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
-
                 // 1. Authorize requested community against server-side memberships
                 if (requestedCommunityId != null) {
-                    if (membershipService != null) {
-                        if (!membershipService.isUserAuthorizedForCommunity(authenticatedUser, requestedCommunityId)) {
-                            log.warn("Access denied: user {} is not authorized for requested community {}",
-                                    authenticatedUser.getId(), requestedCommunityId);
-                            sendForbidden(request, response, "TENANT_ACCESS_DENIED",
-                                    "User is not authorized for the requested community: " + requestedCommunityId);
-                            return;
-                        }
-                        resolvedCommunityId = requestedCommunityId;
-                    } else if (isSuperAdmin) {
-                        resolvedCommunityId = requestedCommunityId;
-                    } else {
-                        resolvedCommunityId = authenticatedUser.getCommunity() != null
-                                ? authenticatedUser.getCommunity().getId()
-                                : (userPrincipal != null ? userPrincipal.getCommunityId() : null);
-                        if (resolvedCommunityId != null && !resolvedCommunityId.equals(requestedCommunityId)) {
-                            log.warn("Discarded unauthorized community header {} for user {} (principal community={})",
-                                    requestedCommunityId, authenticatedUser.getId(), resolvedCommunityId);
-                        }
+                    if (!membershipService.isUserAuthorizedForCommunity(authenticatedUser, requestedCommunityId)) {
+                        log.warn("Access denied: user {} is not authorized for requested community {}",
+                                authenticatedUser.getId(), requestedCommunityId);
+                        sendForbidden(request, response, "TENANT_ACCESS_DENIED",
+                                "User is not authorized for the requested community: " + requestedCommunityId);
+                        return;
                     }
+                    resolvedCommunityId = requestedCommunityId;
+                } else if (userPrincipal != null && userPrincipal.getCommunityId() != null) {
+                    // The community the token was switched to, already checked by JwtAuthenticationFilter.
+                    resolvedCommunityId = userPrincipal.getCommunityId();
                 } else {
-                    // Default to user's assigned community
-                    resolvedCommunityId = membershipService != null
-                            ? membershipService.resolveDefaultCommunityId(authenticatedUser)
-                            : (authenticatedUser.getCommunity() != null ? authenticatedUser.getCommunity().getId() : null);
+                    resolvedCommunityId = membershipService.resolveDefaultCommunityId(authenticatedUser);
                 }
 
                 // 2. Authorize requested property/flat if specified, else resolve active flat from principal/membership
                 if (requestedPropertyId != null) {
-                    if (membershipService != null && !membershipService.isUserAuthorizedForProperty(authenticatedUser, requestedPropertyId)) {
+                    if (!membershipService.isUserAuthorizedForProperty(authenticatedUser, resolvedCommunityId, requestedPropertyId)) {
                         log.warn("Access denied: user {} is not authorized for requested property {}",
                                 authenticatedUser.getId(), requestedPropertyId);
                         sendForbidden(request, response, "PROPERTY_ACCESS_DENIED",
@@ -156,8 +136,7 @@ public class TenantFilter extends OncePerRequestFilter {
 
                 // 3. Resolve & authorize tower context (header > unit lookup > principal > profile)
                 if (requestedTowerId != null) {
-                    if (membershipService != null
-                            && !membershipService.isUserAuthorizedForTower(authenticatedUser, resolvedCommunityId, requestedTowerId)) {
+                    if (!membershipService.isUserAuthorizedForTower(authenticatedUser, resolvedCommunityId, requestedTowerId)) {
                         log.warn("Access denied: user {} is not authorized for requested tower {} in community {}",
                                 authenticatedUser.getId(), requestedTowerId, resolvedCommunityId);
                         sendForbidden(request, response, "TOWER_ACCESS_DENIED",
@@ -169,7 +148,7 @@ public class TenantFilter extends OncePerRequestFilter {
                     resolvedTowerId = userPrincipal.getTowerId();
                 }
 
-                if (membershipService != null && resolvedCommunityId != null) {
+                if (resolvedCommunityId != null) {
                     var unit = resolvedPropertyId != null
                             ? membershipService.resolveUnitContextForFlat(authenticatedUser, resolvedCommunityId, resolvedPropertyId)
                             : membershipService.resolveDefaultUnitContext(authenticatedUser, resolvedCommunityId);
@@ -188,9 +167,7 @@ public class TenantFilter extends OncePerRequestFilter {
                 }
 
                 // 4. Resolve organization ID from community and user
-                resolvedOrgId = membershipService != null
-                        ? membershipService.resolveOrganizationId(resolvedCommunityId, authenticatedUser)
-                        : (authenticatedUser.getOrganizationId() != null ? authenticatedUser.getOrganizationId() : TenantContext.DEFAULT_ORG_ID);
+                resolvedOrgId = membershipService.resolveOrganizationId(resolvedCommunityId, authenticatedUser);
 
             } else {
                 // Unauthenticated request (public endpoints, webhooks, registration lookup)
@@ -244,7 +221,7 @@ public class TenantFilter extends OncePerRequestFilter {
         if (principal instanceof AppUser user) {
             return user;
         }
-        if (principal instanceof String principalStr && userRepository != null) {
+        if (principal instanceof String principalStr) {
             try {
                 Long userId = Long.parseLong(principalStr);
                 return userRepository.findById(userId).orElse(null);
@@ -257,11 +234,7 @@ public class TenantFilter extends OncePerRequestFilter {
 
     private void sendForbidden(HttpServletRequest request, HttpServletResponse response,
                                String errorCode, String message) throws IOException {
-        if (securityErrorWriter != null) {
-            securityErrorWriter.write(request, response, HttpStatus.FORBIDDEN, errorCode, message);
-        } else {
-            response.sendError(HttpServletResponse.SC_FORBIDDEN, message);
-        }
+        securityErrorWriter.write(request, response, HttpStatus.FORBIDDEN, errorCode, message);
     }
 
     private Long parseLongHeader(HttpServletRequest request, String headerName) {

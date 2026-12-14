@@ -17,5 +17,16 @@ import org.springframework.test.context.ActiveProfiles;
 @DataJpaTest
 @ActiveProfiles("test")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@org.springframework.context.annotation.Import(BaseRepositoryTest.RepositoryNames.class)
 public abstract class BaseRepositoryTest {
+
+    /**
+     * Names repositories by their full class name, as the running server does. By short name, two that share one
+     * (there are several) replace each other, and which of them survives changes from run to run.
+     */
+    @org.springframework.boot.test.context.TestConfiguration
+    @org.springframework.data.jpa.repository.config.EnableJpaRepositories(basePackages = "com.manacommunity.api",
+            nameGenerator = org.springframework.context.annotation.FullyQualifiedAnnotationBeanNameGenerator.class)
+    static class RepositoryNames {
+    }
 }

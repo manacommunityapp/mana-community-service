@@ -29,7 +29,7 @@ public class DirectoryController {
             @RequestParam(required = false) String block,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser me = loggedInUserService.resolve(principal);
-        Long communityId = me.getCommunity().getId();
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
         boolean revealPhone = ErpTenantGuard.isCommunityStaff(principal);
         List<AppUser> users = appUserRepository.findByCommunityId(communityId);
         return ResponseEntity.ok(users.stream()
@@ -47,7 +47,7 @@ public class DirectoryController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser me = loggedInUserService.resolve(principal);
         boolean revealPhone = ErpTenantGuard.isCommunityStaff(principal);
-        List<AppUser> users = appUserRepository.findByCommunityId(me.getCommunity().getId())
+        List<AppUser> users = appUserRepository.findByCommunityId(ErpTenantGuard.requireCommunityId(principal))
                 .stream()
                 .filter(u -> flatNumber.equalsIgnoreCase(u.getFlatNo()))
                 .collect(Collectors.toList());
@@ -59,7 +59,7 @@ public class DirectoryController {
     @GetMapping("/blocks")
     public ResponseEntity<List<String>> getBlocks(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser me = loggedInUserService.resolve(principal);
-        List<String> blocks = appUserRepository.findByCommunityId(me.getCommunity().getId())
+        List<String> blocks = appUserRepository.findByCommunityId(ErpTenantGuard.requireCommunityId(principal))
                 .stream()
                 .map(AppUser::getBlock)
                 .filter(b -> b != null && !b.isBlank())

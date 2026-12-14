@@ -24,7 +24,8 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Configuration
-@EnableCaching
+// Outside the transaction, so a cache hit does not open one. See TransactionOrderingConfig.
+@EnableCaching(order = org.springframework.core.Ordered.LOWEST_PRECEDENCE - 2)
 public class CacheConfig {
 
     private static final Duration L1_FRESH_TTL = Duration.ofSeconds(15);

@@ -3,6 +3,7 @@ package com.manacommunity.api.handover.repository;
 import com.manacommunity.api.handover.entity.SnagItem;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
@@ -13,15 +14,17 @@ public interface SnagItemRepository extends JpaRepository<SnagItem, Long> {
 
     Optional<SnagItem> findBySnagCode(String snagCode);
 
-    List<SnagItem> findByFlatNumberAndTowerName(String flatNumber, String towerName);
+    List<SnagItem> findByCommunityId(Long communityId);
+
+    List<SnagItem> findByCommunityIdAndFlatNumberAndTowerName(Long communityId, String flatNumber, String towerName);
 
     List<SnagItem> findByAssignedSubcontractorId(String subcontractorId);
 
     @Query("SELECT s FROM SnagItem s WHERE s.severity = 'CRITICAL' AND s.status NOT IN ('CLOSED', 'RE_INSPECTION_PASSED') ORDER BY s.reportedAt ASC")
     List<SnagItem> findOpenCriticalSnags();
 
-    @Query("SELECT s FROM SnagItem s WHERE s.possessionBlocker = true AND s.status NOT IN ('CLOSED', 'RE_INSPECTION_PASSED') ORDER BY s.severity DESC")
-    List<SnagItem> findPossessionBlockers();
+    @Query("SELECT s FROM SnagItem s WHERE s.communityId = :communityId AND s.possessionBlocker = true AND s.status NOT IN ('CLOSED', 'RE_INSPECTION_PASSED') ORDER BY s.severity DESC")
+    List<SnagItem> findPossessionBlockers(@Param("communityId") Long communityId);
 
     @Query("SELECT s FROM SnagItem s WHERE s.status = 'DISPUTED' ORDER BY s.reportedAt DESC")
     List<SnagItem> findDisputedSnags();

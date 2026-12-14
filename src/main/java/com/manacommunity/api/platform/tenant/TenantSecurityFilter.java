@@ -59,6 +59,17 @@ public class TenantSecurityFilter extends OncePerRequestFilter {
                 return;
             }
 
+            // TenantFilter has already checked this request's headers inside the security chain. Follow it, so that
+            // the two contexts cannot disagree about which community, tower and flat the request is for.
+            com.manacommunity.api.config.tenant.TenantContext resolved =
+                    com.manacommunity.api.config.tenant.TenantContext.getRawContext();
+            if (resolved != null && resolved.getCommunityId() != null) {
+                TenantContextHolder.setContext(resolved.getCommunityId(), resolved.getTowerId(),
+                        com.manacommunity.api.config.tenant.TenantContext.currentFlatId(), principal.getId());
+                chain.doFilter(request, response);
+                return;
+            }
+
             Long activeCommunityId = principal.getCommunityId();
 
             String headerValue = request.getHeader(COMMUNITY_ID_HEADER);

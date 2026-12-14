@@ -29,7 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
+import java.security.SecureRandom;
 
 @Service
 public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegistrationService {
@@ -187,7 +187,7 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
             String code;
             int attempts = 0;
             do {
-                code = "MNA-" + year + "-POOJ-" + (1000 + new Random().nextInt(9000));
+                code = "MNA-" + year + "-POOJ-" + (1000 + new SecureRandom().nextInt(9000));
                 attempts++;
             } while (repository.existsByRegCode(code) && attempts < 10);
             registration.setRegCode(code);

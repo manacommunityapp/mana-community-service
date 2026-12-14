@@ -25,7 +25,6 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/staff-payroll")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_MGMT_ADMIN','FINANCE_MANAGER','TREASURER','ACCOUNTANT','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')")
 public class StaffPayrollController {
 

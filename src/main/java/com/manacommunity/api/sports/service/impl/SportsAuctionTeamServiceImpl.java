@@ -227,7 +227,8 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                         nominated.setTeamName(req.teamName());
                         nominated.setColorHex(req.colorHex());
                         nominated.setTotalBudget(req.totalBudget());
-                        nominated.setRemainingBudget(req.totalBudget());
+                        nominated.setRemainingBudget(req.totalBudget()
+                                - (nominated.getSpent() != null ? nominated.getSpent() : 0L));
                         return nominated;
                     })
                     .orElse(team);

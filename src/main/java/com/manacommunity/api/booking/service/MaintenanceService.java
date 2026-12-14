@@ -1,5 +1,6 @@
 package com.manacommunity.api.booking.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.booking.dto.MaintenanceRequest;
 import com.manacommunity.api.booking.dto.MaintenanceResponse;
 import com.manacommunity.api.booking.entity.Resource;
@@ -169,6 +170,7 @@ public class MaintenanceService {
 
     private void assertMaintenanceCommunity(ResourceMaintenance maintenance, Long communityId) {
         if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("Maintenance record");
             return;
         }
         Long ownerId = maintenance.getCommunity() != null ? maintenance.getCommunity().getId() : null;

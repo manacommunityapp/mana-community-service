@@ -1,5 +1,6 @@
 package com.manacommunity.api.booking.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.booking.dto.ResourceCategoryRequest;
 import com.manacommunity.api.booking.dto.ResourceCategoryResponse;
 import com.manacommunity.api.booking.entity.ResourceCategory;
@@ -95,6 +96,7 @@ public class ResourceCategoryService {
 
     private void assertCategoryCommunity(ResourceCategory category, Long communityId) {
         if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("Category");
             return;
         }
         Long ownerCommunityId = category.getCommunity() != null ? category.getCommunity().getId() : null;

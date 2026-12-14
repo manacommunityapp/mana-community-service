@@ -14,8 +14,10 @@ import org.hibernate.envers.RelationTargetAuditMode;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -146,6 +148,15 @@ public class AppUser {
     @JoinColumn(name = "community_id")
     private Community community;
 
+    /**
+     * The society the account's roles are held in. Switching society rewrites {@link #community}, so without this
+     * the roles would move with it. Empty until the first switch: they belong to the current society.
+     */
+    @NotAudited
+    @JsonIgnore
+    @Column(name = "role_community_id")
+    private Long roleCommunityId;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private Boolean isActive = true;
@@ -197,11 +208,82 @@ public class AppUser {
      * token validation without a full entity load).
      */
     public boolean hasRole(String targetRole) {
-        if (role == null || targetRole == null) return false;
-        for (String r : role.split(",")) {
+        String current = getRole();
+        if (current == null || targetRole == null) return false;
+        for (String r : current.split(",")) {
             if (r.trim().equalsIgnoreCase(targetRole)) return true;
         }
         return false;
+    }
+
+    // ── Which roles apply where ──────────────────────────────────────────
+    // getRole(), hasRole() and effectiveUserRoles() answer for the society the account is in now. The stored
+    // role string and role set are left alone, so nothing is lost by switching away and back.
+
+    /** Roles that mean the same in every society an account can enter. */
+    private static final Set<String> HELD_ANYWHERE =
+            Set.of("SUPER_ADMIN", "ROLE_SUPER_ADMIN", "USER", "MEMBER", "RESIDENT");
+
+    /** The account's roles that apply in the current society. */
+    public String getRole() {
+        return rolesIn(currentCommunityId());
+    }
+
+    /** The roles as stored, for working out what applies in a society other than the current one. */
+    public String accountRole() {
+        return role;
+    }
+
+    /** The society the account's roles are held in; null when the account belongs to none. */
+    public Long roleCommunity() {
+        return roleCommunityId != null ? roleCommunityId : currentCommunityId();
+    }
+
+    /** Whether {@code communityId} is a society other than the one the account's roles are held in. */
+    public boolean isAwayFrom(Long communityId) {
+        Long heldIn = roleCommunity();
+        return heldIn != null && communityId != null && !heldIn.equals(communityId);
+    }
+
+    /** The account's roles that apply in {@code communityId}, comma-separated. */
+    public String rolesIn(Long communityId) {
+        if (role == null || !isAwayFrom(communityId)) {
+            return role;
+        }
+        Set<String> applicable = Arrays.stream(role.split(","))
+                .map(String::trim)
+                .filter(name -> HELD_ANYWHERE.contains(name.toUpperCase(Locale.ROOT)))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        rolesOf(communityId).forEach(r -> applicable.add(r.getName()));
+        return applicable.isEmpty() ? "USER" : String.join(", ", applicable);
+    }
+
+    /** {@link #userRoles} without the roles that belong to another society. For reading only. */
+    public Set<Role> effectiveUserRoles() {
+        Long current = currentCommunityId();
+        if (userRoles == null || !isAwayFrom(current)) {
+            return userRoles;
+        }
+        return userRoles.stream()
+                .filter(r -> r.getName() != null && (current.equals(r.getCommunityId())
+                        || HELD_ANYWHERE.contains(r.getName().toUpperCase(Locale.ROOT))))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /** Call before moving the account to another society, so that its roles stay where they are. */
+    public void rememberRoleCommunity() {
+        if (roleCommunityId == null) {
+            roleCommunityId = currentCommunityId();
+        }
+    }
+
+    private java.util.stream.Stream<Role> rolesOf(Long communityId) {
+        return userRoles == null ? java.util.stream.Stream.empty()
+                : userRoles.stream().filter(r -> r.getName() != null && communityId.equals(r.getCommunityId()));
+    }
+
+    private Long currentCommunityId() {
+        return community != null ? community.getId() : null;
     }
 
     /**

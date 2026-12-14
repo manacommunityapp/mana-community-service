@@ -1,5 +1,6 @@
 package com.manacommunity.api.booking.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.booking.dto.*;
 import com.manacommunity.api.booking.entity.ApprovalWorkflow;
 import com.manacommunity.api.booking.entity.BusinessRule;
@@ -188,6 +189,7 @@ public class BookingRuleService {
 
     private void assertCommunity(Community owner, Long communityId, String message) {
         if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("Booking rule");
             return;
         }
         Long ownerId = owner != null ? owner.getId() : null;

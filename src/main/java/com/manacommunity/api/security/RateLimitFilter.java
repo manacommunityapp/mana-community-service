@@ -5,6 +5,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -13,8 +14,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Lightweight, dependency-free per-client fixed-window rate limiter. Protects the
@@ -39,11 +42,19 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final boolean trustForwardedHeader;
 
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
+    private final ReentrantLock eviction = new ReentrantLock();
+    private final int maxTrackedClients;
 
+    @Autowired
     public RateLimitFilter(
             @Value("${app.security.rate-limit.enabled:true}") boolean enabled,
             @Value("${app.security.rate-limit.requests-per-minute:300}") int requestsPerMinute,
             @Value("${app.security.rate-limit.trust-forwarded-header:false}") boolean trustForwardedHeader) {
+        this(enabled, requestsPerMinute, trustForwardedHeader, MAX_TRACKED_CLIENTS);
+    }
+
+    RateLimitFilter(boolean enabled, int requestsPerMinute, boolean trustForwardedHeader, int maxTrackedClients) {
+        this.maxTrackedClients = maxTrackedClients;
         this.enabled = enabled;
         this.limit = requestsPerMinute;
         this.trustForwardedHeader = trustForwardedHeader;
@@ -58,11 +69,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
-        String clientId = clientIp(request);
+        String clientId = ClientAddress.of(request, trustForwardedHeader);
         long now = System.currentTimeMillis();
 
-        if (windows.size() > MAX_TRACKED_CLIENTS) {
-            windows.entrySet().removeIf(e -> now - e.getValue().start >= WINDOW_MS);
+        if (windows.size() >= maxTrackedClients && !windows.containsKey(clientId)) {
+            makeRoom(now);
         }
 
         Window window = windows.compute(clientId, (k, current) -> {
@@ -83,23 +94,32 @@ public class RateLimitFilter extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
-    private String clientIp(HttpServletRequest request) {
-        if (trustForwardedHeader) {
-            String forwarded = request.getHeader("X-Forwarded-For");
-            if (forwarded != null && !forwarded.isBlank()) {
-                // Use the rightmost entry added by the trusted reverse proxy (Nginx/ALB)
-                // rather than the client-controlled leftmost value.
-                String[] parts = forwarded.split(",");
-                for (int i = parts.length - 1; i >= 0; i--) {
-                    String candidate = parts[i].trim();
-                    if (!candidate.isEmpty() && candidate.length() <= 64
-                            && candidate.chars().allMatch(c -> Character.isLetterOrDigit(c) || c == '.' || c == ':')) {
-                        return candidate;
-                    }
-                }
-            }
+    /**
+     * Drops expired windows and, if the map is still full, a tenth of the rest. The quietest clients go first, so a
+     * flood of made-up addresses pushes out its own one-request entries rather than the clients being held back.
+     */
+    private void makeRoom(long now) {
+        if (!eviction.tryLock()) {
+            return;
         }
-        return request.getRemoteAddr();
+        try {
+            windows.entrySet().removeIf(e -> now - e.getValue().start >= WINDOW_MS);
+            int excess = windows.size() - (maxTrackedClients - Math.max(1, maxTrackedClients / 10));
+            if (excess > 0) {
+                // Counts are copied first: they change under us, which would break the sort.
+                windows.entrySet().stream()
+                        .map(e -> Map.entry(e.getKey(), e.getValue().count.get()))
+                        .sorted(Map.Entry.comparingByValue())
+                        .limit(excess)
+                        .forEach(e -> windows.remove(e.getKey()));
+            }
+        } finally {
+            eviction.unlock();
+        }
+    }
+
+    int trackedClients() {
+        return windows.size();
     }
 
     private void writeTooManyRequests(HttpServletRequest request, HttpServletResponse response,

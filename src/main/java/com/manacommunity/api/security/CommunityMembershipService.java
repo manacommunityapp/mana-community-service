@@ -183,6 +183,10 @@ public class CommunityMembershipService {
         if (user.getCommunity() != null && user.getCommunity().getId() != null) {
             communityIds.add(user.getCommunity().getId());
         }
+        // The society the account's roles are held in stays open to it after it switches elsewhere.
+        if (user.roleCommunity() != null) {
+            communityIds.add(user.roleCommunity());
+        }
 
         if (user.getId() != null) {
             MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());
@@ -213,16 +217,20 @@ public class CommunityMembershipService {
             return Collections.emptyList();
         }
         Set<String> scoped = new LinkedHashSet<>();
-        Long homeCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-
         if (user.hasRole(ROLE_SUPER_ADMIN)) {
             scoped.add(ROLE_SUPER_ADMIN);
         }
 
-        if (homeCommunityId != null && homeCommunityId.equals(targetCommunityId) && user.getRole() != null) {
-            for (String rawRole : user.getRole().split(",")) {
+        // Account roles count only in the society they are held in. Elsewhere it takes a role granted for that
+        // society, apart from the everyday ones the account keeps wherever it has moved to.
+        Long heldIn = user.roleCommunity();
+        Long currentId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        String accountRoles = targetCommunityId.equals(heldIn) ? user.accountRole() : user.rolesIn(targetCommunityId);
+        if (heldIn != null && accountRoles != null) {
+            for (String rawRole : accountRoles.split(",")) {
                 String normalized = rawRole.trim().toUpperCase(Locale.ROOT);
-                if (!normalized.isEmpty()) {
+                boolean passingBy = !targetCommunityId.equals(heldIn) && !targetCommunityId.equals(currentId);
+                if (!normalized.isEmpty() && !(passingBy && "USER".equals(normalized))) {
                     scoped.add(normalized);
                 }
             }
@@ -273,6 +281,12 @@ public class CommunityMembershipService {
 
         if (user.getCommunity() != null && user.getCommunity().getId() != null) {
             namesById.put(user.getCommunity().getId(), user.getCommunity().getName());
+        }
+        // Listed even without a flat there, so that its admin can switch back.
+        Long roleCommunityId = user.roleCommunity();
+        if (roleCommunityId != null && !namesById.containsKey(roleCommunityId)) {
+            communityRepository.findById(roleCommunityId)
+                    .ifPresent(c -> namesById.put(roleCommunityId, c.getName()));
         }
         if (user.getId() != null) {
             MembershipSnapshot snapshot = loadMembershipSnapshot(user.getId());

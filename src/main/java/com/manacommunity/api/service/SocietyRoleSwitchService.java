@@ -56,6 +56,7 @@ public class SocietyRoleSwitchService {
 
         Community community = communityRepo.findById(communityId)
                 .orElseThrow(() -> new IllegalArgumentException("Community not found: " + communityId));
+        user.rememberRoleCommunity();
         user.setCommunity(community);
         user.setFlatNo(targetRole.getFlatNo());
         appUserRepo.save(user);

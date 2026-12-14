@@ -1,5 +1,6 @@
 package com.manacommunity.api.booking.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.booking.dto.EquipmentResponse;
 import com.manacommunity.api.booking.dto.ResourceBookingRequest;
 import com.manacommunity.api.booking.dto.ResourceBookingResponse;
@@ -449,8 +450,8 @@ public class ResourceBookingService {
 
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
-        if (actor != null && actor.getCommunity() != null) {
-            assertBookingCommunity(booking, actor.getCommunity().getId());
+        if (actor != null) {
+            assertBookingCommunity(booking, actor.getCommunity() != null ? actor.getCommunity().getId() : null);
         }
 
         if (booking.getStatus() == BookingStatus.CANCELLED) {
@@ -488,7 +489,9 @@ public class ResourceBookingService {
 
     @Transactional(readOnly = true)
     public Page<BookingAuditLog> getAuditHistory(Long bookingId, Long communityId, Pageable pageable) {
-        if (communityId != null) {
+        if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("Booking");
+        } else {
             ResourceBooking booking = bookingRepo.findById(bookingId)
                     .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + bookingId));
             assertBookingCommunity(booking, communityId);
@@ -505,8 +508,8 @@ public class ResourceBookingService {
     public ResourceBookingResponse approveBooking(Long id, AppUser approver, String comments) {
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
-        if (approver != null && approver.getCommunity() != null) {
-            assertBookingCommunity(booking, approver.getCommunity().getId());
+        if (approver != null) {
+            assertBookingCommunity(booking, approver.getCommunity() != null ? approver.getCommunity().getId() : null);
         }
 
         if (booking.getApprovalStatus() != ApprovalStatus.PENDING) {
@@ -538,8 +541,8 @@ public class ResourceBookingService {
     public ResourceBookingResponse rejectBooking(Long id, AppUser approver, String comments) {
         ResourceBooking booking = bookingRepo.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found: " + id));
-        if (approver != null && approver.getCommunity() != null) {
-            assertBookingCommunity(booking, approver.getCommunity().getId());
+        if (approver != null) {
+            assertBookingCommunity(booking, approver.getCommunity() != null ? approver.getCommunity().getId() : null);
         }
 
         if (booking.getApprovalStatus() != ApprovalStatus.PENDING) {
@@ -720,6 +723,7 @@ public class ResourceBookingService {
 
     private void assertBookingCommunity(ResourceBooking booking, Long communityId) {
         if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("Booking");
             return;
         }
         Long ownerCommunityId = booking.getCommunity() != null ? booking.getCommunity().getId() : null;

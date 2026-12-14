@@ -180,7 +180,8 @@ class ThousandCommunityHardeningTest {
         when(em.isOpen()).thenReturn(true);
         when(em.unwrap(Session.class)).thenReturn(session);
         when(session.enableFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER)).thenReturn(filter);
-        when(session.getEnabledFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER)).thenReturn(filter);
+        // Off when the method is entered, on when it is left.
+        when(session.getEnabledFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER)).thenReturn(null, filter);
         when(pjp.proceed()).thenReturn("OK");
 
         queryTimeoutService.setTenantStatementTimeout(888L, 6500L);
@@ -196,9 +197,26 @@ class ThousandCommunityHardeningTest {
 
         assertEquals("OK", result);
         verify(filter).setParameter("communityId", 888L);
-        verify(jdbc).update("SELECT set_config('app.current_community_id', ?, true)", "888");
-        verify(jdbc).update("SELECT set_config('statement_timeout', ?, true)", "6500");
+        verify(jdbc).queryForObject("SELECT set_config('app.current_community_id', ?, true)", String.class, "888");
+        verify(jdbc).queryForObject("SELECT set_config('statement_timeout', ?, true)", String.class, "6500");
         verify(session).disableFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER);
+    }
+
+    @Test
+    void testNestedTransactionalCallLeavesTheFilterOnForItsCaller() throws Throwable {
+        EntityManager em = mock(EntityManager.class);
+        Session session = mock(Session.class);
+        ProceedingJoinPoint pjp = mock(ProceedingJoinPoint.class);
+        when(em.isOpen()).thenReturn(true);
+        when(em.unwrap(Session.class)).thenReturn(session);
+        when(session.getEnabledFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER)).thenReturn(mock(Filter.class));
+        HibernateTenantFilterAspect aspect = new HibernateTenantFilterAspect();
+        aspect.setEntityManager(em);
+        TenantContextHolder.set(888L);
+
+        aspect.applyTenantFilterAroundTransaction(pjp);
+
+        verify(session, org.mockito.Mockito.never()).disableFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER);
     }
 
     @Test

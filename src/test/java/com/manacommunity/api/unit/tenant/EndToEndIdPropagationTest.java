@@ -292,6 +292,22 @@ class EndToEndIdPropagationTest {
     }
 
     @Test
+    @DisplayName("A tower claim the user no longer belongs to is dropped from the request")
+    void staleTowerClaimIsNotTrusted() throws Exception {
+        Long formerTower = CommunityMembershipService.computeTowerId(101L, "Tower Z");
+        String token = jwtTokenProvider.generateTokenForContext(
+                resident, 101L, formerTower, 1001L, List.of(), List.of());
+        MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/visitor/passes");
+        req.addHeader("Authorization", "Bearer " + token);
+        AtomicReference<Long> tower = new AtomicReference<>();
+
+        jwtAuthenticationFilter.doFilter(req, new MockHttpServletResponse(), (r, s) -> tower.set(
+                ((UserPrincipal) SecurityContextHolder.getContext().getAuthentication().getPrincipal()).getTowerId()));
+
+        org.assertj.core.api.Assertions.assertThat(tower.get()).isEqualTo(expectedTowerIdA);
+    }
+
+    @Test
     @DisplayName("TenantFilter rejects spoofed X-Tower-Id header with 403 TOWER_ACCESS_DENIED")
     void rejectsUnauthorizedTowerHeader() throws Exception {
         UserPrincipal principal = new UserPrincipal(

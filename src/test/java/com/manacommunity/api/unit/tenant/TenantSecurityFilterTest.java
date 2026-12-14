@@ -160,7 +160,6 @@ class TenantSecurityFilterTest {
                 .build();
         authenticateUser(user);
 
-        when(membershipService.resolveDefaultCommunityId(eq(user))).thenReturn(101L);
         when(membershipService.resolveOrganizationId(eq(101L), eq(user))).thenReturn(10L);
 
         MockHttpServletRequest request = new MockHttpServletRequest();
@@ -222,7 +221,7 @@ class TenantSecurityFilterTest {
         authenticateUser(user);
 
         when(membershipService.isUserAuthorizedForCommunity(eq(user), eq(101L))).thenReturn(true);
-        when(membershipService.isUserAuthorizedForProperty(eq(user), eq(404L))).thenReturn(false);
+        when(membershipService.isUserAuthorizedForProperty(eq(user), eq(101L), eq(404L))).thenReturn(false);
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader(TenantFilter.COMMUNITY_HEADER, "101");

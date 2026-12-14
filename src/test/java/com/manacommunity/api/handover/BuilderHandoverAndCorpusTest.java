@@ -1,5 +1,12 @@
 package com.manacommunity.api.handover;
 
+import com.manacommunity.api.config.tenant.TenantContext;
+import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.user.security.UserPrincipal;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import com.manacommunity.api.handover.entity.CorpusFundTransaction;
 import com.manacommunity.api.handover.entity.CorpusFundTransaction.TransactionStatus;
 import com.manacommunity.api.handover.entity.CorpusFundTransaction.TransactionType;
@@ -19,6 +26,7 @@ import com.manacommunity.api.handover.repository.FlatInspectionRepository;
 import com.manacommunity.api.handover.repository.SnagItemRepository;
 import com.manacommunity.api.handover.service.CorpusCutoverService;
 import com.manacommunity.api.handover.service.SnagResolutionService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,6 +36,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -49,8 +60,40 @@ class BuilderHandoverAndCorpusTest {
     void setUp() {
         snags.clear();
         txns.clear();
+        TenantContext.setTenant(1L, 1L);
         snagService = new SnagResolutionService(snagRepo, inspectionRepo);
         corpusService = new CorpusCutoverService(txnRepo, snapshotRepo);
+    }
+
+    @AfterEach
+    void clearTenant() {
+        TenantContext.clear();
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void refusesAnotherSocietysSnagAndReadsOnlyTheCallersOwn() {
+        SnagItem theirs = SnagItem.builder().communityId(1L).projectId(1L).status(SnagStatus.LOGGED).build();
+        when(snagRepo.findById(5L)).thenReturn(Optional.of(theirs));
+        TenantContext.setTenant(1L, 2L);
+        UserPrincipal staff = new UserPrincipal(7L, "s@example.com", "n/a",
+                List.of(new SimpleGrantedAuthority("ROLE_STAFF")));
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(staff, null, staff.getAuthorities()));
+
+        assertThatThrownBy(() -> snagService.startWork(5L)).isInstanceOf(ResourceNotFoundException.class);
+        assertThat(theirs.getStatus()).isEqualTo(SnagStatus.LOGGED);
+
+        snagService.getDashboard();
+        verify(snagRepo).findByCommunityId(2L);
+        verify(snagRepo, never()).findAll();
+    }
+
+    @Test
+    void refusesToListSnagsWithoutASociety() {
+        TenantContext.clear();
+
+        assertThatThrownBy(snagService::getDashboard).isInstanceOf(AccessDeniedException.class);
     }
 
     @Test
@@ -60,7 +103,7 @@ class BuilderHandoverAndCorpusTest {
             if (!snags.contains(s)) snags.add(s);
             return s;
         });
-        when(snagRepo.findByFlatNumberAndTowerName("B-804", "Tower B")).thenReturn(snags);
+        when(snagRepo.findByCommunityIdAndFlatNumberAndTowerName(1L, "B-804", "Tower B")).thenReturn(snags);
         when(inspectionRepo.save(any(FlatInspection.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // 1. Log critical bathroom seepage snag with annotated photo coordinates
@@ -121,7 +164,7 @@ class BuilderHandoverAndCorpusTest {
 
         txns.addAll(List.of(corpusDeposit, verifiedVendorBill, disputedBill));
 
-        when(txnRepo.findAll()).thenReturn(txns);
+        when(txnRepo.findByCommunityId(1L)).thenReturn(txns);
         when(txnRepo.findById(3L)).thenReturn(Optional.of(disputedBill));
         when(txnRepo.save(any(CorpusFundTransaction.class))).thenAnswer(inv -> {
             CorpusFundTransaction t = inv.getArgument(0);

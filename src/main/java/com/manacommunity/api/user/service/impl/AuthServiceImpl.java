@@ -268,6 +268,7 @@ public class AuthServiceImpl implements AuthService {
         user.getUserRoles().add(userRole);
         user.syncRoleString();
         user.setIsActive(true);
+        user.rememberRoleCommunity();
         user.setCommunity(community);
         user.setFlatNo(request.getFlatNo());
         user.setBlock(request.getBlock());

@@ -97,8 +97,8 @@ public class SportsScoringAuthorizationService {
                 }
             }
         }
-        if (user.getUserRoles() != null) {
-            for (Role role : user.getUserRoles()) {
+        if (user.effectiveUserRoles() != null) {
+            for (Role role : user.effectiveUserRoles()) {
                 if (role.getName() != null) {
                     String name = role.getName().toUpperCase();
                     if (targetRoles.contains(name) || targetRoles.contains("ROLE_" + name)) {

@@ -48,6 +48,14 @@ public class RolePermissionServiceImpl implements RolePermissionService {
     private boolean authCacheEnabled = true;
 
     @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.manacommunity.api.security.CommunityMembershipService membershipService;
+
+    public void setMembershipService(com.manacommunity.api.security.CommunityMembershipService membershipService) {
+        this.membershipService = membershipService;
+    }
+
+    @Autowired(required = false)
     public void setRedisTemplate(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
     }
@@ -298,52 +306,60 @@ public class RolePermissionServiceImpl implements RolePermissionService {
             return java.util.Collections.emptyList();
         }
 
-        // 1. User-specific override rows take highest priority (cached L1 + optional Redis)
-        List<String> userOverrides = resolveCachedUserOverrides(user.getId());
-        if (!userOverrides.isEmpty()) {
-            return userOverrides;
-        }
-
-        // 2. Resolve community-scoped permissions for the active community (fallback to user's home community)
         Long communityId = activeCommunityId != null
                 ? activeCommunityId
                 : (user.getCommunity() != null ? user.getCommunity().getId() : null);
-        Map<String, List<String>> activeRolePerms = getAllRolePermissions(communityId);
+        boolean away = user.isAwayFrom(communityId) && !user.hasRole("SUPER_ADMIN");
 
-        java.util.Set<String> effective = new java.util.LinkedHashSet<>();
-
-        // Check structured userRoles first
-        if (user.getUserRoles() != null && !user.getUserRoles().isEmpty()) {
-            for (Role r : user.getUserRoles()) {
-                if (r != null && r.getName() != null) {
-                    List<String> rolePerms = activeRolePerms.get(r.getName().toUpperCase());
-                    if (rolePerms == null || rolePerms.isEmpty()) {
-                        rolePerms = com.manacommunity.api.constants.PermissionConstants.getPermissionsForRole(r.getName().toUpperCase());
-                    }
-                    if (rolePerms != null) {
-                        effective.addAll(rolePerms);
-                    }
-                }
+        // 1. User-specific override rows take highest priority (cached L1 + optional Redis).
+        //    They are granted to the account, so they stay in the society its roles are held in.
+        if (!away) {
+            List<String> userOverrides = resolveCachedUserOverrides(user.getId());
+            if (!userOverrides.isEmpty()) {
+                return userOverrides;
             }
         }
 
-        // Fall back to / combine with legacy comma-separated role string
-        if (user.getRole() != null && !user.getRole().isBlank()) {
-            for (String rStr : user.getRole().split(",")) {
-                String trimmed = rStr.trim().toUpperCase();
-                if (!trimmed.isEmpty()) {
-                    List<String> rolePerms = activeRolePerms.get(trimmed);
-                    if (rolePerms == null || rolePerms.isEmpty()) {
-                        rolePerms = com.manacommunity.api.constants.PermissionConstants.getPermissionsForRole(trimmed);
-                    }
-                    if (rolePerms != null) {
-                        effective.addAll(rolePerms);
-                    }
-                }
+        // 2. The roles that apply in this society
+        java.util.Set<String> roleNames = new java.util.LinkedHashSet<>();
+        if (away) {
+            if (membershipService != null) {
+                roleNames.addAll(membershipService.resolveRolesForCommunity(user, communityId));
+            }
+            addRoleNames(roleNames, user.rolesIn(communityId));
+        } else {
+            if (user.getUserRoles() != null) {
+                user.getUserRoles().stream()
+                        .filter(r -> r != null && r.getName() != null)
+                        .forEach(r -> roleNames.add(r.getName().toUpperCase()));
+            }
+            addRoleNames(roleNames, user.accountRole());
+        }
+
+        // 3. Their permissions, as this society has set them up
+        Map<String, List<String>> activeRolePerms = getAllRolePermissions(communityId);
+        java.util.Set<String> effective = new java.util.LinkedHashSet<>();
+        for (String roleName : roleNames) {
+            List<String> rolePerms = activeRolePerms.get(roleName);
+            if (rolePerms == null || rolePerms.isEmpty()) {
+                rolePerms = com.manacommunity.api.constants.PermissionConstants.getPermissionsForRole(roleName);
+            }
+            if (rolePerms != null) {
+                effective.addAll(rolePerms);
             }
         }
 
         return java.util.List.copyOf(effective);
+    }
+
+    private static void addRoleNames(java.util.Set<String> into, String commaSeparated) {
+        if (commaSeparated == null) return;
+        for (String name : commaSeparated.split(",")) {
+            String trimmed = name.trim().toUpperCase();
+            if (!trimmed.isEmpty()) {
+                into.add(trimmed);
+            }
+        }
     }
 
     private List<String> resolveCachedUserOverrides(Long userId) {

@@ -98,6 +98,7 @@ public class MultiCommunityAuthController {
 
         if (communityRepository != null) {
             communityRepository.findById(targetCommunityId).ifPresent(comm -> {
+                user.rememberRoleCommunity();
                 user.setCommunity(comm);
                 userRepository.save(user);
             });

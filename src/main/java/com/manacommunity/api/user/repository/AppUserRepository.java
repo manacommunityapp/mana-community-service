@@ -92,7 +92,10 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
             SELECT DISTINCT u FROM AppUser u
             JOIN u.userRoles r
             WHERE UPPER(r.name) = UPPER(:roleName)
-              AND u.community.id = :communityId
+              AND (u.roleCommunityId = :communityId
+                   OR (u.community.id = :communityId
+                       AND (u.roleCommunityId IS NULL OR r.communityId = :communityId
+                            OR UPPER(r.name) IN ('USER', 'MEMBER', 'RESIDENT'))))
             """)
     List<AppUser> findByCommunityIdAndUserRoleName(
             @Param("communityId") Long communityId,

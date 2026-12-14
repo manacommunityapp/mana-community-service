@@ -1,4 +1,4 @@
-# Dev profile â€” loaded when SPRING_PROFILES_ACTIVE=dev
+# Dev profile — loaded when SPRING_PROFILES_ACTIVE=dev
 logging:
   file:
     name: ${LOG_DIR:/var/log/mana-community-dev}/mana-service.log
@@ -74,7 +74,7 @@ app:
   #insert-sample-data: ${APP_INSERT_SAMPLE_DATA:false}
   insert-sample-data: false
   insert-sports-sample-data: ${APP_INSERT_SPORTS_SAMPLE_DATA:false}
-  # AI/Ollama integration â€” temporarily OFF (no Ollama server in the dev env).
+  # AI/Ollama integration — temporarily OFF (no Ollama server in the dev env).
   ai:
     enabled: false
   cors:

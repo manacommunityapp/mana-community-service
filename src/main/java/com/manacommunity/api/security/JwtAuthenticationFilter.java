@@ -231,11 +231,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private Long resolveActiveFlatId(AppUser user, Long activeCommunityId, Long headerFlatId, Long tokenFlatId) {
         if (headerFlatId != null && communityMembershipService != null
-                && communityMembershipService.isUserAuthorizedForProperty(user, headerFlatId)) {
+                && communityMembershipService.isUserAuthorizedForProperty(user, activeCommunityId, headerFlatId)) {
             return headerFlatId;
         }
         if (tokenFlatId != null && (communityMembershipService == null
-                || communityMembershipService.isUserAuthorizedForProperty(user, tokenFlatId))) {
+                || communityMembershipService.isUserAuthorizedForProperty(user, activeCommunityId, tokenFlatId))) {
             return tokenFlatId;
         }
         if (communityMembershipService != null && activeCommunityId != null) {
@@ -253,7 +253,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 && communityMembershipService.isUserAuthorizedForTower(user, activeCommunityId, headerTowerId)) {
             return headerTowerId;
         }
-        if (tokenTowerId != null) {
+        // Checked like the header: the user may have left the tower since the token was issued.
+        if (tokenTowerId != null && communityMembershipService != null
+                && communityMembershipService.isUserAuthorizedForTower(user, activeCommunityId, tokenTowerId)) {
             return tokenTowerId;
         }
         if (communityMembershipService != null && activeCommunityId != null) {
@@ -296,8 +298,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         List<String> fallback = new ArrayList<>();
-        if (user.getRole() != null) {
-            for (String r : user.getRole().split(",")) {
+        String accountRoles = user.rolesIn(activeCommunityId);
+        if (accountRoles != null) {
+            for (String r : accountRoles.split(",")) {
                 String trimmed = r.trim().toUpperCase();
                 if (!trimmed.isEmpty()) {
                     fallback.add(trimmed);

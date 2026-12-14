@@ -38,7 +38,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
-import java.util.Random;
+import java.security.SecureRandom;
 
 @Slf4j
 @Service
@@ -163,7 +163,7 @@ public class EventBookingRegistrationServiceImpl implements EventBookingRegistra
                 if (catCode.length() > 4) catCode = catCode.substring(0, 4);
                 if (!catCode.isEmpty()) prefix = "MNA-2026-" + catCode + "-";
             }
-            String rnd = String.format("%06d", new Random().nextInt(900000) + 100000);
+            String rnd = String.format("%06d", new SecureRandom().nextInt(900000) + 100000);
             registration.setRegCode(prefix + rnd);
         }
 

@@ -261,8 +261,10 @@ class SecurityComplianceHardeningTest {
         RolePermission permComm2 = RolePermission.builder()
                 .role("TREASURER").roleEntity(roleComm2).permissionKey("marketplace.view").build();
 
-        when(rpRepo.findByUserId(77L)).thenReturn(List.of());
         when(rpRepo.findAllRoleTemplatesWithRoleEntity()).thenReturn(List.of(permComm1, permComm2));
+
+        // Treasurer of community 2 as well; being treasurer of community 1 alone would give nothing here.
+        user.getUserRoles().add(roleComm2);
 
         List<String> comm2Perms = service.getEffectivePermissionsForUser(user, 2L);
         assertThat(comm2Perms).containsExactly("marketplace.view").doesNotContain("billing.approve");

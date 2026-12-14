@@ -1,6 +1,7 @@
 package com.manacommunity.api.security;
 
 import java.util.Set;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.config.tenant.TenantContext;
@@ -85,6 +86,17 @@ public final class AccessRules {
         }
         Long active = TenantContext.getCommunityId();
         return communityId != null && (communityId.equals(caller.getCommunityId()) || communityId.equals(active));
+    }
+
+    /**
+     * For a check that compares a record with the caller's society, when the caller has none to compare: only the
+     * platform administrator, or work nobody signed in started, such as a scheduled job, may go on.
+     */
+    public static void requirePlatformAdminWithoutSociety(String record) {
+        UserPrincipal caller = signedIn();
+        if (caller != null && !isPlatformAdmin(caller)) {
+            throw new AccessDeniedException(record + " belongs to another community");
+        }
     }
 
     public static boolean isCaller(Long userId) {

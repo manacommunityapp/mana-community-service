@@ -67,7 +67,9 @@ public class PermissionCheckService {
 
     private Set<String> loadPermissionsFromDB(AppUser user) {
         List<RolePermission> userPerms = rolePermissionRepository.findByUserId(user.getId());
-        if (!userPerms.isEmpty()) {
+        // Grants made to the account itself stay in the society its roles are held in.
+        Long currentCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if (!userPerms.isEmpty() && !user.isAwayFrom(currentCommunityId)) {
             return userPerms.stream()
                     .map(RolePermission::getPermissionKey)
                     .collect(Collectors.toSet());
@@ -76,8 +78,8 @@ public class PermissionCheckService {
         Set<String> permissions = new HashSet<>();
 
         // 1. Check roles from user.getUserRoles() set if present
-        if (user.getUserRoles() != null && !user.getUserRoles().isEmpty()) {
-            for (Role role : user.getUserRoles()) {
+        if (user.effectiveUserRoles() != null && !user.effectiveUserRoles().isEmpty()) {
+            for (Role role : user.effectiveUserRoles()) {
                 if (role != null && role.getName() != null && !role.getName().isBlank()) {
                     List<RolePermission> rolePerms = rolePermissionRepository.findByRoleIgnoreCase(role.getName().trim());
                     for (RolePermission rp : rolePerms) {

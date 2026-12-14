@@ -1,5 +1,6 @@
 package com.manacommunity.api.handover.service;
 
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.handover.entity.CorpusFundTransaction;
 import com.manacommunity.api.handover.entity.CorpusFundTransaction.*;
@@ -25,9 +26,20 @@ public class CorpusCutoverService {
     private final CorpusFundTransactionRepository txnRepo;
     private final CutoverSnapshotRepository snapshotRepo;
 
+    /** The society the request is acting in; refuses when there is none. */
+    private static Long currentCommunityId() {
+        return ErpTenantGuard.resolveActiveCommunityId(null);
+    }
+
     @Transactional
     public CutoverSnapshot createSnapshot(String builderName, int totalFlats, int possessionDone) {
-        List<CorpusFundTransaction> all = txnRepo.findAll();
+        return createSnapshotFor(currentCommunityId(), builderName, totalFlats, possessionDone);
+    }
+
+    /** For start-up seeding, which has no request to take the society from. */
+    @Transactional
+    public CutoverSnapshot createSnapshotFor(Long communityId, String builderName, int totalFlats, int possessionDone) {
+        List<CorpusFundTransaction> all = txnRepo.findByCommunityId(communityId);
 
         double totalCorpus = all.stream()
                 .filter(t -> t.getType() == TransactionType.BUILDER_DEPOSIT || t.getType() == TransactionType.OPENING_BALANCE)
@@ -54,7 +66,7 @@ public class CorpusCutoverService {
         double openingBalance = totalCorpus - Math.abs(totalExpenses);
 
         CutoverSnapshot snap = CutoverSnapshot.builder()
-                .communityId(1L).projectId(1L)
+                .communityId(communityId).projectId(1L)
                 .snapshotCode("CUT-" + System.currentTimeMillis() % 100000)
                 .status(CutoverStatus.DRAFT)
                 .cutoverDate(LocalDate.now())
@@ -93,7 +105,7 @@ public class CorpusCutoverService {
         snap.setFrozenByName(frozenByName);
         snap.setStatus(CutoverStatus.OPENING_BALANCE_FROZEN);
 
-        txnRepo.findAll().forEach(t -> {
+        txnRepo.findByCommunityId(snap.getCommunityId()).forEach(t -> {
             t.setFrozen(true);
             t.setCutoverPhase(CutoverPhase.SNAPSHOT_FROZEN);
             txnRepo.save(t);
@@ -128,7 +140,7 @@ public class CorpusCutoverService {
     @Transactional
     public CorpusFundTransaction createEscrowHold(double amount, String description, String reason) {
         CorpusFundTransaction txn = CorpusFundTransaction.builder()
-                .communityId(1L).projectId(1L)
+                .communityId(currentCommunityId()).projectId(1L)
                 .voucherNumber("ESC-" + System.currentTimeMillis() % 100000)
                 .type(TransactionType.ESCROW_HOLD)
                 .status(TransactionStatus.VERIFIED)
@@ -146,8 +158,9 @@ public class CorpusCutoverService {
     }
 
     public CutoverDashboard getDashboard() {
-        List<CorpusFundTransaction> all = txnRepo.findAll();
-        CutoverSnapshot latestSnap = snapshotRepo.findTopByProjectIdOrderByCreatedAtDesc(1L).orElse(null);
+        Long communityId = currentCommunityId();
+        List<CorpusFundTransaction> all = txnRepo.findByCommunityId(communityId);
+        CutoverSnapshot latestSnap = snapshotRepo.findTopByCommunityIdOrderByCreatedAtDesc(communityId).orElse(null);
 
         double totalInflows = all.stream()
                 .filter(t -> t.getNetAmount() > 0)
@@ -157,18 +170,18 @@ public class CorpusCutoverService {
                 .mapToDouble(t -> Math.abs(t.getNetAmount())).sum();
 
         Map<String, Double> byType = new LinkedHashMap<>();
-        txnRepo.sumByType().forEach(r -> byType.put((String) r[0], ((Number) r[1]).doubleValue()));
+        txnRepo.sumByType(communityId).forEach(r -> byType.put((String) r[0], ((Number) r[1]).doubleValue()));
 
         Map<String, Double> expenseBreakdown = new LinkedHashMap<>();
-        txnRepo.expenseByCategory().forEach(r -> {
+        txnRepo.expenseByCategory(communityId).forEach(r -> {
             if (r[0] != null) expenseBreakdown.put((String) r[0], Math.abs(((Number) r[1]).doubleValue()));
         });
 
         Map<String, Long> byStatus = all.stream()
                 .collect(Collectors.groupingBy(t -> t.getStatus().name(), Collectors.counting()));
 
-        List<CorpusFundTransaction> disputed = txnRepo.findDisputedTransactions();
-        List<CorpusFundTransaction> escrowHolds = txnRepo.findActiveEscrowHolds();
+        List<CorpusFundTransaction> disputed = txnRepo.findDisputedTransactions(communityId);
+        List<CorpusFundTransaction> escrowHolds = txnRepo.findActiveEscrowHolds(communityId);
 
         double totalGst = all.stream().mapToDouble(CorpusFundTransaction::getGstAmount).sum();
         double totalTds = all.stream().mapToDouble(CorpusFundTransaction::getTdsDeducted).sum();

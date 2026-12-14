@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Random;
+import java.security.SecureRandom;
 
 @Service
 public class CulturalRegistrationServiceImpl implements CulturalRegistrationService {
@@ -132,7 +132,7 @@ public class CulturalRegistrationServiceImpl implements CulturalRegistrationServ
         request.setCommunityId(resolvedCommunityId);
         request.setMainEventId(event.getMainEventId());
 
-        String rnd = String.format("%06d", new Random().nextInt(900000) + 100000);
+        String rnd = String.format("%06d", new SecureRandom().nextInt(900000) + 100000);
         request.setRegCode(regCodePrefix() + rnd);
         request.setQrCodeUrl("https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=" + request.getRegCode());
 

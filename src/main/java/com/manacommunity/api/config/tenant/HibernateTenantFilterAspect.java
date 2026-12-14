@@ -11,6 +11,8 @@ import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.hibernate.Session;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +25,8 @@ import org.springframework.stereotype.Component;
 @Slf4j
 @Aspect
 @Component
+// Runs inside the transaction: set_config(..., true) only lasts for the current one. See TransactionOrderingConfig.
+@Order(Ordered.LOWEST_PRECEDENCE)
 public class HibernateTenantFilterAspect {
 
     @PersistenceContext
@@ -78,7 +82,8 @@ public class HibernateTenantFilterAspect {
         }
         try {
             Session session = em.unwrap(Session.class);
-            if (session != null) {
+            // Already on means an outer @Transactional method enabled it, and it is that method's to disable.
+            if (session != null && session.getEnabledFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER) == null) {
                 session.enableFilter(TenantBaseEntity.TENANT_COMMUNITY_FILTER)
                         .setParameter("communityId", communityId);
                 return true;
@@ -106,7 +111,8 @@ public class HibernateTenantFilterAspect {
             return;
         }
         try {
-            jdbcTemplate.update("SELECT set_config('app.current_community_id', ?, true)", String.valueOf(communityId));
+            jdbcTemplate.queryForObject("SELECT set_config('app.current_community_id', ?, true)", String.class,
+                    String.valueOf(communityId));
         } catch (Exception e) {
             log.debug("Non-PostgreSQL or non-transactional datasource skipped set_config: {}", e.getMessage());
         }
@@ -122,7 +128,8 @@ public class HibernateTenantFilterAspect {
         }
         long timeoutMs = queryTimeoutService != null ? queryTimeoutService.getStatementTimeoutMs(communityId) : 5000L;
         try {
-            jdbcTemplate.update("SELECT set_config('statement_timeout', ?, true)", String.valueOf(timeoutMs));
+            jdbcTemplate.queryForObject("SELECT set_config('statement_timeout', ?, true)", String.class,
+                    String.valueOf(timeoutMs));
         } catch (Exception e) {
             log.debug("Non-PostgreSQL or non-transactional datasource skipped statement_timeout: {}", e.getMessage());
         }

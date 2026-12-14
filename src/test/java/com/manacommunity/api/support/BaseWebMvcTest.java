@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.MockMvc;
  *  Annotate test methods with @WithMockUserPrincipal to set auth explicitly.
  */
 @ActiveProfiles("test")
+@org.springframework.context.annotation.Import(com.manacommunity.api.security.SecurityErrorWriter.class)
 @org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc(addFilters = false)
 public abstract class BaseWebMvcTest {
 
@@ -44,6 +45,10 @@ public abstract class BaseWebMvcTest {
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.manacommunity.api.security.TokenBlacklistService tokenBlacklistService;
+
+    // TenantFilter is part of every web slice and cannot be built without it.
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    protected com.manacommunity.api.security.CommunityMembershipService communityMembershipService;
 
     @org.springframework.test.context.bean.override.mockito.MockitoBean
     protected com.manacommunity.api.service.RolePermissionService rolePermissionService;

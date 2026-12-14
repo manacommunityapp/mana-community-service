@@ -26,7 +26,6 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/statutory-notices")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','SECRETARY','PRESIDENT','ESTATE_MANAGER','MANAGER')")
 public class StatutoryNoticeController {
 

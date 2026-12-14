@@ -6,6 +6,8 @@ import com.manacommunity.api.handover.entity.SnagItem;
 import com.manacommunity.api.handover.entity.SnagItem.*;
 import com.manacommunity.api.handover.repository.FlatInspectionRepository;
 import com.manacommunity.api.handover.repository.SnagItemRepository;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,6 +26,17 @@ public class SnagResolutionService {
     private final SnagItemRepository snagRepo;
     private final FlatInspectionRepository inspectionRepo;
 
+    /** The society the request is acting in; refuses when there is none. */
+    private static Long currentCommunityId() {
+        return ErpTenantGuard.resolveActiveCommunityId(null);
+    }
+
+    private SnagItem requireSnag(Long snagId) {
+        SnagItem snag = snagRepo.findById(snagId).orElseThrow(() -> new RuntimeException("Snag not found"));
+        AccessRules.requireCallersSociety(snag.getCommunityId(), "Snag");
+        return snag;
+    }
+
     @Transactional
     public SnagItem logSnag(String flatNumber, String towerName, int floor,
                             SnagCategory category, SnagSeverity severity, RoomLocation room,
@@ -32,7 +45,7 @@ public class SnagResolutionService {
         boolean blocker = severity == SnagSeverity.CRITICAL || severity == SnagSeverity.MAJOR;
 
         SnagItem snag = SnagItem.builder()
-                .communityId(1L).projectId(1L)
+                .communityId(currentCommunityId()).projectId(1L)
                 .flatNumber(flatNumber).towerName(towerName).floorNumber(floor)
                 .snagCode(code).category(category).severity(severity)
                 .status(SnagStatus.LOGGED).roomLocation(room)
@@ -48,7 +61,7 @@ public class SnagResolutionService {
 
     @Transactional
     public SnagItem assignToSubcontractor(Long snagId, String subId, String subName, String trade, int targetDays) {
-        SnagItem snag = snagRepo.findById(snagId).orElseThrow(() -> new RuntimeException("Snag not found"));
+        SnagItem snag = requireSnag(snagId);
         snag.setAssignedSubcontractorId(subId);
         snag.setAssignedSubcontractorName(subName);
         snag.setSubcontractorTrade(trade);
@@ -60,14 +73,14 @@ public class SnagResolutionService {
 
     @Transactional
     public SnagItem startWork(Long snagId) {
-        SnagItem snag = snagRepo.findById(snagId).orElseThrow(() -> new RuntimeException("Snag not found"));
+        SnagItem snag = requireSnag(snagId);
         snag.setStatus(SnagStatus.WORK_IN_PROGRESS);
         return snagRepo.save(snag);
     }
 
     @Transactional
     public SnagItem submitForReInspection(Long snagId, String photoAfterUrl, String notes) {
-        SnagItem snag = snagRepo.findById(snagId).orElseThrow(() -> new RuntimeException("Snag not found"));
+        SnagItem snag = requireSnag(snagId);
         snag.setStatus(SnagStatus.RE_INSPECTION_PENDING);
         snag.setPhotoAfterUrl(photoAfterUrl);
         snag.setResolutionNotes(notes);
@@ -77,7 +90,7 @@ public class SnagResolutionService {
 
     @Transactional
     public SnagItem reInspect(Long snagId, boolean passed, String inspectorName) {
-        SnagItem snag = snagRepo.findById(snagId).orElseThrow(() -> new RuntimeException("Snag not found"));
+        SnagItem snag = requireSnag(snagId);
         snag.setReInspectionCount(snag.getReInspectionCount() + 1);
         snag.setReInspectedByName(inspectorName);
         snag.setReInspectionDate(LocalDateTime.now());
@@ -94,13 +107,13 @@ public class SnagResolutionService {
 
     @Transactional
     public SnagItem closeSnag(Long snagId) {
-        SnagItem snag = snagRepo.findById(snagId).orElseThrow(() -> new RuntimeException("Snag not found"));
+        SnagItem snag = requireSnag(snagId);
         snag.setStatus(SnagStatus.CLOSED);
         return snagRepo.save(snag);
     }
 
     public boolean canSignOffPossession(String flatNumber, String towerName) {
-        List<SnagItem> snags = snagRepo.findByFlatNumberAndTowerName(flatNumber, towerName);
+        List<SnagItem> snags = snagRepo.findByCommunityIdAndFlatNumberAndTowerName(currentCommunityId(), flatNumber, towerName);
         return snags.stream().noneMatch(s -> s.isPossessionBlocker()
                 && s.getStatus() != SnagStatus.CLOSED
                 && s.getStatus() != SnagStatus.RE_INSPECTION_PASSED);
@@ -109,7 +122,8 @@ public class SnagResolutionService {
     @Transactional
     public FlatInspection conductInspection(String flatNumber, String towerName, int floor,
                                               InspectionPhase phase, String inspectorName, String buyerName) {
-        List<SnagItem> snags = snagRepo.findByFlatNumberAndTowerName(flatNumber, towerName);
+        Long communityId = currentCommunityId();
+        List<SnagItem> snags = snagRepo.findByCommunityIdAndFlatNumberAndTowerName(communityId, flatNumber, towerName);
         long criticalOpen = snags.stream().filter(s -> s.getSeverity() == SnagSeverity.CRITICAL && isOpen(s)).count();
         long majorOpen = snags.stream().filter(s -> s.getSeverity() == SnagSeverity.MAJOR && isOpen(s)).count();
         long minorOpen = snags.stream().filter(s -> (s.getSeverity() == SnagSeverity.MINOR || s.getSeverity() == SnagSeverity.COSMETIC) && isOpen(s)).count();
@@ -121,7 +135,7 @@ public class SnagResolutionService {
         else outcome = InspectionOutcome.PASS;
 
         FlatInspection insp = FlatInspection.builder()
-                .communityId(1L).projectId(1L)
+                .communityId(communityId).projectId(1L)
                 .flatNumber(flatNumber).towerName(towerName).floorNumber(floor)
                 .phase(phase).outcome(outcome)
                 .inspectorName(inspectorName).inspectorRole("QA Engineer")
@@ -141,8 +155,9 @@ public class SnagResolutionService {
     }
 
     public SnagDashboard getDashboard() {
-        List<SnagItem> all = snagRepo.findAll();
-        List<FlatInspection> inspections = inspectionRepo.findAll();
+        Long communityId = currentCommunityId();
+        List<SnagItem> all = snagRepo.findByCommunityId(communityId);
+        List<FlatInspection> inspections = inspectionRepo.findByCommunityId(communityId);
 
         Map<String, Long> byCategory = all.stream().collect(Collectors.groupingBy(s -> s.getCategory().name(), Collectors.counting()));
         Map<String, Long> byStatus = all.stream().collect(Collectors.groupingBy(s -> s.getStatus().name(), Collectors.counting()));
@@ -173,7 +188,7 @@ public class SnagResolutionService {
         return new SnagDashboard(all.size(), openBlockers, totalReworks, avgResolveTime,
                 byCategory, byStatus, bySeverity, byTower, subScores,
                 inspections.size(), completedHandovers,
-                all, snagRepo.findPossessionBlockers(), inspections);
+                all, snagRepo.findPossessionBlockers(communityId), inspections);
     }
 
     public record SubcontractorScore(String name, String trade, long totalSnags, long closedSnags, double reworkRatePct) {}

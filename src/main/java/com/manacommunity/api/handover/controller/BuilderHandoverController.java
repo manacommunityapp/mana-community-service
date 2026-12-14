@@ -21,7 +21,6 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/builder-handover")
-@CrossOrigin(origins = "*")
 @RequiredArgsConstructor
 @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','FINANCE_MGMT_ADMIN','TREASURER','SECRETARY','PRESIDENT','ACCOUNTANT','MANAGER','STAFF')")
 public class BuilderHandoverController {
@@ -37,13 +36,11 @@ public class BuilderHandoverController {
     // ─── Snag Endpoints ───
 
     @GetMapping("/snags/dashboard")
-    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> getSnagDashboard() {
         return ResponseEntity.ok(snagService.getDashboard());
     }
 
     @PostMapping("/snags/log")
-    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<?> logSnag(@RequestBody Map<String, Object> req) {
         return ResponseEntity.ok(snagService.logSnag(
                 (String) req.get("flatNumber"), (String) req.get("towerName"),
@@ -232,7 +229,7 @@ public class BuilderHandoverController {
         ));
 
         // Seed cutover snapshot
-        cutoverService.createSnapshot("Sunrise Builders Pvt Ltd", 1500, 1200);
+        cutoverService.createSnapshotFor(1L, "Sunrise Builders Pvt Ltd", 1500, 1200);
     }
 
     private CorpusFundTransaction buildTxn(String voucher, TransactionType type, double amount,

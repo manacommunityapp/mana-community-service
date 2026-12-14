@@ -24,6 +24,9 @@ public class DistributedRateLimitService {
 
     // Fallback in-memory buckets: key → {count, windowStart}
     private final ConcurrentHashMap<String, long[]> memoryBuckets = new ConcurrentHashMap<>();
+    /** Above this many buckets, the finished ones are swept out, at most once a second. */
+    private static final int SWEEP_ABOVE = 10_000;
+    private volatile long lastSweep;
 
     public DistributedRateLimitService(@Autowired(required = false) StringRedisTemplate redis, RateLimitConfig config) {
         this(redis, config, null);
@@ -80,9 +83,13 @@ public class DistributedRateLimitService {
 
     private RateLimitResult checkInMemory(String key, RateLimitConfig.EndpointLimit limit) {
         long now = Instant.now().getEpochSecond();
+        if (memoryBuckets.size() > SWEEP_ABOVE && now != lastSweep) {
+            lastSweep = now;
+            memoryBuckets.values().removeIf(b -> now - b[1] >= b[2]);
+        }
         long[] bucket = memoryBuckets.compute(key, (k, existing) -> {
             if (existing == null || now - existing[1] >= limit.windowSeconds()) {
-                return new long[]{1, now};
+                return new long[]{1, now, limit.windowSeconds()};
             }
             existing[0]++;
             return existing;
@@ -90,6 +97,10 @@ public class DistributedRateLimitService {
         long resetAt = bucket[1] + limit.windowSeconds();
         int remaining = Math.max(0, limit.maxRequests() - (int) bucket[0]);
         return new RateLimitResult(bucket[0] <= limit.maxRequests(), remaining, resetAt);
+    }
+
+    public int memoryBucketCount() {
+        return memoryBuckets.size();
     }
 
     private static String sanitize(String value) {

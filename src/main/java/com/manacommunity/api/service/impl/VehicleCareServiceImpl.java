@@ -348,7 +348,7 @@ public class VehicleCareServiceImpl implements VehicleCareService {
         }
         if (booking.getTechnician() != null && !booking.getTechnician().getId().equals(technician.getId())) {
             boolean isAdmin = (technician.getRole() != null && technician.getRole().toUpperCase().contains("ADMIN"))
-                    || (technician.getUserRoles() != null && technician.getUserRoles().stream()
+                    || (technician.effectiveUserRoles() != null && technician.effectiveUserRoles().stream()
                     .anyMatch(r -> r.getName() != null && r.getName().toUpperCase().contains("ADMIN")));
             if (!isAdmin) {
                 throw new AccessDeniedException("Not authorized to update this booking");

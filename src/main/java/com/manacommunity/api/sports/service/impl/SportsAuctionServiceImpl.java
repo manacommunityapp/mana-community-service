@@ -120,12 +120,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         if (user.hasRole(com.manacommunity.api.constants.PermissionConstants.ROLE_SUPER_ADMIN)) {
             return;
         }
-        if (communityId == null) {
-            return;
-        }
-        boolean authorized = membershipService != null
+        // A record that cannot be tied to a society belongs to nobody but the platform administrator.
+        boolean authorized = communityId != null && (membershipService != null
                 ? membershipService.isUserAuthorizedForCommunity(user.getId(), communityId)
-                : (user.getCommunity() != null && communityId.equals(user.getCommunity().getId()));
+                : (user.getCommunity() != null && communityId.equals(user.getCommunity().getId())));
         if (!authorized) {
             throw new org.springframework.security.access.AccessDeniedException(
                     "Access denied: auction resource belongs to another community");

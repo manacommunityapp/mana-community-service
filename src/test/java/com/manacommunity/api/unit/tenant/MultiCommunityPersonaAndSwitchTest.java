@@ -272,6 +272,28 @@ class MultiCommunityPersonaAndSwitchTest {
     }
 
     @Test
+    @DisplayName("Switching society does not carry an account's staff role into the other society")
+    void switchingDoesNotCarryStaffRolesToAnotherSociety() {
+        multiUser.setRole("ADMIN");   // admin of A, and only a tenant in B
+        UserPrincipal inA = new UserPrincipal(42L, "karthik@example.com", "encoded",
+                List.of(new SimpleGrantedAuthority("ROLE_ADMIN")), multiUser, 101L);
+
+        AuthResponse inB = authController.switchCommunity(inA,
+                new MultiCommunityAuthController.SwitchCommunityRequest(202L),
+                new MockHttpServletResponse()).getBody();
+
+        assertThat(inB.getRoles()).contains("TENANT").doesNotContain("ADMIN");
+        assertThat(multiUser.hasRole("ADMIN")).isFalse();
+
+        AuthResponse backInA = authController.switchCommunity(inA,
+                new MultiCommunityAuthController.SwitchCommunityRequest(101L),
+                new MockHttpServletResponse()).getBody();
+
+        assertThat(backInA.getRoles()).contains("ADMIN");
+        assertThat(multiUser.hasRole("ADMIN")).isTrue();
+    }
+
+    @Test
     @DisplayName("GET /api/auth/communities eagerly fetches user community via findByIdWithCommunity")
     void getMyCommunitiesUsesFindByIdWithCommunity() {
         UserPrincipal initialPrincipal = new UserPrincipal(

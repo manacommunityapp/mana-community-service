@@ -1,5 +1,6 @@
 package com.manacommunity.api.guard.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
@@ -313,6 +314,7 @@ public class GuardService {
 
     private void assertProfileCommunity(GuardProfile profile, Long communityId) {
         if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("Guard");
             return;
         }
         Long profileCommunityId = profile.getCommunity() != null ? profile.getCommunity().getId() : null;
@@ -323,6 +325,7 @@ public class GuardService {
 
     private void assertShiftCommunity(GuardShift shift, Long communityId) {
         if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("Guard shift");
             return;
         }
         Long shiftCommunityId = shift.getCommunity() != null ? shift.getCommunity().getId() : null;

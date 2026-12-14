@@ -206,7 +206,13 @@ public class AdminServiceImpl implements AdminService {
     public void changeMemberRole(AppUser admin, Long userId, String role) {
         Long cid    = requireCommunityId(admin);
         AppUser target = requireMemberInCommunity(userId, cid);
+        // The account has one set of roles. Replacing it from a society it is only visiting would strip its own.
+        if (target.isAwayFrom(cid)) {
+            throw new com.manacommunity.api.exception.UnauthorizedActionException(
+                    "This account's roles are held in another community.");
+        }
         target.setRole(role.toUpperCase());
+        target.setRoleCommunityId(cid);
         userRepo.save(target);
         log.info("Admin {} changed role of {} to {}", admin.getId(), userId, role);
     }

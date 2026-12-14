@@ -839,8 +839,8 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         if (user.getRole() != null && user.getRole().toUpperCase().contains("ADMIN")) {
             return true;
         }
-        if (user.getUserRoles() != null) {
-            return user.getUserRoles().stream()
+        if (user.effectiveUserRoles() != null) {
+            return user.effectiveUserRoles().stream()
                     .anyMatch(r -> r.getName() != null && r.getName().toUpperCase().contains("ADMIN"));
         }
         return false;
