@@ -33,7 +33,7 @@ public class ModuleRequestBulkheadFilter extends OncePerRequestFilter {
     private final Map<Module, Integer> limits = new EnumMap<>(Module.class);
 
     public ModuleRequestBulkheadFilter(
-            @Value("$" + "{mana.capacity.request-bulkhead.sports-max-concurrent:32}") int sportsLimit,
+            @Value("$" + "{mana.capacity.request-bulkhead.sports-max-concurrent:40}") int sportsLimit,
             @Value("$" + "{mana.capacity.request-bulkhead.finance-max-concurrent:48}") int financeLimit,
             @Value("$" + "{mana.capacity.request-bulkhead.visitor-max-concurrent:48}") int visitorLimit,
             @Value("$" + "{mana.capacity.request-bulkhead.other-max-concurrent:48}") int otherLimit,

@@ -67,7 +67,7 @@ jobs:
           host: ${{ secrets.DEV_LIGHTSAIL_HOST }}
           username: ${{ secrets.DEV_LIGHTSAIL_USER }}
           key: ${{ secrets.DEV_LIGHTSAIL_SSH_KEY }}
-          source: "deploy/backend-dev.service,deploy/deploy-backend.sh"
+          source: "deploy/backend-dev.service,deploy/deploy-backend.sh,deploy/ensure-nginx-capacity.sh"
           target: "/tmp/dev"
 
       - name: Deploy Dev Application with Auto-Rollback
@@ -128,6 +128,7 @@ jobs:
             fi
 
             # Make deploy script executable and execute safe deployment with auto-rollback
+            sudo bash /tmp/dev/deploy/ensure-nginx-capacity.sh
             chmod +x /tmp/dev/deploy/deploy-backend.sh
             sudo /tmp/dev/deploy/deploy-backend.sh dev "/tmp/dev/target/*.jar"
             DEPLOY_STATUS=$?

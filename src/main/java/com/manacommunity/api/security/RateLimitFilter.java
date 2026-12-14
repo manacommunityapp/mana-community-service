@@ -40,6 +40,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private JwtTokenProvider tokens;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CookieAuthHelper cookies;
+
     public RateLimitFilter(
             @Value("${app.security.rate-limit.enabled:true}") boolean enabled,
             @Value("${app.security.rate-limit.requests-per-minute:300}") int requestsPerMinute,
@@ -58,7 +64,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
-        String clientId = clientIp(request);
+        String clientId = clientKey(request);
         long now = System.currentTimeMillis();
 
         if (windows.size() > MAX_TRACKED_CLIENTS) {
@@ -81,6 +87,29 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         chain.doFilter(request, response);
+    }
+
+    /**
+     * A signed-in person is counted on their own, so a society sharing one Wi-Fi address does not
+     * share one allowance. Only a token this server signed counts, so it cannot be made up.
+     */
+    private String clientKey(HttpServletRequest request) {
+        if (tokens != null && cookies != null) {
+            try {
+                String token = cookies.extractAccessToken(request);
+                String header = request.getHeader("Authorization");
+                if (token == null && header != null && header.startsWith("Bearer ")) {
+                    token = header.substring(7).trim();
+                }
+                if (token != null && tokens.validateToken(token) && tokens.isAccessToken(token)) {
+                    Long userId = tokens.getUserId(token);
+                    if (userId != null) return "user:" + userId;
+                }
+            } catch (RuntimeException unreadable) {
+                // Counted against the address instead.
+            }
+        }
+        return clientIp(request);
     }
 
     private String clientIp(HttpServletRequest request) {
