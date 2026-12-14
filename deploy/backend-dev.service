@@ -11,6 +11,8 @@ WorkingDirectory=/opt/mana-community/backend-dev
 
 Environment=LOG_DIR=/var/log/mana-community-dev
 Environment=SPRING_PROFILES_ACTIVE=dev
+# Keep the login RSA key pair across restarts (see backend.service).
+Environment=APP_RSA_KEY_STORE_PATH=/var/lib/mana-community/rsa-dev
 
 EnvironmentFile=-/etc/mana-community/env
 
