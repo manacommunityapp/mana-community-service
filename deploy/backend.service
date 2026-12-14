@@ -12,6 +12,9 @@ WorkingDirectory=/opt/mana-community/backend
 # Log directory — logback-spring.xml reads this via ${LOG_DIR:-logs}
 Environment=LOG_DIR=/var/log/mana-community
 Environment=SPRING_PROFILES_ACTIVE=prod
+# Keep the login RSA key pair across restarts. Without this every restart makes a
+# new pair, and open browser tabs fail login once with DECRYPTION_FAILED.
+Environment=APP_RSA_KEY_STORE_PATH=/var/lib/mana-community/rsa
 
 # These MUST be set via systemctl edit backend --force (override file)
 # or in /etc/mana-community/env. Never commit real secrets to git.
