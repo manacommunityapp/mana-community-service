@@ -1,4 +1,4 @@
--- V200: Enhance sports_fan_pick with optional prediction fields + add backend Dugout feed tables
+-- V695: Enhance sports_fan_pick with optional prediction fields + add backend Dugout feed tables
 ALTER TABLE manacommunity.sports_fan_pick
     ADD COLUMN IF NOT EXISTS player_pick VARCHAR(200),
     ADD COLUMN IF NOT EXISTS score_call VARCHAR(80),
