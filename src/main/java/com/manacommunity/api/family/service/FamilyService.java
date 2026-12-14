@@ -1,7 +1,7 @@
 package com.manacommunity.api.family.service;
 
 import com.manacommunity.api.family.dto.FamilyMemberRequest;
-import com.manacommunity.api.family.repository.FamilyMemberRepository;
+import com.manacommunity.api.user.repository.FamilyMemberRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.model.FamilyMember;
 import lombok.RequiredArgsConstructor;

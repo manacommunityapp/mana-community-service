@@ -43,7 +43,7 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
-    show-sql: true
+    show-sql: ${DEV_SHOW_SQL:false}   # printing every query slows the server; turn on while debugging
     properties:
       hibernate:
         default_schema: manacommunity

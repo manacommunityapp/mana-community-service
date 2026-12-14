@@ -104,6 +104,7 @@ public class AppUser {
      */
     @NotAudited
     @ManyToMany(fetch = FetchType.EAGER)
+    @org.hibernate.annotations.BatchSize(size = 100)
     @JoinTable(
         name = "app_user_roles",
         joinColumns        = @JoinColumn(name = "user_id"),

@@ -1,5 +1,7 @@
 package com.manacommunity.api.watchlist.controller;
 
+import com.manacommunity.api.constants.StaffAccess;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.watchlist.dto.WatchlistRequest;
 import com.manacommunity.api.watchlist.entity.WatchlistEntry;
 import com.manacommunity.api.watchlist.service.WatchlistService;
@@ -15,6 +17,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/security/watchlist")
+@PreAuthorize(StaffAccess.SECURITY_DESK)
 @RequiredArgsConstructor
 public class WatchlistController {
 

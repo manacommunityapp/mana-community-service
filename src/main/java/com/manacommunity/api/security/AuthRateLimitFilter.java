@@ -1,16 +1,11 @@
 package com.manacommunity.api.security;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.platform.ratelimit.DistributedRateLimitService;
 import com.manacommunity.platform.ratelimit.DistributedRateLimitService.RateLimitResult;
 import com.manacommunity.platform.ratelimit.RateLimitType;
 import jakarta.servlet.FilterChain;
-import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
-import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,15 +15,8 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.SequenceInputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
-import java.util.Locale;
 
 /**
  * Strict per-endpoint rate limiter for authentication endpoints.
@@ -41,10 +29,8 @@ import java.util.Locale;
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public class AuthRateLimitFilter extends OncePerRequestFilter {
 
-    private static final int MAX_INSPECTED_BODY = 16 * 1024;
-    /** The longest an email address can be. The key is caller-supplied and is stored. */
-    private static final int MAX_ACCOUNT_KEY = 254;
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int MAX_PEEK_BYTES = 8 * 1024;
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
 
     private final boolean enabled;
     private final boolean bypassLocalhost;
@@ -83,16 +69,28 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
-        // Login and registration post JSON, so the account has to be read from the body and the body replayed.
-        byte[] body = new byte[0];
-        if (isJson(request)) {
-            InputStream original = request.getInputStream();
-            body = original.readNBytes(MAX_INSPECTED_BODY);
-            request = new ReplayableRequest(request, body, original);
+        RateLimitResult result;
+        if (type == RateLimitType.LOGIN) {
+            // Attempts are counted against the account being signed into, so people sharing an
+            // address do not use up each other's. The address keeps a much higher ceiling.
+            RepeatableBodyRequest repeatable = new RepeatableBodyRequest(request, MAX_PEEK_BYTES);
+            request = repeatable;
+            String account = accountIn(repeatable.head());
+            result = rateLimitService.checkIpLimit(clientIp, RateLimitType.LOGIN_ADDRESS);
+            if (result.allowed()) {
+                result = rateLimitService.checkAccountLimit(account != null ? account : clientIp, type);
+            }
+        } else {
+            // Registration and one-time codes post JSON too. A form post is left unread, for its parameters.
+            String account = null;
+            if (isJson(request)) {
+                RepeatableBodyRequest repeatable = new RepeatableBodyRequest(request, MAX_PEEK_BYTES);
+                request = repeatable;
+                account = accountIn(repeatable.head());
+            }
+            result = rateLimitService.check(clientIp,
+                    account != null ? account : resolveAccountKey(request, clientIp), type);
         }
-        String accountKey = resolveAccountKey(request, body, clientIp);
-        RateLimitResult result = rateLimitService.check(clientIp, accountKey, type);
-
         if (!result.allowed()) {
             long retryAfter = result.resetAtEpochSecond() - System.currentTimeMillis() / 1000;
             long backoff = Math.max(1, retryAfter);
@@ -113,92 +111,32 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         return null;
     }
 
-    private boolean isJson(HttpServletRequest request) {
-        String type = request.getContentType();
-        return type != null && type.toLowerCase(Locale.ROOT).contains("json");
-    }
-
-    private String resolveAccountKey(HttpServletRequest request, byte[] body, String fallbackIp) {
-        String account = accountFromBody(body);
-        if (account == null) {
-            account = request.getParameter("email");
-        }
-        if (account == null || account.isBlank()) {
-            return fallbackIp;
-        }
-        String key = account.toLowerCase(Locale.ROOT).trim();
-        return key.length() > MAX_ACCOUNT_KEY ? key.substring(0, MAX_ACCOUNT_KEY) : key;
-    }
-
-    /** {@code identifier} is what login posts (an email or a phone); the others post {@code email} or {@code phone}. */
-    private String accountFromBody(byte[] body) {
-        if (body.length == 0) return null;
+    /** The account named in a sign-in body, or null when there is none to read. */
+    private static String accountIn(byte[] body) {
         try {
-            JsonNode json = JSON.readTree(body);
-            for (String field : new String[]{"identifier", "email", "phone"}) {
-                JsonNode value = json.get(field);
-                if (value != null && value.isTextual() && !value.asText().isBlank()) {
-                    return value.asText();
+            var json = JSON.readTree(body);
+            for (String field : new String[] {"identifier", "email", "phone"}) {
+                String value = json.path(field).asText("").trim().toLowerCase();
+                if (!value.isEmpty()) {
+                    return value.length() > 120 ? value.substring(0, 120) : value;
                 }
             }
-        } catch (IOException e) {
-            log.debug("Could not read an account from the request body: {}", e.getMessage());
+        } catch (IOException notJson) {
+            // Counted against the address instead.
         }
         return null;
     }
 
-    /** The request with the bytes already read put back in front of the rest of its body. */
-    private static final class ReplayableRequest extends HttpServletRequestWrapper {
-        private final ServletInputStream stream;
+    private static boolean isJson(HttpServletRequest request) {
+        String type = request.getContentType();
+        return type != null && type.toLowerCase().contains("json");
+    }
 
-        ReplayableRequest(HttpServletRequest request, byte[] read, InputStream rest) {
-            super(request);
-            InputStream all = new SequenceInputStream(new ByteArrayInputStream(read), rest);
-            this.stream = new ServletInputStream() {
-                private boolean finished;
-
-                @Override
-                public int read() throws IOException {
-                    int next = all.read();
-                    finished = next < 0;
-                    return next;
-                }
-
-                @Override
-                public int read(byte[] into, int offset, int length) throws IOException {
-                    int count = all.read(into, offset, length);
-                    finished = count < 0;
-                    return count;
-                }
-
-                @Override
-                public boolean isFinished() {
-                    return finished;
-                }
-
-                @Override
-                public boolean isReady() {
-                    return true;
-                }
-
-                @Override
-                public void setReadListener(ReadListener listener) {
-                    throw new UnsupportedOperationException("Asynchronous reads are not used on sign-in endpoints");
-                }
-            };
-        }
-
-        @Override
-        public ServletInputStream getInputStream() {
-            return stream;
-        }
-
-        @Override
-        public BufferedReader getReader() throws IOException {
-            String encoding = getCharacterEncoding();
-            return new BufferedReader(new InputStreamReader(stream,
-                    encoding != null ? encoding : StandardCharsets.UTF_8.name()));
-        }
+    private String resolveAccountKey(HttpServletRequest request, String fallbackIp) {
+        // Use email parameter as account key when present (before body is consumed)
+        String email = request.getParameter("email");
+        if (email != null && !email.isBlank()) return email.toLowerCase().trim();
+        return fallbackIp;
     }
 
     private boolean isLoopback(String ip) {

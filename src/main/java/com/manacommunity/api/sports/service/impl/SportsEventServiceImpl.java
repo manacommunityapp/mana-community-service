@@ -1364,7 +1364,7 @@ public class SportsEventServiceImpl implements SportsEventService {
                                         saved.getEvent().getCommunity().getId())
                                         .map(r -> r.getRating()).orElse(null)
                                 : null)
-                        .statsJson("{\"matches\":24,\"runs\":620,\"wickets\":18}")
+                        .statsJson("{}")
                         .queueOrder((int) count + 1)
                         .status(SportsAuctionPlayer.PlayerStatus.QUEUED)
                         .uploadedAt(LocalDateTime.now())

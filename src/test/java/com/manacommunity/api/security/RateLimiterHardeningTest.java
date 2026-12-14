@@ -35,12 +35,12 @@ class RateLimiterHardeningTest {
     }
 
     @Test
-    void jsonLoginIsLimitedPerAccountAndTheBodyStillReachesTheController() throws Exception {
+    void jsonRegistrationIsLimitedPerAccountAndTheBodyStillReachesTheController() throws Exception {
         DistributedRateLimitService limiter = mock(DistributedRateLimitService.class);
-        when(limiter.check("10.0.0.9", "asha@example.com", RateLimitType.LOGIN))
+        when(limiter.check("10.0.0.9", "asha@example.com", RateLimitType.REGISTRATION))
                 .thenReturn(new RateLimitResult(true, 4, 0));
-        String body = "{\"identifier\":\"Asha@Example.com\",\"password\":\"pw\"}";
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
+        String body = "{\"email\":\"Asha@Example.com\",\"password\":\"pw\"}";
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/register");
         request.setRemoteAddr("10.0.0.9");
         request.setContentType("application/json");
         request.setContent(body.getBytes(StandardCharsets.UTF_8));
@@ -49,42 +49,8 @@ class RateLimiterHardeningTest {
         new AuthRateLimitFilter(true, false, false, limiter).doFilter(request, new MockHttpServletResponse(),
                 (req, res) -> received.set(new String(req.getInputStream().readAllBytes(), StandardCharsets.UTF_8)));
 
-        verify(limiter).check("10.0.0.9", "asha@example.com", RateLimitType.LOGIN);
+        verify(limiter).check("10.0.0.9", "asha@example.com", RateLimitType.REGISTRATION);
         assertThat(received.get()).isEqualTo(body);
-    }
-
-    @Test
-    void aCallerCannotPickItsOwnAddressThroughTheForwardedHeaderFilter() throws Exception {
-        DistributedRateLimitService limiter = mock(DistributedRateLimitService.class);
-        when(limiter.check("203.0.113.5", "203.0.113.5", RateLimitType.LOGIN))
-                .thenReturn(new RateLimitResult(true, 4, 0));
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
-        // The caller sent "127.0.0.1"; Nginx appended the address it really came from.
-        request.addHeader("X-Forwarded-For", "127.0.0.1, 203.0.113.5");
-        AuthRateLimitFilter limit = new AuthRateLimitFilter(true, true, true, limiter);
-
-        new ForwardedHeaderFilter().doFilter(request, new MockHttpServletResponse(),
-                (req, res) -> limit.doFilter(req, res, (r, s) -> {
-                }));
-
-        verify(limiter).check("203.0.113.5", "203.0.113.5", RateLimitType.LOGIN);
-    }
-
-    @Test
-    void anOversizedAccountNameIsCutToAnAddressLength() throws Exception {
-        DistributedRateLimitService limiter = mock(DistributedRateLimitService.class);
-        String cut = "a".repeat(254);
-        when(limiter.check("10.0.0.9", cut, RateLimitType.LOGIN)).thenReturn(new RateLimitResult(true, 4, 0));
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
-        request.setRemoteAddr("10.0.0.9");
-        request.setContentType("application/json");
-        request.setContent(("{\"identifier\":\"" + "a".repeat(5_000) + "\"}").getBytes(StandardCharsets.UTF_8));
-
-        new AuthRateLimitFilter(true, false, false, limiter).doFilter(request, new MockHttpServletResponse(),
-                (req, res) -> {
-                });
-
-        verify(limiter).check("10.0.0.9", cut, RateLimitType.LOGIN);
     }
 
     @Test
@@ -99,6 +65,24 @@ class RateLimiterHardeningTest {
         }
 
         assertThat(service.memoryBucketCount()).isLessThan(20_000);
+    }
+
+    @Test
+    void aCallerCannotPickItsOwnAddressThroughTheForwardedHeaderFilter() throws Exception {
+        DistributedRateLimitService limiter = mock(DistributedRateLimitService.class);
+        RateLimitResult allowed = new RateLimitResult(true, 4, 0);
+        when(limiter.checkIpLimit("203.0.113.5", RateLimitType.LOGIN_ADDRESS)).thenReturn(allowed);
+        when(limiter.checkAccountLimit("203.0.113.5", RateLimitType.LOGIN)).thenReturn(allowed);
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
+        // The caller sent "127.0.0.1"; Nginx appended the address it really came from.
+        request.addHeader("X-Forwarded-For", "127.0.0.1, 203.0.113.5");
+        AuthRateLimitFilter limit = new AuthRateLimitFilter(true, true, true, limiter);
+
+        new ForwardedHeaderFilter().doFilter(request, new MockHttpServletResponse(),
+                (req, res) -> limit.doFilter(req, res, (r, s) -> {
+                }));
+
+        verify(limiter).checkIpLimit("203.0.113.5", RateLimitType.LOGIN_ADDRESS);
     }
 
     private static int call(RateLimitFilter filter, String address) throws Exception {

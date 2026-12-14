@@ -2,7 +2,9 @@ package com.manacommunity.api.notification.matrix;
 
 import com.manacommunity.api.notification.diagnostics.PushNotificationDiagnosticsService;
 import com.manacommunity.api.notification.diagnostics.PushNotificationDiagnosticsService.PushDeliveryRequest;
+import com.manacommunity.api.notification.entity.DeviceToken;
 import com.manacommunity.api.notification.matrix.IntercomMatrixDtos.*;
+import com.manacommunity.api.notification.repository.DeviceTokenRepository;
 import com.manacommunity.api.telephony.cascade.model.CallHealthMetricsDto;
 import com.manacommunity.api.telephony.cascade.model.CascadeExecutionResultDto;
 import com.manacommunity.api.telephony.cascade.service.AdaptiveCallCascadeStateMachine;
@@ -10,8 +12,12 @@ import com.manacommunity.api.telephony.intercom.model.AnswerCallResultDto;
 import com.manacommunity.api.telephony.intercom.model.CallSessionDto;
 import com.manacommunity.api.telephony.intercom.model.ForkedDeviceDto;
 import com.manacommunity.api.telephony.intercom.service.VoipSignalingOrchestrator;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.util.concurrent.*;
@@ -37,6 +43,46 @@ public class IntercomMatrixService {
     private final VoipSignalingOrchestrator voipOrchestrator;
     private final AdaptiveCallCascadeStateMachine cascadeStateMachine;
     private final PushNotificationDiagnosticsService diagnosticsService;
+
+    @Autowired(required = false)
+    private AppUserRepository appUserRepository;
+
+    @Autowired(required = false)
+    private DeviceTokenRepository deviceTokenRepository;
+
+    public void setAppUserRepository(AppUserRepository appUserRepository) {
+        this.appUserRepository = appUserRepository;
+    }
+
+    public void setDeviceTokenRepository(DeviceTokenRepository deviceTokenRepository) {
+        this.deviceTokenRepository = deviceTokenRepository;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ForkedDeviceDto> resolveFlatDevices(Long communityId, String flatNumber) {
+        if (communityId == null || flatNumber == null || flatNumber.isBlank()) {
+            throw new IllegalArgumentException("communityId and flatNumber are required");
+        }
+        if (appUserRepository == null || deviceTokenRepository == null) {
+            return List.of();
+        }
+        List<ForkedDeviceDto> registered = new ArrayList<>();
+        for (AppUser resident : appUserRepository.findByCommunityIdAndFlatNoQuery(communityId, flatNumber.trim())) {
+            if (!Boolean.TRUE.equals(resident.getIsActive())) continue;
+            for (DeviceToken dt : deviceTokenRepository.findByUserIdAndIsActiveTrue(resident.getId())) {
+                ForkedDeviceDto.Platform platform = "IOS".equalsIgnoreCase(dt.getPlatform())
+                        ? ForkedDeviceDto.Platform.IOS
+                        : ForkedDeviceDto.Platform.ANDROID;
+                registered.add(ForkedDeviceDto.builder()
+                        .deviceId("REG-DEV-" + dt.getId())
+                        .residentId(resident.getId())
+                        .residentName(resident.getFullName())
+                        .platform(platform)
+                        .build());
+            }
+        }
+        return registered;
+    }
 
     public OemWakeupEvaluationResult evaluateOemWakeup(OemWakeupEvaluationRequest req) {
         List<String> diagnostics = new ArrayList<>();
@@ -140,12 +186,34 @@ public class IntercomMatrixService {
      * to verify deterministic first-wins settlement and instant cross-device ring dismissal.
      */
     public FamilyResolutionRaceResult executeConcurrentFamilyRace(FamilyResolutionRaceRequest req) {
-        List<ForkedDeviceDto> devices = req.getDevices() != null && !req.getDevices().isEmpty()
-                ? req.getDevices()
-                : List.of(
-                ForkedDeviceDto.builder().deviceId(req.getFirstDeviceId()).platform(ForkedDeviceDto.Platform.IOS).build(),
-                ForkedDeviceDto.builder().deviceId(req.getSecondDeviceId()).platform(ForkedDeviceDto.Platform.ANDROID).build()
-        );
+        boolean resolveFromRegistry = Boolean.TRUE.equals(req.getUseRegisteredDevices())
+                || ((req.getDevices() == null || req.getDevices().isEmpty())
+                    && (isBlank(req.getFirstDeviceId()) || isBlank(req.getSecondDeviceId())));
+
+        final boolean usedRegisteredDevices;
+        final List<ForkedDeviceDto> devices;
+        if (req.getDevices() != null && !req.getDevices().isEmpty()) {
+            devices = req.getDevices();
+            usedRegisteredDevices = Boolean.TRUE.equals(req.getUseRegisteredDevices());
+        } else if (resolveFromRegistry) {
+            devices = resolveFlatDevices(req.getCommunityId(), req.getFlatNumber());
+            if (devices.size() < 2) {
+                throw new IllegalStateException(
+                        "At least 2 active registered resident devices are required for flat " + req.getFlatNumber());
+            }
+            usedRegisteredDevices = true;
+        } else {
+            devices = List.of(
+                    ForkedDeviceDto.builder().deviceId(req.getFirstDeviceId()).platform(ForkedDeviceDto.Platform.IOS).build(),
+                    ForkedDeviceDto.builder().deviceId(req.getSecondDeviceId()).platform(ForkedDeviceDto.Platform.ANDROID).build()
+            );
+            usedRegisteredDevices = false;
+        }
+
+        String firstDeviceId = !isBlank(req.getFirstDeviceId()) ? req.getFirstDeviceId() : devices.get(0).getDeviceId();
+        String secondDeviceId = !isBlank(req.getSecondDeviceId()) ? req.getSecondDeviceId() : devices.get(1).getDeviceId();
+        String firstDecision = !isBlank(req.getFirstDecision()) ? req.getFirstDecision() : "APPROVE";
+        String secondDecision = !isBlank(req.getSecondDecision()) ? req.getSecondDecision() : "DENY";
 
         CallSessionDto session = voipOrchestrator.initiateParallelRing(
                 req.getFlatNumber(),
@@ -167,11 +235,11 @@ public class IntercomMatrixService {
         try {
             Callable<Void> task1 = () -> {
                 startGate.await();
-                AnswerCallResultDto res = voipOrchestrator.answerCall(callId, req.getFirstDeviceId());
+                AnswerCallResultDto res = voipOrchestrator.answerCall(callId, firstDeviceId);
                 if (res.isSuccess()) {
-                    winnerId.set(req.getFirstDeviceId());
-                    winnerDecision.set(req.getFirstDecision());
-                    voipOrchestrator.terminateCall(callId, "SETTLED_" + req.getFirstDecision());
+                    winnerId.set(firstDeviceId);
+                    winnerDecision.set(firstDecision);
+                    voipOrchestrator.terminateCall(callId, "SETTLED_" + firstDecision);
                 } else {
                     loserRejected.set(true);
                 }
@@ -179,11 +247,11 @@ public class IntercomMatrixService {
             };
             Callable<Void> task2 = () -> {
                 startGate.await();
-                AnswerCallResultDto res = voipOrchestrator.answerCall(callId, req.getSecondDeviceId());
+                AnswerCallResultDto res = voipOrchestrator.answerCall(callId, secondDeviceId);
                 if (res.isSuccess()) {
-                    winnerId.set(req.getSecondDeviceId());
-                    winnerDecision.set(req.getSecondDecision());
-                    voipOrchestrator.terminateCall(callId, "SETTLED_" + req.getSecondDecision());
+                    winnerId.set(secondDeviceId);
+                    winnerDecision.set(secondDecision);
+                    voipOrchestrator.terminateCall(callId, "SETTLED_" + secondDecision);
                 } else {
                     loserRejected.set(true);
                 }
@@ -218,6 +286,12 @@ public class IntercomMatrixService {
                 .stillRingingDeviceCount(stillRinging)
                 .missedCallBadgesCreated(badges)
                 .dismissalLatencyMs(elapsedMs)
+                .usedRegisteredDevices(usedRegisteredDevices)
+                .participantDevices(settled.getForkedDevices())
                 .build();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }
