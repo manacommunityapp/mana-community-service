@@ -26,6 +26,8 @@ import org.springframework.web.client.RestTemplate;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -43,6 +45,7 @@ public class SportsCricHeroesServiceImpl implements SportsCricHeroesService {
 
 
     private static final String CRICHEROES_API_BASE = "https://cricheroes.com/api/v1";
+    private static final Pattern CRICHEROES_ID_PATTERN = Pattern.compile("/player-profile/(\\d+)|/player/(\\d+)");
 
     @Override
     @Transactional
@@ -71,7 +74,7 @@ public class SportsCricHeroesServiceImpl implements SportsCricHeroesService {
             } catch (IllegalArgumentException ignored) {}
         }
 
-        SportsCricHeroesProfileResponse profileData = fetchProfileFromCricHeroes(cricheroesId);
+        SportsCricHeroesProfileResponse profileData = fetchProfileFromCricHeroes(cricheroesId, url, scope.name());
 
         SportsCricHeroesProfile profile = SportsCricHeroesProfile.builder()
                 .player(player)
@@ -142,7 +145,11 @@ public class SportsCricHeroesServiceImpl implements SportsCricHeroesService {
         SportsCricHeroesProfile profile = profileRepo.findByPlayerId(playerId)
                 .orElseThrow(() -> new ResourceNotFoundException("CricHeroesProfile", "playerId", String.valueOf(playerId)));
 
-        SportsCricHeroesProfileResponse freshData = fetchProfileFromCricHeroes(profile.getCricheroesId());
+        SportsCricHeroesProfileResponse freshData = fetchProfileFromCricHeroes(
+                profile.getCricheroesId(),
+                profile.getShareUrl(),
+                profile.getFormatScope() != null ? profile.getFormatScope().name() : "OVERALL"
+        );
 
         profile.setBioJson(toJson(freshData.getBio()));
         profile.setBattingJson(toJson(freshData.getBatting()));
@@ -165,8 +172,14 @@ public class SportsCricHeroesServiceImpl implements SportsCricHeroesService {
 
     @Override
     public SportsCricHeroesProfileResponse previewProfile(String url) {
-        String cricheroesId = extractCricHeroesId(url.trim());
-        return fetchProfileFromCricHeroes(cricheroesId);
+        String trimmed = url != null ? url.trim() : "";
+        try {
+            SportsCricHeroesScraperService.validateSafeUrl(trimmed);
+        } catch (IllegalArgumentException e) {
+            throw new ManaCommunityException(e.getMessage(), HttpStatus.BAD_REQUEST, "INVALID_CRICHEROES_URL");
+        }
+        String cricheroesId = extractCricHeroesId(trimmed);
+        return fetchProfileFromCricHeroes(cricheroesId, trimmed, "OVERALL");
     }
 
     @Override
@@ -285,18 +298,24 @@ public class SportsCricHeroesServiceImpl implements SportsCricHeroesService {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    private SportsCricHeroesProfileResponse fetchProfileFromCricHeroes(String cricheroesId) {
+    private SportsCricHeroesProfileResponse fetchProfileFromCricHeroes(String cricheroesId, String originalUrl, String formatScope) {
         try {
             String url = CRICHEROES_API_BASE + "/player/" + cricheroesId + "/profile";
             JsonNode root = restTemplate.getForObject(url, JsonNode.class);
-            if (root == null) {
-                throw new ManaCommunityException("Failed to fetch CricHeroes profile", HttpStatus.BAD_GATEWAY, "CRICHEROES_FETCH_FAILED");
+            if (root != null) {
+                return mapCricHeroesResponse(root, cricheroesId);
             }
-            return mapCricHeroesResponse(root, cricheroesId);
-        } catch (ManaCommunityException e) {
-            throw e;
         } catch (Exception e) {
-            log.warn("CricHeroes API call failed for id={}: {}", cricheroesId, e.getMessage());
+            log.warn("CricHeroes REST API call failed for id={}: {}, falling back to HTML scraper", cricheroesId, e.getMessage());
+        }
+
+        try {
+            String fallbackUrl = (originalUrl != null && !originalUrl.isBlank())
+                    ? originalUrl
+                    : "https://cricheroes.com/player-profile/" + cricheroesId;
+            return scraperService.fetchProfile(fallbackUrl, formatScope);
+        } catch (Exception scrapeEx) {
+            log.warn("CricHeroes scraper fallback failed for id={}: {}", cricheroesId, scrapeEx.getMessage());
             throw new ManaCommunityException(
                     "Unable to reach CricHeroes. Please try again later.",
                     HttpStatus.BAD_GATEWAY, "CRICHEROES_UNAVAILABLE");
@@ -394,8 +413,15 @@ public class SportsCricHeroesServiceImpl implements SportsCricHeroesService {
         if (url == null || url.isBlank()) {
             throw new ManaCommunityException("CricHeroes URL is required", HttpStatus.BAD_REQUEST, "INVALID_CRICHEROES_URL");
         }
-        // Handle formats: https://cricheroes.com/player-profile/123456 or https://chshare.link/player/123456
+        // Handle formats:
+        // - https://cricheroes.com/player-profile/3305167/sandeep-kamarapu/matches -> 3305167
+        // - https://cricheroes.com/player-profile/3305167/sandeep-kamarapu -> 3305167
+        // - https://chshare.link/player/123456 -> 123456
         String cleaned = url.replaceAll("[?#].*$", "").replaceAll("/$", "");
+        Matcher matcher = CRICHEROES_ID_PATTERN.matcher(cleaned);
+        if (matcher.find()) {
+            return matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+        }
         String[] parts = cleaned.split("/");
         String lastSegment = parts[parts.length - 1];
         if (lastSegment.isBlank() || lastSegment.length() > 100 || !lastSegment.matches("^[a-zA-Z0-9_-]+$")) {
