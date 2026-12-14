@@ -2556,4 +2556,42 @@ class SportsEventServiceRegistrationTest {
         assertThat(result).containsExactly(r1);
         verify(regRepo).findActiveByTournamentOrEventIdAndParticipantUserId(6L, 42L);
     }
+
+    @Test
+    void confirmRegistration_autoCreatesAuctionPlayerWithEmptyStatsJson() {
+        SportsEvent event = new SportsEvent();
+        event.setId(10L);
+        event.setName("Emperia Cricket League");
+
+        AppUser playerUser = new AppUser();
+        playerUser.setId(50L);
+        playerUser.setFullName("Test Player");
+
+        SportsAuctionConfig config = SportsAuctionConfig.builder()
+                .id(100L)
+                .event(event)
+                .basePrice(1000)
+                .build();
+
+        SportsEventRegistration reg = new SportsEventRegistration();
+        reg.setId(205L);
+        reg.setEvent(event);
+        reg.setUser(playerUser);
+        reg.setPlayerName("Test Player");
+        reg.setRole("Batsman");
+        reg.setStatus(SportsEventRegistration.RegistrationStatus.PENDING);
+
+        when(regRepo.findById(205L)).thenReturn(Optional.of(reg));
+        when(regRepo.save(any(SportsEventRegistration.class))).thenAnswer(i -> i.getArgument(0));
+        when(auctionConfigRepo.findByEventId(10L)).thenReturn(Optional.of(config));
+        when(playerRepo.findByConfigId(100L)).thenReturn(java.util.Collections.emptyList());
+        when(playerRepo.countByConfigId(100L)).thenReturn(0L);
+
+        service.confirmRegistration(205L);
+
+        org.mockito.ArgumentCaptor<SportsAuctionPlayer> captor =
+                org.mockito.ArgumentCaptor.forClass(SportsAuctionPlayer.class);
+        verify(playerRepo).save(captor.capture());
+        assertThat(captor.getValue().getStatsJson()).isEqualTo("{}");
+    }
 }
