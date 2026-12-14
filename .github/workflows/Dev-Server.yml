@@ -39,6 +39,7 @@ jobs:
             target/*.jar
             deploy/backend-dev.service
             deploy/deploy-backend.sh
+            deploy/ensure-nginx-capacity.sh
           retention-days: 1
 
   deploy-dev:

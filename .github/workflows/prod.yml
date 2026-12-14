@@ -39,6 +39,8 @@ jobs:
             target/*.jar
             deploy/backend.service
             deploy/deploy-backend.sh
+            deploy/ensure-ws-proxy.sh
+            deploy/ensure-nginx-capacity.sh
           retention-days: 1
 
   deploy:
