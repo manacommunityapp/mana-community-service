@@ -18,7 +18,7 @@ public class TenantGuardInterceptor implements HandlerInterceptor {
 
     private static final String ATTR_COMMUNITY = "guardCommunityId";
 
-    @Value("${mana.tenant.guard.acquire-timeout-ms:500}")
+    @Value("${mana.tenant.guard.acquire-timeout-ms:4000}")
     private long acquireTimeoutMs;
 
     private final TenantConnectionGuard guard;
