@@ -1,6 +1,7 @@
 [Unit]
 Description=Mana Community Backend Service
 After=network.target postgresql.service
+ConditionPathExists=/etc/mana-community/env
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
@@ -16,9 +17,9 @@ Environment=SPRING_PROFILES_ACTIVE=prod
 # new pair, and open browser tabs fail login once with DECRYPTION_FAILED.
 Environment=APP_RSA_KEY_STORE_PATH=/var/lib/mana-community/rsa
 
-# These MUST be set via systemctl edit backend --force (override file)
-# or in /etc/mana-community/env. Never commit real secrets to git.
-EnvironmentFile=-/etc/mana-community/env
+# Required secrets and runtime environment configuration. Systemd refuses to
+# start this service if /etc/mana-community/env is absent or unreadable.
+EnvironmentFile=/etc/mana-community/env
 
 # JASYPT_ENCRYPTOR_PASSWORD and APP_AUDIT_HMAC_SECRET (strong >= 32-byte key)
 # are read from /etc/mana-community/env at startup.

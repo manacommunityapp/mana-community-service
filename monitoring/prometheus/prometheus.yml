@@ -28,11 +28,11 @@ global:
 rule_files:
   - /etc/prometheus/alerts.yml
 
-# Wire Prometheus to Alertmanager (optional — uncomment if you run one).
-# alerting:
-#   alertmanagers:
-#     - static_configs:
-#         - targets: ['alertmanager:9093']
+# Wire Prometheus to Alertmanager for active paging/webhook delivery.
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
 
 scrape_configs:
   - job_name: mana-community-service

@@ -51,12 +51,10 @@ won't keep working. Two production-grade options (chosen in `prometheus.yml`):
   `prometheus/token.txt` (git-ignored). Standing credential → rotate it periodically.
   This is the default in `prometheus.yml`.
 
-## The alarm you asked for
-`AdminLogsServerError` (in `alerts.yml`) fires when **any 5xx hits `/api/admin/logs`**
-— the endpoint that returned 500 on EC2. It reads the auto Micrometer metric
-`http_server_requests_seconds_count{uri="/api/admin/logs", status=~"5.."}`. To actually
-get paged, point Prometheus at an Alertmanager (Slack/email/PagerDuty) — uncomment the
-`alerting:` block in `prometheus.yml`.
+## Alerting & Log Collection
+- **Alertmanager (`prom/alertmanager:v0.27.0`)** is wired in `prometheus.yml` and `docker-compose.yml`. Set `ALERT_WEBHOOK_URL` in `.env` (Slack, PagerDuty, Teams, etc.) so `AppDown`, `AdminLogsServerError`, `High5xxRate`, `JvmHeapHigh`, and `DbPoolExhausted` actively page out.
+- **Promtail** mounts `${MANA_LOG_DIR:-/var/log/mana-community}` (matching `deploy/backend.service`) and ships `mana-service-json.log`, `error.log`, `security.log`, and `audit.log` to Loki.
+- Ports bind to `${MONITORING_BIND_ADDR:-127.0.0.1}` by default so monitoring UIs/metrics stay private unless exposed via SSH tunnel or an authenticated reverse proxy.
 
 ## Dashboard panels
 App up • `/api/admin/logs` 5xx • overall 5xx rate • JVM heap % • request rate by status

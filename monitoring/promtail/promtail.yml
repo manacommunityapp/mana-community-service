@@ -15,6 +15,7 @@ scrape_configs:
           - localhost
         labels:
           job: mana-service
+          log_stream: app-json
           __path__: /var/log/mana/mana-service-json.log
     pipeline_stages:
       - json:
@@ -29,3 +30,11 @@ scrape_configs:
           level:
           traceId:
           userId:
+
+  - job_name: mana-community-service-errors-and-security
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: mana-service-ops
+          __path__: /var/log/mana/{error,security,audit}.log

@@ -28,6 +28,14 @@ jobs:
           java-version: 17
           cache: maven
 
+      - name: Validate Flyway Migration Versions (No Collisions)
+        run: |
+          dups=$(find src/main/resources/db/migration -name 'V*.sql' -printf '%f\n' | sed -E 's/^(V[0-9_]+)__.*/\1/' | sort | uniq -d)
+          if [ -n "$dups" ]; then
+            echo "ERROR: Duplicate Flyway migration versions detected: $dups"
+            exit 1
+          fi
+
       - name: Run Tests, Integration Verification & Package JAR
         run: mvn clean verify --batch-mode --no-transfer-progress
 
@@ -39,6 +47,10 @@ jobs:
             target/*.jar
             deploy/backend.service
             deploy/deploy-backend.sh
+            deploy/backup-postgres.sh
+            deploy/verify-restore.sh
+            deploy/mana-db-backup.service
+            deploy/mana-db-backup.timer
             deploy/ensure-ws-proxy.sh
             deploy/ensure-nginx-capacity.sh
           retention-days: 1
@@ -71,7 +83,7 @@ jobs:
           host: ${{ secrets.PROD_LIGHTSAIL_HOST }}
           username: ${{ secrets.PROD_LIGHTSAIL_USER }}
           key: ${{ secrets.PROD_LIGHTSAIL_SSH_KEY }}
-          source: "deploy/backend.service,deploy/deploy-backend.sh,deploy/ensure-ws-proxy.sh,deploy/ensure-nginx-capacity.sh"
+          source: "deploy/backend.service,deploy/deploy-backend.sh,deploy/backup-postgres.sh,deploy/verify-restore.sh,deploy/mana-db-backup.service,deploy/mana-db-backup.timer,deploy/ensure-ws-proxy.sh,deploy/ensure-nginx-capacity.sh"
           target: "/tmp"
 
       - name: Deploy Application with Auto-Rollback
@@ -82,9 +94,18 @@ jobs:
           key: ${{ secrets.PROD_LIGHTSAIL_SSH_KEY }}
           command_timeout: 15m
           script: |
+            sudo mkdir -p /opt/mana-community/scripts /var/backups/mana-community/postgres
+            sudo cp /tmp/deploy/backup-postgres.sh /opt/mana-community/scripts/backup-postgres.sh
+            sudo cp /tmp/deploy/verify-restore.sh /opt/mana-community/scripts/verify-restore.sh
+            sudo chmod 750 /opt/mana-community/scripts/backup-postgres.sh /opt/mana-community/scripts/verify-restore.sh
+
+            sudo cp /tmp/deploy/mana-db-backup.service /etc/systemd/system/mana-db-backup.service
+            sudo cp /tmp/deploy/mana-db-backup.timer /etc/systemd/system/mana-db-backup.timer
             sudo cp /tmp/deploy/backend.service /etc/systemd/system/backend.service
             sudo systemctl daemon-reload
             sudo systemctl enable backend
+            sudo systemctl enable --now mana-db-backup.timer
+
             sudo bash /tmp/deploy/ensure-ws-proxy.sh manacommunityhub.com 8081
             sudo bash /tmp/deploy/ensure-nginx-capacity.sh
             chmod +x /tmp/deploy/deploy-backend.sh

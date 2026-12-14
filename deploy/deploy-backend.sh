@@ -2,12 +2,13 @@
 # ==============================================================================
 # Mana Community - Automated Deployment & Self-Healing Rollback Script
 #
-# Supports zero-downtime protection:
-# 1. Backs up current running JAR before touching anything.
-# 2. Deploys the candidate JAR.
-# 3. Actively checks application health (systemd status & /actuator/health).
-# 4. If new build fails: AUTOMATICALLY restores the previous working JAR,
-#    restarts the service, logs the crash reason, and exits with code 1.
+# Protections:
+# 1. Fail-fast environment secret validation in production.
+# 2. Pre-deployment PostgreSQL snapshot hook (when backup script is installed).
+# 3. Backs up active working JAR (plus last 5 timestamped releases).
+# 4. Deploys candidate JAR and verifies strict HTTP 200 + {"status":"UP"} health.
+# 5. If candidate fails: AUTOMATICALLY rolls back to previous JAR and verifies
+#    the restored instance passes HTTP 200 + {"status":"UP"} health too.
 # ==============================================================================
 set -eo pipefail
 
@@ -25,14 +26,82 @@ else
   APP_DIR="/opt/mana-community/backend-dev"
   LOG_DIR="/var/log/mana-community-dev"
   ENV_FILE="/etc/mana-community/env"
-  # Deliberately distinct from prod's 8081: if a stray backend.service ever
-  # ends up on this box again, it can't silently steal backend-dev's port.
   PORT=8082
 fi
 
 ACTIVE_JAR="$APP_DIR/manacommunity.jar"
 BACKUP_PREV="$APP_DIR/manacommunity.jar.prev"
 BACKUP_DIR="$APP_DIR/backups"
+BACKUP_SCRIPT="/opt/mana-community/scripts/backup-postgres.sh"
+
+verify_health_loop() {
+  local max_attempts="$1"
+  local sleep_interval="$2"
+  local label="$3"
+
+  for attempt in $(seq 1 "$max_attempts"); do
+    sleep "$sleep_interval"
+    local elapsed=$((attempt * sleep_interval))
+
+    if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
+      echo "⚠️  [$label] Attempt $attempt/$max_attempts (${elapsed}s): Service is NOT active (crashed or exited)!"
+      return 1
+    fi
+
+    for path in "/actuator/health" "/api/actuator/health"; do
+      local resp
+      resp=$(curl -s --max-time 3 -w "\n%{http_code}" "http://localhost:${PORT}${path}" 2>/dev/null || true)
+      local code
+      code=$(printf '%s\n' "$resp" | tail -n 1)
+      local body
+      body=$(printf '%s\n' "$resp" | sed '$d')
+
+      if [ "$code" = "200" ] && printf '%s' "$body" | grep -qE '"status"[[:space:]]*:[[:space:]]*"UP"'; then
+        echo "✅ [$label] Attempt $attempt/$MAX_ATTEMPTS (${elapsed}s): ${path} returned HTTP 200 status=UP!"
+        return 0
+      fi
+    done
+
+    if [ $((attempt % 5)) -eq 0 ]; then
+      echo "   [$label] Waiting for /actuator/health UP... (${elapsed}s elapsed)"
+    fi
+  done
+
+  return 1
+}
+
+validate_prod_env() {
+  if [ ! -f "$ENV_FILE" ]; then
+    echo "❌ ERROR: Required environment file $ENV_FILE does not exist!"
+    exit 1
+  fi
+
+  # shellcheck disable=SC1090
+  set -a && source "$ENV_FILE" && set +a
+
+  local required_vars=("JASYPT_ENCRYPTOR_PASSWORD" "JWT_SECRET" "APP_AUDIT_HMAC_SECRET")
+  for var_name in "${required_vars[@]}"; do
+    local val="${!var_name:-}"
+    if [ -z "$val" ] || [[ "$val" == REPLACE_WITH_* ]] || [[ "$val" == YOUR_* ]]; then
+      echo "❌ ERROR: Required secret '$var_name' in $ENV_FILE is missing or still a placeholder!"
+      exit 1
+    fi
+  done
+
+  if [ "${#JWT_SECRET}" -lt 32 ]; then
+    echo "❌ ERROR: JWT_SECRET must be at least 32 characters."
+    exit 1
+  fi
+  if [ "${#APP_AUDIT_HMAC_SECRET}" -lt 32 ]; then
+    echo "❌ ERROR: APP_AUDIT_HMAC_SECRET must be at least 32 characters."
+    exit 1
+  fi
+  if [[ "${S3_ACCESS_KEY:-}" == YOUR_* ]] || [[ "${S3_SECRET_KEY:-}" == YOUR_* ]]; then
+    echo "❌ ERROR: Placeholder S3 credentials found in $ENV_FILE."
+    exit 1
+  fi
+  echo "✅ Production environment file validated ($ENV_FILE)."
+}
 
 echo "=================================================================="
 echo "🚀 Starting Automated Deployment for [$SERVICE_NAME] ($ENV_TYPE)"
@@ -50,10 +119,11 @@ echo "📦 Candidate JAR found: $CANDIDATE_JAR ($(du -h "$CANDIDATE_JAR" | cut -
 # 2. Ensure target and log directories exist
 sudo mkdir -p "$APP_DIR" "$BACKUP_DIR" "$LOG_DIR/archive"
 
-# 3. Check environment file
-if [ ! -f "$ENV_FILE" ]; then
-  echo "⚠️ WARNING: Environment file $ENV_FILE does not exist!"
-  echo "Ensure JASYPT_ENCRYPTOR_PASSWORD and required credentials are set."
+# 3. Validate environment file
+if [ "$ENV_TYPE" = "prod" ]; then
+  validate_prod_env
+elif [ ! -f "$ENV_FILE" ]; then
+  echo "⚠️  WARNING: Environment file $ENV_FILE does not exist!"
 fi
 
 # 4. Ensure Redis is running (required for distributed token blacklist)
@@ -69,70 +139,39 @@ if ! sudo systemctl is-active --quiet redis-server; then
 fi
 echo "✅ Redis is active."
 
-# 5. Backup existing working JAR
+# 5. Pre-deployment DB snapshot hook (prod)
+if [ "$ENV_TYPE" = "prod" ] && [ -x "$BACKUP_SCRIPT" ]; then
+  echo "🗄️  Running pre-deployment PostgreSQL backup..."
+  if ! sudo "$BACKUP_SCRIPT" "pre-deploy"; then
+    echo "❌ ERROR: Pre-deployment PostgreSQL backup failed! Aborting deployment."
+    exit 1
+  fi
+fi
+
+# 6. Backup existing working JAR
 if [ -f "$ACTIVE_JAR" ]; then
   echo "💾 Backing up active working JAR to $BACKUP_PREV..."
   sudo cp -p "$ACTIVE_JAR" "$BACKUP_PREV"
-  # Also store a timestamped copy in backups/ (keep last 5)
   TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
   sudo cp -p "$ACTIVE_JAR" "$BACKUP_DIR/manacommunity-${TIMESTAMP}.jar"
-  # Prune older backups keeping only the 5 most recent
   sudo find "$BACKUP_DIR" -type f -name "manacommunity-*.jar" | sort -r | tail -n +6 | xargs -r sudo rm -f
 else
-  echo "ℹ️ No existing active JAR found at $ACTIVE_JAR (first deployment)."
+  echo "ℹ️  No existing active JAR found at $ACTIVE_JAR (first deployment)."
 fi
 
-# 6. Deploy new candidate JAR
+# 7. Deploy new candidate JAR
 echo "📥 Deploying candidate JAR to $ACTIVE_JAR..."
 sudo cp "$CANDIDATE_JAR" "$ACTIVE_JAR"
 sudo chmod 755 "$ACTIVE_JAR"
 
-# 7. Restart the service
+# 8. Restart service & verify strict HTTP 200 status=UP health
 echo "🔄 Reloading systemd and restarting $SERVICE_NAME..."
 sudo systemctl daemon-reload
 sudo systemctl restart "$SERVICE_NAME"
 
-# 8. Health Verification Loop
-# Checks systemd service state and Actuator health endpoint.
-# 180s -> 300s -> 420s all hit the boundary as the modular monolith grew
-# (the 420s run logged SimpleBrokerMessageHandler Started milliseconds
-# before cutoff). Give generous 720s headroom while still failing fast in
-# 3s if systemd exits/crashes.
 echo "⏳ Monitoring startup and health (timeout: 720s)..."
 MAX_ATTEMPTS=240
-SLEEP_INTERVAL=3
-IS_HEALTHY=false
-
-for attempt in $(seq 1 $MAX_ATTEMPTS); do
-  sleep $SLEEP_INTERVAL
-  ELAPSED=$((attempt * SLEEP_INTERVAL))
-
-  # Check if systemd process died or entered failed state
-  if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-    echo "⚠️ Attempt $attempt/$MAX_ATTEMPTS (${ELAPSED}s): Service is NOT active (crashed or failed to start)!"
-    break
-  fi
-
-  # Probe Spring Actuator health endpoint directly on port
-  HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://localhost:${PORT}/actuator/health" 2>/dev/null || true)
-  if [ "$HTTP_STATUS" != "200" ] && [ "$HTTP_STATUS" != "401" ] && [ "$HTTP_STATUS" != "403" ]; then
-    # Fallback probe via context-prefixed path
-    HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 2 "http://localhost:${PORT}/api/actuator/health" 2>/dev/null || true)
-  fi
-
-  if [ "$HTTP_STATUS" = "200" ] || [ "$HTTP_STATUS" = "401" ] || [ "$HTTP_STATUS" = "403" ]; then
-    echo "✅ Attempt $attempt/$MAX_ATTEMPTS (${ELAPSED}s): Service is healthy and responding (HTTP $HTTP_STATUS)!"
-    IS_HEALTHY=true
-    break
-  fi
-
-  if [ $((attempt % 5)) -eq 0 ]; then
-    echo "   Still waiting for application to initialize... (${ELAPSED}s elapsed)"
-  fi
-done
-
-# 9. Post-verification Evaluation & Auto-Rollback
-if [ "$IS_HEALTHY" = true ]; then
+if verify_health_loop "$MAX_ATTEMPTS" 3 "CANDIDATE"; then
   echo "=================================================================="
   echo "🎉 SUCCESS: Service [$SERVICE_NAME] is ACTIVE and HEALTHY!"
   echo "=================================================================="
@@ -161,17 +200,17 @@ else
     sudo cp -p "$BACKUP_PREV" "$ACTIVE_JAR"
     sudo systemctl daemon-reload
     sudo systemctl restart "$SERVICE_NAME"
-    sleep 10
 
-    if sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-      echo "✅ ROLLBACK COMPLETE: Service [$SERVICE_NAME] successfully restored to previous stable build!"
-      echo "   The application is ONLINE and healthy on the fallback version."
+    echo "⏳ Verifying rolled-back build health (timeout: 300s)..."
+    MAX_ATTEMPTS=100
+    if verify_health_loop "$MAX_ATTEMPTS" 3 "ROLLBACK"; then
+      echo "✅ ROLLBACK COMPLETE: Service [$SERVICE_NAME] restored and reporting HTTP 200 status=UP!"
     else
-      echo "❌ CRITICAL: Rollback failed to restore previous version!"
+      echo "❌ CRITICAL: Rollback failed HTTP 200 health verification!"
       sudo systemctl status "$SERVICE_NAME" --no-pager || true
     fi
   else
-    echo "⚠️ ROLLBACK SKIPPED: No previous backup JAR ($BACKUP_PREV) was found."
+    echo "⚠️  ROLLBACK SKIPPED: No previous backup JAR ($BACKUP_PREV) was found."
   fi
 
   echo ""

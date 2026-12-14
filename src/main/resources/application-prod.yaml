@@ -64,7 +64,7 @@ spring:
   flyway:
     enabled: true
     clean-disabled: true
-    out-of-order: true
+    out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:false}
     validate-on-migrate: true
 
 server:
@@ -78,13 +78,13 @@ app:
     key-store-path: ${APP_RSA_KEY_STORE_PATH:}
   flyway:
     repair-on-startup: ${APP_FLYWAY_REPAIR_ON_STARTUP:false}
-    out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:true}
+    out-of-order: ${APP_FLYWAY_OUT_OF_ORDER:false}
   # AI/Ollama integration — temporarily OFF (no Ollama server on the EC2 host).
   # Set AI_ENABLED=true only once a reachable Ollama endpoint is configured.
   ai:
     enabled: ${AI_ENABLED:false}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://dev.manacommunityhub.com,https://prod.manacommunityhub.com,http://localhost:5173,http://localhost:3000}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://prod.manacommunityhub.com}
   security:
     rate-limit:
       trust-forwarded-header: ${RATE_LIMIT_TRUST_XFF:true}
@@ -116,16 +116,16 @@ app:
     s3:
       bucket: ${S3_BUCKET:manacommunity}
       region: ${S3_REGION:ap-south-1}
-      access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
-      secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
 
   # ── Centralized Media Service (S3-backed for Lightsail Prod) ────────────
   media:
     s3:
       bucket: ${MEDIA_S3_BUCKET:manacommunity}
       region: ${MEDIA_S3_REGION:ap-south-1}
-      access-key: ${S3_ACCESS_KEY:YOUR_AWS_ACCESS_KEY}
-      secret-key: ${S3_SECRET_KEY:YOUR_AWS_SECRET_KEY}
+      access-key: ${S3_ACCESS_KEY:}
+      secret-key: ${S3_SECRET_KEY:}
       presigned-put-expiry-minutes: ${MEDIA_PRESIGNED_EXPIRY:15}
       presigned-get-expiry-minutes: ${MEDIA_DOWNLOAD_EXPIRY:60}
       # ── S3 key path patterns (defined in MediaKeyGenerator.java) ──────────

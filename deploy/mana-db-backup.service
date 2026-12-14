@@ -1,0 +1,10 @@
+[Unit]
+Description=Mana Community Scheduled PostgreSQL Backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mana-community/scripts/backup-postgres.sh nightly
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mana-db-backup

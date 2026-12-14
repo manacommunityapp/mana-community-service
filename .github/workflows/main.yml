@@ -1,11 +1,8 @@
-name: Backend Deployment
+name: Backend Deployment (Legacy Host - Manual Only)
 
+# Canonical automated production deployments on push to `main` are handled by prod.yml.
+# Retain workflow_dispatch only for targeted emergency/manual deploys to legacy LIGHTSAIL_HOST.
 on:
-  push:
-    branches:
-      - main
-    paths-ignore:
-      - "services/**"
   workflow_dispatch:
 
 concurrency:
