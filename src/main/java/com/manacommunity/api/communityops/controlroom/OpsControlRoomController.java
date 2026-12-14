@@ -1,5 +1,7 @@
 package com.manacommunity.api.communityops.controlroom;
 
+import com.manacommunity.api.constants.StaffAccess;
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -15,11 +17,13 @@ public class OpsControlRoomController {
     private final RwaReportService reportService;
 
     @GetMapping("/control-room/summary")
+    @PreAuthorize(StaffAccess.SECURITY_DESK)
     public ResponseEntity<OpsControlRoomSummary> summary(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(controlRoomService.getSummary(principal.getCommunityId()));
     }
 
     @GetMapping("/reports/monthly")
+    @PreAuthorize(StaffAccess.MANAGEMENT)
     public ResponseEntity<RwaMonthlyReport> monthlyReport(
             @RequestParam int year,
             @RequestParam int month,
