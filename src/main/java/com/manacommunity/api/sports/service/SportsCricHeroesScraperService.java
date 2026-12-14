@@ -243,10 +243,16 @@ public class SportsCricHeroesScraperService {
         // ── Bio ──────────────────────────────────────────────────────────
         String name = doc.select("h1.player-name, .profile-name, .user-name").text();
         if (name.isBlank()) {
-            name = doc.title()
+            String titleName = doc.title()
                     .replaceAll("(?i)- CricHeroes.*", "")
                     .replaceAll("(?i)Player Profile.*", "")
                     .trim();
+            if (!titleName.toLowerCase(Locale.ROOT).contains("free cricket scoring")) {
+                name = titleName;
+            }
+        }
+        if (name.isBlank()) {
+            name = extractNameFromSlug(canonicalUrl);
         }
         if (name.isBlank()) name = "CricHeroes Player";
 
@@ -344,6 +350,23 @@ public class SportsCricHeroesScraperService {
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private String extractNameFromSlug(String url) {
+        if (url == null) return "";
+        Matcher m = Pattern.compile("/player-profile/\\d+/([^/?#]+)").matcher(url);
+        if (!m.find()) return "";
+        String slug = m.group(1).replace('-', ' ').trim();
+        if (slug.isBlank()) return "";
+        String[] words = slug.split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String w : words) {
+            if (w.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(Character.toUpperCase(w.charAt(0)));
+            if (w.length() > 1) sb.append(w.substring(1).toLowerCase(Locale.ROOT));
+        }
+        return sb.toString();
+    }
 
     private int extractInt(Document doc, String label, int defaultVal) {
         try {
