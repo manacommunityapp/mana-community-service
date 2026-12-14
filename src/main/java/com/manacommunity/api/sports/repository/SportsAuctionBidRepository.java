@@ -18,8 +18,12 @@ public interface SportsAuctionBidRepository extends JpaRepository<SportsAuctionB
     @Query("SELECT MAX(b.bidAmount) FROM SportsAuctionBid b WHERE b.player.id = :pid")
     Optional<Long> findMaxBidForPlayer(@Param("pid") Long playerId);
 
-    /** Full bid history for a player, newest first */
-    List<SportsAuctionBid> findByPlayerIdOrderByBidAtDesc(Long playerId);
+    /**
+     * Full bid history for a player, newest first. The team comes with it, because its name is
+     * read after the query's session has closed.
+     */
+    @Query("SELECT b FROM SportsAuctionBid b LEFT JOIN FETCH b.team WHERE b.player.id = :pid ORDER BY b.bidAt DESC")
+    List<SportsAuctionBid> findByPlayerIdOrderByBidAtDesc(@Param("pid") Long playerId);
 
     /** Last bid entry — tells us which team currently leads */
     @Query("SELECT b FROM SportsAuctionBid b WHERE b.player.id = :pid ORDER BY b.bidAmount DESC")
