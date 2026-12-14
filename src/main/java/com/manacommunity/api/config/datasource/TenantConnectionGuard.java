@@ -38,12 +38,8 @@ public class TenantConnectionGuard {
     public boolean tryAcquire(Long communityId, long waitMillis) {
         if (communityId == null) return true;
         int poolMax = getPoolMax();
-        int wanted = Math.max(minimumTenantConcurrentRequests,
+        int tenantMax = Math.max(minimumTenantConcurrentRequests,
                 (int) Math.ceil(poolMax * TENANT_POOL_THRESHOLD));
-        // Never let in more than the pool can serve at once, and keep some connections back for
-        // signing in and background work. Requests beyond that only queue for a connection.
-        int reserve = Math.max(2, poolMax / 5);
-        int tenantMax = Math.min(wanted, Math.max(1, poolMax - reserve));
 
         AtomicInteger counter = inflightPerTenant.computeIfAbsent(communityId, k -> new AtomicInteger(0));
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, waitMillis));
