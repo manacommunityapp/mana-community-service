@@ -29,7 +29,9 @@ public class TenantRateLimitFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = request.getRequestURI();
-        return uri != null && (uri.startsWith("/actuator/health") || uri.startsWith("/actuator/info"));
+        // Signing in and reading your own profile stay open when a community is busy.
+        return uri != null && (uri.startsWith("/actuator/health") || uri.startsWith("/actuator/info")
+                || uri.startsWith("/api/auth/") || uri.equals("/api/users/me") || uri.equals("/api/profile"));
     }
 
     @Override

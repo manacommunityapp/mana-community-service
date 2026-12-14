@@ -7,6 +7,11 @@ logging:
     name: logs/mana-service.log
 
 mana:
+  tenant:
+    rate-limit:
+      # Requests one community may make in a minute. A society watching a live auction makes
+      # thousands; each signed-in person has their own, much lower limit.
+      default-per-minute: ${MANA_TENANT_RATE_LIMIT_PER_MINUTE:30000}
   business:
     # Set to the contracted payout SLA in calendar days. Zero leaves overdue counts unavailable.
     vendor-settlement-sla-days: ${MANA_BUSINESS_VENDOR_SETTLEMENT_SLA_DAYS:0}

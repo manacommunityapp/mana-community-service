@@ -154,8 +154,16 @@ public class UserController {
             }
         }
         final Long finalCommId = targetCommunityId;
-        return ResponseEntity.ok(appUserRepo.findByCommunityId(finalCommId)
-                .stream().map(u -> toUserResponse(u, isAdmin || loggedInUser.getId().equals(u.getId()))).toList());
+        java.util.List<AppUser> members = appUserRepo.findByCommunityId(finalCommId);
+        // A community can have thousands of members, so nothing here may query once per member.
+        var privacy = isAdmin
+                ? java.util.Map.<Long, com.manacommunity.api.privacy.dto.UserPrivacySettingsDto>of()
+                : userPrivacySettingsService.getSettingsFor(members.stream().map(AppUser::getId).toList());
+        return ResponseEntity.ok(members.stream().map(u -> {
+            boolean self = loggedInUser.getId().equals(u.getId());
+            // What someone may do is only filled in for the caller; a directory has no use for it.
+            return toUserResponse(u, isAdmin || self, privacy.get(u.getId()), self);
+        }).toList());
     }
 
     @GetMapping("/community/{communityId}/summary")
@@ -337,6 +345,12 @@ public class UserController {
     }
 
     private UserResponse toUserResponse(AppUser u, boolean isSelfOrAdmin) {
+        return toUserResponse(u, isSelfOrAdmin, null, true);
+    }
+
+    private UserResponse toUserResponse(AppUser u, boolean isSelfOrAdmin,
+                                        com.manacommunity.api.privacy.dto.UserPrivacySettingsDto knownPrivacy,
+                                        boolean withAccess) {
         String phone = u.getPhone();
         String email = u.getEmail();
         java.time.LocalDate dob = u.getDateOfBirth();
@@ -347,7 +361,7 @@ public class UserController {
             // Consult the target user's own privacy preferences.
             // If the target user has opted in to sharing their phone/email with neighbours,
             // show it unmasked. Otherwise apply PII masking regardless of caller role.
-            var privacySettings = userPrivacySettingsService.getSettings(u.getId());
+            var privacySettings = knownPrivacy != null ? knownPrivacy : userPrivacySettingsService.getSettings(u.getId());
             if (!Boolean.TRUE.equals(privacySettings.getShowPhoneToNeighbours())) {
                 phone = piiMaskingService.maskPhone(phone);
             }
@@ -411,9 +425,9 @@ public class UserController {
                 .occupancyStatus(u.getOccupancyStatus())
                 .residentType(u.getResidentType())
                 .userType(u.getOccupancyStatus() != null ? u.getOccupancyStatus() : "Owner")
-                .permissions(getPermissionsForUser(u))
-                .enabledModules(getEnabledModules(u, resolvedCommunityId))
-                .menuPermissions(getMenuPermissions(u, resolvedCommunityId))
+                .permissions(withAccess ? getPermissionsForUser(u) : java.util.List.of())
+                .enabledModules(withAccess ? getEnabledModules(u, resolvedCommunityId) : java.util.List.of())
+                .menuPermissions(withAccess ? getMenuPermissions(u, resolvedCommunityId) : java.util.List.of())
                 .roleChangedAt(u.getRoleChangedAt())
                 .roleChangedBy(u.getRoleChangedBy())
                 .createdAt(u.getCreatedAt())
