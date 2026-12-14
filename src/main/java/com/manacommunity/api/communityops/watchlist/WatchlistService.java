@@ -32,8 +32,13 @@ public class WatchlistService {
     }
 
     @Transactional
-    public void deactivate(Long id, Long adminId) {
+    /** @param communityId the caller's community, or null for a super admin */
+    public void deactivate(Long id, Long adminId, Long communityId) {
         repo.findById(id).ifPresent(e -> {
+            if (communityId != null && !communityId.equals(e.getCommunityId())) {
+                throw new org.springframework.security.access.AccessDeniedException(
+                        "That entry belongs to another community");
+            }
             e.setActive(false);
             repo.save(e);
         });

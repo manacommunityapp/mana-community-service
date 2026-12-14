@@ -29,6 +29,9 @@ import java.time.LocalDateTime;
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public class AuthRateLimitFilter extends OncePerRequestFilter {
 
+    private static final int MAX_PEEK_BYTES = 8 * 1024;
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
     private final boolean enabled;
     private final boolean bypassLocalhost;
     private final boolean trustForwardedHeader;
@@ -66,10 +69,20 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
             return;
         }
 
-        // Extract account key from request body hint (email in param) or fall back to IP
-        String accountKey = resolveAccountKey(request, clientIp);
-        RateLimitResult result = rateLimitService.check(clientIp, accountKey, type);
-
+        RateLimitResult result;
+        if (type == RateLimitType.LOGIN) {
+            // Attempts are counted against the account being signed into, so people sharing an
+            // address do not use up each other's. The address keeps a much higher ceiling.
+            RepeatableBodyRequest repeatable = new RepeatableBodyRequest(request, MAX_PEEK_BYTES);
+            request = repeatable;
+            String account = accountIn(repeatable.head());
+            result = rateLimitService.checkIpLimit(clientIp, RateLimitType.LOGIN_ADDRESS);
+            if (result.allowed()) {
+                result = rateLimitService.checkAccountLimit(account != null ? account : clientIp, type);
+            }
+        } else {
+            result = rateLimitService.check(clientIp, resolveAccountKey(request, clientIp), type);
+        }
         if (!result.allowed()) {
             long retryAfter = result.resetAtEpochSecond() - System.currentTimeMillis() / 1000;
             long backoff = Math.max(1, retryAfter);
@@ -87,6 +100,22 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         if (uri.equals("/api/auth/forgot-password")) return RateLimitType.PASSWORD_RESET;
         if (uri.equals("/api/auth/send-signup-otp") || uri.equals("/api/auth/verify-signup-otp")
                 || uri.startsWith("/api/otp/")) return RateLimitType.OTP;
+        return null;
+    }
+
+    /** The account named in a sign-in body, or null when there is none to read. */
+    private static String accountIn(byte[] body) {
+        try {
+            var json = JSON.readTree(body);
+            for (String field : new String[] {"identifier", "email", "phone"}) {
+                String value = json.path(field).asText("").trim().toLowerCase();
+                if (!value.isEmpty()) {
+                    return value.length() > 120 ? value.substring(0, 120) : value;
+                }
+            }
+        } catch (IOException notJson) {
+            // Counted against the address instead.
+        }
         return null;
     }
 

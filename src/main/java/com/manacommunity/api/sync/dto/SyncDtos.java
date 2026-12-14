@@ -192,6 +192,7 @@ public class SyncDtos {
         private Long rosterVersion;
         private Long serverEpochMs;
         private Long expiresAtEpochMs;
+        private Integer signatureVersion;
         private String bundleSignature;
         private List<SignedPreAuthEntryDto> entries;
         private List<String> revokedPassCodes;

@@ -35,6 +35,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Handles offline gate tablet enrollment, signed pre-authorized morning-rush roster generation,
@@ -131,8 +132,8 @@ public class GateOfflineSecurityService {
                     .flatOrStop(dp.getFlatNumber())
                     .vehicleOrBusRef(dp.getVehicleNumber())
                     .status(dp.getStatus().name())
-                    .validFrom(dp.getValidFrom().toString())
-                    .validUntil(dp.getValidUntil().toString())
+                    .validFrom(dp.getValidFrom() != null ? dp.getValidFrom().toString() : null)
+                    .validUntil(dp.getValidUntil() != null ? dp.getValidUntil().toString() : null)
                     .singleUse(dp.getPassType() == PassType.DELIVERY || dp.getPassType() == PassType.GUEST)
                     .build());
         }
@@ -155,8 +156,8 @@ public class GateOfflineSecurityService {
 
         long serverEpochMs = now.toEpochMilli();
         long expiresAtEpochMs = serverEpochMs + 4 * 60 * 60 * 1000L; // 4-hour morning/evening rush window
-        String canonical = communityId + "|" + device.getDeviceId() + "|" + device.getRosterVersion()
-                + "|" + serverEpochMs + "|" + entries.size() + "|" + revokedCodes.size();
+        String canonical = buildRosterCanonicalV2(
+                communityId, device.getDeviceId(), device.getRosterVersion(), serverEpochMs, entries, revokedCodes);
         String sig = hmacSha256(device.getSigningSecret(), canonical);
 
         return SignedGateRosterBundle.builder()
@@ -167,10 +168,43 @@ public class GateOfflineSecurityService {
                 .rosterVersion(device.getRosterVersion())
                 .serverEpochMs(serverEpochMs)
                 .expiresAtEpochMs(expiresAtEpochMs)
+                .signatureVersion(2)
                 .bundleSignature(sig)
                 .entries(entries)
                 .revokedPassCodes(revokedCodes)
                 .build();
+    }
+
+    /**
+     * Builds the v2 canonical payload binding the HMAC signature to every roster entry field
+     * and sorted revoked pass codes so tampered offline bundles fail device verification.
+     */
+    public static String buildRosterCanonicalV2(
+            Long communityId,
+            String deviceId,
+            Long rosterVersion,
+            long serverEpochMs,
+            List<SignedPreAuthEntryDto> entries,
+            List<String> revokedCodes) {
+        String base = communityId + "|" + Objects.toString(deviceId, "") + "|" + rosterVersion + "|" + serverEpochMs;
+        String entriesCanonical = (entries == null ? List.<SignedPreAuthEntryDto>of() : entries).stream()
+                .map(e -> String.join("~",
+                        e.getEntityType() != null ? e.getEntityType().name() : "",
+                        e.getEntityId() != null ? String.valueOf(e.getEntityId()) : "",
+                        Objects.toString(e.getPassCode(), ""),
+                        Objects.toString(e.getSubjectName(), ""),
+                        Objects.toString(e.getFlatOrStop(), ""),
+                        Objects.toString(e.getVehicleOrBusRef(), ""),
+                        Objects.toString(e.getStatus(), ""),
+                        Objects.toString(e.getValidFrom(), ""),
+                        Objects.toString(e.getValidUntil(), ""),
+                        e.isSingleUse() ? "1" : "0"))
+                .collect(Collectors.joining(";"));
+        String revokedCanonical = (revokedCodes == null ? List.<String>of() : revokedCodes).stream()
+                .filter(Objects::nonNull)
+                .sorted()
+                .collect(Collectors.joining(","));
+        return base + "|" + entriesCanonical + "|" + revokedCanonical;
     }
 
     public boolean verifyDeviceEnvelopeSignature(GateOfflineDevice device, ClientMutationItem item) {

@@ -19,6 +19,14 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
 
     Optional<PaymentOrder> findByIdempotencyKey(String idempotencyKey);
 
+    Optional<PaymentOrder> findFirstByCommunityIdAndPayerUserIdAndReferenceTypeAndReferenceIdAndGatewayAndStatusInOrderByIdDesc(
+            Long communityId,
+            Long payerUserId,
+            PaymentReferenceType referenceType,
+            Long referenceId,
+            PaymentGateway gateway,
+            java.util.Collection<PaymentOrderStatus> statuses);
+
     Optional<PaymentOrder> findByGatewayAndGatewayOrderId(PaymentGateway gateway, String gatewayOrderId);
 
     boolean existsByIdempotencyKey(String idempotencyKey);

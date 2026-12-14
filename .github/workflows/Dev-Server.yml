@@ -67,7 +67,7 @@ jobs:
           host: ${{ secrets.DEV_LIGHTSAIL_HOST }}
           username: ${{ secrets.DEV_LIGHTSAIL_USER }}
           key: ${{ secrets.DEV_LIGHTSAIL_SSH_KEY }}
-          source: "deploy/backend-dev.service,deploy/deploy-backend.sh"
+          source: "deploy/backend-dev.service,deploy/deploy-backend.sh,deploy/ensure-nginx-capacity.sh"
           target: "/tmp/dev"
 
       - name: Deploy Dev Application with Auto-Rollback
@@ -94,6 +94,33 @@ jobs:
               echo "nginx dev-api route already configured — skipping"
             fi
 
+            # The web app connects to /ws. Without this block nginx answers it with the web page,
+            # and nothing updates live.
+            SITE=/etc/nginx/sites-enabled/default
+            if ! sudo grep -qE 'location /ws[[:space:]]*\{' "$SITE"; then
+              sudo cp "$SITE" /tmp/nginx-default.bak
+              WS_BLOCK='    location /ws {
+                    proxy_pass http://127.0.0.1:8082;
+                    proxy_http_version 1.1;
+                    proxy_set_header Upgrade $http_upgrade;
+                    proxy_set_header Connection "upgrade";
+                    proxy_set_header Host $host;
+                    proxy_set_header X-Real-IP $remote_addr;
+                    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                    proxy_set_header X-Forwarded-Proto $scheme;
+                    proxy_read_timeout 3600s;
+                }
+            '
+              sudo awk -v block="$WS_BLOCK" '/location \/api\/[[:space:]]*\{/ { print block } { print }' "$SITE" > /tmp/nginx-default.new
+              sudo cp /tmp/nginx-default.new "$SITE"
+              if sudo nginx -t; then
+                sudo systemctl reload nginx
+              else
+                echo "WARNING: /ws block rejected by nginx - restoring the previous config"
+                sudo cp /tmp/nginx-default.bak "$SITE"
+              fi
+            fi
+
             # Create env file if it doesn't exist
             if [ ! -f /etc/mana-community/env ]; then
               echo "WARNING: /etc/mana-community/env not found!"
@@ -101,6 +128,7 @@ jobs:
             fi
 
             # Make deploy script executable and execute safe deployment with auto-rollback
+            sudo bash /tmp/dev/deploy/ensure-nginx-capacity.sh
             chmod +x /tmp/dev/deploy/deploy-backend.sh
             sudo /tmp/dev/deploy/deploy-backend.sh dev "/tmp/dev/target/*.jar"
             DEPLOY_STATUS=$?

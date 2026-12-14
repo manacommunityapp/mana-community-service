@@ -11,6 +11,7 @@ import java.util.Optional;
 
 @Repository
 public interface FamilyMemberRepository extends JpaRepository<FamilyMember, Long> {
+    List<FamilyMember> findByUserIdAndStatusNot(Long userId, String status);
     List<FamilyMember> findByUserIdOrderByCreatedAtAsc(Long userId);
     List<FamilyMember> findByCommunityIdOrderByCreatedAtAsc(Long communityId);
     List<FamilyMember> findByUserIdAndNameIgnoreCase(Long userId, String name);
