@@ -19,7 +19,7 @@ public class TenantConnectionGuard {
 
     private static final double TENANT_POOL_THRESHOLD = 0.30;
 
-    @Value("${mana.capacity.tenant-min-concurrent-requests:16}")
+    @Value("${mana.capacity.tenant-min-concurrent-requests:40}")
     private int minimumTenantConcurrentRequests;
 
     private final ConcurrentHashMap<Long, AtomicInteger> inflightPerTenant = new ConcurrentHashMap<>();

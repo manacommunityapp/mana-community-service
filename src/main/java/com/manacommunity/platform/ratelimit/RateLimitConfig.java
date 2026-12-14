@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 public class RateLimitConfig {
 
     private EndpointLimit login         = new EndpointLimit(5,   60);
+    /** All sign-ins from one address. A whole society can share one Wi-Fi address. */
+    private EndpointLimit loginAddress  = new EndpointLimit(120, 60);
     private EndpointLimit otp           = new EndpointLimit(3,   300);
     private EndpointLimit passwordReset = new EndpointLimit(3,   3600);
     private EndpointLimit registration  = new EndpointLimit(10,  3600);
@@ -17,6 +19,7 @@ public class RateLimitConfig {
     public EndpointLimit forType(RateLimitType type) {
         return switch (type) {
             case LOGIN          -> login;
+            case LOGIN_ADDRESS  -> loginAddress;
             case OTP            -> otp;
             case PASSWORD_RESET -> passwordReset;
             case REGISTRATION   -> registration;
@@ -27,6 +30,8 @@ public class RateLimitConfig {
 
     public EndpointLimit getLogin()         { return login; }
     public void setLogin(EndpointLimit v)   { this.login = v; }
+    public EndpointLimit getLoginAddress()  { return loginAddress; }
+    public void setLoginAddress(EndpointLimit v) { this.loginAddress = v; }
     public EndpointLimit getOtp()           { return otp; }
     public void setOtp(EndpointLimit v)     { this.otp = v; }
     public EndpointLimit getPasswordReset() { return passwordReset; }

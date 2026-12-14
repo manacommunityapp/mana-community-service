@@ -69,7 +69,7 @@ jobs:
           host: ${{ secrets.PROD_LIGHTSAIL_HOST }}
           username: ${{ secrets.PROD_LIGHTSAIL_USER }}
           key: ${{ secrets.PROD_LIGHTSAIL_SSH_KEY }}
-          source: "deploy/backend.service,deploy/deploy-backend.sh,deploy/ensure-ws-proxy.sh"
+          source: "deploy/backend.service,deploy/deploy-backend.sh,deploy/ensure-ws-proxy.sh,deploy/ensure-nginx-capacity.sh"
           target: "/tmp"
 
       - name: Deploy Application with Auto-Rollback
@@ -84,6 +84,7 @@ jobs:
             sudo systemctl daemon-reload
             sudo systemctl enable backend
             sudo bash /tmp/deploy/ensure-ws-proxy.sh manacommunityhub.com 8081
+            sudo bash /tmp/deploy/ensure-nginx-capacity.sh
             chmod +x /tmp/deploy/deploy-backend.sh
             sudo /tmp/deploy/deploy-backend.sh prod "/tmp/target/*.jar"
             DEPLOY_STATUS=$?
