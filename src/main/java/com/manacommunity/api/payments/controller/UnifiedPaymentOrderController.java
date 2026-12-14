@@ -70,10 +70,17 @@ public class UnifiedPaymentOrderController {
 
     // ─── Create ──────────────────────────────────────────────────────────────────
 
+    public ResponseEntity<UnifiedPaymentOrderResponse> createOrder(
+            CreatePaymentOrderRequest request,
+            UserPrincipal principal) {
+        return createOrder(request, null, principal);
+    }
+
     @Operation(summary = "Create a payment order before launching PG SDK")
     @PostMapping
     public ResponseEntity<UnifiedPaymentOrderResponse> createOrder(
             @Valid @RequestBody CreatePaymentOrderRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyHeader,
             @AuthenticationPrincipal UserPrincipal principal) {
 
         // Community isolation: reject cross-community order creation
@@ -98,9 +105,29 @@ public class UnifiedPaymentOrderController {
                     "Payments of type " + type + " cannot be raised here: no price is held for them");
         }
 
-        // Auto-generate idempotency key if caller omitted it. Supplied keys are kept per member.
-        String key = request.getIdempotencyKey() == null || request.getIdempotencyKey().isBlank()
-                ? UUID.randomUUID().toString() : request.getIdempotencyKey().trim();
+        // Prefer body idempotencyKey, then Idempotency-Key header.
+        String suppliedKey = (request.getIdempotencyKey() != null && !request.getIdempotencyKey().isBlank())
+                ? request.getIdempotencyKey().trim()
+                : (idempotencyHeader != null && !idempotencyHeader.isBlank() ? idempotencyHeader.trim() : null);
+
+        // If the client omitted both keys on a single-payable entity, reuse any live in-progress order
+        // so double-taps or network retries cannot spawn duplicate gateway orders.
+        if (suppliedKey == null && type != PaymentReferenceType.MAINTENANCE_BILL && request.getGateway() != null) {
+            var activeExisting = orderRepository
+                    .findFirstByCommunityIdAndPayerUserIdAndReferenceTypeAndReferenceIdAndGatewayAndStatusInOrderByIdDesc(
+                            principal.getCommunityId(),
+                            principal.getUserId(),
+                            type,
+                            request.getReferenceId(),
+                            request.getGateway(),
+                            List.of(PaymentOrderStatus.INITIATED, PaymentOrderStatus.PENDING))
+                    .orElse(null);
+            if (activeExisting != null) {
+                return ResponseEntity.status(HttpStatus.CREATED).body(resolveCheckoutResponse(activeExisting, principal));
+            }
+        }
+
+        String key = suppliedKey != null ? suppliedKey : UUID.randomUUID().toString();
         key = "u" + principal.getUserId() + "-" + key;
         request.setIdempotencyKey(key.length() <= 128 ? key
                 : "u" + principal.getUserId() + "-" + UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
@@ -109,6 +136,10 @@ public class UnifiedPaymentOrderController {
         request.setPayerUserId(principal.getUserId());
 
         PaymentOrder order = orderService.createOrder(request);
+        return ResponseEntity.status(HttpStatus.CREATED).body(resolveCheckoutResponse(order, principal));
+    }
+
+    private UnifiedPaymentOrderResponse resolveCheckoutResponse(PaymentOrder order, UserPrincipal principal) {
         UnifiedPaymentOrderResponse response = UnifiedPaymentOrderResponse.from(order);
         if (order.getStatus() == PaymentOrderStatus.INITIATED && order.getGatewayOrderId() == null
                 && (order.getGateway() == PaymentGateway.CASHFREE || order.getGateway() == PaymentGateway.RAZORPAY)) {
@@ -116,7 +147,7 @@ public class UnifiedPaymentOrderController {
         } else if (order.getStatus() == PaymentOrderStatus.PENDING && order.getGatewayOrderId() != null) {
             response = reopenCheckout(order, principal);
         }
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return response;
     }
 
     /**

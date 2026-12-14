@@ -97,6 +97,7 @@ public final class IntercomMatrixDtos {
         private String flatNumber;
         private String visitorName;
         private List<ForkedDeviceDto> devices;
+        private Boolean useRegisteredDevices;
         private String firstDeviceId;
         private String firstDecision; // APPROVE or DENY
         private String secondDeviceId;
@@ -115,5 +116,7 @@ public final class IntercomMatrixDtos {
         private int stillRingingDeviceCount;
         private int missedCallBadgesCreated;
         private long dismissalLatencyMs;
+        private boolean usedRegisteredDevices;
+        private List<ForkedDeviceDto> participantDevices;
     }
 }
