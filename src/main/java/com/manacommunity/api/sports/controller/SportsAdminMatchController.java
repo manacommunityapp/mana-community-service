@@ -45,6 +45,9 @@ public class SportsAdminMatchController {
     private com.manacommunity.api.sports.service.SportsDashboardCacheService dashboardCacheService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsFanPicksService fanPicksService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsMessagePublisher sqsMessagePublisher;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -137,6 +140,9 @@ public class SportsAdminMatchController {
             }
             if (dashboardCacheService != null) {
                 dashboardCacheService.invalidateAll();
+            }
+            if (fanPicksService != null) {
+                fanPicksService.resolvePicksForMatch(matchId);
             }
             if (sqsMessagePublisher != null && sqsProperties != null && match.getStatus() == MatchStatus.COMPLETED) {
                 sqsMessagePublisher.publishAfterCommit(

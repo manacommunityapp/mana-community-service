@@ -115,6 +115,12 @@ public class SportsTournament {
     @Column(name = "registration_status", length = 20)
     private SportsEventStatus registrationStatus;
 
+    @Column(name = "total_prize_pool", precision = 12, scale = 2)
+    private java.math.BigDecimal totalPrizePool;
+
+    @Column(name = "prize_breakdown_json", columnDefinition = "TEXT")
+    private String prizeBreakdownJson;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by_user_id")
     private com.manacommunity.api.user.model.AppUser createdBy;

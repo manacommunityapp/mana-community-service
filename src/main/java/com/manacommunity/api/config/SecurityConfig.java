@@ -309,6 +309,7 @@ public class SecurityConfig { // BUG FIX: was package-private
                 // secure registration form (the registration POST stays authenticated).
                 .requestMatchers("/api/otp/**").permitAll()
                 .requestMatchers("/api/sports/events/by-uuid/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/sports/public/**").permitAll()
                 .requestMatchers("/api/sports/external-forms/public/**", "/api/integrations/google/forms/**").permitAll()
                 // Communities: only the public GET endpoints used by the registration form
                 // (list all communities, filter by type, and per-community public info) are open.
