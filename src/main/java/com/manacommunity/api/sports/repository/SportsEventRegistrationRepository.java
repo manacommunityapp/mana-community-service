@@ -228,6 +228,26 @@ public interface SportsEventRegistrationRepository extends JpaRepository<SportsE
     @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "partner", "familyMember", "familyMember.user", "partnerFamilyMember", "partnerFamilyMember.user"})
     List<SportsEventRegistration> findByEventId(Long eventId);
 
+    @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "familyMember", "familyMember.user"})
+    @org.springframework.data.jpa.repository.Query("""
+        SELECT r FROM SportsEventRegistration r
+        WHERE r.event.id = :eventId
+          AND r.lookingForPartner = true
+          AND r.partner IS NULL
+          AND r.partnerFamilyMember IS NULL
+          AND (r.status IS NULL OR r.status NOT IN (
+              com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.WITHDRAWN,
+              com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.REJECTED
+          ))
+        ORDER BY r.registeredAt ASC
+    """)
+    List<SportsEventRegistration> findOpenPartnerPool(@org.springframework.data.repository.query.Param("eventId") Long eventId);
+
+    /** Row lock used when accepting a pairing so the first acceptance wins. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM SportsEventRegistration r WHERE r.id = :id")
+    Optional<SportsEventRegistration> findByIdForUpdate(@org.springframework.data.repository.query.Param("id") Long id);
+
     @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "partner", "familyMember", "familyMember.user", "partnerFamilyMember", "partnerFamilyMember.user"})
     List<SportsEventRegistration> findByUserId(Long userId);
 

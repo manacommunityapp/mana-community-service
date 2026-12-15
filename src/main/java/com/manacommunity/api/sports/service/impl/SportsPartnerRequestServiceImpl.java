@@ -27,7 +27,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -192,6 +196,39 @@ public class SportsPartnerRequestServiceImpl implements SportsPartnerRequestServ
     @Transactional(readOnly = true)
     public List<SportsPartnerRequest> getRequestsForEvent(Long eventId) {
         return requestRepo.findByEventIdOrderByCreatedAtDesc(eventId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PartnerRequestSummaryView> getRequestSummary(Collection<Long> eventIds) {
+        if (eventIds == null || eventIds.isEmpty()) {
+            return List.of();
+        }
+        // Bucket order: pending, accepted, declined, cancelled, expired.
+        Map<Long, long[]> counts = new HashMap<>();
+        for (Object[] row : requestRepo.countByEventAndStatus(eventIds)) {
+            Long eventId = (Long) row[0];
+            SportsPartnerRequest.PartnerRequestStatus status = (SportsPartnerRequest.PartnerRequestStatus) row[1];
+            long count = ((Number) row[2]).longValue();
+            long[] bucket = counts.computeIfAbsent(eventId, key -> new long[5]);
+            switch (status) {
+                case REQUESTED -> bucket[0] += count;
+                case ACCEPTED -> bucket[1] += count;
+                case DECLINED -> bucket[2] += count;
+                case CANCELLED -> bucket[3] += count;
+                case EXPIRED -> bucket[4] += count;
+            }
+        }
+        return counts.entrySet().stream()
+                .map(entry -> new PartnerRequestSummaryView(
+                        entry.getKey(),
+                        entry.getValue()[0],
+                        entry.getValue()[1],
+                        entry.getValue()[2],
+                        entry.getValue()[3],
+                        entry.getValue()[4]))
+                .sorted(Comparator.comparing(PartnerRequestSummaryView::eventId))
+                .toList();
     }
 
     @Override

@@ -4,12 +4,18 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.service.PermissionCheckService;
+import com.manacommunity.api.sports.model.SportsDirectMessage;
 import com.manacommunity.api.sports.model.SportsDugoutComment;
 import com.manacommunity.api.sports.model.SportsDugoutLike;
 import com.manacommunity.api.sports.model.SportsDugoutPost;
+import com.manacommunity.api.sports.model.SportsMatchmakingProfile;
+import com.manacommunity.api.sports.repository.SportsDirectMessageRepository;
 import com.manacommunity.api.sports.repository.SportsDugoutCommentRepository;
 import com.manacommunity.api.sports.repository.SportsDugoutLikeRepository;
 import com.manacommunity.api.sports.repository.SportsDugoutPostRepository;
+import com.manacommunity.api.sports.repository.SportsMatchmakingProfileRepository;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.user.service.LoggedInUserService.ResolvedUser;
@@ -34,6 +40,9 @@ public class SportsDugoutController {
     private final SportsDugoutPostRepository postRepo;
     private final SportsDugoutCommentRepository commentRepo;
     private final SportsDugoutLikeRepository likeRepo;
+    private final SportsMatchmakingProfileRepository matchmakingRepo;
+    private final SportsDirectMessageRepository dmRepo;
+    private final AppUserRepository userRepo;
     private final LoggedInUserService loggedInUserService;
     private final PermissionCheckService permissionCheckService;
     private final ObjectMapper objectMapper;
@@ -193,6 +202,235 @@ public class SportsDugoutController {
         post.setSharesCount(post.getSharesCount() + 1);
         postRepo.save(post);
         return ResponseEntity.ok(Map.of("shares", post.getSharesCount()));
+    }
+
+    // ── Matchmaking (Find Players) ───────────────────────────────────────────
+
+    @GetMapping("/matchmaking/profiles")
+    public ResponseEntity<Map<String, Object>> getMatchmakingProfiles(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            return ResponseEntity.ok(Map.of("profiles", List.of(), "playpals", List.of()));
+        }
+
+        List<SportsMatchmakingProfile> rows = matchmakingRepo.findByCommunityIdOrderByUpdatedAtDesc(ctx.communityId());
+        SportsMatchmakingProfile mine = rows.stream()
+                .filter(r -> Objects.equals(r.getUserId(), ctx.userId()))
+                .findFirst()
+                .orElse(null);
+
+        List<?> myPlaypals = mine != null ? readJson(mine.getPlaypalIdsJson(), List.class) : List.of();
+        List<Map<String, Object>> profiles = rows.stream()
+                .filter(r -> !Objects.equals(r.getUserId(), ctx.userId()))
+                .map(this::toMatchmakingMap)
+                .toList();
+
+        return ResponseEntity.ok(Map.of(
+                "profiles", profiles,
+                "myProfile", mine != null ? toMatchmakingMap(mine) : Map.of(),
+                "playpals", myPlaypals != null ? myPlaypals : List.of()
+        ));
+    }
+
+    @PutMapping("/matchmaking/profile")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> saveMatchmakingProfile(
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            throw new IllegalStateException("Community context required");
+        }
+
+        SportsMatchmakingProfile profile = matchmakingRepo
+                .findByCommunityIdAndUserId(ctx.communityId(), ctx.userId())
+                .orElseGet(() -> SportsMatchmakingProfile.builder()
+                        .communityId(ctx.communityId())
+                        .userId(ctx.userId())
+                        .build());
+
+        String defaultName = ctx.user() != null && ctx.user().getFullName() != null
+                ? ctx.user().getFullName() : "Community Player";
+        profile.setDisplayName(String.valueOf(body.getOrDefault("playerName", defaultName)).trim());
+        profile.setFlatNo(ctx.user() != null ? ctx.user().getFlatNo() : null);
+        profile.setBio(body.get("bio") != null ? String.valueOf(body.get("bio")) : null);
+        if (body.get("sports") != null) profile.setSportsJson(writeJson(body.get("sports")));
+        if (body.get("availability") != null) profile.setPreferredDaysJson(writeJson(body.get("availability")));
+        if (body.get("preferredTime") != null) {
+            profile.setPreferredTime(String.valueOf(body.get("preferredTime")).trim().toUpperCase(Locale.ROOT));
+        }
+
+        SportsMatchmakingProfile saved = matchmakingRepo.save(profile);
+        return ResponseEntity.ok(toMatchmakingMap(saved));
+    }
+
+    @PostMapping("/matchmaking/playpals/{targetUserId}")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> togglePlaypal(
+            @PathVariable Long targetUserId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            throw new IllegalStateException("Community context required");
+        }
+
+        SportsMatchmakingProfile mine = matchmakingRepo
+                .findByCommunityIdAndUserId(ctx.communityId(), ctx.userId())
+                .orElseGet(() -> SportsMatchmakingProfile.builder()
+                        .communityId(ctx.communityId())
+                        .userId(ctx.userId())
+                        .displayName(ctx.user() != null && ctx.user().getFullName() != null ? ctx.user().getFullName() : "Player")
+                        .build());
+
+        List<String> ids = new ArrayList<>();
+        List<?> raw = readJson(mine.getPlaypalIdsJson(), List.class);
+        if (raw != null) {
+            for (Object o : raw) ids.add(String.valueOf(o));
+        }
+        String targetStr = String.valueOf(targetUserId);
+        boolean added;
+        if (ids.contains(targetStr)) {
+            ids.remove(targetStr);
+            added = false;
+        } else {
+            ids.add(targetStr);
+            added = true;
+        }
+        mine.setPlaypalIdsJson(writeJson(ids));
+        matchmakingRepo.save(mine);
+        return ResponseEntity.ok(Map.of("added", added, "playpals", ids));
+    }
+
+    // ── Direct Messages ──────────────────────────────────────────────────────
+
+    @GetMapping("/messages/conversations")
+    public ResponseEntity<List<Map<String, Object>>> getConversations(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            return ResponseEntity.ok(List.of());
+        }
+
+        List<SportsDirectMessage> all = dmRepo.findUserMessages(ctx.communityId(), ctx.userId());
+        Map<Long, Map<String, Object>> convByOther = new LinkedHashMap<>();
+        for (SportsDirectMessage msg : all) {
+            boolean isSender = Objects.equals(msg.getSenderId(), ctx.userId());
+            Long otherId = isSender ? msg.getRecipientId() : msg.getSenderId();
+            String otherName = isSender ? msg.getRecipientName() : msg.getSenderName();
+
+            Map<String, Object> conv = convByOther.get(otherId);
+            if (conv == null) {
+                conv = new LinkedHashMap<>();
+                conv.put("id", String.valueOf(otherId));
+                conv.put("participantIds", List.of(String.valueOf(ctx.userId()), String.valueOf(otherId)));
+                conv.put("participants", List.of(Map.of(
+                        "playerId", String.valueOf(otherId),
+                        "playerName", otherName,
+                        "isOnline", false
+                )));
+                conv.put("lastMessage", msg.getContent());
+                conv.put("lastMessageAt", msg.getCreatedAt());
+                conv.put("unreadCount", (!isSender && !msg.isRead()) ? 1 : 0);
+                conv.put("type", "DM");
+                convByOther.put(otherId, conv);
+            } else if (!isSender && !msg.isRead()) {
+                conv.put("unreadCount", ((Integer) conv.get("unreadCount")) + 1);
+            }
+        }
+        return ResponseEntity.ok(new ArrayList<>(convByOther.values()));
+    }
+
+    @GetMapping("/messages/{otherUserId}")
+    @Transactional
+    public ResponseEntity<List<Map<String, Object>>> getThread(
+            @PathVariable Long otherUserId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            return ResponseEntity.ok(List.of());
+        }
+
+        List<SportsDirectMessage> thread = dmRepo.findThread(ctx.communityId(), ctx.userId(), otherUserId);
+        for (SportsDirectMessage m : thread) {
+            if (Objects.equals(m.getRecipientId(), ctx.userId()) && !m.isRead()) {
+                m.setRead(true);
+                dmRepo.save(m);
+            }
+        }
+        return ResponseEntity.ok(thread.stream().map(m -> toDmMap(m, otherUserId)).toList());
+    }
+
+    @PostMapping("/messages/{otherUserId}")
+    @Transactional
+    public ResponseEntity<Map<String, Object>> sendMessage(
+            @PathVariable Long otherUserId,
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            throw new IllegalStateException("Community context required");
+        }
+
+        String content = String.valueOf(body.getOrDefault("content", "")).trim();
+        if (content.isEmpty()) {
+            throw new IllegalArgumentException("Message content is required");
+        }
+
+        AppUser recipient = userRepo.findById(otherUserId).orElse(null);
+        String recipientName = recipient != null && recipient.getFullName() != null
+                ? recipient.getFullName()
+                : String.valueOf(body.getOrDefault("recipientName", "Player #" + otherUserId));
+        String senderName = ctx.user() != null && ctx.user().getFullName() != null
+                ? ctx.user().getFullName() : "Community Player";
+
+        SportsDirectMessage saved = dmRepo.save(SportsDirectMessage.builder()
+                .communityId(ctx.communityId())
+                .senderId(ctx.userId())
+                .senderName(senderName)
+                .recipientId(otherUserId)
+                .recipientName(recipientName)
+                .content(content)
+                .read(false)
+                .build());
+
+        return ResponseEntity.ok(toDmMap(saved, otherUserId));
+    }
+
+    private Map<String, Object> toMatchmakingMap(SportsMatchmakingProfile p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("playerId", String.valueOf(p.getUserId()));
+        m.put("playerName", p.getDisplayName());
+        List<?> sports = readJson(p.getSportsJson(), List.class);
+        m.put("sports", sports != null ? sports : List.of());
+        m.put("location", p.getFlatNo() != null ? p.getFlatNo() : "Community");
+        m.put("bio", p.getBio() != null ? p.getBio() : "");
+        m.put("matchesPlayed", 0);
+        m.put("rating", 4.5);
+        List<?> days = readJson(p.getPreferredDaysJson(), List.class);
+        m.put("availability", days != null ? days : List.of());
+        m.put("preferredTime", p.getPreferredTime());
+        m.put("lastActive", p.getUpdatedAt());
+        return m;
+    }
+
+    private Map<String, Object> toDmMap(SportsDirectMessage m, Long conversationOtherId) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", String.valueOf(m.getId()));
+        map.put("conversationId", String.valueOf(conversationOtherId));
+        map.put("senderId", String.valueOf(m.getSenderId()));
+        map.put("senderName", m.getSenderName());
+        map.put("content", m.getContent());
+        map.put("type", "TEXT");
+        map.put("readBy", m.isRead() ? List.of(String.valueOf(m.getRecipientId())) : List.of());
+        map.put("createdAt", m.getCreatedAt());
+        return map;
     }
 
     private Map<String, Object> toPostMap(SportsDugoutPost p, boolean likedByMe) {

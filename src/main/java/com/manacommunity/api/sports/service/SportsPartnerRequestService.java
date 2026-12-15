@@ -3,6 +3,7 @@ package com.manacommunity.api.sports.service;
 import com.manacommunity.api.sports.model.SportsEventRegistration;
 import com.manacommunity.api.sports.model.SportsPartnerRequest;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -29,6 +30,9 @@ public interface SportsPartnerRequestService {
     /** All requests for an event (admin surface). */
     List<SportsPartnerRequest> getRequestsForEvent(Long eventId);
 
+    /** Request counts per event, used by the analytics partner-matching summary. */
+    List<PartnerRequestSummaryView> getRequestSummary(Collection<Long> eventIds);
+
     /** Pool owner accepts or declines. Accepting pairs the players; first acceptance wins. */
     SportsPartnerRequest respond(Long requestId, Long respondingUserId, boolean admin, boolean accept, String reason);
 
@@ -40,5 +44,15 @@ public interface SportsPartnerRequestService {
             SportsEventRegistration registration,
             long pendingRequests,
             boolean requestSent
+    ) {}
+
+    /** Per-event request counts for analytics. */
+    record PartnerRequestSummaryView(
+            Long eventId,
+            long pendingRequests,
+            long acceptedRequests,
+            long declinedRequests,
+            long cancelledRequests,
+            long expiredRequests
     ) {}
 }

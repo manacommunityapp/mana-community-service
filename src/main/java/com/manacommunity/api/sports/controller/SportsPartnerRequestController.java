@@ -3,6 +3,7 @@ package com.manacommunity.api.sports.controller;
 import com.manacommunity.api.sports.dto.CreatePartnerRequestRequest;
 import com.manacommunity.api.sports.dto.PartnerPoolEntryResponse;
 import com.manacommunity.api.sports.dto.PartnerRequestResponse;
+import com.manacommunity.api.sports.dto.PartnerRequestSummaryResponse;
 import com.manacommunity.api.sports.model.SportsEventRegistration;
 import com.manacommunity.api.sports.model.SportsPartnerRequest;
 import com.manacommunity.api.sports.service.SportsPartnerRequestService;
@@ -103,6 +104,30 @@ public class SportsPartnerRequestController {
         ResolvedUser ctx = loggedInUserService.resolveContext(principal);
         return ResponseEntity.ok(partnerRequestService.getRequestsForEvent(eventId).stream()
                 .map(request -> toResponse(request, ctx.userId()))
+                .toList());
+    }
+
+    /**
+     * Per-event request counts for the analytics dashboard. Accepts a comma-separated
+     * {@code eventIds} list; events without requests are simply omitted.
+     */
+    @GetMapping("/requests/summary")
+    @Transactional(readOnly = true)
+    public ResponseEntity<List<PartnerRequestSummaryResponse>> getRequestSummary(
+            @RequestParam(required = false) List<Long> eventIds,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_EVENT_REGISTRATIONS);
+        return ResponseEntity.ok(partnerRequestService.getRequestSummary(eventIds).stream()
+                .map(view -> PartnerRequestSummaryResponse.builder()
+                        .eventId(view.eventId())
+                        .pendingRequests(view.pendingRequests())
+                        .acceptedRequests(view.acceptedRequests())
+                        .declinedRequests(view.declinedRequests())
+                        .cancelledRequests(view.cancelledRequests())
+                        .expiredRequests(view.expiredRequests())
+                        .totalRequests(view.pendingRequests() + view.acceptedRequests()
+                                + view.declinedRequests() + view.cancelledRequests() + view.expiredRequests())
+                        .build())
                 .toList());
     }
 

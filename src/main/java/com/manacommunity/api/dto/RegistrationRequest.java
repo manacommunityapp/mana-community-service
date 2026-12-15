@@ -21,6 +21,8 @@ public class RegistrationRequest {
     Long partnerUserId;
     Long partnerFamilyMemberId;
     Long familyMemberId;
+    /** True when a solo doubles entry opts into the open partner pool. */
+    Boolean lookingForPartner;
     String gender;
     String dateOfBirth;
     String cricHeroesUrl;

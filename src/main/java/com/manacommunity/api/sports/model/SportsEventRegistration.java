@@ -97,6 +97,14 @@ public class SportsEventRegistration {
     @Column(name = "partner_decline_reason", length = 1000)
     private String partnerDeclineReason;
 
+    /** True when a solo doubles entry has opted into the open partner pool. */
+    @Column(name = "looking_for_partner")
+    @Builder.Default
+    private Boolean lookingForPartner = false;
+
+    @Column(name = "partner_search_updated_at")
+    private LocalDateTime partnerSearchUpdatedAt;
+
     @Builder.Default
     private Boolean captainNomination = false;
     @Builder.Default

@@ -22,6 +22,7 @@ public class SportsEventResponse {
     private Integer maxAge;
     private Integer minPlayers;
     private Integer maxPlayers;
+    private Integer requiredTeams;
     private String gender;
     private LocalDate playersBorn;
     private Boolean active;

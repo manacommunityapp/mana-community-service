@@ -48,6 +48,10 @@ public class SportsEventRequest {
     
     private Integer minPlayers;
     private Integer maxPlayers;
+
+    /** Optional target number of teams for the event. */
+    @Min(1)
+    private Integer requiredTeams;
     private String gender;
     private LocalDate playersBorn;
     private List<SponsorDto> sponsors;

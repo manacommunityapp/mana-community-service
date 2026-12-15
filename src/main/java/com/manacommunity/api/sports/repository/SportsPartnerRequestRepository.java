@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 public interface SportsPartnerRequestRepository extends JpaRepository<SportsPartnerRequest, Long> {
@@ -72,6 +73,18 @@ public interface SportsPartnerRequestRepository extends JpaRepository<SportsPart
 
     long countByTargetRegistrationIdAndStatus(
             Long targetRegistrationId, SportsPartnerRequest.PartnerRequestStatus status);
+
+    /**
+     * Request counts grouped by event and status, used to fold pending pairing
+     * asks into the analytics partner-matching summary.
+     */
+    @Query("""
+        SELECT r.event.id, r.status, COUNT(r)
+        FROM SportsPartnerRequest r
+        WHERE r.event.id IN :eventIds
+        GROUP BY r.event.id, r.status
+    """)
+    List<Object[]> countByEventAndStatus(@Param("eventIds") Collection<Long> eventIds);
 
     @Query("""
         SELECT COUNT(r) > 0 FROM SportsPartnerRequest r

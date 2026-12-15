@@ -200,6 +200,7 @@ public class SportsEventServiceImpl implements SportsEventService {
                 .disputeCommittee(resolveDisputeCommittee(req.getDisputeCommitteeIds()))
                 .minPlayers(req.getMinPlayers())
                 .maxPlayers(req.getMaxPlayers())
+                .requiredTeams(req.getRequiredTeams())
                 .gender(req.getGender())
                 .playersBorn(req.getPlayersBorn())
                 .contactName(req.getContactName())
@@ -775,6 +776,9 @@ public class SportsEventServiceImpl implements SportsEventService {
                 .eventFormat(selectedFormat)
                 .partner(partner)
                 .partnerFamilyMember(partnerFamilyMember)
+                .lookingForPartner(Boolean.TRUE.equals(req.getLookingForPartner())
+                        && (matchFormat == SportsEvent.MatchFormat.DOUBLES || matchFormat == SportsEvent.MatchFormat.MIXED_DOUBLES)
+                        && partner == null && partnerFamilyMember == null)
                 .partnerConfirmationStatus(initialPartnerStatus)
                 .partnerConfirmedAt(partnerConfirmedAt)
                 .status(initialStatus)
@@ -1950,6 +1954,8 @@ public class SportsEventServiceImpl implements SportsEventService {
         // Case 1: Switching to Open Pairing Pool (no partner specified)
         if (partnerUserId == null && partnerFamilyMemberId == null) {
             clearPartnerFields(reg);
+            reg.setLookingForPartner(true);
+            reg.setPartnerSearchUpdatedAt(LocalDateTime.now());
             SportsEventRegistration saved = regRepo.save(reg);
             clearReciprocalPartnerLinks(saved);
             auditService.record(
@@ -2090,6 +2096,8 @@ public class SportsEventServiceImpl implements SportsEventService {
         reg.setPartner(partner);
         reg.setPartnerFamilyMember(partnerFamilyMember);
         reg.setPartnerDeclineReason(null);
+        reg.setLookingForPartner(false);
+        reg.setPartnerSearchUpdatedAt(LocalDateTime.now());
 
         boolean shouldAutoConfirm = isSameHouseholdFamilyMember || (isAdmin && (autoConfirm == null || autoConfirm));
 
@@ -2769,6 +2777,7 @@ public class SportsEventServiceImpl implements SportsEventService {
         event.setDisputeCommittee(resolveDisputeCommittee(req.getDisputeCommitteeIds()));
         event.setMinPlayers(req.getMinPlayers());
         event.setMaxPlayers(req.getMaxPlayers());
+        event.setRequiredTeams(req.getRequiredTeams());
         event.setGender(req.getGender());
         event.setPlayersBorn(req.getPlayersBorn());
         if (req.getFormat() != null) {

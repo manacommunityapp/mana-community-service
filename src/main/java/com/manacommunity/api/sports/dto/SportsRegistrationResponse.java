@@ -43,6 +43,8 @@ public class SportsRegistrationResponse {
     private String partnerConfirmationStatus;
     private LocalDateTime partnerConfirmedAt;
     private String partnerDeclineReason;
+    /** True when this solo doubles entry is in the open partner pool. */
+    private Boolean lookingForPartner;
 
     private String cricHeroesUrl;
     private String cricHeroesId;

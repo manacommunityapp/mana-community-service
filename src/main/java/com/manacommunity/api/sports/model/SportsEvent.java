@@ -58,6 +58,14 @@ public class SportsEvent {
     @Column(name = "max_players")
     private Integer maxPlayers;
 
+    /**
+     * Optional, explicitly configured number of teams the event is expected to
+     * field (e.g. "TT 19-50 Women" = 3 teams). When null, analytics falls back
+     * to deriving a target from maxParticipants ÷ squad size.
+     */
+    @Column(name = "required_teams")
+    private Integer requiredTeams;
+
     @Column(length = 20)
     private String gender;
 

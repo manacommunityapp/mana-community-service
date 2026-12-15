@@ -309,6 +309,7 @@ public class SportsTournamentController {
                 .maxAge(e.getMaxAge())
                 .minPlayers(e.getMinPlayers())
                 .maxPlayers(e.getMaxPlayers())
+                .requiredTeams(e.getRequiredTeams())
                 .gender(e.getGender())
                 .playersBorn(e.getPlayersBorn())
                 .active(e.getActive())
