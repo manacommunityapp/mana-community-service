@@ -29,7 +29,8 @@ class DeploymentReadinessConfigTest {
         Map<String, Object> yaml = loadYaml("src/main/resources/application-prod.yaml");
         Map<String, Object> spring = (Map<String, Object>) yaml.get("spring");
         Map<String, Object> flyway = (Map<String, Object>) spring.get("flyway");
-        assertEquals("${APP_FLYWAY_OUT_OF_ORDER:false}", flyway.get("out-of-order"));
+        // Seed data is recorded at V999, so spring.flyway.out-of-order must stay true in production.
+        assertEquals(Boolean.TRUE, flyway.get("out-of-order"));
 
         Map<String, Object> app = (Map<String, Object>) yaml.get("app");
         Map<String, Object> cors = (Map<String, Object>) app.get("cors");
