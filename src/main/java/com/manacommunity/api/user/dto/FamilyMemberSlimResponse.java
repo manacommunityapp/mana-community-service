@@ -21,6 +21,8 @@ public class FamilyMemberSlimResponse {
     private Integer age;
     private String dob;
     private String email;
+    private String avatar;
+    private String photoUrl;
 
     @JsonProperty("dateOfBirth")
     public String getDateOfBirth() {

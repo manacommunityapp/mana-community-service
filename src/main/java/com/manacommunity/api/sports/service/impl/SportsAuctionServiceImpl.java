@@ -6,6 +6,7 @@ import com.manacommunity.api.sports.dto.SportsAuctionBidResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerRequest;
+import com.manacommunity.api.sports.dto.SportsAuctionPlayerResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionStatsResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionUndoResponse;
 import com.manacommunity.api.sports.model.SportsAuctionBid;
@@ -100,6 +101,36 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     private com.manacommunity.api.sports.service.SportsDashboardCacheService dashboardCacheService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.security.CommunityMembershipService membershipService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.user.repository.FamilyMemberRepository familyMemberRepository;
+
+    private String resolveProfilePicUrl(SportsAuctionPlayer player) {
+        if (player == null) return null;
+        AppUser user;
+        try {
+            user = player.getUser();
+        } catch (org.hibernate.LazyInitializationException e) {
+            return null;
+        }
+        if (user == null) return null;
+
+        String directUrl = com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(user, player.getPlayerName());
+        if (directUrl != null) {
+            return directUrl;
+        }
+        if (familyMemberRepository == null) {
+            return null;
+        }
+        try {
+            Long userId = user.getId();
+            if (userId == null) return null;
+            List<com.manacommunity.api.user.model.FamilyMember> members =
+                    familyMemberRepository.findByUserIdOrderByCreatedAtAsc(userId);
+            return com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(user, members, player.getPlayerName());
+        } catch (org.hibernate.LazyInitializationException e) {
+            return null;
+        }
+    }
 
     private Long resolveConfigCommunityId(SportsAuctionConfig config) {
         if (config == null) return null;
@@ -612,7 +643,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             currentBidTeam, player.getQueueOrder(), player.getStatus().name(),
             player.getInnings(), player.getBestBowling(),
             player.getCricheroesId(), player.getCricheroesUrl(), player.getVerifiedAt(),
-            com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(player.getUser(), player.getPlayerName()),
+            resolveProfilePicUrl(player),
             com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(player.getUser())
         );
     }
@@ -1627,6 +1658,50 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<SportsAuctionPlayerResponse> getPlayerResponses(Long configId, String category, String status) {
+        List<SportsAuctionPlayer> players = getPlayers(configId, category, status);
+        if (players.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<com.manacommunity.api.user.model.FamilyMember>> familyByUserId = Map.of();
+        if (familyMemberRepository != null) {
+            Set<Long> userIds = players.stream()
+                    .map(SportsAuctionPlayer::getUser)
+                    .filter(java.util.Objects::nonNull)
+                    .map(AppUser::getId)
+                    .filter(java.util.Objects::nonNull)
+                    .collect(Collectors.toSet());
+            if (!userIds.isEmpty()) {
+                familyByUserId = familyMemberRepository.findByUserIdIn(userIds).stream()
+                        .filter(fm -> fm.getUser() != null && fm.getUser().getId() != null)
+                        .collect(Collectors.groupingBy(fm -> fm.getUser().getId()));
+            }
+        }
+        final Map<Long, List<com.manacommunity.api.user.model.FamilyMember>> lookup = familyByUserId;
+        return players.stream()
+                .map(p -> {
+                    AppUser u = p.getUser();
+                    List<com.manacommunity.api.user.model.FamilyMember> members =
+                            (u != null && u.getId() != null) ? lookup.getOrDefault(u.getId(), List.of()) : List.of();
+                    String photo = com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(u, members, p.getPlayerName());
+                    return com.manacommunity.api.sports.controller.SportsAuctionPlayerController.toResponse(p, photo);
+                })
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SportsAuctionPlayerResponse toPlayerResponse(SportsAuctionPlayer player) {
+        if (player == null) return null;
+        SportsAuctionPlayer managed = player.getId() != null
+                ? playerRepo.findById(player.getId()).orElse(player)
+                : player;
+        return com.manacommunity.api.sports.controller.SportsAuctionPlayerController.toResponse(
+                managed, resolveProfilePicUrl(managed));
+    }
+
+    @Override
     @Transactional
     public SportsAuctionPlayer createPlayer(Long configId, SportsAuctionPlayerRequest req) {
         SportsAuctionConfig config = configRepo.findById(configId)
@@ -1656,9 +1731,12 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         int maxOrder = playerRepo.findByConfigIdAndCategoryOrderByQueueOrder(configId, req.getCategory())
                                  .stream().mapToInt(SportsAuctionPlayer::getQueueOrder).max().orElse(0);
 
+        AppUser linkedUser = req.getUserId() != null ? userRepo.findById(req.getUserId()).orElse(null) : null;
+
         SportsAuctionPlayer player = SportsAuctionPlayer.builder()
             .config(config)
             .community(config.getCommunity() != null ? config.getCommunity() : (config.getEvent() != null ? config.getEvent().getCommunity() : null))
+            .user(linkedUser)
             .playerName(req.getPlayerName())
             .category(req.getCategory())
             .playerRole(req.getPlayerRole())
@@ -1775,7 +1853,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 selling.getStatus().name(),
                 selling.getInnings(), selling.getBestBowling(),
                 selling.getCricheroesId(), selling.getCricheroesUrl(), selling.getVerifiedAt(),
-                com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(selling.getUser(), selling.getPlayerName()),
+                resolveProfilePicUrl(selling),
             com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(selling.getUser())
             );
         }
@@ -1816,7 +1894,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             null, picked.getQueueOrder(), picked.getStatus().name(),
             picked.getInnings(), picked.getBestBowling(),
             picked.getCricheroesId(), picked.getCricheroesUrl(), picked.getVerifiedAt(),
-            com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(picked.getUser(), picked.getPlayerName()),
+            resolveProfilePicUrl(picked),
             com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(picked.getUser())
         );
 

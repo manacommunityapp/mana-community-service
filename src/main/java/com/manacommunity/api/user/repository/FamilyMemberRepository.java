@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -13,6 +14,7 @@ import java.util.Optional;
 public interface FamilyMemberRepository extends JpaRepository<FamilyMember, Long> {
     List<FamilyMember> findByUserIdAndStatusNot(Long userId, String status);
     List<FamilyMember> findByUserIdOrderByCreatedAtAsc(Long userId);
+    List<FamilyMember> findByUserIdIn(Collection<Long> userIds);
     List<FamilyMember> findByCommunityIdOrderByCreatedAtAsc(Long communityId);
     List<FamilyMember> findByUserIdAndNameIgnoreCase(Long userId, String name);
     boolean existsByUserIdAndNameIgnoreCase(Long userId, String name);

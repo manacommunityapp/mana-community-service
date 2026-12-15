@@ -207,7 +207,7 @@ public class SportsAuctionConfigController {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requireConfigAccess(id, loggedInUser);
         return ResponseEntity.status(HttpStatus.CREATED)
-            .body(SportsAuctionPlayerController.toResponse(auctionService.createPlayer(id, req)));
+            .body(auctionService.toPlayerResponse(auctionService.createPlayer(id, req)));
     }
 
     /** GET /api/auction/config/{id}/registration-count — get confirmed registration count */
