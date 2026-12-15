@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import static com.manacommunity.api.constants.permissions.SportsPermissions.VIEW_SPORTS_ANALYTICS;
 
@@ -63,6 +64,35 @@ public class SportsAnalyticsController {
                 ? analyticsService.getAnalytics(user, communityId)
                 : analyticsService.getAnalytics(user, communityId, sportId, fromDate, toDate);
         return ResponseEntity.ok(response.overview());
+    }
+
+    @GetMapping("/readiness")
+    public ResponseEntity<List<SportsAnalyticsResponse.EventReadinessMetric>> getReadiness(
+            @RequestParam(required = false) Long sportId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = principal.getCommunityId();
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_ANALYTICS);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(analyticsService.getEventReadiness(user, communityId, sportId));
+    }
+
+    @GetMapping("/scheduling")
+    public ResponseEntity<SportsAnalyticsResponse.SchedulingAnalytics> getScheduling(
+            @RequestParam(required = false) Long sportId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = principal.getCommunityId();
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_ANALYTICS);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(analyticsService.getSchedulingAnalytics(user, communityId, sportId));
+    }
+
+    @GetMapping("/cricket")
+    public ResponseEntity<SportsAnalyticsResponse.CricketAnalyticsSummary> getCricketAnalytics(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = principal.getCommunityId();
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_ANALYTICS);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(analyticsService.getCricketAnalytics(user, communityId));
     }
 
     private void validateDateRange(LocalDate fromDate, LocalDate toDate) {

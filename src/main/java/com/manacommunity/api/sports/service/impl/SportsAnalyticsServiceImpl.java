@@ -1,5 +1,6 @@
 package com.manacommunity.api.sports.service.impl;
 import com.manacommunity.api.sports.dto.SportsAnalyticsResponse.*;
+import com.manacommunity.api.sports.model.MatchStatus;
 import com.manacommunity.api.sports.model.SportsAuctionConfig;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.sports.model.SportsEvent;
@@ -13,8 +14,11 @@ import com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository;
 import com.manacommunity.api.sports.repository.SportsAuctionTeamRepository;
 import com.manacommunity.api.sports.repository.SportsEventRegistrationRepository;
 import com.manacommunity.api.sports.repository.SportsEventRepository;
+import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentRepository;
 import com.manacommunity.api.sports.repository.SportsVenueRepository;
+import com.manacommunity.api.sports.scheduler.SportsTournamentMatch;
+import org.springframework.data.domain.PageRequest;
 
 
 import com.manacommunity.api.sports.dto.SportsAnalyticsResponse;
@@ -23,6 +27,8 @@ import com.manacommunity.api.repository.*;
 import com.manacommunity.api.sports.service.SportsAnalyticsCacheService;
 import com.manacommunity.api.sports.service.SportsAnalyticsService;
 import com.manacommunity.api.user.model.AppUser;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,9 +53,13 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
     private final SportsAuctionConfigRepository auctionConfigRepo;
     private final SportsAuctionTeamRepository auctionTeamRepo;
     private final SportsAuctionPlayerRepository auctionPlayerRepo;
+    private final SportsTournamentMatchRepository matchRepo;
 
     @Autowired(required = false)
     private SportsAnalyticsCacheService analyticsCacheService;
+
+    @PersistenceContext
+    private EntityManager em;
 
     @Override
     @Transactional(readOnly = true)
@@ -354,5 +364,252 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
         if (fromDate != null && eventEnd != null && eventEnd.isBefore(fromDate)) return false;
         if (toDate != null && eventStart != null && eventStart.isAfter(toDate)) return false;
         return true;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<EventReadinessMetric> getEventReadiness(AppUser user, Long requestedCommunityId, Long sportId) {
+        boolean isSuperAdmin = user != null && user.hasRole(ROLE_SUPER_ADMIN);
+        Long targetCommunityId = isSuperAdmin ? requestedCommunityId
+                : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : requestedCommunityId);
+
+        List<SportsEvent> events = targetCommunityId == null
+                ? eventRepo.findAll()
+                : eventRepo.findByCommunityIdOrderByEventDateStartDesc(targetCommunityId);
+        if (sportId != null) {
+            events = events.stream()
+                    .filter(e -> e.getSport() != null && sportId.equals(e.getSport().getId()))
+                    .toList();
+        }
+
+        List<SportsEventRegistration> regs = targetCommunityId == null
+                ? registrationRepo.findAll()
+                : registrationRepo.findByCommunityId(targetCommunityId);
+        Map<Long, List<SportsEventRegistration>> regByEvent = regs.stream()
+                .filter(r -> r.getEvent() != null)
+                .collect(Collectors.groupingBy(r -> r.getEvent().getId()));
+
+        List<EventReadinessMetric> result = new ArrayList<>();
+        for (SportsEvent e : events) {
+            List<SportsEventRegistration> eRegs = regByEvent.getOrDefault(e.getId(), List.of());
+            long confirmed = eRegs.stream()
+                    .filter(r -> r.getStatus() == SportsEventRegistration.RegistrationStatus.CONFIRMED)
+                    .count();
+            long pending = eRegs.stream()
+                    .filter(r -> r.getStatus() == SportsEventRegistration.RegistrationStatus.PENDING)
+                    .count();
+            int target = e.getMaxParticipants() != null && e.getMaxParticipants() > 0
+                    ? e.getMaxParticipants()
+                    : (e.getMinPlayers() != null && e.getMinPlayers() > 0 ? e.getMinPlayers() : 0);
+            int gap = target > 0 ? Math.max(0, target - (int) confirmed) : 0;
+            int progress = target > 0 ? Math.min(100, (int) Math.round((confirmed * 100.0) / target)) : (confirmed > 0 ? 100 : 0);
+
+            boolean venueAssigned = e.getVenue() != null;
+            List<String> missing = new ArrayList<>();
+            if (!venueAssigned) missing.add("Venue not assigned");
+            if (target > 0 && gap > 0) missing.add("Need " + gap + " more confirmed entries");
+            if (pending > 0) missing.add(pending + " pending approvals");
+            if (e.getStatus() == SportsEventStatus.DRAFT) missing.add("Event still in DRAFT");
+
+            String readinessStatus = missing.isEmpty() && confirmed > 0
+                    ? "READY"
+                    : (progress >= 75 && venueAssigned ? "ALMOST_READY" : "NEEDS_ATTENTION");
+
+            result.add(new EventReadinessMetric(
+                    e.getId(),
+                    e.getName(),
+                    e.getSport() != null ? e.getSport().getName() : "Sports",
+                    e.getStatus() != null ? e.getStatus().name() : "UNKNOWN",
+                    venueAssigned,
+                    venueAssigned ? e.getVenue().getName() : null,
+                    target,
+                    confirmed,
+                    pending,
+                    gap,
+                    progress,
+                    readinessStatus,
+                    missing
+            ));
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public SchedulingAnalytics getSchedulingAnalytics(AppUser user, Long requestedCommunityId, Long sportId) {
+        boolean isSuperAdmin = user != null && user.hasRole(ROLE_SUPER_ADMIN);
+        Long targetCommunityId = isSuperAdmin ? requestedCommunityId
+                : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : requestedCommunityId);
+
+        List<SportsTournamentMatch> matches = targetCommunityId == null
+                ? matchRepo.findAll()
+                : matchRepo.findPageByCommunityId(targetCommunityId, PageRequest.of(0, 500)).getContent();
+        if (sportId != null) {
+            matches = matches.stream()
+                    .filter(m -> m.getConfig() != null && m.getConfig().getSport() != null
+                            && sportId.equals(m.getConfig().getSport().getId()))
+                    .toList();
+        }
+
+        long total = matches.size();
+        long completed = matches.stream().filter(m -> m.getStatus() == MatchStatus.COMPLETED
+                || m.getStatus() == MatchStatus.FORFEITED || m.getStatus() == MatchStatus.WALKOVER).count();
+        long live = matches.stream().filter(m -> m.getStatus() == MatchStatus.LIVE
+                || m.getStatus() == MatchStatus.IN_PROGRESS).count();
+        long rescheduled = matches.stream().filter(m -> m.getStatus() == MatchStatus.RESCHEDULED).count();
+        long scheduled = matches.stream().filter(m -> m.getStatus() == MatchStatus.SCHEDULED
+                || m.getStatus() == MatchStatus.PUBLISHED || m.getStatus() == MatchStatus.CONFIRMED).count();
+        long pendingResults = matches.stream().filter(m -> (m.getStatus() == MatchStatus.LIVE
+                || m.getStatus() == MatchStatus.IN_PROGRESS
+                || m.getStatus() == MatchStatus.SCHEDULED)
+                && m.getScheduledAt() != null && m.getScheduledAt().isBefore(java.time.LocalDateTime.now())).count();
+
+        Map<String, List<SportsTournamentMatch>> byStage = matches.stream()
+                .collect(Collectors.groupingBy(m -> {
+                    if (m.getRound() == null) return "OTHER";
+                    String r = m.getRound().name().toUpperCase(Locale.ROOT);
+                    if (r.contains("FINAL") && !r.contains("SEMI") && !r.contains("QUARTER")) return "FINAL";
+                    if (r.contains("SEMI")) return "SEMI_FINAL";
+                    if (r.contains("QUARTER")) return "QUARTER_FINAL";
+                    if (r.contains("GROUP") || r.contains("LEAGUE") || r.contains("POOL") || r.contains("ROUND")) return "GROUP";
+                    return r;
+                }, LinkedHashMap::new, Collectors.toList()));
+
+        List<StageSchedulingMetric> stageBreakdown = new ArrayList<>();
+        for (Map.Entry<String, List<SportsTournamentMatch>> entry : byStage.entrySet()) {
+            List<SportsTournamentMatch> list = entry.getValue();
+            long sCompleted = list.stream().filter(m -> m.getStatus() == MatchStatus.COMPLETED
+                    || m.getStatus() == MatchStatus.FORFEITED || m.getStatus() == MatchStatus.WALKOVER).count();
+            long sLive = list.stream().filter(m -> m.getStatus() == MatchStatus.LIVE
+                    || m.getStatus() == MatchStatus.IN_PROGRESS).count();
+            long sScheduled = list.stream().filter(m -> m.getStatus() == MatchStatus.SCHEDULED
+                    || m.getStatus() == MatchStatus.PUBLISHED || m.getStatus() == MatchStatus.CONFIRMED).count();
+            long sPending = Math.max(0, list.size() - sCompleted - sLive);
+            stageBreakdown.add(new StageSchedulingMetric(entry.getKey(), list.size(), sCompleted, sLive, sScheduled, sPending));
+        }
+
+        return new SchedulingAnalytics(total, scheduled, live, completed, rescheduled, pendingResults, stageBreakdown);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public CricketAnalyticsSummary getCricketAnalytics(AppUser user, Long requestedCommunityId) {
+        boolean isSuperAdmin = user != null && user.hasRole(ROLE_SUPER_ADMIN);
+        Long targetCommunityId = isSuperAdmin ? requestedCommunityId
+                : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : requestedCommunityId);
+
+        if (em == null) {
+            return new CricketAnalyticsSummary(0, List.of(), List.of());
+        }
+
+        String commFilter = targetCommunityId != null ? "WHERE stm.community_id = :cid " : "";
+
+        jakarta.persistence.Query countQ = em.createNativeQuery(
+                "SELECT COUNT(DISTINCT cs.id) FROM cricket_scorecard cs " +
+                "JOIN sports_tournament_match stm ON stm.id = cs.match_id " + commFilter);
+        if (targetCommunityId != null) countQ.setParameter("cid", targetCommunityId);
+        long totalScorecards = ((Number) countQ.getSingleResult()).longValue();
+
+        jakarta.persistence.Query batQ = em.createNativeQuery(
+                "SELECT cs.match_id, be.player_name, COALESCE(be.batting_team_name, '') AS team_name, be.runs, be.balls " +
+                "FROM batting_entry be " +
+                "JOIN cricket_scorecard cs ON cs.id = be.scorecard_id " +
+                "JOIN sports_tournament_match stm ON stm.id = cs.match_id " + commFilter);
+        if (targetCommunityId != null) batQ.setParameter("cid", targetCommunityId);
+        @SuppressWarnings("unchecked")
+        List<Object[]> batRows = batQ.getResultList();
+
+        Map<String, List<Object[]>> batByPlayer = new LinkedHashMap<>();
+        Map<String, String> batDisplayName = new LinkedHashMap<>();
+        Map<String, String> batTeamName = new LinkedHashMap<>();
+        for (Object[] r : batRows) {
+            String pName = r[1] != null ? r[1].toString().trim() : "";
+            if (pName.isEmpty()) continue;
+            String key = pName.toLowerCase(Locale.ROOT);
+            batDisplayName.putIfAbsent(key, pName);
+            String team = r[2] != null ? r[2].toString().trim() : "";
+            if (!team.isEmpty()) batTeamName.putIfAbsent(key, team);
+            batByPlayer.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+        }
+
+        List<CricketBatsmanMetric> battingList = new ArrayList<>();
+        for (Map.Entry<String, List<Object[]>> entry : batByPlayer.entrySet()) {
+            String key = entry.getKey();
+            List<Object[]> rows = entry.getValue();
+            int innings = rows.size();
+            int matches = (int) rows.stream().map(r -> ((Number) r[0]).longValue()).distinct().count();
+            int runs = rows.stream().mapToInt(r -> r[3] instanceof Number n ? n.intValue() : 0).sum();
+            int balls = rows.stream().mapToInt(r -> r[4] instanceof Number n ? n.intValue() : 0).sum();
+            int hs = rows.stream().mapToInt(r -> r[3] instanceof Number n ? n.intValue() : 0).max().orElse(0);
+            int hundreds = (int) rows.stream().filter(r -> (r[3] instanceof Number n ? n.intValue() : 0) >= 100).count();
+            int fifties = (int) rows.stream().filter(r -> {
+                int v = r[3] instanceof Number n ? n.intValue() : 0;
+                return v >= 50 && v < 100;
+            }).count();
+            double avg = innings > 0 ? Math.round((runs * 10.0) / innings) / 10.0 : 0.0;
+            double sr = balls > 0 ? Math.round((runs * 1000.0) / balls) / 10.0 : 0.0;
+            battingList.add(new CricketBatsmanMetric(
+                    0, batDisplayName.get(key), batTeamName.getOrDefault(key, "—"),
+                    matches, innings, runs, balls, 0, 0, hs, avg, sr, hundreds, fifties
+            ));
+        }
+        battingList.sort((a, b) -> Integer.compare(b.runs(), a.runs()));
+        List<CricketBatsmanMetric> topBatsmen = new ArrayList<>();
+        for (int i = 0; i < Math.min(10, battingList.size()); i++) {
+            CricketBatsmanMetric m = battingList.get(i);
+            topBatsmen.add(new CricketBatsmanMetric(
+                    i + 1, m.playerName(), m.teamName(), m.matches(), m.innings(), m.runs(), m.balls(),
+                    m.fours(), m.sixes(), m.highestScore(), m.average(), m.strikeRate(), m.hundreds(), m.fifties()
+            ));
+        }
+
+        jakarta.persistence.Query bowlQ = em.createNativeQuery(
+                "SELECT cs.match_id, bw.player_name, bw.wickets, bw.overs " +
+                "FROM bowling_entry bw " +
+                "JOIN cricket_scorecard cs ON cs.id = bw.scorecard_id " +
+                "JOIN sports_tournament_match stm ON stm.id = cs.match_id " + commFilter);
+        if (targetCommunityId != null) bowlQ.setParameter("cid", targetCommunityId);
+        @SuppressWarnings("unchecked")
+        List<Object[]> bowlRows = bowlQ.getResultList();
+
+        Map<String, List<Object[]>> bowlByPlayer = new LinkedHashMap<>();
+        Map<String, String> bowlDisplayName = new LinkedHashMap<>();
+        for (Object[] r : bowlRows) {
+            String pName = r[1] != null ? r[1].toString().trim() : "";
+            if (pName.isEmpty()) continue;
+            String key = pName.toLowerCase(Locale.ROOT);
+            bowlDisplayName.putIfAbsent(key, pName);
+            bowlByPlayer.computeIfAbsent(key, k -> new ArrayList<>()).add(r);
+        }
+
+        List<CricketBowlerMetric> bowlingList = new ArrayList<>();
+        for (Map.Entry<String, List<Object[]>> entry : bowlByPlayer.entrySet()) {
+            String key = entry.getKey();
+            List<Object[]> rows = entry.getValue();
+            int matches = (int) rows.stream().map(r -> ((Number) r[0]).longValue()).distinct().count();
+            int wickets = rows.stream().mapToInt(r -> r[2] instanceof Number n ? n.intValue() : 0).sum();
+            double overs = rows.stream().mapToDouble(r -> {
+                if (r[3] == null) return 0.0;
+                try { return Double.parseDouble(r[3].toString()); } catch (NumberFormatException ignored) { return 0.0; }
+            }).sum();
+            overs = Math.round(overs * 10.0) / 10.0;
+            int bestW = rows.stream().mapToInt(r -> r[2] instanceof Number n ? n.intValue() : 0).max().orElse(0);
+            String bestFigures = bestW > 0 ? bestW + "W" : "-";
+            bowlingList.add(new CricketBowlerMetric(
+                    0, bowlDisplayName.get(key), batTeamName.getOrDefault(key, "—"),
+                    matches, overs, 0, wickets, 0.0, 0.0, 0.0, bestFigures
+            ));
+        }
+        bowlingList.sort((a, b) -> Integer.compare(b.wickets(), a.wickets()));
+        List<CricketBowlerMetric> topBowlers = new ArrayList<>();
+        for (int i = 0; i < Math.min(10, bowlingList.size()); i++) {
+            CricketBowlerMetric m = bowlingList.get(i);
+            topBowlers.add(new CricketBowlerMetric(
+                    i + 1, m.playerName(), m.teamName(), m.matches(), m.overs(), m.runsConceded(),
+                    m.wickets(), m.average(), m.economy(), m.strikeRate(), m.bestFigures()
+            ));
+        }
+
+        return new CricketAnalyticsSummary(totalScorecards, topBatsmen, topBowlers);
     }
 }

@@ -83,4 +83,76 @@ public record SportsAnalyticsResponse(
             long totalBudgetAllocated,
             long totalBudgetSpent
     ) {}
+
+    public record EventReadinessMetric(
+            Long eventId,
+            String eventName,
+            String sportName,
+            String status,
+            boolean venueAssigned,
+            String venueName,
+            int targetCapacity,
+            long confirmedRegistrations,
+            long pendingRegistrations,
+            int gap,
+            int progressPercent,
+            String readinessStatus,
+            List<String> missingChecks
+    ) {}
+
+    public record StageSchedulingMetric(
+            String stage,
+            long totalMatches,
+            long completedMatches,
+            long liveMatches,
+            long scheduledMatches,
+            long pendingResults
+    ) {}
+
+    public record SchedulingAnalytics(
+            long totalMatches,
+            long scheduledMatches,
+            long liveMatches,
+            long completedMatches,
+            long rescheduledMatches,
+            long pendingResults,
+            List<StageSchedulingMetric> stageBreakdown
+    ) {}
+
+    public record CricketBatsmanMetric(
+            int rank,
+            String playerName,
+            String teamName,
+            int matches,
+            int innings,
+            int runs,
+            int balls,
+            int fours,
+            int sixes,
+            int highestScore,
+            double average,
+            double strikeRate,
+            int hundreds,
+            int fifties
+    ) {}
+
+    public record CricketBowlerMetric(
+            int rank,
+            String playerName,
+            String teamName,
+            int matches,
+            double overs,
+            int runsConceded,
+            int wickets,
+            double average,
+            double economy,
+            double strikeRate,
+            String bestFigures
+    ) {}
+
+    public record CricketAnalyticsSummary(
+            long totalScorecards,
+            List<CricketBatsmanMetric> battingLeaderboard,
+            List<CricketBowlerMetric> bowlingLeaderboard
+    ) {}
 }
