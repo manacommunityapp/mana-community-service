@@ -41,15 +41,25 @@ public class SchemaMultiTenantConnectionProvider
     @Override
     public Connection getConnection(String tenantIdentifier) throws SQLException {
         Connection connection = getAnyConnection();
-        connection.createStatement()
-                .execute("SET search_path TO " + sanitizeSchema(tenantIdentifier));
+        String tenantSchema = sanitizeSchema(tenantIdentifier);
+        // Keep the shared application schema as a fallback. Tenant schemas only
+        // shadow the tables they actually contain; native (unqualified) SQL still
+        // resolves shared tables in manacommunity instead of failing with
+        // "relation ... does not exist".
+        String searchPath = TenantContext.DEFAULT_SCHEMA.equals(tenantSchema)
+                ? tenantSchema + ", public"
+                : tenantSchema + ", " + TenantContext.DEFAULT_SCHEMA + ", public";
+        try (var stmt = connection.createStatement()) {
+            stmt.execute("SET search_path TO " + searchPath);
+        }
         return connection;
     }
 
     @Override
     public void releaseConnection(String tenantIdentifier, Connection connection) throws SQLException {
-        connection.createStatement()
-                .execute("SET search_path TO " + TenantContext.DEFAULT_SCHEMA);
+        try (var stmt = connection.createStatement()) {
+            stmt.execute("SET search_path TO " + TenantContext.DEFAULT_SCHEMA + ", public");
+        }
         releaseAnyConnection(connection);
     }
 

@@ -18,4 +18,10 @@ public interface SportsAnalyticsService {
     SportsAnalyticsResponse.CricketAnalyticsSummary getCricketAnalytics(AppUser user, Long communityId);
 
     SportsAnalyticsResponse.DashboardDataPayload getDashboardData(AppUser user, Long communityId);
+
+    SportsAnalyticsResponse.TournamentOverviewPayload getTournamentOverview(AppUser user, Long communityId, String sport);
+
+    List<SportsAnalyticsResponse.StageDistributionItem> getStageDistribution(AppUser user, Long communityId, String sport);
+
+    SportsAnalyticsResponse.TournamentEventProgress getEventTournamentProgress(AppUser user, Long communityId, Long eventId);
 }

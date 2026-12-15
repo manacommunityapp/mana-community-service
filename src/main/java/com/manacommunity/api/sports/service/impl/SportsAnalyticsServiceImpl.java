@@ -750,7 +750,7 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
 
     private DashboardDataPayload computeDashboardDataFromDb(Long cid) {
         if (em == null) {
-            return new DashboardDataPayload(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+            return new DashboardDataPayload(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         }
 
         // 1. Custom projection: Tournaments (no nested events, sponsors, contacts)
@@ -789,7 +789,7 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
         List<Object[]> eRows = em.createQuery(
                 "SELECT e.id, e.name, e.eventDateStart, e.eventDateEnd, e.tournamentType, e.gender, " +
                 "e.minAge, e.maxAge, e.maxParticipants, e.status, t.registrationStatus, e.auctionStatus, " +
-                "s.name, t.id, v.name, v.city " +
+                "s.name, t.id, v.name, v.city, e.minPlayers, e.maxPlayers, e.requiredTeams " +
                 "FROM SportsEvent e " +
                 "LEFT JOIN e.sport s LEFT JOIN e.tournament t LEFT JOIN e.venue v " +
                 "WHERE (:cid IS NULL OR e.community.id = :cid) " +
@@ -815,7 +815,10 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
                     asStr(r[12]),
                     (Long) r[13],
                     asStr(r[14]),
-                    asStr(r[15])
+                    asStr(r[15]),
+                    r[16] instanceof Number n ? n.intValue() : null,
+                    r[17] instanceof Number n ? n.intValue() : null,
+                    r[18] instanceof Number n ? n.intValue() : null
             );
         }).toList();
 
@@ -824,7 +827,7 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
         List<Object[]> regRows = em.createQuery(
                 "SELECT r.id, e.id, u.id, fm.id, r.playerName, u.fullName, fm.name, " +
                 "fm.gender, u.gender, r.age, fm.age, c.name, r.flatNumber, r.relation, r.role, " +
-                "r.status, r.registeredAt " +
+                "r.status, r.registeredAt, r.verifiedAt " +
                 "FROM SportsEventRegistration r " +
                 "LEFT JOIN r.event e LEFT JOIN r.user u LEFT JOIN r.familyMember fm LEFT JOIN r.category c " +
                 "WHERE (:cid IS NULL OR r.community.id = :cid) " +
@@ -852,7 +855,8 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
                     asStr(r[13]),
                     asStr(r[14]),
                     asStr(r[15]),
-                    asStr(r[16])
+                    asStr(r[16]),
+                    asStr(r[17])
             );
         }).toList();
 
@@ -860,8 +864,10 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
         @SuppressWarnings("unchecked")
         List<Object[]> payRows = em.createQuery(
                 "SELECT p.id, t.id, t.name, p.playerKey, p.playerName, p.flatNumber, " +
-                "p.paymentStatus, p.amount, p.paymentMode, p.transactionRef, p.paidAt, p.createdAt, p.markedByUserName " +
+                "p.paymentStatus, p.amount, p.paymentMode, p.transactionRef, p.paidAt, p.createdAt, p.markedByUserName, " +
+                "u.id, fm.id " +
                 "FROM SportsTournamentPlayerPayment p " +
+                "LEFT JOIN p.user u LEFT JOIN p.familyMember fm " +
                 "JOIN p.tournament t " +
                 "WHERE (:cid IS NULL OR t.community.id = :cid) " +
                 "AND p.paymentStatus IN :pStatuses")
@@ -882,24 +888,76 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
                 asStr(r[8]),
                 asStr(r[9]),
                 firstNonBlank(asStr(r[10]), asStr(r[11])),
-                asStr(r[12])
+                asStr(r[12]),
+                r[13] instanceof Number n ? n.longValue() : null,
+                r[14] instanceof Number n ? n.longValue() : null
         )).toList();
 
         // 5. Custom projection: Schedule Configs & Matches (replaces N+1 config/match calls)
         @SuppressWarnings("unchecked")
+        List<Object[]> reserveRows = em.createQuery(
+                "SELECT rd.config.id, rd.status FROM SportsTournamentReserveDay rd " +
+                "WHERE (:cid IS NULL OR rd.config.community.id = :cid)")
+                .setParameter("cid", cid)
+                .getResultList();
+        Map<Long, int[]> reserveByConfig = new HashMap<>();
+        for (Object[] r : reserveRows) {
+            if (!(r[0] instanceof Number n)) continue;
+            long configId = n.longValue();
+            int[] counts = reserveByConfig.computeIfAbsent(configId, k -> new int[2]);
+            counts[0] += 1;
+            String status = asStr(r[1]);
+            if ("USED".equalsIgnoreCase(status) || "ACTIVATED".equalsIgnoreCase(status)) counts[1] += 1;
+        }
+
+        @SuppressWarnings("unchecked")
         List<Object[]> cfgRows = em.createQuery(
-                "SELECT c.id, e.id, c.tournamentName, s.name, e.name " +
+                "SELECT c.id, e.id, c.tournamentName, s.name, e.name, " +
+                "c.startDate, c.endDate, c.matchDurationMinutes, c.breakBetweenMatchesMinutes " +
                 "FROM SportsTournamentConfig c " +
                 "LEFT JOIN c.event e LEFT JOIN c.sport s " +
                 "WHERE (:cid IS NULL OR c.community.id = :cid)")
                 .setParameter("cid", cid)
                 .getResultList();
-        List<DashboardScheduleConfigItem> scheduleConfigs = cfgRows.stream().map(r -> new DashboardScheduleConfigItem(
+        List<DashboardScheduleConfigItem> scheduleConfigs = cfgRows.stream().map(r -> {
+            Long configId = (Long) r[0];
+            int[] reserveCounts = reserveByConfig.getOrDefault(configId, new int[2]);
+            return new DashboardScheduleConfigItem(
+                    configId,
+                    (Long) r[1],
+                    asStr(r[2]),
+                    asStr(r[3]),
+                    asStr(r[4]),
+                    asStr(r[5]),
+                    asStr(r[6]),
+                    r[7] instanceof Number n ? n.intValue() : null,
+                    r[8] instanceof Number n ? n.intValue() : null,
+                    reserveCounts[0],
+                    reserveCounts[1]
+            );
+        }).toList();
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> stageRows = em.createQuery(
+                "SELECT st.id, c.id, e.id, st.stageName, st.stageType, st.stageOrder, " +
+                "st.stageStatus, st.publicationStatus, st.startDate, st.endDate " +
+                "FROM SportsTournamentStage st " +
+                "JOIN st.config c LEFT JOIN c.event e " +
+                "WHERE (:cid IS NULL OR c.community.id = :cid) " +
+                "ORDER BY c.id, st.stageOrder")
+                .setParameter("cid", cid)
+                .getResultList();
+        List<DashboardStageItem> stages = stageRows.stream().map(r -> new DashboardStageItem(
                 (Long) r[0],
                 (Long) r[1],
-                asStr(r[2]),
+                r[2] instanceof Number n ? n.longValue() : null,
                 asStr(r[3]),
-                asStr(r[4])
+                asStr(r[4]),
+                r[5] instanceof Number n ? n.intValue() : null,
+                asStr(r[6]),
+                asStr(r[7]),
+                asStr(r[8]),
+                asStr(r[9])
         )).toList();
 
         @SuppressWarnings("unchecked")
@@ -907,10 +965,12 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
                 "SELECT m.id, c.id, m.round, m.status, m.scheduledAt, " +
                 "ta.teamName, tb.teamName, m.placeholderTeamA, m.placeholderTeamB, " +
                 "m.scoreTeamA, m.scoreTeamB, m.winnerName, w.teamName, m.winnerSide, v.name, " +
-                "ta.id, tb.id, w.id " +
+                "ta.id, tb.id, w.id, m.umpires, m.reserveDayMatch, m.durationMinutes, v.id, " +
+                "m.stageId, g.groupName, m.startedAt, m.completedAt " +
                 "FROM SportsTournamentMatch m " +
                 "JOIN m.config c " +
                 "LEFT JOIN m.teamA ta LEFT JOIN m.teamB tb LEFT JOIN m.winner w LEFT JOIN m.venue v " +
+                "LEFT JOIN m.group g " +
                 "WHERE (:cid IS NULL OR c.community.id = :cid)")
                 .setParameter("cid", cid)
                 .getResultList();
@@ -929,7 +989,15 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
                 asStr(r[14]),
                 (Long) r[15],
                 (Long) r[16],
-                (Long) r[17]
+                (Long) r[17],
+                asStr(r[18]),
+                r[19] instanceof Boolean b && b,
+                r[20] instanceof Number n ? n.intValue() : null,
+                r[21] instanceof Number n ? n.longValue() : null,
+                r[22] instanceof Number n ? n.longValue() : null,
+                asStr(r[23]),
+                asStr(r[24]),
+                asStr(r[25])
         )).toList();
 
         // 6. Custom projection: Auction Teams & Assigned Players (replaces N+1 team/roster calls)
@@ -970,7 +1038,609 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
             );
         }).toList();
 
-        return new DashboardDataPayload(tournaments, events, registrations, payments, scheduleConfigs, matches, teams);
+        return new DashboardDataPayload(tournaments, events, registrations, payments, scheduleConfigs, matches, teams, stages);
+    }
+
+    // ---- Tournament Progress & Event Tracking ----
+
+    @Override
+    @Transactional(readOnly = true)
+    public TournamentOverviewPayload getTournamentOverview(AppUser user, Long requestedCommunityId, String sport) {
+        DashboardDataPayload data = getDashboardData(user, requestedCommunityId);
+        List<DashboardEventItem> events = filterEventsBySport(data.events(), sport);
+        List<TournamentEventProgress> details = events.stream().map(e -> buildEventProgress(data, e)).toList();
+        List<TournamentProgressEventSummary> summaries = details.stream().map(d -> new TournamentProgressEventSummary(
+                d.eventId(), d.eventName(), d.sport(), d.tournament(), d.tournamentId(),
+                d.status(), d.statusLabel(), d.currentStageKey(), d.currentStageLabel(), d.firstMatchAt(),
+                d.totalMatches(), d.completedMatches(), d.liveMatches(), d.upcomingMatches(), d.progressPercent(),
+                d.registeredCount(), d.confirmedCount(), d.pendingCount()
+        )).toList();
+
+        int notStarted = (int) details.stream().filter(d -> "NOT_STARTED".equals(statusGroupForBackend(d.status()))).count();
+        int inProgress = (int) details.stream().filter(d -> "IN_PROGRESS".equals(d.status())).count();
+        int live = (int) details.stream().filter(d -> d.liveMatches() > 0).count();
+        int completed = (int) details.stream().filter(d -> "COMPLETED".equals(d.status())).count();
+        int awaiting = (int) details.stream().filter(d -> "AWAITING_UPDATE".equals(statusGroupForBackend(d.status()))).count();
+        int cancelled = (int) details.stream().filter(d -> "CANCELLED".equals(d.status())).count();
+        int onHold = (int) details.stream().filter(d -> "ON_HOLD".equals(d.status())).count();
+        int activeStageEvents = (int) details.stream().filter(d ->
+                "IN_PROGRESS".equals(d.status())
+                        || List.of("GROUP_STAGE", "ROUND_OF_16", "QUARTER_FINAL", "SEMI_FINAL", "FINAL").contains(d.currentStageKey())
+        ).count();
+
+        List<String> stageKeys = List.of("GROUP_STAGE", "ROUND_OF_16", "QUARTER_FINAL", "SEMI_FINAL", "FINAL");
+        List<StageProgressCount> stageProgress = stageKeys.stream().map(key -> new StageProgressCount(
+                key, stageLabel(key), (int) details.stream().filter(d -> key.equals(d.currentStageKey())).count()
+        )).toList();
+        List<StageProgressCount> activeStages = stageProgress.stream().filter(s -> s.count() > 0).toList();
+        String summary = activeStages.isEmpty()
+                ? "Group / Quarter / Semi / Final"
+                : String.join(" · ", activeStages.stream().map(s -> s.label() + " " + s.count()).toList());
+
+        return new TournamentOverviewPayload(
+                details.size(), notStarted, inProgress, live, completed, awaiting, cancelled, onHold,
+                activeStageEvents, summary, stageProgress, summaries
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<StageDistributionItem> getStageDistribution(AppUser user, Long requestedCommunityId, String sport) {
+        DashboardDataPayload data = getDashboardData(user, requestedCommunityId);
+        List<DashboardEventItem> events = filterEventsBySport(data.events(), sport);
+        List<TournamentEventProgress> details = events.stream().map(e -> buildEventProgress(data, e)).toList();
+        List<String[]> descriptors = List.of(
+                new String[]{"NOT_STARTED", "Not Started"},
+                new String[]{"GROUP_STAGE", "Group Stage"},
+                new String[]{"ROUND_OF_16", "Round of 16"},
+                new String[]{"QUARTER_FINAL", "Quarter-finals"},
+                new String[]{"SEMI_FINAL", "Semi-finals"},
+                new String[]{"FINAL", "Final"},
+                new String[]{"COMPLETED", "Completed"},
+                new String[]{"STAGE_UNAVAILABLE", "Stage unavailable"}
+        );
+        int total = details.size();
+        List<StageDistributionItem> distribution = new ArrayList<>();
+        for (String[] descriptor : descriptors) {
+            List<Long> ids = details.stream()
+                    .filter(d -> descriptor[0].equals(distributionKeyForBackend(d)))
+                    .map(TournamentEventProgress::eventId)
+                    .toList();
+            double percentage = total > 0 ? Math.round(ids.size() * 1000.0 / total) / 10.0 : 0.0;
+            distribution.add(new StageDistributionItem(descriptor[0], descriptor[1], ids.size(), percentage, ids));
+        }
+        return distribution;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TournamentEventProgress getEventTournamentProgress(AppUser user, Long requestedCommunityId, Long eventId) {
+        DashboardDataPayload data = getDashboardData(user, requestedCommunityId);
+        DashboardEventItem event = data.events().stream()
+                .filter(e -> eventId != null && eventId.equals(e.id()))
+                .findFirst()
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND, "Sports event not found: " + eventId));
+        return buildEventProgress(data, event);
+    }
+
+    private List<DashboardEventItem> filterEventsBySport(List<DashboardEventItem> events, String sport) {
+        if (sport == null || sport.isBlank() || "ALL".equalsIgnoreCase(sport)) return events;
+        return events.stream().filter(e -> e.sportName() != null && e.sportName().equalsIgnoreCase(sport.trim())).toList();
+    }
+
+    private String statusGroupForBackend(String status) {
+        if (status == null) return "AWAITING_UPDATE";
+        return switch (status) {
+            case "COMPLETED", "CANCELLED", "UNKNOWN", "IN_PROGRESS", "ON_HOLD" -> status;
+            default -> "NOT_STARTED";
+        };
+    }
+
+    private String distributionKeyForBackend(TournamentEventProgress detail) {
+        if ("COMPLETED".equals(detail.status())) return "COMPLETED";
+        String group = statusGroupForBackend(detail.status());
+        if (!"IN_PROGRESS".equals(group)) return "NOT_STARTED";
+        String stage = detail.currentStageKey();
+        if (stage == null) return "STAGE_UNAVAILABLE";
+        return switch (stage) {
+            case "GROUP_STAGE" -> "GROUP_STAGE";
+            case "ROUND_OF_16" -> "ROUND_OF_16";
+            case "QUARTER_FINAL" -> "QUARTER_FINAL";
+            case "SEMI_FINAL", "THIRD_PLACE" -> "SEMI_FINAL";
+            case "FINAL" -> "FINAL";
+            default -> "STAGE_UNAVAILABLE";
+        };
+    }
+
+    private static String normalizeCodeUpper(String raw) {
+        if (raw == null) return "";
+        return raw.trim().toUpperCase(Locale.ROOT).replace('-', '_').replaceAll("\\s+", "_");
+    }
+
+    private static String lifecycleStatusFromRaw(String raw) {
+        String normalized = normalizeCodeUpper(raw);
+        if (normalized.isEmpty()) return "UNKNOWN";
+        return switch (normalized) {
+            case "DRAFT" -> "DRAFT";
+            case "REGISTRATION_OPEN", "OPEN" -> "REGISTRATION_OPEN";
+            case "REGISTRATION_CLOSED", "CLOSED" -> "REGISTRATION_CLOSED";
+            case "READY_TO_START", "READY" -> "READY_TO_START";
+            case "LIVE", "IN_PROGRESS" -> "IN_PROGRESS";
+            case "COMPLETED", "FINISHED" -> "COMPLETED";
+            case "CANCELLED", "CANCELED" -> "CANCELLED";
+            case "ON_HOLD", "HOLD" -> "ON_HOLD";
+            default -> "UNKNOWN";
+        };
+    }
+
+    private static String lifecycleStatusLabel(String status) {
+        return switch (status) {
+            case "DRAFT" -> "Draft";
+            case "REGISTRATION_OPEN" -> "Registration open";
+            case "REGISTRATION_CLOSED" -> "Registration closed";
+            case "READY_TO_START" -> "Ready to start";
+            case "IN_PROGRESS" -> "In progress";
+            case "COMPLETED" -> "Completed";
+            case "CANCELLED" -> "Cancelled";
+            case "ON_HOLD" -> "On hold";
+            default -> "Awaiting update";
+        };
+    }
+
+    private static String normalizeStageKey(String raw) {
+        String value = raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT).replace('-', ' ').replace('_', ' ').replaceAll("\\s+", " ");
+        if (value.isEmpty()) return "OTHER";
+        if (value.contains("QUARTER")) return "QUARTER_FINAL";
+        if (value.contains("SEMI") && !value.contains("QUARTER")) return "SEMI_FINAL";
+        if (value.contains("THIRD") || value.contains("3RD")) return "THIRD_PLACE";
+        if (value.contains("ROUND OF 16") || value.contains("PRE QUARTER") || value.contains("ROUND 16")) return "ROUND_OF_16";
+        if (value.contains("ROUND OF 32")) return "ROUND_OF_32";
+        if (value.contains("ROUND OF 64")) return "ROUND_OF_64";
+        if (value.contains("SUPER FINAL")) return "FINAL";
+        if (value.contains("FINAL")) return "FINAL";
+        if (value.contains("GROUP") || value.contains("LEAGUE") || value.contains("SWISS") || value.contains("ELIMINATOR") || value.contains("QUALIFIER")) return "GROUP_STAGE";
+        if (value.contains("COMPLETED")) return "COMPLETED";
+        if (value.contains("REGISTRATION")) return "REGISTRATION";
+        return "OTHER";
+    }
+
+    private static String stageLabel(String key) {
+        return switch (key) {
+            case "REGISTRATION" -> "Registration";
+            case "GROUP_STAGE" -> "Group Stage";
+            case "ROUND_OF_64" -> "Round of 64";
+            case "ROUND_OF_32" -> "Round of 32";
+            case "ROUND_OF_16" -> "Round of 16";
+            case "QUARTER_FINAL" -> "Quarter-finals";
+            case "SEMI_FINAL" -> "Semi-finals";
+            case "THIRD_PLACE" -> "Third-place playoff";
+            case "FINAL" -> "Final";
+            case "COMPLETED" -> "Completed";
+            default -> "Other stage";
+        };
+    }
+
+    private static int stageOrderForKey(String key) {
+        return switch (key) {
+            case "REGISTRATION" -> 0;
+            case "GROUP_STAGE" -> 10;
+            case "ROUND_OF_64" -> 20;
+            case "ROUND_OF_32" -> 30;
+            case "ROUND_OF_16" -> 40;
+            case "QUARTER_FINAL" -> 50;
+            case "SEMI_FINAL" -> 60;
+            case "THIRD_PLACE" -> 65;
+            case "FINAL" -> 70;
+            case "COMPLETED" -> 90;
+            default -> 80;
+        };
+    }
+
+    private static String normalizeMatchStatus(String raw) {
+        return raw == null ? "" : raw.trim().toUpperCase(Locale.ROOT).replace('-', '_').replaceAll("\\s+", "_");
+    }
+
+    private static boolean isMatchCompleted(DashboardMatchItem m) {
+        String status = normalizeMatchStatus(m.status());
+        if (m.completedAt() != null && !m.completedAt().isBlank()) return true;
+        return Set.of("COMPLETED", "FINISHED", "RESULT_RECORDED", "WALKOVER", "FORFEITED").contains(status);
+    }
+
+    private static boolean isMatchLive(DashboardMatchItem m) {
+        String status = normalizeMatchStatus(m.status());
+        return Set.of("LIVE", "IN_PROGRESS", "RESUMED", "SUSPENDED").contains(status);
+    }
+
+    private static boolean isMatchDraft(DashboardMatchItem m) {
+        return "DRAFT".equals(normalizeMatchStatus(m.status()));
+    }
+
+    private static boolean isMatchCancelled(DashboardMatchItem m) {
+        return Set.of("CANCELLED", "CANCELED", "BYE", "AUTO_ADVANCED").contains(normalizeMatchStatus(m.status()));
+    }
+
+    private static String matchScore(DashboardMatchItem m) {
+        if (m.scoreTeamA() == null && m.scoreTeamB() == null) return null;
+        return (m.scoreTeamA() != null ? m.scoreTeamA() : "—") + " – " + (m.scoreTeamB() != null ? m.scoreTeamB() : "—");
+    }
+
+    private static Integer parseScoreInteger(String value) {
+        if (value == null) return null;
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private TournamentEventProgress buildEventProgress(DashboardDataPayload data, DashboardEventItem event) {
+        Long eventId = event.id();
+        List<DashboardScheduleConfigItem> configs = data.scheduleConfigs().stream()
+                .filter(c -> eventId != null && eventId.equals(c.eventId()))
+                .toList();
+        Set<Long> configIds = new LinkedHashSet<>();
+        for (DashboardScheduleConfigItem c : configs) if (c.id() != null) configIds.add(c.id());
+        Map<Long, DashboardStageItem> stagesById = new LinkedHashMap<>();
+        for (DashboardStageItem st : data.stages()) {
+            if (st.id() == null) continue;
+            boolean eventMatch = eventId != null && eventId.equals(st.eventId());
+            boolean configMatch = st.configId() != null && configIds.contains(st.configId());
+            if (eventMatch || configMatch) stagesById.put(st.id(), st);
+        }
+        List<DashboardStageItem> configuredStages = stagesById.values().stream()
+                .sorted(Comparator.comparing(st -> st.stageOrder() != null ? st.stageOrder() : 0))
+                .toList();
+        List<DashboardMatchItem> matches = data.matches().stream()
+                .filter(m -> m.configId() != null && configIds.contains(m.configId()))
+                .toList();
+        List<DashboardRegistrationItem> regs = data.registrations().stream()
+                .filter(r -> r.eventId() != null && r.eventId().equals(eventId))
+                .toList();
+        List<DashboardTeamItem> teamItems = data.teams().stream()
+                .filter(t -> t.configId() != null && configIds.contains(t.configId()))
+                .toList();
+
+        List<EventProgressFixture> fixtures = new ArrayList<>();
+        List<EventProgressFixture> results = new ArrayList<>();
+        int completedMatches = 0, liveMatches = 0, upcomingMatches = 0, totalMatches = 0;
+        String firstMatchAt = null, lastMatchAt = null;
+        for (DashboardMatchItem m : matches) {
+            boolean completed = isMatchCompleted(m);
+            boolean live = !completed && isMatchLive(m);
+            boolean cancelled = isMatchCancelled(m);
+            boolean draft = !completed && !live && isMatchDraft(m);
+            String status = m.status();
+            String stageName = null;
+            if (m.stageId() != null && stagesById.containsKey(m.stageId())) {
+                stageName = stagesById.get(m.stageId()).stageName();
+            }
+            if (stageName == null || stageName.isBlank()) stageName = m.stage();
+            boolean finalMatch = normalizeStageKey(m.stage()).equals("FINAL")
+                    || (m.stageId() != null && stagesById.containsKey(m.stageId())
+                    && normalizeStageKey(stagesById.get(m.stageId()).stageType()).equals("FINAL"));
+            EventProgressFixture fixture = new EventProgressFixture(
+                    m.id(), m.configId(), stageName, status, m.scheduledAt(), m.startedAt(), m.completedAt(),
+                    m.homeTeam(), m.awayTeam(), matchScore(m), m.winnerName(), m.venueName(), m.groupName(),
+                    finalMatch, completed
+            );
+            fixtures.add(fixture);
+            if (completed) results.add(fixture);
+            if (completed || live || cancelled) {
+                if (completed) completedMatches++;
+                if (live) liveMatches++;
+            } else {
+                if (!draft) upcomingMatches++;
+            }
+            if (!cancelled) {
+                totalMatches++;
+                String candidate = m.scheduledAt() != null && !m.scheduledAt().isBlank() ? m.scheduledAt()
+                        : (m.startedAt() != null ? m.startedAt() : m.completedAt());
+                if (candidate != null && !candidate.isBlank()) {
+                    if (firstMatchAt == null || candidate.compareTo(firstMatchAt) < 0) firstMatchAt = candidate;
+                    if (lastMatchAt == null || candidate.compareTo(lastMatchAt) > 0) lastMatchAt = candidate;
+                }
+            }
+        }
+        results.sort((a, b) -> {
+            String left = a.completedAt() != null ? a.completedAt() : (a.scheduledAt() != null ? a.scheduledAt() : "");
+            String right = b.completedAt() != null ? b.completedAt() : (b.scheduledAt() != null ? b.scheduledAt() : "");
+            return right.compareTo(left);
+        });
+
+        // Build stage rows from configured stages, falling back to stages derived from fixtures.
+        List<EventProgressStage> stages = new ArrayList<>();
+        Map<String, List<DashboardMatchItem>> matchesByStageKey = new LinkedHashMap<>();
+        for (DashboardMatchItem m : matches) {
+            String stageKey = m.stageId() != null && stagesById.containsKey(m.stageId())
+                    ? normalizeStageKey(stagesById.get(m.stageId()).stageType())
+                    : normalizeStageKey(m.stage());
+            matchesByStageKey.computeIfAbsent(stageKey, k -> new ArrayList<>()).add(m);
+        }
+        if (!configuredStages.isEmpty()) {
+            for (DashboardStageItem st : configuredStages) {
+                String key = normalizeStageKey(st.stageType());
+                List<DashboardMatchItem> stageMatches = matchesByStageKey.getOrDefault(key, List.of());
+                stages.add(buildStageRow(st, key, stageMatches));
+            }
+        } else if (!matchesByStageKey.isEmpty()) {
+            Long fallbackConfigId = configs.isEmpty() ? null : configs.get(0).id();
+            for (Map.Entry<String, List<DashboardMatchItem>> entry : matchesByStageKey.entrySet()) {
+                stages.add(buildDerivedStageRow(entry.getKey(), fallbackConfigId, entry.getValue()));
+            }
+            stages.sort(Comparator.comparing(EventProgressStage::stageOrder));
+        }
+
+        boolean hasFinalCompleted = results.stream().anyMatch(EventProgressFixture::finalMatch);
+        boolean allCompetitiveComplete = !matches.isEmpty() && matches.stream()
+                .filter(m -> !isMatchCancelled(m))
+                .allMatch(SportsAnalyticsServiceImpl::isMatchCompleted);
+        boolean configuredStagesComplete = !stages.isEmpty() && stages.stream().allMatch(s -> "COMPLETED".equals(s.state()));
+        boolean inferredCompleted = allCompetitiveComplete && hasFinalCompleted && (stages.isEmpty() || configuredStagesComplete);
+        String rawStatus = lifecycleStatusFromRaw(event.registrationStatus());
+        String status;
+        if ("CANCELLED".equals(rawStatus)) status = "CANCELLED";
+        else if ("ON_HOLD".equals(rawStatus)) status = "ON_HOLD";
+        else if ("COMPLETED".equals(rawStatus) || inferredCompleted) status = "COMPLETED";
+        else if (completedMatches > 0 || liveMatches > 0 || "IN_PROGRESS".equals(rawStatus)) status = "IN_PROGRESS";
+        else if ("READY_TO_START".equals(rawStatus)) status = "READY_TO_START";
+        else if ("REGISTRATION_CLOSED".equals(rawStatus)) status = "REGISTRATION_CLOSED";
+        else if ("REGISTRATION_OPEN".equals(rawStatus)) status = "REGISTRATION_OPEN";
+        else if ("DRAFT".equals(rawStatus)) status = "DRAFT";
+        else if (!matches.isEmpty() || !stages.isEmpty()) status = "READY_TO_START";
+        else status = "UNKNOWN";
+
+        String statusGroup = statusGroupForBackend(status);
+        String currentStageKey;
+        if ("COMPLETED".equals(status)) currentStageKey = "COMPLETED";
+        else if ("CANCELLED".equals(status) || "UNKNOWN".equals(status)) currentStageKey = null;
+        else if ("NOT_STARTED".equals(statusGroup) && !"ON_HOLD".equals(status)) currentStageKey = "REGISTRATION";
+        else if (!stages.isEmpty()) {
+            EventProgressStage liveStage = stages.stream().filter(s -> s.liveMatches() > 0).findFirst().orElse(null);
+            if (liveStage != null) currentStageKey = stageKeyFromName(liveStage.stageType());
+            else {
+                EventProgressStage next = stages.stream().filter(s -> !"COMPLETED".equals(s.state())).findFirst().orElse(null);
+                EventProgressStage last = stages.get(stages.size() - 1);
+                currentStageKey = stageKeyFromName(next != null ? next.stageType() : last.stageType());
+            }
+        } else if (liveMatches > 0 || completedMatches > 0) {
+            DashboardMatchItem activeMatch = matches.stream()
+                    .filter(m -> isMatchLive(m) || (!isMatchCompleted(m) && !isMatchDraft(m) && !isMatchCancelled(m)))
+                    .findFirst().orElse(matches.isEmpty() ? null : matches.get(0));
+            currentStageKey = activeMatch != null ? normalizeStageKey(activeMatch.stage()) : null;
+        } else {
+            currentStageKey = null;
+        }
+        String currentStageLabel = currentStageKey != null ? stageLabel(currentStageKey) : "-";
+        int progressPercent = totalMatches > 0
+                ? (int) Math.round(completedMatches * 100.0 / totalMatches)
+                : ("COMPLETED".equals(status) ? 100 : 0);
+
+        int confirmed = (int) regs.stream().filter(r -> "CONFIRMED".equalsIgnoreCase(r.status()) || "REGISTERED".equalsIgnoreCase(r.status())).count();
+        int pending = (int) regs.stream().filter(r -> "PENDING".equalsIgnoreCase(r.status())).count();
+
+        List<EventProgressTeam> teams = new ArrayList<>();
+        for (DashboardTeamItem t : teamItems) {
+            List<String> players = t.players() == null ? List.of() : t.players();
+            teams.add(new EventProgressTeam(t.id(), t.configId(), t.teamName(), t.captainName(), players, players.size()));
+        }
+
+        String champion = null, runnerUp = null;
+        EventProgressFixture finalResult = results.stream().filter(EventProgressFixture::finalMatch).findFirst().orElse(null);
+        if (finalResult != null) {
+            champion = finalResult.winner();
+            if (champion != null && champion.equals(finalResult.homeTeam())) runnerUp = finalResult.awayTeam();
+            else if (champion != null && champion.equals(finalResult.awayTeam())) runnerUp = finalResult.homeTeam();
+            if (champion == null) {
+                Integer a = parseScoreInteger(extractScoreSide(finalResult.score(), true));
+                Integer b = parseScoreInteger(extractScoreSide(finalResult.score(), false));
+                if (a != null && b != null && !a.equals(b)) {
+                    champion = a > b ? finalResult.homeTeam() : finalResult.awayTeam();
+                    runnerUp = a > b ? finalResult.awayTeam() : finalResult.homeTeam();
+                }
+            }
+        }
+
+        List<EventProgressStandingGroup> standings = buildStandings(results);
+        List<EventProgressTimelineItem> timeline = buildEventTimeline(eventId, event, status, currentStageKey, stages, regs, fixtures, results, finalResult, champion, runnerUp, firstMatchAt);
+
+        return new TournamentEventProgress(
+                eventId, event.name(), event.sportName(),
+                event.tournamentId() != null ? String.valueOf(event.tournamentId()) : null,
+                event.tournamentId(), status, lifecycleStatusLabel(status), currentStageKey, currentStageLabel,
+                firstMatchAt, regs.size(), confirmed, pending, totalMatches, completedMatches, liveMatches,
+                upcomingMatches, progressPercent, champion, runnerUp, stages, fixtures, results, teams, standings, timeline
+        );
+    }
+
+    private String stageKeyFromName(String raw) {
+        return normalizeStageKey(raw);
+    }
+
+    private static String extractScoreSide(String score, boolean home) {
+        if (score == null) return null;
+        String[] parts = score.split("[–-]");
+        if (parts.length < 2) return null;
+        return home ? parts[0].trim() : parts[1].trim();
+    }
+
+    private EventProgressStage buildStageRow(DashboardStageItem st, String key, List<DashboardMatchItem> stageMatches) {
+        int total = 0, completed = 0, live = 0, upcoming = 0;
+        for (DashboardMatchItem m : stageMatches) {
+            if (isMatchCancelled(m)) continue;
+            total++;
+            if (isMatchCompleted(m)) completed++;
+            else if (isMatchLive(m)) live++;
+            else if (!isMatchDraft(m)) upcoming++;
+        }
+        String state;
+        if (total > 0 && completed == total) state = "COMPLETED";
+        else if (completed > 0 || live > 0) state = "IN_PROGRESS";
+        else if ("COMPLETED".equalsIgnoreCase(st.stageStatus())) state = "COMPLETED";
+        else state = "NOT_STARTED";
+        int percent = total > 0 ? (int) Math.round(completed * 100.0 / total) : 0;
+        return new EventProgressStage(
+                st.id(), st.configId(), st.stageName(), st.stageType(), st.stageOrder(),
+                st.stageStatus(), st.publicationStatus(), st.startDate(), st.endDate(),
+                total, completed, live, upcoming, percent, state
+        );
+    }
+
+    private EventProgressStage buildDerivedStageRow(String key, Long configId, List<DashboardMatchItem> stageMatches) {
+        int total = 0, completed = 0, live = 0, upcoming = 0;
+        for (DashboardMatchItem m : stageMatches) {
+            if (isMatchCancelled(m)) continue;
+            total++;
+            if (isMatchCompleted(m)) completed++;
+            else if (isMatchLive(m)) live++;
+            else if (!isMatchDraft(m)) upcoming++;
+        }
+        String state = total > 0 && completed == total ? "COMPLETED" : (completed > 0 || live > 0 ? "IN_PROGRESS" : "NOT_STARTED");
+        int percent = total > 0 ? (int) Math.round(completed * 100.0 / total) : 0;
+        return new EventProgressStage(
+                null, configId, stageLabel(key), key, stageOrderForKey(key), null, null, null, null,
+                total, completed, live, upcoming, percent, state
+        );
+    }
+
+    private List<EventProgressStandingGroup> buildStandings(List<EventProgressFixture> results) {
+        Map<String, Map<String, int[]>> byGroup = new LinkedHashMap<>();
+        Map<String, Map<String, List<String>>> formByGroup = new LinkedHashMap<>();
+        for (EventProgressFixture match : results) {
+            String group = match.groupName() != null && !match.groupName().isBlank() ? match.groupName() : "Overall";
+            String home = match.homeTeam(), away = match.awayTeam();
+            if (home == null && away == null) continue;
+            Map<String, int[]> table = byGroup.computeIfAbsent(group, k -> new LinkedHashMap<>());
+            Map<String, List<String>> form = formByGroup.computeIfAbsent(group, k -> new LinkedHashMap<>());
+            if (home != null && !home.isBlank()) {
+                table.computeIfAbsent(home, k -> new int[5]);
+                form.computeIfAbsent(home, k -> new ArrayList<>());
+            }
+            if (away != null && !away.isBlank()) {
+                table.computeIfAbsent(away, k -> new int[5]);
+                form.computeIfAbsent(away, k -> new ArrayList<>());
+            }
+            if (home == null || away == null || home.isBlank() || away.isBlank() || home.equals(away)) continue;
+            int[] hRow = table.get(home), aRow = table.get(away);
+            hRow[0]++; aRow[0]++;
+            Integer ha = parseScoreInteger(extractScoreSide(match.score(), true));
+            Integer aw = parseScoreInteger(extractScoreSide(match.score(), false));
+            String outcome;
+            if (ha != null && aw != null && !ha.equals(aw)) outcome = ha > aw ? "HOME" : "AWAY";
+            else if (match.winner() != null && match.winner().equals(home)) outcome = "HOME";
+            else if (match.winner() != null && match.winner().equals(away)) outcome = "AWAY";
+            else outcome = "DRAW";
+            if ("DRAW".equals(outcome)) {
+                hRow[3]++; aRow[3]++; hRow[4]++; aRow[4]++;
+                form.get(home).add("D"); form.get(away).add("D");
+            } else if ("HOME".equals(outcome)) {
+                hRow[1]++; aRow[2]++; hRow[4] += 3;
+                form.get(home).add("W"); form.get(away).add("L");
+            } else {
+                aRow[1]++; hRow[2]++; aRow[4] += 3;
+                form.get(away).add("W"); form.get(home).add("L");
+            }
+        }
+        List<EventProgressStandingGroup> groups = new ArrayList<>();
+        for (Map.Entry<String, Map<String, int[]>> entry : byGroup.entrySet()) {
+            Map<String, int[]> table = entry.getValue();
+            List<String> names = new ArrayList<>(table.keySet());
+            names.sort((a, b) -> {
+                int[] left = table.get(a), right = table.get(b);
+                if (left[4] != right[4]) return Integer.compare(right[4], left[4]);
+                if (left[1] != right[1]) return Integer.compare(right[1], left[1]);
+                return a.compareToIgnoreCase(b);
+            });
+            List<EventProgressStandingRow> rows = new ArrayList<>();
+            int rank = 1;
+            for (String name : names) {
+                int[] stats = table.get(name);
+                int played = stats[0];
+                List<String> form = formByGroup.getOrDefault(entry.getKey(), Map.of()).getOrDefault(name, List.of());
+                List<String> recentForm = form.size() > 5 ? form.subList(form.size() - 5, form.size()) : form;
+                rows.add(new EventProgressStandingRow(
+                        rank++, name, played, stats[1], stats[2], stats[3], stats[4],
+                        played > 0 ? Math.round(stats[1] * 1000.0 / played) / 1000.0 : 0.0,
+                        new ArrayList<>(recentForm)
+                ));
+            }
+            groups.add(new EventProgressStandingGroup(entry.getKey(), rows));
+        }
+        return groups;
+    }
+
+    private List<EventProgressTimelineItem> buildEventTimeline(
+            Long eventId, DashboardEventItem event, String status, String currentStageKey,
+            List<EventProgressStage> stages, List<DashboardRegistrationItem> regs,
+            List<EventProgressFixture> fixtures, List<EventProgressFixture> results,
+            EventProgressFixture finalResult, String champion, String runnerUp, String firstMatchAt
+    ) {
+        List<EventProgressTimelineItem> timeline = new ArrayList<>();
+        if (!regs.isEmpty()) {
+            String earliest = regs.stream().map(DashboardRegistrationItem::registeredAt)
+                    .filter(s -> s != null && !s.isBlank()).min(String::compareTo).orElse(null);
+            timeline.add(new EventProgressTimelineItem(
+                    eventId + "-registration", "Registration activity",
+                    regs.size() + " registration" + (regs.size() == 1 ? "" : "s") + " recorded",
+                    earliest, "COMPLETE"
+            ));
+        } else if ("REGISTRATION_OPEN".equals(status)) {
+            timeline.add(new EventProgressTimelineItem(
+                    eventId + "-registration-open", "Registration opened",
+                    "Registration is open", null, "CURRENT"
+            ));
+        }
+        if (!stages.isEmpty()) {
+            for (EventProgressStage stage : stages) {
+                String timestamp = stage.startDate() != null && !stage.startDate().isBlank() ? stage.startDate() : null;
+                if (timestamp == null) {
+                    timestamp = fixtures.stream()
+                            .filter(f -> normalizeStageKey(f.stage()).equals(normalizeStageKey(stage.stageType())))
+                            .map(f -> f.scheduledAt() != null ? f.scheduledAt() : f.completedAt())
+                            .filter(s -> s != null && !s.isBlank())
+                            .min(String::compareTo).orElse(null);
+                }
+                String state = "COMPLETED".equals(stage.state()) ? "COMPLETE" : ("IN_PROGRESS".equals(stage.state()) ? "CURRENT" : "PENDING");
+                timeline.add(new EventProgressTimelineItem(
+                        eventId + "-stage-" + stage.stageOrder(), stage.stageName() + " stage",
+                        stage.completedMatches() + "/" + stage.totalMatches() + " matches completed",
+                        timestamp, state
+                ));
+            }
+        } else if (firstMatchAt != null) {
+            timeline.add(new EventProgressTimelineItem(
+                    eventId + "-first-match", "First match scheduled",
+                    results.isEmpty() ? "Awaiting first verified result" : "First match recorded",
+                    firstMatchAt, results.isEmpty() ? "CURRENT" : "COMPLETE"
+            ));
+        }
+        if (finalResult != null) {
+            timeline.add(new EventProgressTimelineItem(
+                    eventId + "-final", champion != null ? "Winner declared" : "Final completed",
+                    champion != null
+                            ? champion + (runnerUp != null ? " defeated " + runnerUp : " won the final")
+                            : "Final result recorded",
+                    finalResult.completedAt() != null ? finalResult.completedAt() : finalResult.scheduledAt(),
+                    "COMPLETE"
+            ));
+        } else if ("COMPLETED".equals(status)) {
+            timeline.add(new EventProgressTimelineItem(
+                    eventId + "-completed", "Tournament completed",
+                    "All recorded tournament stages and results are complete",
+                    fixtures.stream().map(f -> f.completedAt() != null ? f.completedAt() : f.scheduledAt())
+                            .filter(s -> s != null && !s.isBlank()).max(String::compareTo).orElse(null),
+                    "COMPLETE"
+            ));
+        }
+        if (timeline.isEmpty()) {
+            timeline.add(new EventProgressTimelineItem(
+                    eventId + "-status", "Tournament status",
+                    "Awaiting tournament schedule and match records", null,
+                    "UNKNOWN".equals(status) ? "PENDING" : "CURRENT"
+            ));
+        }
+        timeline.sort(Comparator.comparing((EventProgressTimelineItem t) -> t.timestamp() != null ? t.timestamp() : "9999"));
+        return timeline;
     }
 
     private static String asStr(Object val) {

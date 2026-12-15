@@ -220,7 +220,10 @@ public record SportsAnalyticsResponse(
             String sportName,
             Long tournamentId,
             String venueName,
-            String venueCity
+            String venueCity,
+            Integer minPlayers,
+            Integer maxPlayers,
+            Integer requiredTeams
     ) {}
 
     public record DashboardRegistrationItem(
@@ -236,7 +239,8 @@ public record SportsAnalyticsResponse(
             String relation,
             String role,
             String status,
-            String registeredAt
+            String registeredAt,
+            String verifiedAt
     ) {}
 
     public record DashboardPaymentItem(
@@ -251,7 +255,9 @@ public record SportsAnalyticsResponse(
             String paymentMode,
             String transactionRef,
             String paidAt,
-            String markedByUserName
+            String markedByUserName,
+            Long userId,
+            Long familyMemberId
     ) {}
 
     public record DashboardScheduleConfigItem(
@@ -259,7 +265,13 @@ public record SportsAnalyticsResponse(
             Long eventId,
             String tournamentName,
             String sportName,
-            String eventName
+            String eventName,
+            String startDate,
+            String endDate,
+            Integer matchDurationMinutes,
+            Integer breakBetweenMatchesMinutes,
+            Integer reserveDaysTotal,
+            Integer reserveDaysUsed
     ) {}
 
     public record DashboardMatchItem(
@@ -277,7 +289,28 @@ public record SportsAnalyticsResponse(
             String venueName,
             Long teamAId,
             Long teamBId,
-            Long winnerTeamId
+            Long winnerTeamId,
+            String umpires,
+            boolean reserveDayMatch,
+            Integer durationMinutes,
+            Long venueId,
+            Long stageId,
+            String groupName,
+            String startedAt,
+            String completedAt
+    ) {}
+
+    public record DashboardStageItem(
+            Long id,
+            Long configId,
+            Long eventId,
+            String stageName,
+            String stageType,
+            Integer stageOrder,
+            String stageStatus,
+            String publicationStatus,
+            String startDate,
+            String endDate
     ) {}
 
     public record DashboardTeamItem(
@@ -298,6 +331,154 @@ public record SportsAnalyticsResponse(
             List<DashboardPaymentItem> payments,
             List<DashboardScheduleConfigItem> scheduleConfigs,
             List<DashboardMatchItem> matches,
-            List<DashboardTeamItem> teams
+            List<DashboardTeamItem> teams,
+            List<DashboardStageItem> stages
+    ) {}
+
+    // ---- Tournament Progress & Event Tracking ----
+
+    public record StageProgressCount(String key, String label, int count) {}
+
+    public record TournamentProgressEventSummary(
+            Long eventId,
+            String eventName,
+            String sport,
+            String tournament,
+            Long tournamentId,
+            String status,
+            String statusLabel,
+            String currentStageKey,
+            String currentStageLabel,
+            String firstMatchAt,
+            int totalMatches,
+            int completedMatches,
+            int liveMatches,
+            int upcomingMatches,
+            int progressPercent,
+            int registeredCount,
+            int confirmedCount,
+            int pendingCount
+    ) {}
+
+    public record TournamentOverviewPayload(
+            int totalEvents,
+            int notStartedEvents,
+            int inProgressEvents,
+            int liveEvents,
+            int completedEvents,
+            int awaitingUpdateEvents,
+            int cancelledEvents,
+            int onHoldEvents,
+            int activeStageEvents,
+            String stageProgressSummary,
+            List<StageProgressCount> stageProgressByStage,
+            List<TournamentProgressEventSummary> events
+    ) {}
+
+    public record StageDistributionItem(
+            String key,
+            String label,
+            int count,
+            double percentage,
+            List<Long> eventIds
+    ) {}
+
+    public record EventProgressFixture(
+            Long id,
+            Long configId,
+            String stage,
+            String status,
+            String scheduledAt,
+            String startedAt,
+            String completedAt,
+            String homeTeam,
+            String awayTeam,
+            String score,
+            String winner,
+            String venue,
+            String groupName,
+            boolean finalMatch,
+            boolean completed
+    ) {}
+
+    public record EventProgressStage(
+            Long id,
+            Long configId,
+            String stageName,
+            String stageType,
+            Integer stageOrder,
+            String stageStatus,
+            String publicationStatus,
+            String startDate,
+            String endDate,
+            int totalMatches,
+            int completedMatches,
+            int liveMatches,
+            int upcomingMatches,
+            int progressPercent,
+            String state
+    ) {}
+
+    public record EventProgressTeam(
+            Long id,
+            Long configId,
+            String teamName,
+            String captainName,
+            List<String> players,
+            int playerCount
+    ) {}
+
+    public record EventProgressStandingRow(
+            int rank,
+            String team,
+            int played,
+            int wins,
+            int losses,
+            int draws,
+            int points,
+            double pct,
+            List<String> form
+    ) {}
+
+    public record EventProgressStandingGroup(
+            String group,
+            List<EventProgressStandingRow> rows
+    ) {}
+
+    public record EventProgressTimelineItem(
+            String id,
+            String title,
+            String detail,
+            String timestamp,
+            String state
+    ) {}
+
+    public record TournamentEventProgress(
+            Long eventId,
+            String eventName,
+            String sport,
+            String tournament,
+            Long tournamentId,
+            String status,
+            String statusLabel,
+            String currentStageKey,
+            String currentStageLabel,
+            String firstMatchAt,
+            int registeredCount,
+            int confirmedCount,
+            int pendingCount,
+            int totalMatches,
+            int completedMatches,
+            int liveMatches,
+            int upcomingMatches,
+            int progressPercent,
+            String champion,
+            String runnerUp,
+            List<EventProgressStage> stages,
+            List<EventProgressFixture> fixtures,
+            List<EventProgressFixture> results,
+            List<EventProgressTeam> teams,
+            List<EventProgressStandingGroup> standings,
+            List<EventProgressTimelineItem> timeline
     ) {}
 }
