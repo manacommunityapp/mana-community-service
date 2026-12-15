@@ -95,6 +95,26 @@ public class SportsAnalyticsController {
         return ResponseEntity.ok(analyticsService.getCricketAnalytics(user, communityId));
     }
 
+    @GetMapping("/tournament-overview")
+    public ResponseEntity<SportsAnalyticsResponse.TournamentOverviewPayload> getTournamentOverview(
+            @RequestParam(required = false) String sport,
+            @RequestParam(required = false) Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_ANALYTICS);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(analyticsService.getTournamentOverview(user, communityId, sport));
+    }
+
+    @GetMapping("/stage-distribution")
+    public ResponseEntity<List<SportsAnalyticsResponse.StageDistributionItem>> getStageDistribution(
+            @RequestParam(required = false) String sport,
+            @RequestParam(required = false) Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_ANALYTICS);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(analyticsService.getStageDistribution(user, communityId, sport));
+    }
+
     @GetMapping("/dashboard-data")
     public ResponseEntity<SportsAnalyticsResponse.DashboardDataPayload> getDashboardData(
             @RequestParam(required = false) Long communityId,
