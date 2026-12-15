@@ -16,4 +16,6 @@ public interface SportsAnalyticsService {
     SportsAnalyticsResponse.SchedulingAnalytics getSchedulingAnalytics(AppUser user, Long communityId, Long sportId);
 
     SportsAnalyticsResponse.CricketAnalyticsSummary getCricketAnalytics(AppUser user, Long communityId);
+
+    SportsAnalyticsResponse.DashboardDataPayload getDashboardData(AppUser user, Long communityId);
 }

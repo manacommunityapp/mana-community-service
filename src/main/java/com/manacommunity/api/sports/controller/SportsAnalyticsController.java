@@ -95,6 +95,16 @@ public class SportsAnalyticsController {
         return ResponseEntity.ok(analyticsService.getCricketAnalytics(user, communityId));
     }
 
+    @GetMapping("/dashboard-data")
+    public ResponseEntity<SportsAnalyticsResponse.DashboardDataPayload> getDashboardData(
+            @RequestParam(required = false) Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_ANALYTICS);
+        AppUser user = loggedInUserService.resolve(principal);
+        Long targetCommunityId = communityId != null ? communityId : principal.getCommunityId();
+        return ResponseEntity.ok(analyticsService.getDashboardData(user, targetCommunityId));
+    }
+
     private void validateDateRange(LocalDate fromDate, LocalDate toDate) {
         if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fromDate must be on or before toDate");

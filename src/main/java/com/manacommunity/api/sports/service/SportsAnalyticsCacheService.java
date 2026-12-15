@@ -70,6 +70,66 @@ public class SportsAnalyticsCacheService {
         return response;
     }
 
+    public SportsAnalyticsResponse.CricketAnalyticsSummary getCricketAnalytics(
+            Long communityId,
+            Supplier<SportsAnalyticsResponse.CricketAnalyticsSummary> dbLoader) {
+
+        if (redisTemplate == null) {
+            return dbLoader.get();
+        }
+
+        String cacheKey = KEY_PREFIX + currentVersion() + ":cricket:community:" + (communityId != null ? communityId : "all");
+        try {
+            String cachedJson = redisTemplate.opsForValue().get(cacheKey);
+            if (cachedJson != null && !cachedJson.isBlank()) {
+                log.debug("Cache HIT for cricket analytics key={}", cacheKey);
+                return objectMapper.readValue(cachedJson, SportsAnalyticsResponse.CricketAnalyticsSummary.class);
+            }
+        } catch (Exception e) {
+            log.warn("Redis read error for cricket analytics key {}: {}", cacheKey, e.getMessage());
+        }
+
+        SportsAnalyticsResponse.CricketAnalyticsSummary response = dbLoader.get();
+        if (response != null) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, objectMapper.writeValueAsString(response), CACHE_TTL);
+            } catch (Exception e) {
+                log.warn("Failed to cache cricket analytics in Redis for key {}: {}", cacheKey, e.getMessage());
+            }
+        }
+        return response;
+    }
+
+    public SportsAnalyticsResponse.DashboardDataPayload getDashboardData(
+            Long communityId,
+            Supplier<SportsAnalyticsResponse.DashboardDataPayload> dbLoader) {
+
+        if (redisTemplate == null) {
+            return dbLoader.get();
+        }
+
+        String cacheKey = KEY_PREFIX + currentVersion() + ":dashboard:community:" + (communityId != null ? communityId : "all");
+        try {
+            String cachedJson = redisTemplate.opsForValue().get(cacheKey);
+            if (cachedJson != null && !cachedJson.isBlank()) {
+                log.debug("Cache HIT for dashboard analytics key={}", cacheKey);
+                return objectMapper.readValue(cachedJson, SportsAnalyticsResponse.DashboardDataPayload.class);
+            }
+        } catch (Exception e) {
+            log.warn("Redis read error for dashboard analytics key {}: {}", cacheKey, e.getMessage());
+        }
+
+        SportsAnalyticsResponse.DashboardDataPayload response = dbLoader.get();
+        if (response != null) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, objectMapper.writeValueAsString(response), CACHE_TTL);
+            } catch (Exception e) {
+                log.warn("Failed to cache dashboard analytics in Redis for key {}: {}", cacheKey, e.getMessage());
+            }
+        }
+        return response;
+    }
+
     /**
      * Atomically invalidates all cached analytics snapshots in O(1) by advancing the version counter.
      */
