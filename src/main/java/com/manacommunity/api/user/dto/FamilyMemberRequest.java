@@ -39,7 +39,14 @@ public class FamilyMemberRequest {
     private String gotram;
     private Boolean emergencyContact;
     private Boolean isDevotee;
+
+    @Size(max = 2048, message = "Avatar/photo URL cannot exceed 2048 characters")
     private String avatar;
+
+    @JsonAlias({"photo_url", "avatarUrl"})
+    @Size(max = 2048, message = "Photo URL cannot exceed 2048 characters")
+    private String photoUrl;
+
     private String notes;
     private String status;
 
@@ -52,5 +59,18 @@ public class FamilyMemberRequest {
         if (gothram != null && !gothram.isBlank()) return gothram.trim();
         if (gotram != null && !gotram.isBlank()) return gotram.trim();
         return null;
+    }
+
+    public boolean hasAvatarUpdate() {
+        return photoUrl != null || avatar != null;
+    }
+
+    public String getEffectiveAvatar() {
+        if (photoUrl != null) {
+            if (!photoUrl.isBlank()) return photoUrl.trim();
+            if (avatar != null && !avatar.isBlank()) return avatar.trim();
+            return "";
+        }
+        return avatar != null ? avatar.trim() : null;
     }
 }

@@ -25,6 +25,11 @@ import java.util.stream.Collectors;
 
 import com.manacommunity.api.sports.model.SportsEventRegistration;
 import com.manacommunity.api.sports.repository.SportsEventRegistrationRepository;
+import com.manacommunity.api.sports.util.AuctionPlayerPhoto;
+
+import java.net.URI;
+import java.time.format.DateTimeParseException;
+import java.util.regex.Pattern;
 
 import static com.manacommunity.api.constants.PermissionConstants.ROLE_SUPER_ADMIN;
 
@@ -112,6 +117,7 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
                 .emergencyContact(m.getEmergencyContact())
                 .isDevotee(m.getIsDevotee())
                 .avatar(m.getAvatar())
+                .photoUrl(AuctionPlayerPhoto.sanitizePhotoUrl(m.getAvatar()))
                 .notes(m.getNotes())
                 .status(m.getStatus())
                 .createdAt(m.getCreatedAt())
@@ -240,8 +246,94 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
                         .age(m.getAge())
                         .dob(m.getDob())
                         .email(m.getEmail())
+                        .avatar(m.getAvatar())
+                        .photoUrl(AuctionPlayerPhoto.sanitizePhotoUrl(m.getAvatar()))
                         .build())
                 .collect(Collectors.toList());
+    }
+
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
+
+    private void validateDob(String dobStr) {
+        if (dobStr == null || dobStr.isBlank()) return;
+        String clean = dobStr.trim();
+        if (clean.length() >= 10) {
+            clean = clean.substring(0, 10);
+        }
+        LocalDate birthDate;
+        try {
+            birthDate = LocalDate.parse(clean);
+        } catch (DateTimeParseException ex) {
+            throw new InvalidInputException("Date of birth must be a valid date (YYYY-MM-DD).");
+        }
+        LocalDate today = LocalDate.now();
+        if (birthDate.isAfter(today)) {
+            throw new InvalidInputException("Date of birth cannot be in the future.");
+        }
+        if (Period.between(birthDate, today).getYears() > 120) {
+            throw new InvalidInputException("Please enter a valid date of birth.");
+        }
+    }
+
+    private String validatePhone(String phone) {
+        if (phone == null) return null;
+        String trimmed = phone.trim();
+        if (trimmed.isEmpty()) return null;
+        String digits = trimmed.replaceAll("\\D", "");
+        if (digits.length() < 7 || digits.length() > 15) {
+            throw new InvalidInputException("Please enter a valid phone number (7 to 15 digits).");
+        }
+        return trimmed;
+    }
+
+    private String validateEmail(String email) {
+        if (email == null) return null;
+        String trimmed = email.trim();
+        if (trimmed.isEmpty()) return null;
+        if (!EMAIL_PATTERN.matcher(trimmed).matches()) {
+            throw new InvalidInputException("Please enter a valid email address.");
+        }
+        return trimmed;
+    }
+
+    private String resolveValidatedAvatar(String rawAvatar, boolean isFemale, int computedAge) {
+        String defaultEmoji = isFemale ? (computedAge < 18 ? "👧" : "👩") : (computedAge < 18 ? "👦" : "👨");
+        if (rawAvatar == null || rawAvatar.isBlank()) {
+            return defaultEmoji;
+        }
+        String trimmed = rawAvatar.trim();
+        boolean looksLikeLinkOrPath = trimmed.contains(":") || trimmed.contains("/") || trimmed.contains("\\") || trimmed.length() > 16;
+        if (!looksLikeLinkOrPath) {
+            return trimmed;
+        }
+        if (trimmed.length() > AuctionPlayerPhoto.MAX_URL_LENGTH) {
+            throw new InvalidInputException("Family member photo URL cannot exceed " + AuctionPlayerPhoto.MAX_URL_LENGTH + " characters.");
+        }
+        if (trimmed.regionMatches(true, 0, "data:", 0, 5)
+                || trimmed.regionMatches(true, 0, "blob:", 0, 5)
+                || trimmed.regionMatches(true, 0, "javascript:", 0, 11)
+                || trimmed.regionMatches(true, 0, "vbscript:", 0, 9)) {
+            throw new InvalidInputException("Inline or unsupported photo links are not allowed. Please upload an image file instead.");
+        }
+        if (trimmed.regionMatches(true, 0, "https://", 0, 8) || trimmed.regionMatches(true, 0, "http://", 0, 7)) {
+            try {
+                URI uri = URI.create(trimmed);
+                if (uri.getHost() == null || uri.getHost().isBlank()) {
+                    throw new InvalidInputException("Please provide a valid http(s) photo URL.");
+                }
+            } catch (IllegalArgumentException ex) {
+                throw new InvalidInputException("Please provide a valid http(s) photo URL.");
+            }
+            return trimmed;
+        }
+        if (trimmed.startsWith("/api/files/")
+                || trimmed.startsWith("/api/media/")
+                || trimmed.startsWith("/uploads/")
+                || trimmed.startsWith("/media/")
+                || trimmed.startsWith("/files/")) {
+            return trimmed;
+        }
+        throw new InvalidInputException("Family member photo must be an uploaded image URL or a valid avatar icon.");
     }
 
     @Override
@@ -260,6 +352,8 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
                         .age(m.getAge())
                         .dob(m.getDob())
                         .email(m.getEmail())
+                        .avatar(m.getAvatar())
+                        .photoUrl(AuctionPlayerPhoto.sanitizePhotoUrl(m.getAvatar()))
                         .build())
                 .collect(Collectors.toList());
     }
@@ -304,6 +398,10 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
         boolean isFemale = "Female".equalsIgnoreCase(gender) || "F".equalsIgnoreCase(gender);
 
         String effectiveDob = request.getEffectiveDob();
+        validateDob(effectiveDob);
+        String validatedPhone = validatePhone(request.getPhone());
+        String validatedEmail = validateEmail(request.getEmail());
+
         Integer computedAge = request.getAge();
         if ((computedAge == null || computedAge <= 0) && effectiveDob != null) {
             computedAge = calculateAgeFromDob(effectiveDob);
@@ -312,10 +410,7 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
             computedAge = 30;
         }
 
-        String avatar = request.getAvatar();
-        if (avatar == null || avatar.isBlank()) {
-            avatar = isFemale ? (computedAge < 18 ? "👧" : "👩") : (computedAge < 18 ? "👦" : "👨");
-        }
+        String avatar = resolveValidatedAvatar(request.getEffectiveAvatar(), isFemale, computedAge);
 
         FamilyMember member = FamilyMember.builder()
                 .user(user)
@@ -325,8 +420,8 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
                 .age(computedAge)
                 .dob(effectiveDob)
                 .gender(gender)
-                .phone(request.getPhone() != null ? request.getPhone().trim() : null)
-                .email(request.getEmail() != null ? request.getEmail().trim() : null)
+                .phone(validatedPhone)
+                .email(validatedEmail)
                 .bloodGroup(request.getBloodGroup() != null ? request.getBloodGroup().trim() : null)
                 .gothram(request.getEffectiveGothram())
                 .emergencyContact(Boolean.TRUE.equals(request.getEmergencyContact()))
@@ -398,6 +493,9 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
 
         if (request.getDob() != null) {
             String trimmedDob = request.getDob().trim();
+            if (!trimmedDob.isEmpty()) {
+                validateDob(trimmedDob);
+            }
             if (!trimmedDob.isEmpty() && existing.getDob() != null && !trimmedDob.equals(existing.getDob().trim())) {
                 boolean isAdmin = user != null && (user.hasRole(ROLE_SUPER_ADMIN)
                         || user.hasRole("ROLE_COMMUNITY_ADMIN")
@@ -446,13 +544,18 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
             existing.setAge(request.getAge());
         }
 
-        if (request.getPhone() != null) existing.setPhone(request.getPhone().trim());
-        if (request.getEmail() != null) existing.setEmail(request.getEmail().trim());
+        if (request.getPhone() != null) existing.setPhone(validatePhone(request.getPhone()));
+        if (request.getEmail() != null) existing.setEmail(validateEmail(request.getEmail()));
         if (request.getBloodGroup() != null) existing.setBloodGroup(request.getBloodGroup().trim());
         if (request.getEffectiveGothram() != null) existing.setGothram(request.getEffectiveGothram());
         if (request.getEmergencyContact() != null) existing.setEmergencyContact(request.getEmergencyContact());
         if (request.getIsDevotee() != null) existing.setIsDevotee(request.getIsDevotee());
-        if (request.getAvatar() != null) existing.setAvatar(request.getAvatar());
+        if (request.hasAvatarUpdate()) {
+            String effectiveGender = existing.getGender() != null ? existing.getGender() : "Male";
+            boolean isFemale = "Female".equalsIgnoreCase(effectiveGender) || "F".equalsIgnoreCase(effectiveGender);
+            int effectiveAge = existing.getAge() != null ? existing.getAge() : 30;
+            existing.setAvatar(resolveValidatedAvatar(request.getEffectiveAvatar(), isFemale, effectiveAge));
+        }
         if (request.getNotes() != null) existing.setNotes(request.getNotes());
         if (request.getStatus() != null) existing.setStatus(request.getStatus());
 

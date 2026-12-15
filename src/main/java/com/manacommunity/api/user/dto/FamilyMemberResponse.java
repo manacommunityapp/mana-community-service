@@ -29,6 +29,7 @@ public class FamilyMemberResponse {
     private Boolean emergencyContact;
     private Boolean isDevotee;
     private String avatar;
+    private String photoUrl;
     private String notes;
     private String status;
     private LocalDateTime createdAt;

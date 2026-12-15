@@ -1,7 +1,10 @@
 package com.manacommunity.api.sports.util;
 
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.model.FamilyMember;
 import org.hibernate.LazyInitializationException;
+
+import java.util.Collection;
 
 /**
  * Decides which picture, if any, is shown for a player in the auction pool and on the live stage.
@@ -11,7 +14,9 @@ import org.hibernate.LazyInitializationException;
  * cached, so those players are shown with initials instead.
  *
  * <p>A registration made for a family member is saved against the account holder's user, so the
- * account's picture is used only when the player is the account holder.
+ * account holder's picture is used only when the player is the account holder; when the player is
+ * a saved family member, that family member's own photo URL (stored in {@code FamilyMember.avatar})
+ * is used instead and never falls back to the parent's picture.
  *
  * <p>The player's user is loaded lazily, and open-in-view is off. Inside a transaction it loads on
  * demand (the live player). Outside one it cannot be read, so responses built there (sold, pass,
@@ -26,27 +31,67 @@ public final class AuctionPlayerPhoto {
     }
 
     public static String urlFor(AppUser user, String playerName) {
+        return urlFor(user, null, playerName);
+    }
+
+    public static String urlFor(AppUser user, Collection<FamilyMember> familyMembers, String playerName) {
         if (user == null) {
             return null;
         }
-        String url;
+        String accountFullName;
         try {
-            url = user.getProfilePicUrl();
+            accountFullName = user.getFullName();
         } catch (LazyInitializationException e) {
             return null;
         }
-        if (url == null) {
+
+        if (sameName(playerName, accountFullName)) {
+            String userPic;
+            try {
+                userPic = user.getProfilePicUrl();
+            } catch (LazyInitializationException e) {
+                return null;
+            }
+            return sanitizePhotoUrl(userPic);
+        }
+
+        if (familyMembers != null && playerName != null && !playerName.isBlank()) {
+            for (FamilyMember member : familyMembers) {
+                if (member == null || !sameName(playerName, member.getName())) {
+                    continue;
+                }
+                String memberPhoto = sanitizePhotoUrl(member.getAvatar());
+                if (memberPhoto != null) {
+                    return memberPhoto;
+                }
+            }
+        }
+        return null;
+    }
+
+    public static boolean isPhotoUrl(String raw) {
+        return sanitizePhotoUrl(raw) != null;
+    }
+
+    public static String sanitizePhotoUrl(String raw) {
+        if (raw == null) {
             return null;
         }
-        url = url.trim();
-        if (url.isEmpty() || url.length() > MAX_URL_LENGTH || url.regionMatches(true, 0, "data:", 0, 5)) {
+        String url = raw.trim();
+        if (url.isEmpty() || url.length() > MAX_URL_LENGTH) {
             return null;
         }
-        try {
-            return sameName(playerName, user.getFullName()) ? url : null;
-        } catch (LazyInitializationException e) {
+        if (url.regionMatches(true, 0, "data:", 0, 5)
+                || url.regionMatches(true, 0, "blob:", 0, 5)
+                || url.regionMatches(true, 0, "javascript:", 0, 11)) {
             return null;
         }
+        if (url.regionMatches(true, 0, "https://", 0, 8)
+                || url.regionMatches(true, 0, "http://", 0, 7)
+                || url.startsWith("/")) {
+            return url;
+        }
+        return null;
     }
 
     private static boolean sameName(String a, String b) {
