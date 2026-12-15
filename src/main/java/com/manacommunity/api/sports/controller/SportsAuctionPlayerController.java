@@ -37,7 +37,7 @@ public class SportsAuctionPlayerController {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requireConfigAccess(req.getConfigId(), loggedInUser);
         SportsAuctionPlayer saved = auctionService.createPlayer(req.getConfigId(), req);
-        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(saved));
+        return ResponseEntity.status(HttpStatus.CREATED).body(auctionService.toPlayerResponse(saved));
     }
 
     @DeleteMapping("/{playerId}")
@@ -51,7 +51,11 @@ public class SportsAuctionPlayerController {
         return ResponseEntity.noContent().build();
     }
 
-    static SportsAuctionPlayerResponse toResponse(SportsAuctionPlayer p) {
+    public static SportsAuctionPlayerResponse toResponse(SportsAuctionPlayer p) {
+        return toResponse(p, com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(p.getUser(), p.getPlayerName()));
+    }
+
+    public static SportsAuctionPlayerResponse toResponse(SportsAuctionPlayer p, String resolvedProfilePicUrl) {
         return SportsAuctionPlayerResponse.builder()
                 .id(p.getId())
                 .configId(p.getConfig() != null ? p.getConfig().getId() : null)
@@ -74,7 +78,7 @@ public class SportsAuctionPlayerController {
                 .cricHeroesId(p.getCricheroesId())
                 .cricHeroesUrl(p.getCricheroesUrl())
                 .verifiedAt(p.getVerifiedAt())
-                .profilePicUrl(com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(p.getUser(), p.getPlayerName()))
+                .profilePicUrl(resolvedProfilePicUrl)
                 .flatNumber(com.manacommunity.api.sports.util.AuctionPlayerFlat.labelFor(p.getUser()))
                 .build();
     }

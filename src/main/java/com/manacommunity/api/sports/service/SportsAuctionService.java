@@ -5,6 +5,7 @@ import com.manacommunity.api.sports.dto.SoldPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerRequest;
+import com.manacommunity.api.sports.dto.SportsAuctionPlayerResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionStatsResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionUndoResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionActionResponse;
@@ -55,6 +56,8 @@ public interface SportsAuctionService {
     long getConfirmedRegistrationCount(Long configId);
     List<SportsAuctionBid> getBidHistory(Long playerId);
     List<SportsAuctionPlayer> getPlayers(Long configId, String category, String status);
+    List<SportsAuctionPlayerResponse> getPlayerResponses(Long configId, String category, String status);
+    SportsAuctionPlayerResponse toPlayerResponse(SportsAuctionPlayer player);
 
     PlayerWithBidResponse getCurrentPlayer(Long configId);
     PlayerWithBidResponse pickRandomPlayer(Long configId);

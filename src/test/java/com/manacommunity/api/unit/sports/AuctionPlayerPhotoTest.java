@@ -2,8 +2,11 @@ package com.manacommunity.api.unit.sports;
 
 import com.manacommunity.api.sports.util.AuctionPlayerPhoto;
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.model.FamilyMember;
 import org.hibernate.LazyInitializationException;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -71,5 +74,45 @@ class AuctionPlayerPhotoTest {
         AppUser ravi = user("Ravi Kumar", "https://cdn.example/" + "a".repeat(AuctionPlayerPhoto.MAX_URL_LENGTH));
 
         assertThat(AuctionPlayerPhoto.urlFor(ravi, "Ravi Kumar")).isNull();
+    }
+
+    @Test
+    void usesFamilyMembersOwnPhotoWhenTheyComeUpInAuction() {
+        AppUser parent = user("Ravi Kumar", "https://cdn.example/ravi.jpg");
+        FamilyMember son = FamilyMember.builder()
+                .id(11L)
+                .name("Aarav  Kumar")
+                .relation("Son")
+                .avatar("/api/media/aarav-photo")
+                .build();
+
+        assertThat(AuctionPlayerPhoto.urlFor(parent, List.of(son), " aarav kumar "))
+                .isEqualTo("/api/media/aarav-photo");
+    }
+
+    @Test
+    void ignoresEmojiAvatarOnFamilyMemberAndDoesNotFallbackToParentPhoto() {
+        AppUser parent = user("Ravi Kumar", "https://cdn.example/ravi.jpg");
+        FamilyMember sonWithEmoji = FamilyMember.builder()
+                .id(12L)
+                .name("Aarav Kumar")
+                .relation("Son")
+                .avatar("👦")
+                .build();
+
+        assertThat(AuctionPlayerPhoto.urlFor(parent, List.of(sonWithEmoji), "Aarav Kumar")).isNull();
+    }
+
+    @Test
+    void ignoresInlineOrTempLinksOnFamilyMember() {
+        AppUser parent = user("Ravi Kumar", "https://cdn.example/ravi.jpg");
+        FamilyMember daughter = FamilyMember.builder()
+                .id(13L)
+                .name("Ananya Kumar")
+                .relation("Daughter")
+                .avatar("data:image/png;base64,iVBORw0KGgo=")
+                .build();
+
+        assertThat(AuctionPlayerPhoto.urlFor(parent, List.of(daughter), "Ananya Kumar")).isNull();
     }
 }
