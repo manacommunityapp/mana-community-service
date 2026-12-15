@@ -79,6 +79,42 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
                 .stream().map(this::toResponse).collect(Collectors.toList());
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public SportsTrainerResponse getById(Long trainerId, Long communityId) {
+        SportsTrainer trainer = trainerRepo.findById(trainerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Trainer not found: " + trainerId));
+        if (!trainer.getCommunity().getId().equals(communityId)) {
+            throw new ResourceNotFoundException("Trainer not found: " + trainerId);
+        }
+        return toResponse(trainer);
+    }
+
+    @Override
+    @Transactional
+    public SportsTrainerResponse updateTrainer(Long trainerId, Long communityId, Long actorUserId, boolean isAdmin, SportsTrainerRequest req) {
+        SportsTrainer trainer = trainerRepo.findById(trainerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Trainer not found: " + trainerId));
+        if (!trainer.getCommunity().getId().equals(communityId)) {
+            throw new ResourceNotFoundException("Trainer not found: " + trainerId);
+        }
+        if (!isAdmin && !trainer.getUserId().equals(actorUserId)) {
+            throw new InvalidInputException("Not authorized to update this trainer profile");
+        }
+        if (req.getFullName() != null && !req.getFullName().isBlank()) trainer.setFullName(req.getFullName().trim());
+        if (req.getEmail() != null) trainer.setEmail(req.getEmail());
+        if (req.getPhone() != null) trainer.setPhone(req.getPhone());
+        if (req.getSport() != null && !req.getSport().isBlank()) trainer.setSport(req.getSport().trim());
+        if (req.getCertBody() != null) trainer.setCertBody(req.getCertBody());
+        if (req.getCertNumber() != null) trainer.setCertNumber(req.getCertNumber());
+        if (req.getCertYear() != null) trainer.setCertYear(req.getCertYear());
+        if (req.getAgeGroupsCoached() != null) trainer.setAgeGroupsCoached(req.getAgeGroupsCoached());
+        if (req.getBio() != null) trainer.setBio(req.getBio());
+        if (req.getExperienceYears() != null) trainer.setExperienceYears(req.getExperienceYears());
+        if (req.getProfilePicUrl() != null) trainer.setProfilePicUrl(req.getProfilePicUrl());
+        return toResponse(trainerRepo.save(trainer));
+    }
+
     // ── Status update ────────────────────────────────────────────────────────
 
     @Override
@@ -137,6 +173,75 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
                 .build();
 
         return toSlotResponse(slotRepo.save(slot));
+    }
+
+    @Override
+    @Transactional
+    public TrainerSlotResponse updateSlot(Long slotId, Long communityId, Long actorUserId, boolean isAdmin, TrainerSlotRequest req) {
+        TrainerSlot slot = slotRepo.findById(slotId)
+                .orElseThrow(() -> new ResourceNotFoundException("Slot not found: " + slotId));
+        if (!slot.getCommunityId().equals(communityId)) {
+            throw new ResourceNotFoundException("Slot not found: " + slotId);
+        }
+        if (!isAdmin && !slot.getTrainer().getUserId().equals(actorUserId)) {
+            throw new InvalidInputException("Not authorized to update this trainer slot");
+        }
+        if (req.getSport() != null && !req.getSport().isBlank()) slot.setSport(req.getSport().trim());
+        if (req.getSlotDate() != null) slot.setSlotDate(req.getSlotDate());
+        if (req.getStartTime() != null) slot.setStartTime(req.getStartTime());
+        if (req.getEndTime() != null) slot.setEndTime(req.getEndTime());
+        if (req.getDurationMinutes() != null) slot.setDurationMinutes(req.getDurationMinutes());
+        if (req.getSlotType() != null && !req.getSlotType().isBlank()) slot.setSlotType(req.getSlotType().trim());
+        if (req.getMaxCapacity() != null) {
+            if (req.getMaxCapacity() < slot.getBookedCount()) {
+                throw new InvalidInputException("maxCapacity cannot be less than current bookedCount (" + slot.getBookedCount() + ")");
+            }
+            slot.setMaxCapacity(req.getMaxCapacity());
+            if (slot.getBookedCount() >= slot.getMaxCapacity()) {
+                slot.setStatus("BOOKED");
+            } else if ("BOOKED".equals(slot.getStatus())) {
+                slot.setStatus("OPEN");
+            }
+        }
+        if (req.getVenueId() != null) slot.setVenueId(req.getVenueId());
+        if (req.getVenueName() != null) slot.setVenueName(req.getVenueName());
+        if (req.getPrice() != null) slot.setPrice(req.getPrice());
+        if (req.getNotes() != null) slot.setNotes(req.getNotes());
+        return toSlotResponse(slotRepo.save(slot));
+    }
+
+    @Override
+    @Transactional
+    public void deleteSlot(Long slotId, Long communityId, Long actorUserId, boolean isAdmin) {
+        TrainerSlot slot = slotRepo.findById(slotId)
+                .orElseThrow(() -> new ResourceNotFoundException("Slot not found: " + slotId));
+        if (!slot.getCommunityId().equals(communityId)) {
+            throw new ResourceNotFoundException("Slot not found: " + slotId);
+        }
+        if (!isAdmin && !slot.getTrainer().getUserId().equals(actorUserId)) {
+            throw new InvalidInputException("Not authorized to delete this trainer slot");
+        }
+        if (slot.getBookedCount() > 0) {
+            slot.setStatus("CANCELLED");
+            slotRepo.save(slot);
+        } else {
+            slotRepo.delete(slot);
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TrainerSlotBookingResponse> getTrainerBookings(Long trainerId, Long communityId, Long actorUserId, boolean isAdmin) {
+        SportsTrainer trainer = trainerRepo.findById(trainerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Trainer not found: " + trainerId));
+        if (!trainer.getCommunity().getId().equals(communityId)) {
+            throw new ResourceNotFoundException("Trainer not found: " + trainerId);
+        }
+        if (!isAdmin && !trainer.getUserId().equals(actorUserId)) {
+            throw new InvalidInputException("Not authorized to view bookings for this trainer");
+        }
+        return bookingRepo.findByTrainerIdAndCommunityIdOrderByBookedAtDesc(trainerId, communityId)
+                .stream().map(this::toBookingResponse).collect(Collectors.toList());
     }
 
     // ── Bookings ─────────────────────────────────────────────────────────────

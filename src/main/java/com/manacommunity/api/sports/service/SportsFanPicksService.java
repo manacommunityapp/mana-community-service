@@ -1,14 +1,20 @@
 package com.manacommunity.api.sports.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.sports.dto.SportsFanDtos.*;
 import com.manacommunity.api.sports.model.MatchStatus;
 import com.manacommunity.api.sports.model.SportsFanBadge;
 import com.manacommunity.api.sports.model.SportsFanPick;
 import com.manacommunity.api.sports.model.SportsFanStats;
+import com.manacommunity.api.sports.model.SportsMatchPoll;
+import com.manacommunity.api.sports.model.SportsMatchPollVote;
 import com.manacommunity.api.sports.repository.SportsFanBadgeRepository;
 import com.manacommunity.api.sports.repository.SportsFanPickRepository;
 import com.manacommunity.api.sports.repository.SportsFanStatsRepository;
+import com.manacommunity.api.sports.repository.SportsMatchPollRepository;
+import com.manacommunity.api.sports.repository.SportsMatchPollVoteRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
 import com.manacommunity.api.sports.scheduler.SportsTournamentMatch;
 import com.manacommunity.api.user.model.AppUser;
@@ -66,14 +72,18 @@ public class SportsFanPicksService {
             new BadgeDef("POWER_PLAYER", "Power Surge", "Won a 2x Power Pick prediction", "⚡", "rare"),
             new BadgeDef("STREAK_5", "Unstoppable", "Reached a 5-match prediction win streak", "🚀", "epic"),
             new BadgeDef("ORACLE_10", "Community Oracle", "Scored 10 or more correct predictions", "🔮", "epic"),
+            new BadgeDef("SWEEP_3", "Hat-Trick Sweep", "Won 3 or more predictions on the same day", "🏆", "rare"),
             new BadgeDef("CENTURION_100", "Fan Legend", "Earned 100+ Fan Zone points", "👑", "legendary")
     );
 
     private final SportsFanPickRepository pickRepo;
     private final SportsFanStatsRepository statsRepo;
     private final SportsFanBadgeRepository badgeRepo;
+    private final SportsMatchPollRepository pollRepo;
+    private final SportsMatchPollVoteRepository pollVoteRepo;
     private final SportsTournamentMatchRepository matchRepo;
     private final AppUserRepository userRepo;
+    private final ObjectMapper objectMapper;
 
     @PersistenceContext
     private EntityManager em;
@@ -124,6 +134,10 @@ public class SportsFanPicksService {
         List<Long> matchIds = filtered.stream().map(SportsTournamentMatch::getId).toList();
         Map<Long, List<SportsFanPick>> picksByMatch = pickRepo.findByMatchIdIn(matchIds).stream()
                 .collect(Collectors.groupingBy(SportsFanPick::getMatchId));
+        Map<Long, SportsMatchPoll> pollsByMatch = pollRepo.findByMatchIdIn(matchIds).stream()
+                .collect(Collectors.toMap(SportsMatchPoll::getMatchId, p -> p, (a, b) -> a));
+        Map<Long, List<SportsMatchPollVote>> pollVotesByMatch = pollVoteRepo.findByMatchIdIn(matchIds).stream()
+                .collect(Collectors.groupingBy(SportsMatchPollVote::getMatchId));
 
         return filtered.stream().map(m -> {
             List<SportsFanPick> matchPicks = picksByMatch.getOrDefault(m.getId(), List.of());
@@ -148,6 +162,14 @@ public class SportsFanPicksService {
                     ? m.getConfig().getSport().getIcon() : null;
             String roundLabel = m.getRound() != null ? m.getRound().name().replace('_', ' ') : "Match";
 
+            MatchPollResponse matchPoll = buildMatchPollResponse(
+                    pollsByMatch.get(m.getId()),
+                    pollVotesByMatch.getOrDefault(m.getId(), List.of()),
+                    teamAName,
+                    teamBName,
+                    userId
+            );
+
             return new FanMatchCardResponse(
                     m.getId(),
                     tournamentName,
@@ -171,7 +193,8 @@ public class SportsFanPicksService {
                     teamBPct,
                     powerCount,
                     isMatchPickable(m),
-                    mine != null ? toPickResponse(mine, m) : null
+                    mine != null ? toPickResponse(mine, m) : null,
+                    matchPoll
             );
         }).toList();
     }
@@ -230,6 +253,17 @@ public class SportsFanPicksService {
 
         SportsFanPick saved = pickRepo.save(pick);
 
+        if (saved.getPollAnswer() != null && !saved.getPollAnswer().isBlank()) {
+            SportsMatchPollVote vote = pollVoteRepo.findByMatchIdAndUserId(match.getId(), userId)
+                    .orElseGet(() -> SportsMatchPollVote.builder()
+                            .communityId(communityId)
+                            .matchId(match.getId())
+                            .userId(userId)
+                            .build());
+            vote.setSelectedOption(saved.getPollAnswer());
+            pollVoteRepo.save(vote);
+        }
+
         // Ensure stats row exists and award FIRST_PICK badge immediately
         SportsFanStats stats = getOrCreateStats(communityId, userId);
         List<SportsFanPick> allUserPicks = pickRepo.findByCommunityIdAndUserIdOrderByCreatedAtDesc(communityId, userId);
@@ -240,6 +274,15 @@ public class SportsFanPicksService {
         awardBadgeIfMissing(communityId, userId, "FIRST_PICK");
 
         return toPickResponse(saved, match);
+    }
+
+    @Transactional(readOnly = true)
+    public FanPickResponse getMyPickForMatch(Long userId, Long matchId) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("Match", matchId));
+        return pickRepo.findByMatchIdAndUserId(matchId, userId)
+                .map(pick -> toPickResponse(pick, match))
+                .orElse(null);
     }
 
     @Transactional
@@ -259,6 +302,122 @@ public class SportsFanPicksService {
         stats.setTotalPicks(remaining.size());
         stats.setPowerPicksUsed((int) remaining.stream().filter(SportsFanPick::isPowerPick).count());
         statsRepo.save(stats);
+    }
+
+    @Transactional
+    public MatchPollResponse upsertMatchPoll(Long communityId, Long matchId, Long userId, MatchPollUpsertRequest request) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("Match", matchId));
+
+        List<String> cleanOptions = request.options().stream()
+                .filter(Objects::nonNull)
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .distinct()
+                .limit(6)
+                .toList();
+        if (cleanOptions.size() < 2) {
+            throw new IllegalArgumentException("A match poll must have at least 2 distinct options");
+        }
+
+        SportsMatchPoll poll = pollRepo.findByMatchId(matchId)
+                .orElseGet(() -> SportsMatchPoll.builder()
+                        .communityId(communityId)
+                        .matchId(matchId)
+                        .createdBy(userId)
+                        .build());
+        poll.setQuestion(trimToNull(request.question(), 255));
+        try {
+            poll.setOptionsJson(objectMapper.writeValueAsString(cleanOptions));
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to serialize poll options", e);
+        }
+        SportsMatchPoll saved = pollRepo.save(poll);
+        List<SportsMatchPollVote> votes = pollVoteRepo.findByMatchId(matchId);
+        return buildMatchPollResponse(saved, votes, resolveTeamAName(match), resolveTeamBName(match), userId);
+    }
+
+    @Transactional
+    public MatchPollResponse voteMatchPoll(Long communityId, Long matchId, Long userId, String selectedOption) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("Match", matchId));
+        if (!isMatchPickable(match)) {
+            throw new IllegalStateException("Match poll is closed after match start");
+        }
+
+        SportsMatchPoll poll = pollRepo.findByMatchId(matchId).orElse(null);
+        List<String> validOptions = resolvePollOptions(poll, resolveTeamAName(match), resolveTeamBName(match));
+        String matchedOption = validOptions.stream()
+                .filter(o -> o.equalsIgnoreCase(selectedOption.trim()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Invalid poll option: " + selectedOption));
+
+        SportsMatchPollVote vote = pollVoteRepo.findByMatchIdAndUserId(matchId, userId)
+                .orElseGet(() -> SportsMatchPollVote.builder()
+                        .communityId(communityId)
+                        .matchId(matchId)
+                        .userId(userId)
+                        .build());
+        vote.setSelectedOption(matchedOption);
+        pollVoteRepo.save(vote);
+
+        // Keep existing fan pick's pollAnswer synced if present
+        pickRepo.findByMatchIdAndUserId(matchId, userId).ifPresent(pick -> {
+            pick.setPollAnswer(matchedOption);
+            pickRepo.save(pick);
+        });
+
+        List<SportsMatchPollVote> votes = pollVoteRepo.findByMatchId(matchId);
+        return buildMatchPollResponse(poll, votes, resolveTeamAName(match), resolveTeamBName(match), userId);
+    }
+
+    private MatchPollResponse buildMatchPollResponse(
+            SportsMatchPoll poll,
+            List<SportsMatchPollVote> votes,
+            String teamAName,
+            String teamBName,
+            Long userId
+    ) {
+        String question = poll != null ? poll.getQuestion() : "Who takes the early momentum?";
+        List<String> options = resolvePollOptions(poll, teamAName, teamBName);
+        int totalVotes = votes.size();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (String opt : options) {
+            counts.put(opt, 0);
+        }
+        String myVote = null;
+        for (SportsMatchPollVote v : votes) {
+            if (Objects.equals(v.getUserId(), userId)) {
+                myVote = v.getSelectedOption();
+            }
+            for (String opt : options) {
+                if (opt.equalsIgnoreCase(v.getSelectedOption())) {
+                    counts.put(opt, counts.get(opt) + 1);
+                    break;
+                }
+            }
+        }
+        List<MatchPollOptionResult> optionResults = options.stream().map(opt -> {
+            int c = counts.getOrDefault(opt, 0);
+            int pct = totalVotes == 0 ? 0 : Math.round((c * 100f) / totalVotes);
+            return new MatchPollOptionResult(opt, c, pct);
+        }).toList();
+
+        return new MatchPollResponse(question, optionResults, totalVotes, myVote, poll != null);
+    }
+
+    private List<String> resolvePollOptions(SportsMatchPoll poll, String teamAName, String teamBName) {
+        if (poll != null && poll.getOptionsJson() != null && !poll.getOptionsJson().isBlank()) {
+            try {
+                List<String> parsed = objectMapper.readValue(poll.getOptionsJson(), new TypeReference<>() {});
+                if (parsed != null && parsed.size() >= 2) {
+                    return parsed;
+                }
+            } catch (Exception ignored) {
+                // fallback to default options
+            }
+        }
+        return List.of(teamAName, teamBName, "Too close to call");
     }
 
     @Transactional

@@ -1,6 +1,7 @@
 package com.manacommunity.api.sports.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
 import java.time.LocalDateTime;
@@ -37,6 +38,29 @@ public final class SportsFanDtos {
             LocalDateTime resolvedAt
     ) {}
 
+    public record MatchPollOptionResult(
+            String option,
+            int votes,
+            int percent
+    ) {}
+
+    public record MatchPollResponse(
+            String question,
+            List<MatchPollOptionResult> options,
+            int totalVotes,
+            String myVote,
+            boolean custom
+    ) {}
+
+    public record MatchPollUpsertRequest(
+            @NotBlank String question,
+            @NotEmpty List<String> options
+    ) {}
+
+    public record MatchPollVoteRequest(
+            @NotBlank String selectedOption
+    ) {}
+
     public record FanMatchCardResponse(
             Long matchId,
             String tournamentName,
@@ -60,7 +84,8 @@ public final class SportsFanDtos {
             int teamBPercent,
             int powerPickCount,
             boolean canPick,
-            FanPickResponse myPick
+            FanPickResponse myPick,
+            MatchPollResponse matchPoll
     ) {}
 
     public record FanBadgeResponse(

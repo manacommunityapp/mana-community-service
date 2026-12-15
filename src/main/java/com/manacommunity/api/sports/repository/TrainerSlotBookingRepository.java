@@ -11,6 +11,8 @@ public interface TrainerSlotBookingRepository extends JpaRepository<TrainerSlotB
 
     List<TrainerSlotBooking> findByUserIdAndCommunityIdOrderByBookedAtDesc(Long userId, Long communityId);
 
+    List<TrainerSlotBooking> findByTrainerIdAndCommunityIdOrderByBookedAtDesc(Long trainerId, Long communityId);
+
     boolean existsBySlot_IdAndUserIdAndStatus(Long slotId, Long userId, String status);
 
     long countBySlot_IdAndStatus(Long slotId, String status);

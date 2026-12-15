@@ -51,6 +51,25 @@ public class SportsTrainerController {
         return ResponseEntity.ok(trainerService.listApproved(communityId));
     }
 
+    @GetMapping("/trainers/{id}")
+    public ResponseEntity<SportsTrainerResponse> getTrainer(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU);
+        return ResponseEntity.ok(trainerService.getById(id, principal.getCommunityId()));
+    }
+
+    @PutMapping("/trainers/{id}")
+    public ResponseEntity<SportsTrainerResponse> updateTrainer(
+            @PathVariable Long id,
+            @RequestBody SportsTrainerRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU, CREATE_EDIT_SPORTS_MAIN);
+        AppUser user = loggedInUserService.resolve(principal);
+        boolean isAdmin = permissionCheckService.hasAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
+        return ResponseEntity.ok(trainerService.updateTrainer(id, principal.getCommunityId(), user.getId(), isAdmin, request));
+    }
+
     // ── Apply ─────────────────────────────────────────────────────────────────
 
     @PostMapping("/trainers/apply")
@@ -117,6 +136,38 @@ public class SportsTrainerController {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(trainerService.createSlot(communityId, request));
+    }
+
+    @PutMapping("/trainer-slots/{slotId}")
+    public ResponseEntity<TrainerSlotResponse> updateSlot(
+            @PathVariable Long slotId,
+            @RequestBody TrainerSlotRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU, CREATE_EDIT_SPORTS_MAIN);
+        AppUser user = loggedInUserService.resolve(principal);
+        boolean isAdmin = permissionCheckService.hasAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
+        return ResponseEntity.ok(trainerService.updateSlot(slotId, principal.getCommunityId(), user.getId(), isAdmin, request));
+    }
+
+    @DeleteMapping("/trainer-slots/{slotId}")
+    public ResponseEntity<Void> deleteSlot(
+            @PathVariable Long slotId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU, CREATE_EDIT_SPORTS_MAIN);
+        AppUser user = loggedInUserService.resolve(principal);
+        boolean isAdmin = permissionCheckService.hasAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
+        trainerService.deleteSlot(slotId, principal.getCommunityId(), user.getId(), isAdmin);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/trainers/{trainerId}/bookings")
+    public ResponseEntity<List<TrainerSlotBookingResponse>> getTrainerBookings(
+            @PathVariable Long trainerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN, VIEW_SPORTS_MENU, CREATE_EDIT_SPORTS_MAIN);
+        AppUser user = loggedInUserService.resolve(principal);
+        boolean isAdmin = permissionCheckService.hasAnyPermission(principal, CREATE_EDIT_SPORTS_MAIN);
+        return ResponseEntity.ok(trainerService.getTrainerBookings(trainerId, principal.getCommunityId(), user.getId(), isAdmin));
     }
 
     // ── Bookings ──────────────────────────────────────────────────────────────

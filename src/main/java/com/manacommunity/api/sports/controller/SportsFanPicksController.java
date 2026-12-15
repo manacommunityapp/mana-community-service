@@ -60,6 +60,40 @@ public class SportsFanPicksController {
         return ResponseEntity.ok(fanPicksService.submitPick(ctx.userId(), ctx.communityId(), request));
     }
 
+    @PutMapping("/{matchId}")
+    public ResponseEntity<FanPickResponse> updatePick(
+            @PathVariable Long matchId,
+            @Valid @RequestBody FanPickRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_FAN_PICKS, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            throw new IllegalStateException("Community context required to update a prediction");
+        }
+        FanPickRequest normalized = new FanPickRequest(
+                matchId,
+                request.pickedSide(),
+                request.powerPick(),
+                request.playerPick(),
+                request.scoreCall(),
+                request.pollAnswer()
+        );
+        return ResponseEntity.ok(fanPicksService.submitPick(ctx.userId(), ctx.communityId(), normalized));
+    }
+
+    @GetMapping("/matches/{matchId}/my-pick")
+    public ResponseEntity<FanPickResponse> getMyPickForMatch(
+            @PathVariable Long matchId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_FAN_PICKS, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        FanPickResponse pick = fanPicksService.getMyPickForMatch(ctx.userId(), matchId);
+        if (pick == null) {
+            return ResponseEntity.noContent().build();
+        }
+        return ResponseEntity.ok(pick);
+    }
+
     @DeleteMapping("/{matchId}")
     public ResponseEntity<Void> withdrawPick(
             @PathVariable Long matchId,
@@ -105,6 +139,33 @@ public class SportsFanPicksController {
         permissionCheckService.requireAnyPermission(principal, MANAGE_FAN_PICKS, CREATE_EDIT_SPORTS_MAIN);
         fanPicksService.resolvePicksForMatch(matchId);
         return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/matches/{matchId}/poll")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public ResponseEntity<MatchPollResponse> upsertMatchPoll(
+            @PathVariable Long matchId,
+            @Valid @RequestBody MatchPollUpsertRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, MANAGE_FAN_PICKS, CREATE_EDIT_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            throw new IllegalStateException("Community context required to update a match poll");
+        }
+        return ResponseEntity.ok(fanPicksService.upsertMatchPoll(ctx.communityId(), matchId, ctx.userId(), request));
+    }
+
+    @PostMapping("/matches/{matchId}/poll/vote")
+    public ResponseEntity<MatchPollResponse> voteMatchPoll(
+            @PathVariable Long matchId,
+            @Valid @RequestBody MatchPollVoteRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_FAN_PICKS, VIEW_SPORTS_MAIN);
+        ResolvedUser ctx = loggedInUserService.resolveContext(principal);
+        if (ctx.communityId() == null) {
+            throw new IllegalStateException("Community context required to vote in a match poll");
+        }
+        return ResponseEntity.ok(fanPicksService.voteMatchPoll(ctx.communityId(), matchId, ctx.userId(), request.selectedOption()));
     }
 
     /**

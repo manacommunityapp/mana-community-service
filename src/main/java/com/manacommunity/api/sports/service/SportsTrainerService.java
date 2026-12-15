@@ -15,6 +15,12 @@ public interface SportsTrainerService {
     /** Admin: list all applications (all statuses) */
     List<SportsTrainerResponse> listAll(Long communityId);
 
+    /** Get single trainer by ID */
+    SportsTrainerResponse getById(Long trainerId, Long communityId);
+
+    /** Update trainer profile details (self or admin) */
+    SportsTrainerResponse updateTrainer(Long trainerId, Long communityId, Long actorUserId, boolean isAdmin, SportsTrainerRequest request);
+
     /** Admin: approve or reject */
     SportsTrainerResponse updateStatus(Long trainerId, String status, Long adminUserId, String rejectionReason);
 
@@ -26,6 +32,15 @@ public interface SportsTrainerService {
 
     /** Trainer/admin creates a slot */
     TrainerSlotResponse createSlot(Long communityId, TrainerSlotRequest request);
+
+    /** Trainer/admin updates a slot */
+    TrainerSlotResponse updateSlot(Long slotId, Long communityId, Long actorUserId, boolean isAdmin, TrainerSlotRequest request);
+
+    /** Trainer/admin cancels/deletes a slot */
+    void deleteSlot(Long slotId, Long communityId, Long actorUserId, boolean isAdmin);
+
+    /** List bookings for a trainer (trainer self or admin) */
+    List<TrainerSlotBookingResponse> getTrainerBookings(Long trainerId, Long communityId, Long actorUserId, boolean isAdmin);
 
     /** Resident books a slot */
     TrainerSlotBookingResponse bookSlot(Long slotId, Long userId, TrainerSlotBookingRequest request);
