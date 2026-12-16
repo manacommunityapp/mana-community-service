@@ -74,6 +74,9 @@ public class CommEngineService {
     private final ApplicationEventPublisher domainEventPublisher;
     private final AuditService auditService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CommAnnouncementAckRepository announcementAckRepository;
+
     public UUID resolveConversationUuid(String idOrLegacy) {
         if (idOrLegacy == null || idOrLegacy.isBlank()) {
             throw new InvalidInputException("Conversation id is required");
@@ -431,6 +434,101 @@ public class CommEngineService {
         invitationRepository.save(inv);
         redisStateService.evictMembershipCache(conv.getId());
         return viewAssembler.toConversationView(conv, me, userId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CommConversationDtos.ConversationView> discoverGroups(Long userId, Long requestedCommunityId) {
+        AppUser actor = userRepository.findByIdWithCommunity(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("AppUser", userId));
+        Long communityId = requestedCommunityId != null
+                ? requestedCommunityId
+                : (actor.getCommunity() != null ? actor.getCommunity().getId() : null);
+        if (communityId != null && !actor.hasRole("SUPER_ADMIN")
+                && !membershipService.isUserAuthorizedForCommunity(userId, communityId)) {
+            throw new AccessDeniedException("Not authorized to browse groups in community " + communityId);
+        }
+        List<CommConversation> candidates = conversationRepository.findDiscoverableGroups(communityId);
+        if (candidates.isEmpty()) return List.of();
+        Map<UUID, CommConversationMember> memberships = memberRepository.findActiveMembershipsOrdered(userId).stream()
+                .collect(Collectors.toMap(CommConversationMember::getConversationId, Function.identity(), (a, b) -> a));
+        return viewAssembler.toConversationViews(candidates, memberships, userId);
+    }
+
+    @Transactional
+    public Map<String, Object> joinDiscoverableGroup(Long userId, UUID conversationId) {
+        CommConversation conv = conversationRepository.findById(conversationId)
+                .orElseThrow(() -> new ResourceNotFoundException("CommConversation", conversationId.toString()));
+        if (!Boolean.TRUE.equals(conv.getIsActive())) {
+            throw new InvalidInputException("Group is no longer active");
+        }
+        if ("INVITE_ONLY".equalsIgnoreCase(conv.getVisibility())) {
+            throw new AccessDeniedException("This group requires an invitation code");
+        }
+        AppUser actor = userRepository.findByIdWithCommunity(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("AppUser", userId));
+        if (conv.getScope() == CommConversationScope.SINGLE_COMMUNITY && conv.getCommunityId() != null
+                && !actor.hasRole("SUPER_ADMIN")
+                && !membershipService.isUserAuthorizedForCommunity(userId, conv.getCommunityId())) {
+            throw new AccessDeniedException("User is not a member of this group's community");
+        }
+
+        Optional<CommConversationMember> existingOpt = memberRepository.findByConversationIdAndUserId(conversationId, userId);
+        if (existingOpt.isPresent() && Boolean.TRUE.equals(existingOpt.get().getIsActive())) {
+            return Map.of(
+                    "status", "JOINED",
+                    "conversation", viewAssembler.toConversationView(conv, existingOpt.get(), userId)
+            );
+        }
+
+        boolean needsApproval = Boolean.TRUE.equals(conv.getRequiresApproval()) || "PRIVATE".equalsIgnoreCase(conv.getVisibility());
+        if (needsApproval) {
+            CommConversationMember pending = existingOpt.orElseGet(() -> CommConversationMember.builder()
+                    .id(UuidV7Generator.next())
+                    .conversationId(conversationId)
+                    .userId(userId)
+                    .role(CommMemberRole.MEMBER)
+                    .build());
+            pending.setIsActive(false);
+            pending.setApprovalStatus("PENDING");
+            pending.setLeftAt(null);
+            memberRepository.save(pending);
+            return Map.of("status", "PENDING_APPROVAL");
+        }
+
+        CommConversationMember joined = ensureSingleMember(conversationId, userId, CommMemberRole.MEMBER);
+        joined.setApprovalStatus("APPROVED");
+        memberRepository.save(joined);
+        redisStateService.evictMembershipCache(conversationId);
+        auditService.record(AuditAction.COMM_MEMBER_UPDATED, AuditModule.CHAT, "CommConversation",
+                conversationId.toString(), null, "joined=" + userId);
+        return Map.of(
+                "status", "JOINED",
+                "conversation", viewAssembler.toConversationView(conv, joined, userId)
+        );
+    }
+
+    @Transactional
+    public Map<String, Object> acknowledgeAnnouncement(Long userId, UUID conversationId) {
+        if (announcementAckRepository == null) {
+            return Map.of("acknowledged", true, "ackCount", 1L);
+        }
+        if (announcementAckRepository.findByConversationIdAndUserId(conversationId, userId).isEmpty()) {
+            announcementAckRepository.save(CommAnnouncementAck.builder()
+                    .id(UuidV7Generator.next())
+                    .conversationId(conversationId)
+                    .userId(userId)
+                    .build());
+        }
+        long count = announcementAckRepository.countByConversationId(conversationId);
+        return Map.of("acknowledged", true, "ackCount", count);
+    }
+
+    @Transactional(readOnly = true)
+    public List<UUID> listAcknowledgedAnnouncementIds(Long userId) {
+        if (announcementAckRepository == null) return List.of();
+        return announcementAckRepository.findByUserId(userId).stream()
+                .map(CommAnnouncementAck::getConversationId)
+                .toList();
     }
 
     @Transactional

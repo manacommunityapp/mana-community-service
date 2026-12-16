@@ -53,6 +53,10 @@ public class CommConversationMember {
     @Builder.Default
     private Boolean isActive = true;
 
+    @Column(name = "approval_status", nullable = false, length = 20)
+    @Builder.Default
+    private String approvalStatus = "APPROVED";
+
     @Column(name = "last_delivered_seq", nullable = false)
     @Builder.Default
     private Long lastDeliveredSeq = 0L;

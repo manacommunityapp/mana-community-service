@@ -8,6 +8,7 @@ import com.manacommunity.api.comm.repository.*;
 import com.manacommunity.api.comm.util.UuidV7Generator;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.repository.AuditLogRepository;
 import com.manacommunity.api.security.AuditAction;
 import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.AuditService;
@@ -16,11 +17,15 @@ import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.util.HtmlSanitizer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.TextStyle;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -44,6 +49,9 @@ public class CommSafetyService {
     private final AppUserRepository userRepository;
     private final CommRedisStateService redisStateService;
     private final AuditService auditService;
+
+    @Autowired(required = false)
+    private AuditLogRepository auditLogRepository;
 
     @Transactional
     public CommSafetyDtos.BlockedUserView blockUser(Long actorUserId, CommSafetyDtos.BlockUserRequest req) {
@@ -248,21 +256,240 @@ public class CommSafetyService {
         long totalConversations = communityId != null
                 ? conversationRepository.countByCommunityIdAndIsActiveTrue(communityId)
                 : conversationRepository.count();
-        long broadcastChannels = communityId != null
-                ? conversationRepository.findByCommunityIdAndTypeAndIsActiveTrueOrderByLastMessageAtDesc(
-                        communityId, CommConversationType.ADMIN_BROADCAST).size()
-                : conversationRepository.findAll().stream()
-                        .filter(c -> Boolean.TRUE.equals(c.getIsActive()) && c.getType() == CommConversationType.ADMIN_BROADCAST)
-                        .count();
+        List<CommConversation> adminConvs = conversationRepository.findAllGroupsAndChannelsForAdmin(communityId);
+        long broadcastChannels = adminConvs.stream()
+                .filter(c -> Boolean.TRUE.equals(c.getIsActive()) && c.getType() == CommConversationType.ADMIN_BROADCAST)
+                .count();
+        long activeGroupsCount = adminConvs.stream()
+                .filter(c -> Boolean.TRUE.equals(c.getIsActive()) && c.getType() != CommConversationType.ADMIN_BROADCAST)
+                .count();
         long openReports = communityId != null
                 ? reportRepository.countByCommunityIdAndStatus(communityId, CommReportStatus.OPEN)
                 : reportRepository.countByStatus(CommReportStatus.OPEN);
         long activeConnections = redisStateService.countActiveDeviceConnections();
-        long activeDevices = deviceSessionRepository.findAll().stream()
+
+        List<CommDeviceSession> activeDeviceRows = deviceSessionRepository.findAll().stream()
                 .filter(d -> Boolean.TRUE.equals(d.getIsActive()))
-                .count();
+                .toList();
+        if (communityId != null && !activeDeviceRows.isEmpty()) {
+            Set<Long> devUserIds = activeDeviceRows.stream().map(CommDeviceSession::getUserId).collect(Collectors.toSet());
+            Map<Long, AppUser> devUsers = userRepository.findAllById(devUserIds).stream()
+                    .collect(Collectors.toMap(AppUser::getId, Function.identity()));
+            activeDeviceRows = activeDeviceRows.stream()
+                    .filter(d -> {
+                        AppUser u = devUsers.get(d.getUserId());
+                        return u != null && u.getCommunity() != null && Objects.equals(u.getCommunity().getId(), communityId);
+                    })
+                    .toList();
+        }
+        long activeDevices = activeDeviceRows.size();
+        long totalMembersCount = memberRepository.countDistinctActiveUsersByCommunity(communityId);
+
+        List<CommSafetyDtos.DailyActivityPoint> dailyActivity = buildLast7DaysActivity(communityId);
+        long messagesToday = dailyActivity.isEmpty() ? 0L : dailyActivity.get(dailyActivity.size() - 1).messageCount();
+
+        List<CommSafetyDtos.PendingJoinRequestView> pendingJoinRequests = listPendingJoinRequests(communityId);
+        long pendingApprovalsCount = pendingJoinRequests.size()
+                + adminConvs.stream().filter(c -> "PENDING".equalsIgnoreCase(c.getApprovalStatus())).count();
+
         List<CommSafetyDtos.MessageReportView> recent = listReports(communityId, null).stream().limit(25).toList();
-        return new CommSafetyDtos.AdminCommOverview(totalConversations, broadcastChannels, openReports, activeConnections, activeDevices, recent);
+        return new CommSafetyDtos.AdminCommOverview(
+                totalConversations,
+                broadcastChannels,
+                openReports,
+                activeConnections,
+                activeDevices,
+                recent,
+                messagesToday,
+                activeGroupsCount,
+                totalMembersCount,
+                pendingApprovalsCount,
+                dailyActivity,
+                pendingJoinRequests
+        );
+    }
+
+    private List<CommSafetyDtos.DailyActivityPoint> buildLast7DaysActivity(Long communityId) {
+        LocalDate today = LocalDate.now();
+        LocalDate startDate = today.minusDays(6);
+        Map<LocalDate, Long> countsByDay = new HashMap<>();
+        try {
+            List<Object[]> rows = messageRepository.countDailyMessagesSince(communityId, startDate.atStartOfDay());
+            if (rows != null) {
+                for (Object[] row : rows) {
+                    if (row != null && row.length >= 2 && row[0] != null && row[1] != null) {
+                        LocalDate day = row[0] instanceof java.sql.Date sqlDate
+                                ? sqlDate.toLocalDate()
+                                : LocalDate.parse(row[0].toString());
+                        long cnt = ((Number) row[1]).longValue();
+                        countsByDay.put(day, cnt);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Daily activity aggregation skipped: {}", e.getMessage());
+        }
+        List<CommSafetyDtos.DailyActivityPoint> points = new ArrayList<>(7);
+        for (int i = 0; i < 7; i++) {
+            LocalDate d = startDate.plusDays(i);
+            String label = d.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.ENGLISH);
+            points.add(new CommSafetyDtos.DailyActivityPoint(label, d.toString(), countsByDay.getOrDefault(d, 0L)));
+        }
+        return points;
+    }
+
+    @Transactional(readOnly = true)
+    public List<CommSafetyDtos.PendingJoinRequestView> listPendingJoinRequests(Long communityId) {
+        List<CommConversationMember> pending = memberRepository.findPendingMemberApprovals(communityId);
+        if (pending.isEmpty()) return List.of();
+        Set<UUID> convIds = pending.stream().map(CommConversationMember::getConversationId).collect(Collectors.toSet());
+        Set<Long> userIds = pending.stream().map(CommConversationMember::getUserId).collect(Collectors.toSet());
+        Map<UUID, CommConversation> convs = conversationRepository.findAllById(convIds).stream()
+                .collect(Collectors.toMap(CommConversation::getId, Function.identity()));
+        Map<Long, AppUser> users = userRepository.findAllById(userIds).stream()
+                .collect(Collectors.toMap(AppUser::getId, Function.identity()));
+        return pending.stream().map(m -> {
+            CommConversation conv = convs.get(m.getConversationId());
+            AppUser u = users.get(m.getUserId());
+            return new CommSafetyDtos.PendingJoinRequestView(
+                    m.getId(),
+                    m.getConversationId(),
+                    conv != null && conv.getTitle() != null ? conv.getTitle() : "Community Group",
+                    m.getUserId(),
+                    u != null ? u.getFullName() : ("User #" + m.getUserId()),
+                    u != null ? u.getFlatNo() : null,
+                    m.getJoinedAt()
+            );
+        }).toList();
+    }
+
+    @Transactional
+    public void reviewPendingJoinRequest(Long adminUserId, UUID memberId, boolean approve) {
+        CommConversationMember member = memberRepository.findById(memberId)
+                .orElseThrow(() -> new ResourceNotFoundException("CommConversationMember", memberId.toString()));
+        member.setApprovalStatus(approve ? "APPROVED" : "REJECTED");
+        member.setIsActive(approve);
+        if (!approve) {
+            member.setLeftAt(LocalDateTime.now());
+        }
+        memberRepository.save(member);
+        redisStateService.evictMembershipCache(member.getConversationId());
+        auditService.record(AuditAction.COMM_MEMBER_UPDATED, AuditModule.CHAT, "CommConversationMember",
+                memberId.toString(), "PENDING", member.getApprovalStatus());
+    }
+
+    @Transactional(readOnly = true)
+    public List<CommSafetyDtos.AdminGroupView> listAdminConversations(Long communityId, String type) {
+        List<CommConversation> rows = conversationRepository.findAllGroupsAndChannelsForAdmin(communityId);
+        if (type != null && !type.isBlank() && !"ALL".equalsIgnoreCase(type)) {
+            String normalized = type.trim().toUpperCase(Locale.ROOT);
+            rows = rows.stream().filter(c -> {
+                if ("CHANNELS".equals(normalized)) {
+                    return Boolean.TRUE.equals(c.getBroadcastOnly()) || c.getType() == CommConversationType.ADMIN_BROADCAST;
+                }
+                if ("GROUPS".equals(normalized)) {
+                    return !Boolean.TRUE.equals(c.getBroadcastOnly()) && c.getType() != CommConversationType.ADMIN_BROADCAST;
+                }
+                return c.getType().name().equalsIgnoreCase(normalized);
+            }).toList();
+        }
+        return rows.stream().map(c -> toAdminGroupView(c)).toList();
+    }
+
+    @Transactional
+    public CommSafetyDtos.AdminGroupView updateAdminConversationGovernance(
+            Long adminUserId,
+            UUID conversationId,
+            Boolean broadcastOnly,
+            Boolean isActive,
+            Boolean requiresApproval,
+            String approvalStatus,
+            String visibility) {
+        CommConversation conv = conversationRepository.findById(conversationId)
+                .orElseThrow(() -> new ResourceNotFoundException("CommConversation", conversationId.toString()));
+        if (broadcastOnly != null) conv.setBroadcastOnly(broadcastOnly);
+        if (isActive != null) conv.setIsActive(isActive);
+        if (requiresApproval != null) conv.setRequiresApproval(requiresApproval);
+        if (approvalStatus != null && !approvalStatus.isBlank()) {
+            conv.setApprovalStatus(approvalStatus.trim().toUpperCase(Locale.ROOT));
+            conv.setReviewedBy(adminUserId);
+            conv.setReviewedAt(LocalDateTime.now());
+        }
+        if (visibility != null && !visibility.isBlank()) {
+            conv.setVisibility(visibility.trim().toUpperCase(Locale.ROOT));
+        }
+        conv.setUpdatedAt(LocalDateTime.now());
+        CommConversation saved = conversationRepository.save(conv);
+        redisStateService.evictMembershipCache(conversationId);
+        auditService.record(AuditAction.COMM_CONVERSATION_UPDATED, AuditModule.CHAT, "CommConversation",
+                conversationId.toString(), null, "adminGovernanceUpdated");
+        return toAdminGroupView(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CommSafetyDtos.AdminDeviceView> listAdminDevices(Long communityId) {
+        List<CommDeviceSession> sessions = deviceSessionRepository.findAll().stream()
+                .filter(d -> Boolean.TRUE.equals(d.getIsActive()))
+                .toList();
+        if (sessions.isEmpty()) return List.of();
+        Set<Long> userIds = sessions.stream().map(CommDeviceSession::getUserId).collect(Collectors.toSet());
+        Map<Long, AppUser> users = userRepository.findAllById(userIds).stream()
+                .collect(Collectors.toMap(AppUser::getId, Function.identity()));
+        return sessions.stream()
+                .filter(d -> {
+                    if (communityId == null) return true;
+                    AppUser u = users.get(d.getUserId());
+                    return u != null && u.getCommunity() != null && Objects.equals(u.getCommunity().getId(), communityId);
+                })
+                .sorted(Comparator.comparing(CommDeviceSession::getLastSeenAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(d -> {
+                    AppUser u = users.get(d.getUserId());
+                    return new CommSafetyDtos.AdminDeviceView(
+                            d.getId(),
+                            d.getUserId(),
+                            u != null ? u.getFullName() : ("User #" + d.getUserId()),
+                            d.getPlatform(),
+                            d.getPushProvider(),
+                            d.getAppVersion(),
+                            Boolean.TRUE.equals(d.getIsActive()),
+                            d.getLastSeenAt()
+                    );
+                })
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<CommSafetyDtos.AdminAuditLogView> listChatAuditLogs(int limit) {
+        if (auditLogRepository == null) return List.of();
+        int safeLimit = Math.min(Math.max(limit, 1), 100);
+        return auditLogRepository.search(AuditModule.CHAT.name(), null, null, PageRequest.of(0, safeLimit))
+                .getContent()
+                .stream()
+                .map(a -> new CommSafetyDtos.AdminAuditLogView(
+                        a.getId(), a.getUserId(), a.getAction(), a.getModule(),
+                        a.getEntityName(), a.getEntityId(), a.getOldValue(), a.getNewValue(), a.getCreatedAt()
+                ))
+                .toList();
+    }
+
+    private CommSafetyDtos.AdminGroupView toAdminGroupView(CommConversation c) {
+        long memberCount = memberRepository.countByConversationIdAndIsActiveTrue(c.getId());
+        return new CommSafetyDtos.AdminGroupView(
+                c.getId(),
+                c.getCommunityId(),
+                c.getTitle(),
+                c.getDescription(),
+                c.getType().name(),
+                c.getScope().name(),
+                c.getVisibility() != null ? c.getVisibility() : "COMMUNITY_PUBLIC",
+                c.getApprovalStatus() != null ? c.getApprovalStatus() : "APPROVED",
+                Boolean.TRUE.equals(c.getBroadcastOnly()),
+                Boolean.TRUE.equals(c.getRequiresApproval()),
+                Boolean.TRUE.equals(c.getIsActive()),
+                memberCount,
+                c.getLastMessageAt(),
+                c.getCreatedAt()
+        );
     }
 
     private CommSafetyDtos.UserPreferenceDto toPreferenceDto(CommUserPreference p) {

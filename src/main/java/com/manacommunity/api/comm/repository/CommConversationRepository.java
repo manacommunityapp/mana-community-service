@@ -54,4 +54,30 @@ public interface CommConversationRepository extends JpaRepository<CommConversati
     Optional<CommConversation> findSavedNotesConversation(@Param("userId") Long userId);
 
     long countByCommunityIdAndIsActiveTrue(Long communityId);
+
+    @Query("""
+            SELECT c FROM CommConversation c
+            WHERE c.type NOT IN (com.manacommunity.api.comm.enums.CommConversationType.DIRECT, com.manacommunity.api.comm.enums.CommConversationType.SAVED_NOTES)
+              AND (:communityId IS NULL OR c.communityId = :communityId)
+            ORDER BY COALESCE(c.lastMessageAt, c.createdAt) DESC
+            """)
+    List<CommConversation> findAllGroupsAndChannelsForAdmin(@Param("communityId") Long communityId);
+
+    @Query("""
+            SELECT c FROM CommConversation c
+            WHERE c.isActive = true
+              AND c.approvalStatus = 'APPROVED'
+              AND COALESCE(c.visibility, 'COMMUNITY_PUBLIC') <> 'INVITE_ONLY'
+              AND c.type IN (
+                  com.manacommunity.api.comm.enums.CommConversationType.GROUP,
+                  com.manacommunity.api.comm.enums.CommConversationType.COMMUNITY,
+                  com.manacommunity.api.comm.enums.CommConversationType.SCHOOL_GROUP,
+                  com.manacommunity.api.comm.enums.CommConversationType.SPORTS_GROUP,
+                  com.manacommunity.api.comm.enums.CommConversationType.EVENT_GROUP,
+                  com.manacommunity.api.comm.enums.CommConversationType.INTER_COMMUNITY
+              )
+              AND (:communityId IS NULL OR c.communityId = :communityId OR c.scope = com.manacommunity.api.comm.enums.CommConversationScope.INTER_COMMUNITY)
+            ORDER BY COALESCE(c.lastMessageAt, c.createdAt) DESC
+            """)
+    List<CommConversation> findDiscoverableGroups(@Param("communityId") Long communityId);
 }

@@ -66,4 +66,18 @@ public interface CommMessageRepository extends JpaRepository<CommMessage, CommMe
             @Param("conversationId") UUID conversationId,
             @Param("afterSeq") Long afterSeq,
             @Param("userId") Long userId);
+
+    @Query(value = """
+            SELECT CAST(m.created_at AS DATE) AS msg_day, COUNT(*) AS cnt
+            FROM manacommunity.comm_message m
+            JOIN manacommunity.comm_conversation c ON c.id = m.conversation_id
+            WHERE m.is_deleted = FALSE
+              AND m.created_at >= :since
+              AND (:communityId IS NULL OR c.community_id = :communityId)
+            GROUP BY CAST(m.created_at AS DATE)
+            ORDER BY msg_day ASC
+            """, nativeQuery = true)
+    List<Object[]> countDailyMessagesSince(
+            @Param("communityId") Long communityId,
+            @Param("since") java.time.LocalDateTime since);
 }
