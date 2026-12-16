@@ -486,5 +486,54 @@ class SportsControllerTest extends BaseWebMvcTest {
 
             verify(eventService).getTournamentAllRegistrations(6L, 42L);
         }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("returns profilePicUrl for self and family member registrations without leaking parent photo")
+        void eventRegistrations_returnsSelfAndFamilyMemberPhotos() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), any(String[].class));
+
+            AppUser parent = AppUser.builder()
+                    .id(42L)
+                    .fullName("Asha Rao")
+                    .profilePicUrl("/api/media/asha-pic/download")
+                    .build();
+            com.manacommunity.api.user.model.FamilyMember childWithPhoto = com.manacommunity.api.user.model.FamilyMember.builder()
+                    .id(77L)
+                    .user(parent)
+                    .name("Diya Rao")
+                    .relation("Daughter")
+                    .avatar("/api/media/diya-pic/download")
+                    .build();
+            com.manacommunity.api.user.model.FamilyMember childWithEmoji = com.manacommunity.api.user.model.FamilyMember.builder()
+                    .id(78L)
+                    .user(parent)
+                    .name("Rohan Rao")
+                    .relation("Son")
+                    .avatar("👦")
+                    .build();
+
+            SportsEvent event = SportsEvent.builder().id(10L).name("Cricket League").build();
+            SportsEventRegistration selfReg = SportsEventRegistration.builder()
+                    .id(501L).event(event).user(parent).playerName("Asha Rao").relation("Self")
+                    .status(SportsEventRegistration.RegistrationStatus.CONFIRMED).build();
+            SportsEventRegistration familyPhotoReg = SportsEventRegistration.builder()
+                    .id(502L).event(event).user(parent).familyMember(childWithPhoto).playerName("Diya Rao").relation("Daughter")
+                    .status(SportsEventRegistration.RegistrationStatus.CONFIRMED).build();
+            SportsEventRegistration familyEmojiReg = SportsEventRegistration.builder()
+                    .id(503L).event(event).user(parent).familyMember(childWithEmoji).playerName("Rohan Rao").relation("Son")
+                    .status(SportsEventRegistration.RegistrationStatus.CONFIRMED).build();
+
+            when(eventService.getEventRegistrations(10L)).thenReturn(List.of(selfReg, familyPhotoReg, familyEmojiReg));
+
+            mockMvc.perform(get("/api/sports/events/10/registrations"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].profilePicUrl").value("/api/media/asha-pic/download"))
+                    .andExpect(jsonPath("$[0].user.profilePicUrl").value("/api/media/asha-pic/download"))
+                    .andExpect(jsonPath("$[1].profilePicUrl").value("/api/media/diya-pic/download"))
+                    .andExpect(jsonPath("$[1].familyMember.photoUrl").value("/api/media/diya-pic/download"))
+                    .andExpect(jsonPath("$[2].profilePicUrl").doesNotExist())
+                    .andExpect(jsonPath("$[2].familyMember.photoUrl").doesNotExist());
+        }
     }
 }
