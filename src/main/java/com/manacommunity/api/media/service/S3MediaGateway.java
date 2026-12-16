@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.*;
@@ -151,6 +152,23 @@ public class S3MediaGateway {
                 .signatureDuration(expiry))
                 .url()
                 .toString();
+    }
+
+    /**
+     * Open a streaming response for a stored S3 object, transparently following
+     * HTTP 301 region redirects if the bucket lives in another AWS region.
+     */
+    public ResponseInputStream<GetObjectResponse> getObjectStream(String bucket, String key) {
+        GetObjectRequest req = GetObjectRequest.builder().bucket(bucket).key(key).build();
+        try {
+            return s3Client.getObject(req);
+        } catch (S3Exception e) {
+            if (e.statusCode() == 301) {
+                String targetRegion = extractRegionFromException(e);
+                return getClientForRegion(targetRegion).getObject(req);
+            }
+            throw e;
+        }
     }
 
     // ── Head / Existence check ────────────────────────────────────────────────

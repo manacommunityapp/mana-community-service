@@ -279,6 +279,9 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
         if (phone == null) return null;
         String trimmed = phone.trim();
         if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > 50) {
+            throw new InvalidInputException("Phone number cannot exceed 50 characters.");
+        }
         String digits = trimmed.replaceAll("\\D", "");
         if (digits.length() < 7 || digits.length() > 15) {
             throw new InvalidInputException("Please enter a valid phone number (7 to 15 digits).");
@@ -290,8 +293,20 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
         if (email == null) return null;
         String trimmed = email.trim();
         if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > 100) {
+            throw new InvalidInputException("Email cannot exceed 100 characters.");
+        }
         if (!EMAIL_PATTERN.matcher(trimmed).matches()) {
             throw new InvalidInputException("Please enter a valid email address.");
+        }
+        return trimmed;
+    }
+
+    private String trimAndCheckMax(String value, int maxLength, String label) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        if (trimmed.length() > maxLength) {
+            throw new InvalidInputException(label + " cannot exceed " + maxLength + " characters.");
         }
         return trimmed;
     }
@@ -394,10 +409,12 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
                 ? user.getCommunity()
                 : (communityId != null ? communityRepository.findById(communityId).orElse(null) : null);
 
-        String gender = (request.getGender() != null && !request.getGender().isBlank()) ? request.getGender().trim() : "Male";
+        String gender = (request.getGender() != null && !request.getGender().isBlank())
+                ? trimAndCheckMax(request.getGender(), 20, "Gender")
+                : "Male";
         boolean isFemale = "Female".equalsIgnoreCase(gender) || "F".equalsIgnoreCase(gender);
 
-        String effectiveDob = request.getEffectiveDob();
+        String effectiveDob = trimAndCheckMax(request.getEffectiveDob(), 50, "Date of birth");
         validateDob(effectiveDob);
         String validatedPhone = validatePhone(request.getPhone());
         String validatedEmail = validateEmail(request.getEmail());
@@ -415,20 +432,20 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
         FamilyMember member = FamilyMember.builder()
                 .user(user)
                 .community(comm)
-                .name(request.getName().trim())
-                .relation(request.getRelation() != null ? request.getRelation().trim() : "Family")
+                .name(trimAndCheckMax(request.getName(), 150, "Name"))
+                .relation(request.getRelation() != null ? trimAndCheckMax(request.getRelation(), 60, "Relation") : "Family")
                 .age(computedAge)
                 .dob(effectiveDob)
                 .gender(gender)
                 .phone(validatedPhone)
                 .email(validatedEmail)
-                .bloodGroup(request.getBloodGroup() != null ? request.getBloodGroup().trim() : null)
-                .gothram(request.getEffectiveGothram())
+                .bloodGroup(trimAndCheckMax(request.getBloodGroup(), 20, "Blood group"))
+                .gothram(trimAndCheckMax(request.getEffectiveGothram(), 100, "Gothram"))
                 .emergencyContact(Boolean.TRUE.equals(request.getEmergencyContact()))
                 .isDevotee(request.getIsDevotee() == null || Boolean.TRUE.equals(request.getIsDevotee()))
                 .avatar(avatar)
                 .notes(request.getNotes())
-                .status(request.getStatus() != null ? request.getStatus() : "ACTIVE")
+                .status(request.getStatus() != null ? trimAndCheckMax(request.getStatus(), 30, "Status") : "ACTIVE")
                 .build();
 
         FamilyMember saved = repository.save(member);
@@ -486,13 +503,13 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
         }
 
         if (request.getName() != null && !request.getName().isBlank()) {
-            existing.setName(request.getName().trim());
+            existing.setName(trimAndCheckMax(request.getName(), 150, "Name"));
         }
-        if (request.getRelation() != null) existing.setRelation(request.getRelation().trim());
-        if (request.getGender() != null) existing.setGender(request.getGender().trim());
+        if (request.getRelation() != null) existing.setRelation(trimAndCheckMax(request.getRelation(), 60, "Relation"));
+        if (request.getGender() != null) existing.setGender(trimAndCheckMax(request.getGender(), 20, "Gender"));
 
         if (request.getDob() != null) {
-            String trimmedDob = request.getDob().trim();
+            String trimmedDob = trimAndCheckMax(request.getDob(), 50, "Date of birth");
             if (!trimmedDob.isEmpty()) {
                 validateDob(trimmedDob);
             }
@@ -546,8 +563,8 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
 
         if (request.getPhone() != null) existing.setPhone(validatePhone(request.getPhone()));
         if (request.getEmail() != null) existing.setEmail(validateEmail(request.getEmail()));
-        if (request.getBloodGroup() != null) existing.setBloodGroup(request.getBloodGroup().trim());
-        if (request.getEffectiveGothram() != null) existing.setGothram(request.getEffectiveGothram());
+        if (request.getBloodGroup() != null) existing.setBloodGroup(trimAndCheckMax(request.getBloodGroup(), 20, "Blood group"));
+        if (request.getEffectiveGothram() != null) existing.setGothram(trimAndCheckMax(request.getEffectiveGothram(), 100, "Gothram"));
         if (request.getEmergencyContact() != null) existing.setEmergencyContact(request.getEmergencyContact());
         if (request.getIsDevotee() != null) existing.setIsDevotee(request.getIsDevotee());
         if (request.hasAvatarUpdate()) {
@@ -557,7 +574,7 @@ public class FamilyMemberServiceImpl implements FamilyMemberService {
             existing.setAvatar(resolveValidatedAvatar(request.getEffectiveAvatar(), isFemale, effectiveAge));
         }
         if (request.getNotes() != null) existing.setNotes(request.getNotes());
-        if (request.getStatus() != null) existing.setStatus(request.getStatus());
+        if (request.getStatus() != null) existing.setStatus(trimAndCheckMax(request.getStatus(), 30, "Status"));
 
         existing.setUpdatedAt(LocalDateTime.now());
         FamilyMember saved = repository.save(existing);

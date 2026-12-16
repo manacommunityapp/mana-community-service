@@ -3,6 +3,7 @@ package com.manacommunity.api.media.controller;
 import com.manacommunity.api.media.dto.*;
 import com.manacommunity.api.media.entity.MediaModule;
 import com.manacommunity.api.media.service.MediaService;
+import com.manacommunity.api.storage.FileStreamResource;
 import com.manacommunity.api.user.security.UserPrincipal;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -12,15 +13,19 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Centralized REST API for all media uploads and retrievals.
@@ -99,6 +104,32 @@ public class MediaController {
             @AuthenticationPrincipal UserPrincipal principal) {
 
         return ResponseEntity.ok(mediaService.getById(id, communityScope(principal)));
+    }
+
+    @GetMapping("/{id}/download")
+    @Operation(summary = "Stream the raw media file bytes by external UUID")
+    public ResponseEntity<StreamingResponseBody> download(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+
+        FileStreamResource resource = mediaService.downloadMedia(id, communityScope(principal));
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(
+                resource.getContentType() != null
+                        ? resource.getContentType()
+                        : MediaType.APPLICATION_OCTET_STREAM_VALUE));
+        if (resource.getContentLength() != null) {
+            headers.setContentLength(resource.getContentLength());
+        }
+        if (resource.getETag() != null) {
+            headers.setETag(resource.getETag());
+        }
+        if (resource.getFilename() != null && !resource.getFilename().isBlank()) {
+            String safeFilename = resource.getFilename().replaceAll("[\r\n\"]", "_");
+            headers.set(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + safeFilename + "\"");
+        }
+        headers.setCacheControl(CacheControl.maxAge(1, TimeUnit.DAYS).cachePrivate().getHeaderValue());
+        return new ResponseEntity<>(resource.getBody(), headers, HttpStatus.OK);
     }
 
     @GetMapping("/module/{module}/{moduleId}")

@@ -1130,6 +1130,35 @@ public class SchemaConstraintPatcher {
                 log.error("SchemaConstraintPatcher app_user create-user columns patch failed: {}", e.getMessage(), e);
             }
 
+            // Ensure family_members.avatar is TEXT so uploaded photo URLs (e.g.
+            // /api/media/<uuid>/download or /api/files/...) never hit SQLSTATE 22001
+            // (VALUE_TOO_LONG) on databases where V81's VARCHAR(20) was not widened by V82_1.
+            try (Connection conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement()) {
+
+                stmt.execute("""
+                        DO $$
+                        BEGIN
+                          IF to_regclass('manacommunity.family_members') IS NOT NULL THEN
+                            IF EXISTS (
+                              SELECT 1 FROM information_schema.columns
+                              WHERE table_schema = 'manacommunity'
+                                AND table_name = 'family_members'
+                                AND column_name = 'avatar'
+                                AND data_type = 'character varying'
+                            ) THEN
+                              ALTER TABLE manacommunity.family_members
+                                ALTER COLUMN avatar TYPE TEXT;
+                            END IF;
+                          END IF;
+                        END $$;
+                        """);
+
+                log.info("family_members.avatar column ensured as TEXT.");
+            } catch (Exception e) {
+                log.error("SchemaConstraintPatcher family_members.avatar patch failed: {}", e.getMessage(), e);
+            }
+
             // Make deleting a SportsEvent ("tournament" in the sports UI) clean up its
             // whole event-scoped subtree instead of failing on non-cascading FKs
             // (registrations, scheduling config -> matches/groups/standings, auction
