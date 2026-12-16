@@ -40,6 +40,9 @@ import java.util.regex.Pattern;
 public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
     private static final Pattern CONVERSATION_TOPIC = Pattern.compile("^/topic/conversation/(\\d+)(?:/(?:typing|edits))?$");
+    private static final Pattern COMM_CONVERSATION_TOPIC = Pattern.compile("^/topic/comm/conversation/([0-9a-fA-F-]{36})$");
+    private static final Pattern COMM_USER_TOPIC         = Pattern.compile("^/topic/comm/user/(\\d+)$");
+    private static final Pattern GROUP_MESSAGES_TOPIC    = Pattern.compile("^/topic/groups/([^/]+)/messages$");
     private static final Pattern CHAT_USER_TOPIC    = Pattern.compile("^/topic/chat-user/(\\d+)$");
     private static final Pattern PRESENCE_TOPIC     = Pattern.compile("^/topic/presence/(\\d+)$");
     private static final Pattern NOTIFICATION_TOPIC = Pattern.compile("^/topic/notifications/(\\d+)$");
@@ -70,6 +73,14 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
     private final AppUserRepository userRepository;
     private final ConversationParticipantRepository participantRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.manacommunity.api.comm.service.CommRedisStateService commRedisStateService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.manacommunity.api.comm.repository.CommConversationRepository commConversationRepository;
     private final SportsTournamentConfigRepository configRepository;
     private final SportsTournamentMatchRepository matchRepository;
     private final KittyPartyGameRoomRepository gameRoomRepository;
@@ -159,6 +170,40 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
             long conversationId = Long.parseLong(m.group(1));
             return participantRepository.findByConversationIdAndUserId(conversationId, userId)
                     .isPresent();
+        }
+
+        m = COMM_CONVERSATION_TOPIC.matcher(destination);
+        if (m.matches()) {
+            java.util.UUID commConvId = java.util.UUID.fromString(m.group(1));
+            return commRedisStateService != null && commRedisStateService.isActiveMember(commConvId, userId);
+        }
+
+        m = COMM_USER_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long targetUserId = Long.parseLong(m.group(1));
+            return targetUserId == userId;
+        }
+
+        m = GROUP_MESSAGES_TOPIC.matcher(destination);
+        if (m.matches()) {
+            String rawGroupId = m.group(1);
+            try {
+                java.util.UUID uuid = java.util.UUID.fromString(rawGroupId);
+                return commRedisStateService != null && commRedisStateService.isActiveMember(uuid, userId);
+            } catch (IllegalArgumentException ignored) {
+                try {
+                    long legacyId = Long.parseLong(rawGroupId);
+                    if (commConversationRepository != null && commRedisStateService != null) {
+                        var commOpt = commConversationRepository.findByLegacyId(legacyId);
+                        if (commOpt.isPresent()) {
+                            return commRedisStateService.isActiveMember(commOpt.get().getId(), userId);
+                        }
+                    }
+                    return participantRepository.findByConversationIdAndUserId(legacyId, userId).isPresent();
+                } catch (NumberFormatException nfe) {
+                    return false;
+                }
+            }
         }
 
         m = GATE_TOPIC.matcher(destination);

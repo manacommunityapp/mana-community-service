@@ -24,4 +24,17 @@ public interface ConversationRepository extends JpaRepository<Conversation, Long
             HAVING COUNT(p.user.id) = 2
             """)
     List<Long> findDirectConversationIds(@Param("userA") Long userA, @Param("userB") Long userB);
+
+    /**
+     * Find an existing GROUP conversation by case-insensitive title within a community
+     * so repeated squad/group creation calls remain idempotent.
+     */
+    @Query("""
+            SELECT c FROM LegacyConversation c
+            WHERE UPPER(c.type) = 'GROUP'
+              AND LOWER(TRIM(c.title)) = LOWER(TRIM(:title))
+              AND ((:communityId IS NULL AND c.community IS NULL) OR c.community.id = :communityId)
+            ORDER BY c.id ASC
+            """)
+    List<Conversation> findGroupByTitleAndCommunity(@Param("title") String title, @Param("communityId") Long communityId);
 }

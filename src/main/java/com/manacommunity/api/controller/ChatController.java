@@ -79,13 +79,14 @@ public class ChatController {
         return ResponseEntity.ok(chatService.getContacts(currentUser));
     }
 
-    /** POST /api/chat/conversations/group — create a group conversation. */
+    /** POST /api/chat/conversations/group — find or create a group conversation. */
     @PostMapping("/conversations/group")
     public ResponseEntity<ConversationResponse> createGroup(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateGroupRequest request) {
         AppUser currentUser = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(chatService.createGroup(currentUser, request.title(), request.memberUserIds()));
+        return ResponseEntity.ok(
+                chatService.createGroup(currentUser, request.resolvedTitle(), request.resolvedMemberUserIds()));
     }
 
     /** POST /api/chat/conversations/{id}/members — add members to group. */

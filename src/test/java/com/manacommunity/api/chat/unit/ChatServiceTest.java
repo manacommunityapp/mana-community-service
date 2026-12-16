@@ -237,4 +237,53 @@ class ChatServiceTest {
 
         assertThrows(UnauthorizedActionException.class, () -> chatService.getUserPresence(user1, 30L));
     }
+
+    @Test
+    @DisplayName("Should return existing GROUP conversation idempotently and add missing members")
+    void shouldReturnExistingGroupIdempotently() {
+        Conversation existingGroup = Conversation.builder()
+                .id(300L)
+                .type("GROUP")
+                .title("Bliss Blasters")
+                .community(testCommunity)
+                .build();
+        ConversationParticipant existingMember = ConversationParticipant.builder()
+                .id(11L)
+                .conversation(existingGroup)
+                .user(user1)
+                .lastReadAt(LocalDateTime.now())
+                .build();
+
+        when(conversationRepository.findGroupByTitleAndCommunity("Bliss Blasters", 1L))
+                .thenReturn(List.of(existingGroup));
+        when(participantRepository.findByConversationIdAndUserId(300L, 10L))
+                .thenReturn(Optional.of(existingMember));
+        when(participantRepository.findByConversationIdAndUserId(300L, 20L))
+                .thenReturn(Optional.empty());
+        when(userRepository.findById(20L)).thenReturn(Optional.of(user2));
+        when(messageRepository.countUnread(eq(300L), any(), eq(10L))).thenReturn(0L);
+
+        ConversationResponse group = chatService.createGroup(user1, "  Bliss Blasters  ", List.of(20L));
+
+        assertEquals(300L, group.id());
+        assertEquals("GROUP", group.type());
+        assertEquals("Bliss Blasters", group.title());
+        assertTrue(group.isGroup());
+        verify(conversationRepository, never()).save(any(Conversation.class));
+        verify(participantRepository).save(any(ConversationParticipant.class));
+    }
+
+    @Test
+    @DisplayName("CreateGroupRequest should resolve both title/participantUserIds and groupName/memberUserIds")
+    void shouldResolveCreateGroupRequestAliases() {
+        var frontendPayload = new com.manacommunity.api.dto.chat.CreateGroupRequest(
+                null, "Super Strikers", null, List.of(10L, 20L));
+        assertEquals("Super Strikers", frontendPayload.resolvedTitle());
+        assertEquals(List.of(10L, 20L), frontendPayload.resolvedMemberUserIds());
+
+        var legacyPayload = new com.manacommunity.api.dto.chat.CreateGroupRequest(
+                "Tower A", List.of(5L));
+        assertEquals("Tower A", legacyPayload.resolvedTitle());
+        assertEquals(List.of(5L), legacyPayload.resolvedMemberUserIds());
+    }
 }

@@ -77,3 +77,25 @@ groups:
         annotations:
           summary: "DB connection pool has pending waiters"
           description: "Threads have been waiting for a DB connection for 5m on {{ $labels.pool }}."
+
+  - name: mana-community-communication
+    rules:
+      - alert: CommApiHighLatency
+        expr: |
+          histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{uri=~"/api/comm/.*"}[5m])) by (le)) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Communication API p99 latency > 500ms"
+          description: "Messaging endpoints are experiencing p99 latency above 500ms for 5m."
+
+      - alert: CommApiErrors
+        expr: |
+          increase(http_server_requests_seconds_count{uri=~"/api/comm/.*", status=~"5.."}[5m]) > 5
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Communication API returning 5xx errors"
+          description: "More than 5 server errors on /api/comm/* in the last 5m."

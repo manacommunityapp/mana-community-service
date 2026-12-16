@@ -270,37 +270,82 @@ public class ChatService {
 
     @Transactional
     public ConversationResponse createGroup(AppUser currentUser, String title, List<Long> participantUserIds) {
-        if (title == null || title.trim().isEmpty()) {
-            throw new InvalidInputException("Group title is required");
+        String normalizedTitle = normalizeGroupTitle(title);
+        Long communityId = currentUser.getCommunity() != null ? currentUser.getCommunity().getId() : null;
+
+        // Idempotent lookup: return existing group in the same community if caller is already a member.
+        List<Conversation> existingGroups = conversationRepository.findGroupByTitleAndCommunity(normalizedTitle, communityId);
+        for (Conversation existing : existingGroups) {
+            ConversationParticipant existingMembership = participantRepository
+                    .findByConversationIdAndUserId(existing.getId(), currentUser.getId())
+                    .orElse(null);
+            if (existingMembership != null) {
+                addMembersInternal(existing, currentUser, participantUserIds);
+                return toConversationResponse(existingMembership, currentUser.getId(), null, null);
+            }
         }
+
         Conversation conversation = Conversation.builder()
                 .type("GROUP")
-                .title(title.trim())
+                .title(normalizedTitle)
                 .community(currentUser.getCommunity())
                 .build();
         Conversation savedConversation = conversationRepository.save(conversation);
 
-        ConversationParticipant creatorPart = ConversationParticipant.builder()
+        ConversationParticipant savedCreator = participantRepository.save(ConversationParticipant.builder()
                 .conversation(savedConversation)
                 .user(currentUser)
                 .lastReadAt(LocalDateTime.now())
-                .build();
-        ConversationParticipant savedCreator = participantRepository.save(creatorPart);
+                .build());
 
-        if (participantUserIds != null) {
-            for (Long uid : participantUserIds) {
-                if (uid.equals(currentUser.getId())) continue;
-                userRepository.findById(uid).ifPresent(u -> {
-                    ConversationParticipant member = ConversationParticipant.builder()
-                            .conversation(savedConversation)
-                            .user(u)
-                            .build();
-                    participantRepository.save(member);
-                });
-            }
-        }
+        addMembersInternal(savedConversation, currentUser, participantUserIds);
 
         return toConversationResponse(savedCreator, currentUser.getId(), null, null);
+    }
+
+    /**
+     * Idempotently creates or updates a community GROUP conversation for a sports team/squad.
+     * Adds all supplied users as participants without duplicating threads or memberships.
+     */
+    @Transactional
+    public ConversationResponse ensureGroupForCommunity(
+            com.manacommunity.api.model.Community community,
+            AppUser primaryUser,
+            String title,
+            List<Long> memberUserIds) {
+        String normalizedTitle = normalizeGroupTitle(title);
+        Long communityId = community != null ? community.getId()
+                : (primaryUser != null && primaryUser.getCommunity() != null ? primaryUser.getCommunity().getId() : null);
+
+        List<Conversation> existingGroups = conversationRepository.findGroupByTitleAndCommunity(normalizedTitle, communityId);
+        Conversation group = existingGroups.isEmpty() ? null : existingGroups.get(0);
+        if (group == null) {
+            group = conversationRepository.save(Conversation.builder()
+                    .type("GROUP")
+                    .title(normalizedTitle)
+                    .community(community != null ? community : (primaryUser != null ? primaryUser.getCommunity() : null))
+                    .build());
+        }
+
+        List<Long> allIds = new ArrayList<>();
+        if (primaryUser != null && primaryUser.getId() != null) {
+            allIds.add(primaryUser.getId());
+        }
+        if (memberUserIds != null) {
+            allIds.addAll(memberUserIds);
+        }
+        addMembersInternal(group, primaryUser, allIds);
+
+        if (primaryUser != null && primaryUser.getId() != null) {
+            ConversationParticipant membership = participantRepository
+                    .findByConversationIdAndUserId(group.getId(), primaryUser.getId())
+                    .orElse(null);
+            if (membership != null) {
+                return toConversationResponse(membership, primaryUser.getId(), null, null);
+            }
+        }
+        return new ConversationResponse(group.getId(), group.getType(), group.getTitle(), true, null,
+                group.getLastMessage(), group.getLastMessageAt(), 0L);
     }
 
     @Transactional
@@ -308,19 +353,44 @@ public class ChatService {
         requireMembership(conversationId, currentUser.getId());
         Conversation conversation = conversationRepository.findById(conversationId)
                 .orElseThrow(() -> new ResourceNotFoundException("Conversation", "id", String.valueOf(conversationId)));
+        addMembersInternal(conversation, currentUser, memberIds);
+    }
 
-        if (memberIds != null) {
-            for (Long uid : memberIds) {
-                if (participantRepository.findByConversationIdAndUserId(conversationId, uid).isEmpty()) {
-                    userRepository.findById(uid).ifPresent(u -> {
-                        ConversationParticipant member = ConversationParticipant.builder()
-                                .conversation(conversation)
-                                .user(u)
-                                .build();
-                        participantRepository.save(member);
-                    });
-                }
+    private String normalizeGroupTitle(String title) {
+        if (title == null || title.trim().isEmpty()) {
+            throw new InvalidInputException("Group title is required");
+        }
+        String sanitized = HtmlSanitizer.sanitizePlainText(title.trim());
+        if (sanitized.isEmpty()) {
+            throw new InvalidInputException("Group title is required");
+        }
+        return sanitized.length() > 120 ? sanitized.substring(0, 120) : sanitized;
+    }
+
+    private void addMembersInternal(Conversation conversation, AppUser actor, List<Long> memberIds) {
+        if (memberIds == null || memberIds.isEmpty()) return;
+        Long convCommunityId = conversation.getCommunity() != null ? conversation.getCommunity().getId() : null;
+        boolean actorIsSuperAdmin = actor != null && actor.hasRole("SUPER_ADMIN");
+        java.util.Set<Long> seen = new java.util.LinkedHashSet<>();
+        for (Long uid : memberIds) {
+            if (uid == null || !seen.add(uid)) continue;
+            if (participantRepository.findByConversationIdAndUserId(conversation.getId(), uid).isPresent()) {
+                continue;
             }
+            userRepository.findById(uid).ifPresent(user -> {
+                if (!actorIsSuperAdmin && actor != null && !actor.getId().equals(uid)) {
+                    boolean inConvCommunity = convCommunityId != null
+                            && user.getCommunity() != null
+                            && Objects.equals(convCommunityId, user.getCommunity().getId());
+                    if (!inConvCommunity && !sharesCommunity(actor, user)) {
+                        return;
+                    }
+                }
+                participantRepository.save(ConversationParticipant.builder()
+                        .conversation(conversation)
+                        .user(user)
+                        .build());
+            });
         }
     }
 

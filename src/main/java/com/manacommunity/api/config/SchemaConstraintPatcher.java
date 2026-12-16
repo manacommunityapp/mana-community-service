@@ -923,23 +923,29 @@ public class SchemaConstraintPatcher {
                         BEGIN
                           FOR rec IN
                             SELECT * FROM (VALUES
-                              ('chat_message','conversation_id','fk_chat_message_conversation'),
-                              ('chat_participant','conversation_id','fk_chat_participant_conversation')
-                            ) AS t(child, col, fkname)
+                              ('chat_message','conversation_id','fk_chat_message_conversation','chat_conversation'),
+                              ('chat_participant','conversation_id','fk_chat_participant_conversation','legacy_chat_conversation'),
+                              ('legacy_chat_message','conversation_id','fk_legacy_chat_message_conversation','legacy_chat_conversation')
+                            ) AS t(child, col, fkname, parent)
                           LOOP
-                            -- Skip on fresh databases where the table isn't created yet.
-                            CONTINUE WHEN to_regclass('manacommunity.' || rec.child) IS NULL;
+                            -- Skip on fresh databases where either table isn't created yet.
+                            CONTINUE WHEN to_regclass('manacommunity.' || rec.child) IS NULL
+                                       OR to_regclass('manacommunity.' || rec.parent) IS NULL;
 
-                            -- Already cascading under our name? Nothing to do.
+                            -- Already cascading to the expected parent under our name? Nothing to do.
                             IF EXISTS (
                               SELECT 1 FROM pg_constraint con
                               JOIN pg_class rel ON rel.oid = con.conrelid
                               JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+                              JOIN pg_class pref ON pref.oid = con.confrelid
+                              JOIN pg_namespace pnsp ON pnsp.oid = pref.relnamespace
                               WHERE nsp.nspname = 'manacommunity'
                                 AND rel.relname = rec.child
                                 AND con.conname = rec.fkname
                                 AND con.contype = 'f'
                                 AND con.confdeltype = 'c'
+                                AND pnsp.nspname = 'manacommunity'
+                                AND pref.relname = rec.parent
                             ) THEN
                               CONTINUE;
                             END IF;
@@ -952,7 +958,7 @@ public class SchemaConstraintPatcher {
                               AND rel.relname = rec.child
                               AND a.attname = rec.col;
 
-                            -- Drop any existing FK defined on that column (non-cascading one).
+                            -- Drop any existing FK defined on that column (stale target or non-cascading).
                             FOR existing_fk IN
                               SELECT con.conname
                               FROM pg_constraint con
@@ -968,8 +974,8 @@ public class SchemaConstraintPatcher {
 
                             EXECUTE format(
                               'ALTER TABLE manacommunity.%I ADD CONSTRAINT %I FOREIGN KEY (%I) '
-                              || 'REFERENCES manacommunity.chat_conversation(id) ON DELETE CASCADE',
-                              rec.child, rec.fkname, rec.col);
+                              || 'REFERENCES manacommunity.%I(id) ON DELETE CASCADE',
+                              rec.child, rec.fkname, rec.col, rec.parent);
                           END LOOP;
                         END $$;
                         """);
@@ -2722,13 +2728,16 @@ public class SchemaConstraintPatcher {
                         """);
 
                 log.info("event_ticket_categories, event_program, activity_reg, meal_reg, donation, gallery, event_registration, event_invoice, stored_file, event_auction_item, event_auction_bid, media_objects, media_upload_sessions, media_audit_log, sports_schedule_generation_log tables ensured.");
+            } catch (Exception e) {
+                log.error("SchemaConstraintPatcher event_ticket_categories/event_program/activity_reg/meal_reg/event_registration/event_invoice/stored_file/auction/media patch failed: {}", e.getMessage(), e);
+            }
 
-                // ────────────────────────────────────────────────────────────────
-                                // ────────────────────────────────────────────────────────────────
-                // V334: Comprehensive Schema Alignment across all domain modules
-                // ────────────────────────────────────────────────────────────────
-                try {
-                    stmt.execute("""
+            // ────────────────────────────────────────────────────────────────
+            // V334: Comprehensive Schema Alignment across all domain modules
+            // ────────────────────────────────────────────────────────────────
+            try (Connection conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement()) {
+                stmt.execute("""
 -- V334: Comprehensive Schema Alignment for Governance, Group Buying, Safety, HRM,
 -- MW, KYC, Marketplace, Commerce, Community, Feed, IoT Smart Meters, SMS Notification, and VMS entities.
 -- All DDL is backwards-compatible and idempotent.
@@ -3308,16 +3317,17 @@ BEGIN
   END IF;
 END $$;
                         """);
-                    log.info("✓ V334 comprehensive schema alignment verified.");
-                } catch (Exception e) {
-                    log.error("SchemaConstraintPatcher V334 alignment patch failed: {}", e.getMessage(), e);
-                }
+                log.info("✓ V334 comprehensive schema alignment verified.");
+            } catch (Exception e) {
+                log.error("SchemaConstraintPatcher V334 alignment patch failed: {}", e.getMessage(), e);
+            }
 
-                                // ────────────────────────────────────────────────────────────────
-                // V335: Align column types between JPA entities and database
-                // ────────────────────────────────────────────────────────────────
-                try {
-                    stmt.execute("""
+            // ────────────────────────────────────────────────────────────────
+            // V335: Align column types between JPA entities and database
+            // ────────────────────────────────────────────────────────────────
+            try (Connection conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement()) {
+                stmt.execute("""
 -- V335: Align column types between JPA entities and database for Float/Double types
 -- Converts columns mapped to Double in JPA entities to DOUBLE PRECISION in PostgreSQL.
 -- All statements are safe, idempotent, and non-destructive.
@@ -3397,16 +3407,17 @@ BEGIN
   END IF;
 END $$;
                         """);
-                    log.info("✓ V335 numeric and float type alignment verified.");
-                } catch (Exception e) {
-                    log.error("SchemaConstraintPatcher V335 type alignment patch failed: {}", e.getMessage(), e);
-                }
+                log.info("✓ V335 numeric and float type alignment verified.");
+            } catch (Exception e) {
+                log.error("SchemaConstraintPatcher V335 type alignment patch failed: {}", e.getMessage(), e);
+            }
 
-                                // ────────────────────────────────────────────────────────────────
-                // V336: Align Integer and Smallint column types between JPA and DB
-                // ────────────────────────────────────────────────────────────────
-                try {
-                    stmt.execute("""
+            // ────────────────────────────────────────────────────────────────
+            // V336: Align Integer and Smallint column types between JPA and DB
+            // ────────────────────────────────────────────────────────────────
+            try (Connection conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement()) {
+                stmt.execute("""
 -- V336: Align Integer and Smallint column types between JPA entities and database
 -- Resolves hr_goals.weightage decimal-to-integer mismatch and widens legacy smallint columns to INT.
 -- All statements are safe, idempotent, and non-destructive.
@@ -3448,14 +3459,15 @@ BEGIN
   END IF;
 END $$;
                         """);
-                    log.info("✓ V336 integer and smallint type alignment verified.");
-                } catch (Exception e) {
-                    log.error("SchemaConstraintPatcher V336 type alignment patch failed: {}", e.getMessage(), e);
-                }
+                log.info("✓ V336 integer and smallint type alignment verified.");
+            } catch (Exception e) {
+                log.error("SchemaConstraintPatcher V336 type alignment patch failed: {}", e.getMessage(), e);
+            }
 
-                // ── V337: Ensure sports stream, staff, transaction core, engagement, and worker tables ──
-                try {
-                    stmt.execute("""
+            // ── V337: Ensure sports stream, staff, transaction core, engagement, and worker tables ──
+            try (Connection conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement()) {
+                stmt.execute("""
                         CREATE TABLE IF NOT EXISTS manacommunity.sports_match_stream (
                             id BIGSERIAL PRIMARY KEY,
                             match_id BIGINT NOT NULL UNIQUE,
@@ -3761,14 +3773,15 @@ END $$;
                         CREATE INDEX IF NOT EXISTS idx_worker_skill_worker ON manacommunity.worker_service_skills(worker_id);
                         CREATE INDEX IF NOT EXISTS idx_worker_skill_category ON manacommunity.worker_service_skills(category_id);
                     """);
-                    log.info("✓ V337 sports stream, staff, transaction core, engagement, and worker tables verified.");
-                } catch (Exception e) {
-                    log.error("SchemaConstraintPatcher V337 table creation patch failed: {}", e.getMessage(), e);
-                }
+                log.info("✓ V337 sports stream, staff, transaction core, engagement, and worker tables verified.");
+            } catch (Exception e) {
+                log.error("SchemaConstraintPatcher V337 table creation patch failed: {}", e.getMessage(), e);
+            }
 
-                // ── V338: Align Hibernate Envers audit schema ──
-                try {
-                    stmt.execute("""
+            // ── V338: Align Hibernate Envers audit schema ──
+            try (Connection conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement()) {
+                stmt.execute("""
                         ALTER TABLE IF EXISTS manacommunity.vms_contracts
                             ADD COLUMN IF NOT EXISTS termination_reason VARCHAR(1000);
 
@@ -3804,20 +3817,19 @@ END $$;
                         );
                         CREATE INDEX IF NOT EXISTS idx_consent_records_aud_rev ON manacommunity.consent_records_aud (rev);
                         """);
-                    log.info("✓ V338 vms_contracts_aud, app_user_aud, and consent_records_aud aligned.");
-                } catch (Exception e) {
-                    log.error("SchemaConstraintPatcher V338 Envers audit schema patch failed: {}", e.getMessage(), e);
-                }
+                log.info("✓ V338 vms_contracts_aud, app_user_aud, and consent_records_aud aligned.");
+            } catch (Exception e) {
+                log.error("SchemaConstraintPatcher V338 Envers audit schema patch failed: {}", e.getMessage(), e);
+            }
 
-
-
-                // Synchronize all PostgreSQL sequences in manacommunity schema.
-                // Guarantees that if SQL seeders or raw SQL scripts inserted records
-                // with explicit IDs, subsequent JPA entity persists will never generate
-                // duplicate or conflicting IDs that overwrite existing records.
-                // ────────────────────────────────────────────────────────────────
-                try {
-                    stmt.execute("""
+            // Synchronize all PostgreSQL sequences in manacommunity schema.
+            // Guarantees that if SQL seeders or raw SQL scripts inserted records
+            // with explicit IDs, subsequent JPA entity persists will never generate
+            // duplicate or conflicting IDs that overwrite existing records.
+            // ────────────────────────────────────────────────────────────────
+            try (Connection conn = dataSource.getConnection();
+                 Statement stmt = conn.createStatement()) {
+                stmt.execute("""
                             DO $$
                             DECLARE
                                 seq RECORD;
@@ -3844,12 +3856,9 @@ END $$;
                                 END LOOP;
                             END $$;
                             """);
-                    log.info("✓ All manacommunity schema sequences synchronized with table MAX(id) + 1.");
-                } catch (Exception e) {
-                    log.warn("Sequence synchronization notice: {}", e.getMessage());
-                }
+                log.info("✓ All manacommunity schema sequences synchronized with table MAX(id) + 1.");
             } catch (Exception e) {
-                log.error("SchemaConstraintPatcher event_ticket_categories/event_program/activity_reg/meal_reg/event_registration/event_invoice/stored_file/auction/media patch failed: {}", e.getMessage(), e);
+                log.warn("Sequence synchronization notice: {}", e.getMessage());
             }
         }
     }
