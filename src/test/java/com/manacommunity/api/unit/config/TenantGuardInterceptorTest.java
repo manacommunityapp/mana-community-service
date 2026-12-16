@@ -126,4 +126,37 @@ class TenantGuardInterceptorTest {
         interceptor.afterCompletion(request, new MockHttpServletResponse(), new Object(), null);
         assertThat(guard.getInflight(COMMUNITY)).isEqualTo(LIMIT);
     }
+
+    @Test
+    @DisplayName("concurrent streaming handoff releases the slot once without leaking on client abort or /error")
+    void concurrentHandlingReleasesSlotWithoutDoubleRelease() throws Exception {
+        MockHttpServletRequest request = get("/api/files/users/14/gallery/original/photo.jpg");
+        assertThat(enter(request, new MockHttpServletResponse())).isTrue();
+
+        MockHttpServletRequest other = get("/api/posts/stream");
+        assertThat(enter(other, new MockHttpServletResponse())).isTrue();
+        assertThat(guard.getInflight(COMMUNITY)).isEqualTo(2);
+
+        interceptor.afterConcurrentHandlingStarted(request, new MockHttpServletResponse(), new Object());
+        assertThat(guard.getInflight(COMMUNITY)).isEqualTo(1);
+
+        // Neither an error dispatch nor a later afterCompletion may decrement the other request's slot.
+        request.setDispatcherType(DispatcherType.ERROR);
+        request.setRequestURI("/error");
+        assertThat(enter(request, new MockHttpServletResponse())).isTrue();
+        interceptor.afterCompletion(request, new MockHttpServletResponse(), new Object(), null);
+        assertThat(guard.getInflight(COMMUNITY)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("filter-level backstop releaseIfHeld frees an uncompleted slot exactly once")
+    void releaseIfHeldBackstopFreesOnce() throws Exception {
+        MockHttpServletRequest request = get("/api/v1/communities/2/pilot-config");
+        assertThat(enter(request, new MockHttpServletResponse())).isTrue();
+        assertThat(guard.getInflight(COMMUNITY)).isEqualTo(1);
+
+        TenantGuardInterceptor.releaseIfHeld(request, guard);
+        TenantGuardInterceptor.releaseIfHeld(request, guard);
+        assertThat(guard.getInflight(COMMUNITY)).isZero();
+    }
 }

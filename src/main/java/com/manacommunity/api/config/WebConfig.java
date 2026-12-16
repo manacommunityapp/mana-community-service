@@ -62,7 +62,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(tenantGuardInterceptor).addPathPatterns("/api/**");
+        registry.addInterceptor(tenantGuardInterceptor).addPathPatterns("/api/**", "/error");
         registry.addInterceptor(idempotencyInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(deprecationHeaderInterceptor).addPathPatterns("/api/**");
