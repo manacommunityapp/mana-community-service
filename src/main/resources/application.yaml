@@ -113,6 +113,10 @@ spring:
   # ── Redis (distributed rate limiting, auth caching, WS session tracking) ─
   data:
     redis:
+      repositories:
+        # App uses StringRedisTemplate / RedisTemplate / PubSub; no @RedisHash repositories exist.
+        # Disabling skips 1,400+ redundant Spring Data repository interface scans on startup.
+        enabled: false
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
