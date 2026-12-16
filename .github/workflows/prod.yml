@@ -92,7 +92,7 @@ jobs:
           host: ${{ secrets.PROD_LIGHTSAIL_HOST }}
           username: ${{ secrets.PROD_LIGHTSAIL_USER }}
           key: ${{ secrets.PROD_LIGHTSAIL_SSH_KEY }}
-          command_timeout: 15m
+          command_timeout: 35m
           script: |
             sudo mkdir -p /opt/mana-community/scripts /var/backups/mana-community/postgres
             sudo cp /tmp/deploy/backup-postgres.sh /opt/mana-community/scripts/backup-postgres.sh

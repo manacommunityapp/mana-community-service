@@ -169,8 +169,8 @@ echo "🔄 Reloading systemd and restarting $SERVICE_NAME..."
 sudo systemctl daemon-reload
 sudo systemctl restart "$SERVICE_NAME"
 
-echo "⏳ Monitoring startup and health (timeout: 720s)..."
-MAX_ATTEMPTS=240
+echo "⏳ Monitoring startup and health (timeout: 960s)..."
+MAX_ATTEMPTS=320
 if verify_health_loop "$MAX_ATTEMPTS" 3 "CANDIDATE"; then
   echo "=================================================================="
   echo "🎉 SUCCESS: Service [$SERVICE_NAME] is ACTIVE and HEALTHY!"
@@ -201,8 +201,8 @@ else
     sudo systemctl daemon-reload
     sudo systemctl restart "$SERVICE_NAME"
 
-    echo "⏳ Verifying rolled-back build health (timeout: 300s)..."
-    MAX_ATTEMPTS=100
+    echo "⏳ Verifying rolled-back build health (timeout: 840s)..."
+    MAX_ATTEMPTS=280
     if verify_health_loop "$MAX_ATTEMPTS" 3 "ROLLBACK"; then
       echo "✅ ROLLBACK COMPLETE: Service [$SERVICE_NAME] restored and reporting HTTP 200 status=UP!"
     else
