@@ -35,6 +35,7 @@ public class SportsRegistrationResponse {
     private String flatNumber;
     private Integer age;
     private String role;
+    private String profilePicUrl;
 
     private Boolean captainNomination;
     private Boolean captainConfirmation;
@@ -91,6 +92,7 @@ public class SportsRegistrationResponse {
         private String email;
         private String phone;
         private String flatNo;
+        private String profilePicUrl;
     }
 
     @Data
@@ -112,6 +114,8 @@ public class SportsRegistrationResponse {
         private String relation;
         private String gender;
         private Integer age;
+        private String avatar;
+        private String photoUrl;
     }
 
     @Data

@@ -716,8 +716,9 @@ public class SportsController {
         List<SportsEventRegistration> regs = latestOnly
                 ? eventService.getEventRegistrations(eventId, true)
                 : eventService.getEventRegistrations(eventId);
+        Map<Long, List<com.manacommunity.api.user.model.FamilyMember>> familyByUserId = loadFamilyMembersByUserId(regs);
         return ResponseEntity.ok(regs.stream()
-                .map(this::toRegistrationResponse).toList());
+                .map(r -> toRegistrationResponse(r, false, familyByUserId)).toList());
     }
 
     @GetMapping({"/tournaments/{tournamentId}/all-registrations", "/events/registrations/batch"})
@@ -737,8 +738,9 @@ public class SportsController {
         } else {
             regs = java.util.Collections.emptyList();
         }
+        Map<Long, List<com.manacommunity.api.user.model.FamilyMember>> familyByUserId = loadFamilyMembersByUserId(regs);
         return ResponseEntity.ok(regs.stream()
-                .map(r -> summary ? toSummaryRegistrationResponse(r) : toRegistrationResponse(r))
+                .map(r -> toRegistrationResponse(r, summary, familyByUserId))
                 .toList());
     }
 
@@ -1095,15 +1097,39 @@ public class SportsController {
                 .build();
     }
 
+    private Map<Long, List<com.manacommunity.api.user.model.FamilyMember>> loadFamilyMembersByUserId(
+            List<SportsEventRegistration> regs) {
+        if (regs == null || regs.isEmpty() || familyMemberRepository == null) {
+            return Collections.emptyMap();
+        }
+        java.util.Set<Long> userIds = regs.stream()
+                .filter(r -> r != null && r.getFamilyMember() == null && r.getUser() != null && r.getUser().getId() != null)
+                .map(r -> r.getUser().getId())
+                .collect(java.util.stream.Collectors.toSet());
+        if (userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        return familyMemberRepository.findByUserIdIn(userIds).stream()
+                .filter(fm -> fm.getUser() != null && fm.getUser().getId() != null)
+                .collect(java.util.stream.Collectors.groupingBy(fm -> fm.getUser().getId()));
+    }
+
     private SportsRegistrationResponse toRegistrationResponse(SportsEventRegistration r) {
-        return toRegistrationResponse(r, false);
+        return toRegistrationResponse(r, false, Collections.emptyMap());
     }
 
     private SportsRegistrationResponse toSummaryRegistrationResponse(SportsEventRegistration r) {
-        return toRegistrationResponse(r, true);
+        return toRegistrationResponse(r, true, Collections.emptyMap());
     }
 
     private SportsRegistrationResponse toRegistrationResponse(SportsEventRegistration r, boolean summaryOnly) {
+        return toRegistrationResponse(r, summaryOnly, Collections.emptyMap());
+    }
+
+    private SportsRegistrationResponse toRegistrationResponse(
+            SportsEventRegistration r,
+            boolean summaryOnly,
+            Map<Long, List<com.manacommunity.api.user.model.FamilyMember>> familyByUserId) {
         SportsRegistrationResponse.EventRef eventRef = null;
         if (r.getEvent() != null) {
             SportsEvent ev = r.getEvent();
@@ -1164,6 +1190,7 @@ public class SportsController {
                     .phone(summaryOnly ? null : r.getUser().getPhone())
                     .flatNo(summaryOnly ? null : com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(
                             r.getUser().getBlock(), r.getUser().getFlatNo()))
+                    .profilePicUrl(com.manacommunity.api.sports.util.AuctionPlayerPhoto.sanitizePhotoUrl(r.getUser().getProfilePicUrl()))
                     .build();
         }
 
@@ -1194,12 +1221,15 @@ public class SportsController {
 
         SportsRegistrationResponse.FamilyMemberRef familyMemberRef = null;
         if (r.getFamilyMember() != null) {
+            String fmAvatar = r.getFamilyMember().getAvatar();
             familyMemberRef = SportsRegistrationResponse.FamilyMemberRef.builder()
                     .id(r.getFamilyMember().getId())
                     .name(r.getFamilyMember().getName())
                     .relation(r.getFamilyMember().getRelation())
                     .gender(r.getFamilyMember().getGender())
                     .age(r.getFamilyMember().getAge())
+                    .avatar(fmAvatar)
+                    .photoUrl(com.manacommunity.api.sports.util.AuctionPlayerPhoto.sanitizePhotoUrl(fmAvatar))
                     .build();
         }
 
@@ -1295,6 +1325,19 @@ public class SportsController {
                         r.getFlatNumber() != null && !r.getFlatNumber().isBlank() ? r.getFlatNumber() : r.getUser().getFlatNo())
                 : com.manacommunity.api.sports.util.SportsFormatUtils.formatBlockAndFlat(null, r.getFlatNumber()));
 
+        String resolvedProfilePicUrl = null;
+        if (r.getFamilyMember() != null) {
+            resolvedProfilePicUrl = com.manacommunity.api.sports.util.AuctionPlayerPhoto.sanitizePhotoUrl(
+                    r.getFamilyMember().getAvatar());
+        } else if (r.getUser() != null) {
+            List<com.manacommunity.api.user.model.FamilyMember> userFamily =
+                    (familyByUserId != null && r.getUser().getId() != null)
+                            ? familyByUserId.getOrDefault(r.getUser().getId(), List.of())
+                            : List.of();
+            resolvedProfilePicUrl = com.manacommunity.api.sports.util.AuctionPlayerPhoto.urlFor(
+                    r.getUser(), userFamily, resolvedPlayerName);
+        }
+
         return SportsRegistrationResponse.builder()
                 .id(r.getId())
                 .event(eventRef)
@@ -1323,6 +1366,7 @@ public class SportsController {
                 .flatNumber(formattedFlat)
                 .age(resolvedAge)
                 .role(r.getRole())
+                .profilePicUrl(resolvedProfilePicUrl)
                 .captainNomination(r.getCaptainNomination())
                 .captainConfirmation(r.getCaptainConfirmation())
                 .proposedTeamName(r.getProposedTeamName())

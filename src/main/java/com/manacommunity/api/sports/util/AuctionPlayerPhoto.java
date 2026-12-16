@@ -88,6 +88,7 @@ public final class AuctionPlayerPhoto {
         }
         if (url.regionMatches(true, 0, "https://", 0, 8)
                 || url.regionMatches(true, 0, "http://", 0, 7)
+                || url.regionMatches(true, 0, "s3://", 0, 5)
                 || url.startsWith("/")) {
             return url;
         }
