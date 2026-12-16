@@ -141,6 +141,39 @@ public class CommController {
         return ResponseEntity.ok(ApiResponse.success(commEngineService.joinByInviteCode(userId, code)));
     }
 
+    @GetMapping("/discover")
+    public ResponseEntity<ApiResponse<List<CommConversationDtos.ConversationView>>> discoverGroups(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        return ResponseEntity.ok(ApiResponse.success(commEngineService.discoverGroups(userId, communityId)));
+    }
+
+    @PostMapping("/conversations/{id}/join")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> joinGroup(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable String id) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        UUID convId = commEngineService.resolveConversationUuid(id);
+        return ResponseEntity.ok(ApiResponse.success(commEngineService.joinDiscoverableGroup(userId, convId)));
+    }
+
+    @PostMapping("/conversations/{id}/acknowledge")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> acknowledgeAnnouncement(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable String id) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        UUID convId = commEngineService.resolveConversationUuid(id);
+        return ResponseEntity.ok(ApiResponse.success(commEngineService.acknowledgeAnnouncement(userId, convId)));
+    }
+
+    @GetMapping("/announcements/acks")
+    public ResponseEntity<ApiResponse<List<UUID>>> listAnnouncementAcks(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        return ResponseEntity.ok(ApiResponse.success(commEngineService.listAcknowledgedAnnouncementIds(userId)));
+    }
+
     @GetMapping("/conversations/{id}/messages")
     public ResponseEntity<ApiResponse<CommMessageDtos.MessagePageView>> getMessages(
             @AuthenticationPrincipal UserPrincipal principal,

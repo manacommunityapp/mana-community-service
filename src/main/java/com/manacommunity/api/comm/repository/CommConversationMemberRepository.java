@@ -28,4 +28,23 @@ public interface CommConversationMemberRepository extends JpaRepository<CommConv
     List<CommConversationMember> findActiveMembershipsOrdered(@Param("userId") Long userId);
 
     long countByConversationIdAndIsActiveTrue(UUID conversationId);
+
+    @Query("""
+            SELECT COUNT(DISTINCT m.userId) FROM CommConversationMember m
+            JOIN CommConversation c ON c.id = m.conversationId
+            WHERE m.isActive = true
+              AND c.isActive = true
+              AND (:communityId IS NULL OR c.communityId = :communityId)
+            """)
+    long countDistinctActiveUsersByCommunity(@Param("communityId") Long communityId);
+
+    @Query("""
+            SELECT m FROM CommConversationMember m
+            JOIN CommConversation c ON c.id = m.conversationId
+            WHERE m.approvalStatus = 'PENDING'
+              AND c.isActive = true
+              AND (:communityId IS NULL OR c.communityId = :communityId)
+            ORDER BY m.joinedAt DESC
+            """)
+    List<CommConversationMember> findPendingMemberApprovals(@Param("communityId") Long communityId);
 }

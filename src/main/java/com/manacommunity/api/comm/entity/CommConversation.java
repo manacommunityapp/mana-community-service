@@ -64,6 +64,27 @@ public class CommConversation {
     @Builder.Default
     private Boolean isActive = true;
 
+    @Column(name = "approval_status", nullable = false, length = 20)
+    @Builder.Default
+    private String approvalStatus = "APPROVED";
+
+    @Column(name = "reviewed_by")
+    private Long reviewedBy;
+
+    @Column(name = "reviewed_at")
+    private LocalDateTime reviewedAt;
+
+    @Column(name = "requires_approval", nullable = false)
+    @Builder.Default
+    private Boolean requiresApproval = false;
+
+    @Column(name = "visibility", nullable = false, length = 24)
+    @Builder.Default
+    private String visibility = "COMMUNITY_PUBLIC";
+
+    @Column(name = "category", length = 48)
+    private String category;
+
     @Column(name = "created_by")
     private Long createdBy;
 

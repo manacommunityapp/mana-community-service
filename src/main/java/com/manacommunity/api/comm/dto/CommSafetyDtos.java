@@ -71,12 +71,85 @@ public final class CommSafetyDtos {
             LocalDateTime lastSeenAt
     ) {}
 
+    public record DailyActivityPoint(
+            String day,
+            String date,
+            long messageCount
+    ) {}
+
+    public record AdminGroupView(
+            UUID id,
+            Long communityId,
+            String title,
+            String description,
+            String type,
+            String scope,
+            String visibility,
+            String approvalStatus,
+            boolean broadcastOnly,
+            boolean requiresApproval,
+            boolean isActive,
+            long memberCount,
+            LocalDateTime lastMessageAt,
+            LocalDateTime createdAt
+    ) {}
+
+    public record PendingJoinRequestView(
+            UUID memberId,
+            UUID conversationId,
+            String groupTitle,
+            Long userId,
+            String userName,
+            String flatNo,
+            LocalDateTime requestedAt
+    ) {}
+
+    public record AdminDeviceView(
+            UUID id,
+            Long userId,
+            String userName,
+            String platform,
+            String pushProvider,
+            String appVersion,
+            boolean isActive,
+            LocalDateTime lastSeenAt
+    ) {}
+
+    public record AdminAuditLogView(
+            Long id,
+            Long userId,
+            String action,
+            String module,
+            String entityName,
+            String entityId,
+            String oldValue,
+            String newValue,
+            LocalDateTime createdAt
+    ) {}
+
     public record AdminCommOverview(
             long totalConversations,
             long activeBroadcastChannels,
             long openReports,
             long activeWsConnections,
             long activeDevices,
-            List<MessageReportView> recentReports
-    ) {}
+            List<MessageReportView> recentReports,
+            long messagesToday,
+            long activeGroupsCount,
+            long totalMembersCount,
+            long pendingApprovalsCount,
+            List<DailyActivityPoint> dailyActivity,
+            List<PendingJoinRequestView> pendingJoinRequests
+    ) {
+        public AdminCommOverview(
+                long totalConversations,
+                long activeBroadcastChannels,
+                long openReports,
+                long activeWsConnections,
+                long activeDevices,
+                List<MessageReportView> recentReports) {
+            this(totalConversations, activeBroadcastChannels, openReports, activeWsConnections, activeDevices, recentReports,
+                    0L, 0L, 0L, 0L, List.of(), List.of());
+        }
+    }
 }
