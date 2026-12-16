@@ -1,5 +1,7 @@
 package com.manacommunity.api.config.tenant;
 
+import com.manacommunity.api.config.datasource.TenantConnectionGuard;
+import com.manacommunity.api.config.datasource.TenantGuardInterceptor;
 import com.manacommunity.api.security.CommunityMembershipService;
 import com.manacommunity.api.security.CorrelationIdFilter;
 import com.manacommunity.api.security.SecurityErrorWriter;
@@ -12,6 +14,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -59,6 +62,9 @@ public class TenantFilter extends OncePerRequestFilter {
     private final CommunityMembershipService membershipService;
     private final SecurityErrorWriter securityErrorWriter;
     private final AppUserRepository userRepository;
+
+    @Autowired(required = false)
+    private TenantConnectionGuard tenantConnectionGuard;
 
     public TenantFilter(CommunityMembershipService membershipService,
                         SecurityErrorWriter securityErrorWriter,
@@ -191,6 +197,7 @@ public class TenantFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
 
         } finally {
+            TenantGuardInterceptor.releaseIfHeld(request, tenantConnectionGuard);
             clearMdc();
             TenantContext.clear();
         }

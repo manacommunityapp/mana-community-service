@@ -9,12 +9,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
-public class TenantGuardInterceptor implements HandlerInterceptor {
+public class TenantGuardInterceptor implements AsyncHandlerInterceptor {
 
     private static final String ATTR_COMMUNITY = "guardCommunityId";
 
@@ -65,10 +65,28 @@ public class TenantGuardInterceptor implements HandlerInterceptor {
     }
 
     @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // Async/streaming responses (e.g. StreamingResponseBody, SseEmitter, Flux) leave the servlet
+        // thread without calling afterCompletion on the initial REQUEST dispatch. Releasing here frees
+        // the DB/API slot while streaming S3/event bytes and prevents permanent leaks if the async
+        // request later aborts, times out, or dispatches to /error.
+        releaseIfHeld(request, guard);
+    }
+
+    @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+        releaseIfHeld(request, guard);
+    }
+
+    /**
+     * Releases the tenant concurrency slot held on {@code request}, if any, exactly once.
+     * Also invoked from {@link com.manacommunity.api.config.tenant.TenantFilter}'s finally block as a
+     * backstop if container error handling bypasses {@code HandlerInterceptor.afterCompletion}.
+     */
+    public static void releaseIfHeld(HttpServletRequest request, TenantConnectionGuard guard) {
+        if (request == null || guard == null) return;
         Long communityId = (Long) request.getAttribute(ATTR_COMMUNITY);
         if (communityId != null) {
-            // Release once: clearing the attribute stops a later completion from freeing someone else's slot.
             request.removeAttribute(ATTR_COMMUNITY);
             guard.release(communityId);
         }
