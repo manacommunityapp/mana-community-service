@@ -185,6 +185,12 @@ spring:
 # ── HTTP server limits (mitigate large-payload DoS) ─────────────────────
 server:
   forward-headers-strategy: framework
+  # Compress large JSON snapshots (analytics dashboards and list endpoints).
+  # Small responses stay uncompressed to avoid CPU/header overhead.
+  compression:
+    enabled: ${SERVER_COMPRESSION_ENABLED:true}
+    mime-types: application/json,application/javascript,text/javascript,text/html,text/css,text/plain,text/xml,image/svg+xml
+    min-response-size: ${SERVER_COMPRESSION_MIN_RESPONSE_SIZE:1024}
   tomcat:
     max-http-form-post-size: 55MB
     max-swallow-size: 55MB

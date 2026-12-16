@@ -111,4 +111,220 @@ class SportsAnalyticsControllerTest extends BaseWebMvcTest {
                     .andExpect(jsonPath("$.uniqueParticipants").value(35));
         }
     }
+
+    private AnalyticsSummaryPayload createMockSummary() {
+        RegistrationAggregates aggregates = new RegistrationAggregates(
+                50L,
+                40L,
+                10L,
+                35L,
+                List.of(new RegistrationStatusMetric("CONFIRMED", 40L, 80.0)),
+                List.of(new DemographicCount("MALE", 30)),
+                List.of(new DemographicCount("19-44", 25)),
+                List.of(new DemographicCount("A-101", 4)),
+                List.of(new SportRegistrationSummary(1L, "Badminton", "🏸", 4, 30, 25)),
+                List.of(new TournamentRegistrationSummary(1L, "Summer Cup", "LIVE",
+                        "2026-01-01", "2026-02-01", 4, 28, 25, 3, 20, List.of("Badminton"))),
+                List.of(new EventRegistrationSummary(11L, "Singles", 1L, "Badminton",
+                        "REGISTRATION_OPEN", 8, 7, 1)),
+                List.of(new RegistrationTrendPoint("2026-01", 12, 10)),
+                List.of(new EventPartnerSummary(11L, 4, 1, 2, 0)));
+        return new AnalyticsSummaryPayload(aggregates, 10, 5, "2026-12-16T00:00:00Z");
+    }
+
+    private RegistrationPage createMockRegistrationPage() {
+        RegistrationPageRow item = new RegistrationPageRow(
+                1L, 11L, "Singles", "Badminton", 1L, "Summer Cup", 2L, null, "Asha Rao", "FEMALE",
+                29, "Open", "A-101", "Self", "PLAYER", "CONFIRMED", "2026-01-01T10:00", null, false, null);
+        return new RegistrationPage(List.of(item), PageMeta.of(2, 25, 51));
+    }
+
+    @Nested
+    @DisplayName("GET /api/sports/analytics/summary")
+    class GetSummary {
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("admin receives aggregate-only summary without registration rows")
+        void admin_authorized_returnsSummary() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+            when(analyticsService.getAnalyticsSummary(any(), any(), any(), any(), any(), any()))
+                    .thenReturn(createMockSummary());
+
+            mockMvc.perform(get("/api/sports/analytics/summary")
+                            .param("sport", "Badminton")
+                            .param("year", "2026")
+                            .param("timeRange", "THIS_YEAR"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.totalEvents").value(10))
+                    .andExpect(jsonPath("$.totalTournaments").value(5))
+                    .andExpect(jsonPath("$.registrationAggregates.totalRegistrations").value(50))
+                    .andExpect(jsonPath("$.registrationAggregates.uniqueParticipants").value(35))
+                    .andExpect(jsonPath("$.registrationAggregates.tournaments[0].registeredUsers").value(20))
+                    .andExpect(jsonPath("$.registrationAggregates.events[0].registered").value(8))
+                    .andExpect(jsonPath("$.registrationAggregates.monthlyTrend[0].players").value(10))
+                    .andExpect(jsonPath("$.registrationAggregates.partnerByEvent[0].matched").value(4))
+                    .andExpect(jsonPath("$.registrationAggregates.partnerByEvent[0].unmatched").value(2));
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "MEMBER")
+        @DisplayName("member without permission receives 403")
+        void unauthorized_returns403() throws Exception {
+            doThrow(new AccessDeniedException("Access Denied"))
+                    .when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+
+            mockMvc.perform(get("/api/sports/analytics/summary"))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("unsupported time range receives 400")
+        void invalidTimeRange_returns400() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+
+            mockMvc.perform(get("/api/sports/analytics/summary").param("timeRange", "YESTERDAY"))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Nested
+    @DisplayName("GET /api/sports/analytics/registrations")
+    class GetRegistrationPage {
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("admin receives a server-paginated registrations page")
+        void admin_authorized_returnsPage() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+            when(analyticsService.getRegistrationPage(any(), any(), any())).thenReturn(createMockRegistrationPage());
+
+            mockMvc.perform(get("/api/sports/analytics/registrations")
+                            .param("page", "2")
+                            .param("size", "25")
+                            .param("status", "CONFIRMED,PENDING")
+                            .param("sport", "Badminton")
+                            .param("q", "asha"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content[0].participantName").value("Asha Rao"))
+                    .andExpect(jsonPath("$.content[0].eventName").value("Singles"))
+                    .andExpect(jsonPath("$.content[0].sport").value("Badminton"))
+                    .andExpect(jsonPath("$.content[0].tournament").value("Summer Cup"))
+                    .andExpect(jsonPath("$.meta.page").value(2))
+                    .andExpect(jsonPath("$.meta.size").value(25))
+                    .andExpect(jsonPath("$.meta.totalElements").value(51))
+                    .andExpect(jsonPath("$.meta.totalPages").value(3))
+                    .andExpect(jsonPath("$.meta.hasNext").value(true))
+                    .andExpect(jsonPath("$.meta.hasPrevious").value(true));
+
+            org.mockito.ArgumentCaptor<RegistrationPageQuery> captor =
+                    org.mockito.ArgumentCaptor.forClass(RegistrationPageQuery.class);
+            verify(analyticsService).getRegistrationPage(any(), any(), captor.capture());
+            org.junit.jupiter.api.Assertions.assertEquals(List.of("CONFIRMED", "PENDING"), captor.getValue().statuses());
+            org.junit.jupiter.api.Assertions.assertEquals(2, captor.getValue().page());
+            org.junit.jupiter.api.Assertions.assertEquals("registeredAt", captor.getValue().sortBy());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("active statuses are applied by default")
+        void defaultStatuses_areActiveOnly() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+            when(analyticsService.getRegistrationPage(any(), any(), any())).thenReturn(createMockRegistrationPage());
+
+            mockMvc.perform(get("/api/sports/analytics/registrations"))
+                    .andExpect(status().isOk());
+
+            org.mockito.ArgumentCaptor<RegistrationPageQuery> captor =
+                    org.mockito.ArgumentCaptor.forClass(RegistrationPageQuery.class);
+            verify(analyticsService).getRegistrationPage(any(), any(), captor.capture());
+            org.junit.jupiter.api.Assertions.assertEquals(
+                    List.of("PENDING", "REGISTERED", "CONFIRMED"), captor.getValue().statuses());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("page below one receives 400")
+        void invalidPage_returns400() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+
+            mockMvc.perform(get("/api/sports/analytics/registrations").param("page", "0"))
+                    .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("unsupported sort field receives 400")
+        void invalidSortField_returns400() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+
+            mockMvc.perform(get("/api/sports/analytics/registrations").param("sortBy", "password"))
+                    .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("unknown registration status receives 400")
+        void invalidStatus_returns400() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+
+            mockMvc.perform(get("/api/sports/analytics/registrations").param("status", "BLOCKED"))
+                    .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "MEMBER")
+        @DisplayName("member without permission receives 403")
+        void unauthorized_returns403() throws Exception {
+            doThrow(new AccessDeniedException("Access Denied"))
+                    .when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+
+            mockMvc.perform(get("/api/sports/analytics/registrations"))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Nested
+    @DisplayName("GET /api/sports/analytics/dashboard-data")
+    class GetDashboardData {
+
+        private SportsAnalyticsResponse.DashboardDataPayload payloadWithRegistration() {
+            DashboardRegistrationItem item = new DashboardRegistrationItem(
+                    1L, 11L, 2L, null, "Asha Rao", "FEMALE", 29, "Open", "A-101", "Self",
+                    "PLAYER", "CONFIRMED", "2026-01-01T10:00", null, false, null);
+            return new SportsAnalyticsResponse.DashboardDataPayload(
+                    List.of(), List.of(), List.of(item), List.of(), List.of(), List.of(), List.of(),
+                    List.of(), List.of());
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("registrations are included by default for legacy clients")
+        void default_includesRegistrations() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+            when(analyticsService.getDashboardData(any(), any(), eq(true))).thenReturn(payloadWithRegistration());
+
+            mockMvc.perform(get("/api/sports/analytics/dashboard-data"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.registrations.length()").value(1));
+        }
+
+        @Test
+        @WithMockUserPrincipal(role = "ADMIN")
+        @DisplayName("includeRegistrations=false asks the service for a compact snapshot")
+        void compact_flagForwarded() throws Exception {
+            doNothing().when(permissionCheckService).requireAnyPermission(any(), eq(VIEW_SPORTS_ANALYTICS));
+            when(analyticsService.getDashboardData(any(), any(), eq(false)))
+                    .thenReturn(new SportsAnalyticsResponse.DashboardDataPayload(
+                            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                            List.of(), List.of()));
+
+            mockMvc.perform(get("/api/sports/analytics/dashboard-data").param("includeRegistrations", "false"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.registrations.length()").value(0));
+
+            verify(analyticsService).getDashboardData(any(), any(), eq(false));
+        }
+    }
 }

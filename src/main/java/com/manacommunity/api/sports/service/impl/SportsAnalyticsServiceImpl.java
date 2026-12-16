@@ -737,20 +737,36 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
     @Override
     @Transactional(readOnly = true)
     public DashboardDataPayload getDashboardData(AppUser user, Long requestedCommunityId) {
+        return getDashboardData(user, requestedCommunityId, true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public DashboardDataPayload getDashboardData(AppUser user, Long requestedCommunityId, boolean includeRegistrations) {
         boolean isSuperAdmin = user != null && user.hasRole(ROLE_SUPER_ADMIN);
         Long targetCommunityId = isSuperAdmin ? requestedCommunityId
                 : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : requestedCommunityId);
 
+        DashboardDataPayload payload;
         if (analyticsCacheService != null) {
-            return analyticsCacheService.getDashboardData(targetCommunityId,
+            payload = analyticsCacheService.getDashboardData(targetCommunityId,
                     () -> computeDashboardDataFromDb(targetCommunityId));
+        } else {
+            payload = computeDashboardDataFromDb(targetCommunityId);
         }
-        return computeDashboardDataFromDb(targetCommunityId);
+        if (includeRegistrations) {
+            return payload;
+        }
+        // The cache always stores the full snapshot, so trimming here keeps the cache
+        // key stable and avoids a second expensive projection per mode.
+        return new DashboardDataPayload(payload.tournaments(), payload.events(), List.of(),
+                payload.payments(), payload.scheduleConfigs(), payload.matches(), payload.teams(),
+                payload.stages(), payload.partnerRequestCounts());
     }
 
     private DashboardDataPayload computeDashboardDataFromDb(Long cid) {
         if (em == null) {
-            return new DashboardDataPayload(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+            return new DashboardDataPayload(List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
         }
 
         // 1. Custom projection: Tournaments (no nested events, sponsors, contacts)
@@ -827,7 +843,7 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
         List<Object[]> regRows = em.createQuery(
                 "SELECT r.id, e.id, u.id, fm.id, r.playerName, u.fullName, fm.name, " +
                 "fm.gender, u.gender, r.age, fm.age, c.name, r.flatNumber, r.relation, r.role, " +
-                "r.status, r.registeredAt, r.verifiedAt " +
+                "r.status, r.registeredAt, r.verifiedAt, r.lookingForPartner, r.partnerConfirmationStatus " +
                 "FROM SportsEventRegistration r " +
                 "LEFT JOIN r.event e LEFT JOIN r.user u LEFT JOIN r.familyMember fm LEFT JOIN r.category c " +
                 "WHERE (:cid IS NULL OR r.community.id = :cid) " +
@@ -856,9 +872,43 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
                     asStr(r[14]),
                     asStr(r[15]),
                     asStr(r[16]),
-                    asStr(r[17])
+                    asStr(r[17]),
+                    r[18] instanceof Boolean b ? b : null,
+                    asStr(r[19])
             );
         }).toList();
+
+        // 3b. Partner-pool request counts grouped by event, so the dashboard can
+        // render partner matching without a second per-filter REST round trip.
+        @SuppressWarnings("unchecked")
+        List<Object[]> partnerRequestRows = em.createQuery(
+                "SELECT pr.event.id, pr.status, COUNT(pr) FROM SportsPartnerRequest pr " +
+                "WHERE pr.event IS NOT NULL AND (:cid IS NULL OR pr.event.community.id = :cid) " +
+                "GROUP BY pr.event.id, pr.status")
+                .setParameter("cid", cid)
+                .getResultList();
+        Map<Long, long[]> partnerRequestBuckets = new HashMap<>();
+        for (Object[] row : partnerRequestRows) {
+            if (!(row[0] instanceof Number eventId)) continue;
+            long[] bucket = partnerRequestBuckets.computeIfAbsent(eventId.longValue(), key -> new long[5]);
+            long count = row[2] instanceof Number n ? n.longValue() : 0L;
+            String status = asStr(row[1]);
+            if ("REQUESTED".equalsIgnoreCase(status)) bucket[0] += count;
+            else if ("ACCEPTED".equalsIgnoreCase(status)) bucket[1] += count;
+            else if ("DECLINED".equalsIgnoreCase(status)) bucket[2] += count;
+            else if ("CANCELLED".equalsIgnoreCase(status)) bucket[3] += count;
+            else if ("EXPIRED".equalsIgnoreCase(status)) bucket[4] += count;
+        }
+        List<DashboardPartnerRequestCountItem> partnerRequestCounts = partnerRequestBuckets.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .map(entry -> new DashboardPartnerRequestCountItem(
+                        entry.getKey(),
+                        (int) entry.getValue()[0],
+                        (int) entry.getValue()[1],
+                        (int) entry.getValue()[2],
+                        (int) entry.getValue()[3],
+                        (int) entry.getValue()[4]))
+                .toList();
 
         // 4. Custom projection: Paid / Waived Tournament Payments (single community-wide query)
         @SuppressWarnings("unchecked")
@@ -1038,7 +1088,7 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
             );
         }).toList();
 
-        return new DashboardDataPayload(tournaments, events, registrations, payments, scheduleConfigs, matches, teams, stages);
+        return new DashboardDataPayload(tournaments, events, registrations, payments, scheduleConfigs, matches, teams, stages, partnerRequestCounts);
     }
 
     // ---- Tournament Progress & Event Tracking ----
@@ -1656,5 +1706,589 @@ public class SportsAnalyticsServiceImpl implements SportsAnalyticsService {
 
     private static int toInt(Object val) {
         return val instanceof Number n ? n.intValue() : 0;
+    }
+
+    // ---- Phase 2: summary aggregates & server-side pagination ----
+
+    private static final String SUMMARY_SCOPE_JOINS =
+            " LEFT JOIN r.event e LEFT JOIN e.sport s LEFT JOIN e.tournament t";
+
+    private static final String SUMMARY_SCOPE_FILTER =
+            " AND (:sportParam IS NULL OR LOWER(s.name) = :sportParam)" +
+            " AND (:tournamentParam IS NULL OR t.id = :tournamentParam)" +
+            " AND (:fromParam IS NULL OR e.eventDateStart >= :fromParam)" +
+            " AND (:toParam IS NULL OR e.eventDateStart <= :toParam)";
+
+    @Override
+    @Transactional(readOnly = true)
+    public AnalyticsSummaryPayload getAnalyticsSummary(AppUser user, Long requestedCommunityId, String sport,
+                                                       Long tournamentId, Integer year, String timeRange) {
+        Long targetCommunityId = resolveCommunityId(user, requestedCommunityId);
+        if (analyticsCacheService != null) {
+            return analyticsCacheService.getSummary(targetCommunityId, sport, tournamentId, year, timeRange,
+                    () -> computeAnalyticsSummaryFromDb(targetCommunityId, sport, tournamentId, year, timeRange));
+        }
+        return computeAnalyticsSummaryFromDb(targetCommunityId, sport, tournamentId, year, timeRange);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RegistrationPage getRegistrationPage(AppUser user, Long requestedCommunityId, RegistrationPageQuery query) {
+        Long targetCommunityId = resolveCommunityId(user, requestedCommunityId);
+        return queryRegistrationPage(targetCommunityId, query);
+    }
+
+    private Long resolveCommunityId(AppUser user, Long requestedCommunityId) {
+        boolean isSuperAdmin = user != null && user.hasRole(ROLE_SUPER_ADMIN);
+        return isSuperAdmin ? requestedCommunityId
+                : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : requestedCommunityId);
+    }
+
+    private record EventSummaryScope(
+            Long id,
+            String name,
+            String eventDateStart,
+            String status,
+            Long sportId,
+            String sportName,
+            String sportIcon,
+            Long tournamentId
+    ) {}
+
+    private record TournamentSummaryScope(
+            Long id,
+            String name,
+            String status,
+            String startDate,
+            String endDate
+    ) {}
+
+    private AnalyticsSummaryPayload computeAnalyticsSummaryFromDb(Long cid, String sport, Long tournamentId,
+                                                                  Integer year, String timeRange) {
+        if (em == null) {
+            return emptySummaryPayload();
+        }
+        String sportParam = sport == null || sport.isBlank() || "ALL".equalsIgnoreCase(sport)
+                ? null : sport.trim().toLowerCase(Locale.ROOT);
+        LocalDate[] window = resolveDateWindow(year, timeRange);
+        LocalDate from = window[0];
+        LocalDate to = window[1];
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> tournamentRows = em.createQuery(
+                        "SELECT t.id, t.name, t.registrationStatus, t.eventDateStart, t.eventDateEnd " +
+                        "FROM SportsTournament t " +
+                        "WHERE (:cid IS NULL OR t.community.id = :cid) " +
+                        "ORDER BY t.createdAt DESC")
+                .setParameter("cid", cid)
+                .getResultList();
+        List<TournamentSummaryScope> tournaments = tournamentRows.stream()
+                .map(r -> new TournamentSummaryScope(
+                        (Long) r[0], asStr(r[1]), asStr(r[2]), asStr(r[3]), asStr(r[4])))
+                .toList();
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> eventRows = em.createQuery(
+                        "SELECT e.id, e.name, e.eventDateStart, e.status, s.id, s.name, s.icon, t.id " +
+                        "FROM SportsEvent e LEFT JOIN e.sport s LEFT JOIN e.tournament t " +
+                        "WHERE (:cid IS NULL OR e.community.id = :cid)" + SUMMARY_SCOPE_FILTER)
+                .setParameter("cid", cid)
+                .setParameter("sportParam", sportParam)
+                .setParameter("tournamentParam", tournamentId)
+                .setParameter("fromParam", from)
+                .setParameter("toParam", to)
+                .getResultList();
+        List<EventSummaryScope> events = eventRows.stream()
+                .map(r -> new EventSummaryScope(
+                        (Long) r[0],
+                        asStr(r[1]),
+                        asStr(r[2]),
+                        asStr(r[3]),
+                        r[4] instanceof Number n ? n.longValue() : null,
+                        asStr(r[5]),
+                        asStr(r[6]),
+                        r[7] instanceof Number n ? n.longValue() : null))
+                .toList();
+
+        List<Long> scopedEventIds = events.stream().map(EventSummaryScope::id).filter(Objects::nonNull).toList();
+        List<SportsEventRegistration.RegistrationStatus> activeStatuses = List.of(
+                SportsEventRegistration.RegistrationStatus.PENDING,
+                SportsEventRegistration.RegistrationStatus.REGISTERED,
+                SportsEventRegistration.RegistrationStatus.CONFIRMED);
+
+        RegistrationAggregates aggregates = scopedEventIds.isEmpty()
+                ? emptyAggregates()
+                : loadRegistrationAggregates(cid, sportParam, tournamentId, from, to, activeStatuses,
+                events, tournaments);
+
+        return new AnalyticsSummaryPayload(aggregates, events.size(), tournaments.size(), java.time.Instant.now().toString());
+    }
+
+    /** Empty aggregates that still expose the four fixed age buckets for stable chart shapes. */
+    private static RegistrationAggregates emptyAggregates() {
+        return new RegistrationAggregates(0, 0, 0, 0, List.of(), List.of(),
+                List.of(new DemographicCount("0-12", 0), new DemographicCount("13-18", 0),
+                        new DemographicCount("19-44", 0), new DemographicCount("45+", 0)),
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of());
+    }
+
+    private AnalyticsSummaryPayload emptySummaryPayload() {
+        return new AnalyticsSummaryPayload(
+                emptyAggregates(),
+                0, 0, java.time.Instant.now().toString());
+    }
+
+    /** Resolves the inclusive event-date window implied by a year and/or a rolling range. */
+    private static LocalDate[] resolveDateWindow(Integer year, String timeRange) {
+        LocalDate today = LocalDate.now();
+        LocalDate from = null;
+        LocalDate to = null;
+        if (year != null) {
+            from = LocalDate.of(year, 1, 1);
+            to = LocalDate.of(year, 12, 31);
+        }
+        if (timeRange != null && !timeRange.isBlank() && !"ALL".equalsIgnoreCase(timeRange)) {
+            if ("THIS_YEAR".equalsIgnoreCase(timeRange)) {
+                LocalDate rangeStart = LocalDate.of(today.getYear(), 1, 1);
+                LocalDate rangeEnd = LocalDate.of(today.getYear(), 12, 31);
+                from = from == null || rangeStart.isAfter(from) ? rangeStart : from;
+                to = to == null || rangeEnd.isBefore(to) ? rangeEnd : to;
+            } else if ("LAST_30_DAYS".equalsIgnoreCase(timeRange)) {
+                LocalDate rangeStart = today.minusDays(30);
+                from = from == null || rangeStart.isAfter(from) ? rangeStart : from;
+                to = to == null || today.isBefore(to) ? today : to;
+            }
+        }
+        return new LocalDate[]{from, to};
+    }
+
+    private RegistrationAggregates loadRegistrationAggregates(
+            Long cid,
+            String sportParam,
+            Long tournamentId,
+            LocalDate from,
+            LocalDate to,
+            List<SportsEventRegistration.RegistrationStatus> activeStatuses,
+            List<EventSummaryScope> events,
+            List<TournamentSummaryScope> tournaments) {
+
+        Map<Long, int[]> eventCounts = new HashMap<>();
+        Map<Long, int[]> tournamentCounts = new HashMap<>();
+        Map<String, Integer> statusTotals = new LinkedHashMap<>();
+        long totalRegistrations = 0;
+        long confirmedRegistrations = 0;
+        long pendingRegistrations = 0;
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> eventStatusRows = applySummaryScope(em.createQuery(
+                        "SELECT e.id, r.status, COUNT(r)" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " GROUP BY e.id, r.status"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getResultList();
+        for (Object[] row : eventStatusRows) {
+            if (!(row[0] instanceof Number eventId)) continue;
+            int count = toInt(row[2]);
+            int[] bucket = eventCounts.computeIfAbsent(eventId.longValue(), key -> new int[3]);
+            String status = asStr(row[1]);
+            bucket[0] += count;
+            if ("CONFIRMED".equalsIgnoreCase(status)) bucket[1] += count;
+            else bucket[2] += count;
+            statusTotals.merge(status == null ? "UNKNOWN" : status.toUpperCase(Locale.ROOT), count, Integer::sum);
+            totalRegistrations += count;
+            if ("CONFIRMED".equalsIgnoreCase(status)) confirmedRegistrations += count;
+            else pendingRegistrations += count;
+        }
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> tournamentStatusRows = applySummaryScope(em.createQuery(
+                        "SELECT t.id, r.status, COUNT(r)" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " AND t IS NOT NULL GROUP BY t.id, r.status"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getResultList();
+        for (Object[] row : tournamentStatusRows) {
+            if (!(row[0] instanceof Number tid)) continue;
+            int count = toInt(row[2]);
+            int[] bucket = tournamentCounts.computeIfAbsent(tid.longValue(), key -> new int[3]);
+            bucket[0] += count;
+            if ("CONFIRMED".equalsIgnoreCase(asStr(row[1]))) bucket[1] += count;
+            else bucket[2] += count;
+        }
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> userRows = applySummaryScope(em.createQuery(
+                        "SELECT t.id, COUNT(DISTINCT COALESCE(fm.id, u.id, r.id))" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " LEFT JOIN r.user u LEFT JOIN r.familyMember fm" +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " AND t IS NOT NULL GROUP BY t.id"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getResultList();
+        Map<Long, Integer> usersByTournament = new HashMap<>();
+        for (Object[] row : userRows) {
+            if (row[0] instanceof Number tid) usersByTournament.put(tid.longValue(), toInt(row[1]));
+        }
+
+        long uniqueParticipants = 0;
+        Object uniqueResult = applySummaryScope(em.createQuery(
+                        "SELECT COUNT(DISTINCT COALESCE(fm.id, u.id, r.id))" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " LEFT JOIN r.user u LEFT JOIN r.familyMember fm" +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getSingleResult();
+        if (uniqueResult instanceof Number n) uniqueParticipants = n.longValue();
+
+        Map<String, Integer> genderCounts = new LinkedHashMap<>();
+        @SuppressWarnings("unchecked")
+        List<Object[]> genderRows = applySummaryScope(em.createQuery(
+                        "SELECT fm.gender, u.gender, COUNT(r)" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " LEFT JOIN r.user u LEFT JOIN r.familyMember fm" +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " GROUP BY fm.gender, u.gender"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getResultList();
+        for (Object[] row : genderRows) {
+            String gender = firstNonBlank(asStr(row[0]), asStr(row[1]));
+            if (gender == null) continue;
+            genderCounts.merge(gender.toUpperCase(Locale.ROOT), toInt(row[2]), Integer::sum);
+        }
+
+        int[] ageBuckets = new int[4];
+        @SuppressWarnings("unchecked")
+        List<Object[]> ageRows = applySummaryScope(em.createQuery(
+                        "SELECT r.age, fm.age, COUNT(r)" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " LEFT JOIN r.familyMember fm" +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " GROUP BY r.age, fm.age"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getResultList();
+        for (Object[] row : ageRows) {
+            Integer age = row[0] instanceof Number n ? n.intValue() : (row[1] instanceof Number m ? m.intValue() : null);
+            if (age == null || age < 0) continue;
+            ageBuckets[age <= 12 ? 0 : age <= 18 ? 1 : age < 45 ? 2 : 3] += toInt(row[2]);
+        }
+
+        Map<String, Integer> flatCounts = new LinkedHashMap<>();
+        @SuppressWarnings("unchecked")
+        List<Object[]> flatRows = applySummaryScope(em.createQuery(
+                        "SELECT r.flatNumber, COUNT(r)" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " AND r.flatNumber IS NOT NULL AND r.flatNumber <> ''" +
+                        " GROUP BY r.flatNumber ORDER BY COUNT(r) DESC"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .setMaxResults(50)
+                .getResultList();
+        for (Object[] row : flatRows) {
+            String flat = asStr(row[0]);
+            if (flat == null) continue;
+            flatCounts.merge(flat.trim(), toInt(row[1]), Integer::sum);
+        }
+
+        // Partner matching buckets per event, mirroring the frontend classifier so team
+        // formation analytics survive the compact snapshot (registrations omitted).
+        Map<Long, int[]> partnerBuckets = new LinkedHashMap<>();
+        @SuppressWarnings("unchecked")
+        List<Object[]> partnerRows = applySummaryScope(em.createQuery(
+                        "SELECT e.id, r.partnerConfirmationStatus, r.lookingForPartner, COUNT(r)" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " AND (r.partnerConfirmationStatus IS NOT NULL OR r.lookingForPartner = true)" +
+                        " GROUP BY e.id, r.partnerConfirmationStatus, r.lookingForPartner"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getResultList();
+        for (Object[] row : partnerRows) {
+            if (!(row[0] instanceof Number eventId)) continue;
+            int count = toInt(row[3]);
+            int[] bucket = partnerBuckets.computeIfAbsent(eventId.longValue(), key -> new int[4]);
+            String partnerStatus = asStr(row[1]);
+            if ("CONFIRMED".equalsIgnoreCase(partnerStatus) || "ACCEPTED".equalsIgnoreCase(partnerStatus)) {
+                bucket[0] += count;
+            } else if ("PENDING".equalsIgnoreCase(partnerStatus)) {
+                bucket[1] += count;
+            } else if ("DECLINED".equalsIgnoreCase(partnerStatus) || "REJECTED".equalsIgnoreCase(partnerStatus)) {
+                bucket[3] += count;
+            } else if (Boolean.TRUE.equals(row[2])) {
+                bucket[2] += count;
+            }
+        }
+        List<EventPartnerSummary> partnerByEvent = partnerBuckets.entrySet().stream()
+                .map(entry -> new EventPartnerSummary(entry.getKey(), entry.getValue()[0],
+                        entry.getValue()[1], entry.getValue()[2], entry.getValue()[3]))
+                .toList();
+
+        Map<Long, int[]> eventCountBySport = new HashMap<>();
+        Map<Long, String[]> sportMeta = new LinkedHashMap<>();
+        for (EventSummaryScope event : events) {
+            if (event.sportId() == null) continue;
+            eventCountBySport.computeIfAbsent(event.sportId(), key -> new int[1])[0] += 1;
+            sportMeta.putIfAbsent(event.sportId(), new String[]{
+                    event.sportName() == null ? "Sport #" + event.sportId() : event.sportName(),
+                    event.sportIcon()});
+        }
+
+        Map<Long, int[]> sportRegCounts = new LinkedHashMap<>();
+        @SuppressWarnings("unchecked")
+        List<Object[]> sportRows = applySummaryScope(em.createQuery(
+                        "SELECT s.id, s.name, s.icon, COUNT(r)," +
+                        " SUM(CASE WHEN r.status = :confirmedStatus THEN 1 ELSE 0 END)" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER + " AND s IS NOT NULL" +
+                        " GROUP BY s.id, s.name, s.icon"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .setParameter("confirmedStatus", SportsEventRegistration.RegistrationStatus.CONFIRMED)
+                .getResultList();
+        for (Object[] row : sportRows) {
+            if (!(row[0] instanceof Number sportId)) continue;
+            long id = sportId.longValue();
+            sportMeta.putIfAbsent(id, new String[]{asStr(row[1]), asStr(row[2])});
+            sportRegCounts.put(id, new int[]{toInt(row[3]), toInt(row[4])});
+        }
+        Set<Long> sportIds = new LinkedHashSet<>();
+        sportIds.addAll(sportMeta.keySet());
+        sportIds.addAll(sportRegCounts.keySet());
+        List<SportRegistrationSummary> sports = sportIds.stream()
+                .map(id -> {
+                    String[] meta = sportMeta.getOrDefault(id, new String[]{"Sport #" + id, null});
+                    int[] counts = sportRegCounts.getOrDefault(id, new int[2]);
+                    return new SportRegistrationSummary(id, meta[0],
+                            meta[1], eventCountBySport.getOrDefault(id, new int[1])[0], counts[0], counts[1]);
+                })
+                .sorted(Comparator.comparingInt(SportRegistrationSummary::registrations).reversed()
+                        .thenComparing(SportRegistrationSummary::sportName, Comparator.nullsLast(String::compareToIgnoreCase)))
+                .toList();
+
+        Map<Long, Set<String>> tournamentSports = new LinkedHashMap<>();
+        for (EventSummaryScope event : events) {
+            if (event.tournamentId() == null || event.sportName() == null) continue;
+            tournamentSports.computeIfAbsent(event.tournamentId(), key -> new LinkedHashSet<>()).add(event.sportName());
+        }
+        Map<Long, Integer> eventCountByTournament = new HashMap<>();
+        for (EventSummaryScope event : events) {
+            if (event.tournamentId() == null) continue;
+            eventCountByTournament.merge(event.tournamentId(), 1, Integer::sum);
+        }
+        boolean hasScope = sportParam != null || tournamentId != null || from != null || to != null;
+        List<TournamentRegistrationSummary> tournamentSummaries = tournaments.stream()
+                .filter(t -> !hasScope || eventCountByTournament.containsKey(t.id())
+                        || (tournamentId != null && tournamentId.equals(t.id())))
+                .map(t -> {
+                    int[] counts = tournamentCounts.getOrDefault(t.id(), new int[3]);
+                    return new TournamentRegistrationSummary(
+                            t.id(), t.name(), t.status(), t.startDate(), t.endDate(),
+                            eventCountByTournament.getOrDefault(t.id(), 0),
+                            counts[0], counts[1], counts[2],
+                            usersByTournament.getOrDefault(t.id(), 0),
+                            tournamentSports.getOrDefault(t.id(), Set.of()).stream().sorted().toList());
+                })
+                .toList();
+
+        List<EventRegistrationSummary> eventSummaries = events.stream()
+                .map(event -> {
+                    int[] counts = eventCounts.getOrDefault(event.id(), new int[3]);
+                    return new EventRegistrationSummary(
+                            event.id(), event.name(), event.tournamentId(), event.sportName(), event.status(),
+                            counts[0], counts[1], counts[2]);
+                })
+                .toList();
+
+        TreeMap<String, int[]> trend = new TreeMap<>();
+        @SuppressWarnings("unchecked")
+        List<Object[]> trendRows = applySummaryScope(em.createQuery(
+                        "SELECT EXTRACT(YEAR FROM r.registeredAt), EXTRACT(MONTH FROM r.registeredAt), COUNT(r)," +
+                        " COUNT(DISTINCT COALESCE(fm.id, u.id, r.id))" +
+                        " FROM SportsEventRegistration r" + SUMMARY_SCOPE_JOINS +
+                        " LEFT JOIN r.user u LEFT JOIN r.familyMember fm" +
+                        " WHERE (:cid IS NULL OR r.community.id = :cid)" +
+                        " AND r.status IN :statuses" + SUMMARY_SCOPE_FILTER +
+                        " AND r.registeredAt IS NOT NULL" +
+                        " GROUP BY EXTRACT(YEAR FROM r.registeredAt), EXTRACT(MONTH FROM r.registeredAt)"),
+                cid, sportParam, tournamentId, from, to)
+                .setParameter("statuses", activeStatuses)
+                .getResultList();
+        for (Object[] row : trendRows) {
+            if (!(row[0] instanceof Number y) || !(row[1] instanceof Number m)) continue;
+            String key = String.format(Locale.ROOT, "%04d-%02d", y.intValue(), m.intValue());
+            int[] bucket = trend.computeIfAbsent(key, k -> new int[2]);
+            bucket[0] += toInt(row[2]);
+            bucket[1] += toInt(row[3]);
+        }
+        List<RegistrationTrendPoint> monthlyTrend = trend.entrySet().stream()
+                .map(entry -> new RegistrationTrendPoint(entry.getKey(), entry.getValue()[0], entry.getValue()[1]))
+                .toList();
+
+        long registrationsTotal = totalRegistrations;
+        List<RegistrationStatusMetric> statusCounts = statusTotals.entrySet().stream()
+                .map(entry -> new RegistrationStatusMetric(entry.getKey(), entry.getValue(),
+                        registrationsTotal > 0 ? Math.round(entry.getValue() * 1000.0 / registrationsTotal) / 10.0 : 0.0))
+                .toList();
+
+        List<DemographicCount> genders = genderCounts.entrySet().stream()
+                .map(entry -> new DemographicCount(entry.getKey(), entry.getValue()))
+                .toList();
+        List<DemographicCount> ageGroups = List.of(
+                new DemographicCount("0-12", ageBuckets[0]),
+                new DemographicCount("13-18", ageBuckets[1]),
+                new DemographicCount("19-44", ageBuckets[2]),
+                new DemographicCount("45+", ageBuckets[3]));
+        List<DemographicCount> flats = flatCounts.entrySet().stream()
+                .map(entry -> new DemographicCount(entry.getKey(), entry.getValue()))
+                .toList();
+
+        return new RegistrationAggregates(
+                totalRegistrations,
+                confirmedRegistrations,
+                pendingRegistrations,
+                uniqueParticipants,
+                statusCounts,
+                genders,
+                ageGroups,
+                flats,
+                sports,
+                tournamentSummaries,
+                eventSummaries,
+                monthlyTrend,
+                partnerByEvent);
+    }
+
+    private jakarta.persistence.Query applySummaryScope(jakarta.persistence.Query query, Long cid, String sportParam,
+                                                        Long tournamentId, LocalDate from, LocalDate to) {
+        return query.setParameter("cid", cid)
+                .setParameter("sportParam", sportParam)
+                .setParameter("tournamentParam", tournamentId)
+                .setParameter("fromParam", from)
+                .setParameter("toParam", to);
+    }
+
+    private RegistrationPage queryRegistrationPage(Long cid, RegistrationPageQuery query) {
+        int page = Math.max(query == null ? 1 : query.page(), 1);
+        int size = Math.min(Math.max(query == null ? 25 : query.size(), 1), 200);
+        if (em == null) {
+            return new RegistrationPage(List.of(), PageMeta.of(page, size, 0));
+        }
+        StringBuilder fromWhere = new StringBuilder(
+                " FROM SportsEventRegistration r" +
+                " LEFT JOIN r.event e LEFT JOIN r.user u LEFT JOIN r.familyMember fm" +
+                " LEFT JOIN r.category c LEFT JOIN e.sport s LEFT JOIN e.tournament t" +
+                " WHERE (:cid IS NULL OR r.community.id = :cid)");
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("cid", cid);
+        if (query.eventId() != null) {
+            fromWhere.append(" AND e.id = :eventId");
+            params.put("eventId", query.eventId());
+        }
+        if (query.tournamentId() != null) {
+            fromWhere.append(" AND t.id = :tournamentId");
+            params.put("tournamentId", query.tournamentId());
+        }
+        String sport = query.sport();
+        if (sport != null && !sport.isBlank() && !"ALL".equalsIgnoreCase(sport)) {
+            fromWhere.append(" AND LOWER(s.name) = :sportParam");
+            params.put("sportParam", sport.trim().toLowerCase(Locale.ROOT));
+        }
+        List<String> statuses = query.statuses();
+        if (statuses != null && !statuses.isEmpty()) {
+            fromWhere.append(" AND r.status IN :statuses");
+            params.put("statuses", statuses.stream()
+                    .map(value -> SportsEventRegistration.RegistrationStatus.valueOf(value))
+                    .toList());
+        }
+        LocalDate[] window = resolveDateWindow(query.year(), query.timeRange());
+        if (window[0] != null) {
+            fromWhere.append(" AND e.eventDateStart >= :fromDate");
+            params.put("fromDate", window[0]);
+        }
+        if (window[1] != null) {
+            fromWhere.append(" AND e.eventDateStart <= :toDate");
+            params.put("toDate", window[1]);
+        }
+        String search = query.search();
+        if (search != null && !search.isBlank()) {
+            fromWhere.append(" AND (LOWER(COALESCE(r.playerName, '')) LIKE :search" +
+                    " OR LOWER(COALESCE(u.fullName, '')) LIKE :search" +
+                    " OR LOWER(COALESCE(fm.name, '')) LIKE :search" +
+                    " OR LOWER(COALESCE(e.name, '')) LIKE :search)");
+            params.put("search", "%" + search.trim().toLowerCase(Locale.ROOT) + "%");
+        }
+
+        jakarta.persistence.Query countQuery = em.createQuery("SELECT COUNT(r)" + fromWhere);
+        params.forEach(countQuery::setParameter);
+        Object countResult = countQuery.getSingleResult();
+        long total = countResult instanceof Number n ? n.longValue() : 0L;
+
+        jakarta.persistence.Query pageQuery = em.createQuery(
+                        "SELECT r.id, e.id, e.name, s.name, t.id, t.name, u.id, fm.id," +
+                        " r.playerName, u.fullName, fm.name, fm.gender, u.gender, r.age, fm.age," +
+                        " c.name, r.flatNumber, r.relation, r.role, r.status, r.registeredAt," +
+                        " r.verifiedAt, r.lookingForPartner, r.partnerConfirmationStatus" +
+                        fromWhere + registrationOrderClause(query.sortBy(), query.sortDirection()))
+                .setFirstResult((page - 1) * size)
+                .setMaxResults(size);
+        params.forEach(pageQuery::setParameter);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = pageQuery.getResultList();
+        List<RegistrationPageRow> content = rows.stream().map(r -> {
+            String participantName = firstNonBlank(asStr(r[8]), asStr(r[10]), asStr(r[9]));
+            String gender = firstNonBlank(asStr(r[11]), asStr(r[12]));
+            Integer age = r[13] instanceof Number n ? n.intValue() : (r[14] instanceof Number m ? m.intValue() : null);
+            return new RegistrationPageRow(
+                    (Long) r[0],
+                    (Long) r[1],
+                    asStr(r[2]),
+                    asStr(r[3]),
+                    (Long) r[4],
+                    asStr(r[5]),
+                    (Long) r[6],
+                    (Long) r[7],
+                    participantName,
+                    gender,
+                    age,
+                    asStr(r[15]),
+                    asStr(r[16]),
+                    asStr(r[17]),
+                    asStr(r[18]),
+                    asStr(r[19]),
+                    asStr(r[20]),
+                    asStr(r[21]),
+                    r[22] instanceof Boolean b ? b : null,
+                    asStr(r[23]));
+        }).toList();
+
+        return new RegistrationPage(content, PageMeta.of(page, size, total));
+    }
+
+    private static String registrationOrderClause(String sortBy, String sortDirection) {
+        String direction = "asc".equalsIgnoreCase(sortDirection) ? "ASC" : "DESC";
+        return switch (sortBy == null ? "" : sortBy) {
+            case "name" -> " ORDER BY LOWER(COALESCE(r.playerName, fm.name, u.fullName)) " + direction + ", r.id DESC";
+            case "event" -> " ORDER BY LOWER(COALESCE(e.name, '')) " + direction + ", r.id DESC";
+            case "status" -> " ORDER BY r.status " + direction + ", r.id DESC";
+            default -> " ORDER BY r.registeredAt " + direction + ", r.id DESC";
+        };
     }
 }

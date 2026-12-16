@@ -240,7 +240,18 @@ public record SportsAnalyticsResponse(
             String role,
             String status,
             String registeredAt,
-            String verifiedAt
+            String verifiedAt,
+            Boolean lookingForPartner,
+            String partnerConfirmationStatus
+    ) {}
+
+    public record DashboardPartnerRequestCountItem(
+            Long eventId,
+            int pendingRequests,
+            int acceptedRequests,
+            int declinedRequests,
+            int cancelledRequests,
+            int expiredRequests
     ) {}
 
     public record DashboardPaymentItem(
@@ -332,7 +343,8 @@ public record SportsAnalyticsResponse(
             List<DashboardScheduleConfigItem> scheduleConfigs,
             List<DashboardMatchItem> matches,
             List<DashboardTeamItem> teams,
-            List<DashboardStageItem> stages
+            List<DashboardStageItem> stages,
+            List<DashboardPartnerRequestCountItem> partnerRequestCounts
     ) {}
 
     // ---- Tournament Progress & Event Tracking ----
@@ -480,5 +492,143 @@ public record SportsAnalyticsResponse(
             List<EventProgressTeam> teams,
             List<EventProgressStandingGroup> standings,
             List<EventProgressTimelineItem> timeline
+    ) {}
+
+    // ---- Phase 2: summary aggregates and server-side pagination ----
+
+    /** Pagination metadata for page-based list endpoints. Pages are 1-based. */
+    public record PageMeta(
+            int page,
+            int size,
+            long totalElements,
+            int totalPages,
+            boolean hasNext,
+            boolean hasPrevious
+    ) {
+        public static PageMeta of(int page, int size, long totalElements) {
+            int safeSize = Math.max(size, 1);
+            int totalPages = (int) Math.ceil(totalElements / (double) safeSize);
+            return new PageMeta(page, safeSize, totalElements, totalPages, page < totalPages, page > 1);
+        }
+    }
+
+    /** A single server-paginated registrations page. */
+    public record RegistrationPage(
+            List<RegistrationPageRow> content,
+            PageMeta meta
+    ) {}
+
+    /** Participant row with display labels resolved server-side for the players table. */
+    public record RegistrationPageRow(
+            Long id,
+            Long eventId,
+            String eventName,
+            String sport,
+            Long tournamentId,
+            String tournament,
+            Long userId,
+            Long familyMemberId,
+            String participantName,
+            String gender,
+            Integer age,
+            String categoryName,
+            String flatNumber,
+            String relation,
+            String role,
+            String status,
+            String registeredAt,
+            String verifiedAt,
+            Boolean lookingForPartner,
+            String partnerConfirmationStatus
+    ) {}
+
+    /** Server-side filters, sorting and window for the registrations page endpoint. */
+    public record RegistrationPageQuery(
+            Long eventId,
+            Long tournamentId,
+            String sport,
+            List<String> statuses,
+            String search,
+            String sortBy,
+            String sortDirection,
+            int page,
+            int size,
+            Integer year,
+            String timeRange
+    ) {}
+
+    public record DemographicCount(String key, int count) {}
+
+    /** Per-event partner matching counts derived without shipping participant rows. */
+    public record EventPartnerSummary(
+            Long eventId,
+            int matched,
+            int awaiting,
+            int unmatched,
+            int declined
+    ) {}
+
+    public record RegistrationTrendPoint(String month, int registrations, int players) {}
+
+    public record SportRegistrationSummary(
+            Long sportId,
+            String sportName,
+            String icon,
+            int eventCount,
+            int registrations,
+            int confirmed
+    ) {}
+
+    public record TournamentRegistrationSummary(
+            Long id,
+            String name,
+            String status,
+            String startDate,
+            String endDate,
+            int eventCount,
+            int registrations,
+            int confirmed,
+            int pending,
+            int registeredUsers,
+            List<String> sports
+    ) {}
+
+    public record EventRegistrationSummary(
+            Long id,
+            String name,
+            Long tournamentId,
+            String sport,
+            String status,
+            int registered,
+            int confirmed,
+            int pending
+    ) {}
+
+    /**
+     * Registration-derived aggregates used by the dashboard charts and tables.
+     * Contains no participant rows, so it stays small even for large communities.
+     */
+    public record RegistrationAggregates(
+            long totalRegistrations,
+            long confirmedRegistrations,
+            long pendingRegistrations,
+            long uniqueParticipants,
+            List<RegistrationStatusMetric> statusCounts,
+            List<DemographicCount> genders,
+            List<DemographicCount> ageGroups,
+            List<DemographicCount> flats,
+            List<SportRegistrationSummary> sports,
+            List<TournamentRegistrationSummary> tournaments,
+            List<EventRegistrationSummary> events,
+            List<RegistrationTrendPoint> monthlyTrend,
+            List<EventPartnerSummary> partnerByEvent
+    ) {}
+
+    /** Lightweight analytics summary: aggregates only, no registration row payloads. */
+    public record AnalyticsSummaryPayload(
+            RegistrationAggregates registrationAggregates,
+            int totalEvents,
+            int totalTournaments,
+            String generatedAt
     ) {}
 }

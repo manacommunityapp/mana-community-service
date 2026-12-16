@@ -130,6 +130,49 @@ public class SportsAnalyticsCacheService {
         return response;
     }
 
+    public SportsAnalyticsResponse.AnalyticsSummaryPayload getSummary(
+            Long communityId,
+            String sport,
+            Long tournamentId,
+            Integer year,
+            String timeRange,
+            Supplier<SportsAnalyticsResponse.AnalyticsSummaryPayload> dbLoader) {
+
+        if (redisTemplate == null) {
+            return dbLoader.get();
+        }
+
+        String cacheKey = KEY_PREFIX + currentVersion()
+                + ":summary:community:" + (communityId != null ? communityId : "all")
+                + ":sport:" + keyPart(sport)
+                + ":tournament:" + (tournamentId != null ? tournamentId : "all")
+                + ":year:" + (year != null ? year : "all")
+                + ":range:" + keyPart(timeRange);
+        try {
+            String cachedJson = redisTemplate.opsForValue().get(cacheKey);
+            if (cachedJson != null && !cachedJson.isBlank()) {
+                log.debug("Cache HIT for sports analytics summary key={}", cacheKey);
+                return objectMapper.readValue(cachedJson, SportsAnalyticsResponse.AnalyticsSummaryPayload.class);
+            }
+        } catch (Exception e) {
+            log.warn("Redis read error for analytics summary key {}: {}", cacheKey, e.getMessage());
+        }
+
+        SportsAnalyticsResponse.AnalyticsSummaryPayload response = dbLoader.get();
+        if (response != null) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, objectMapper.writeValueAsString(response), CACHE_TTL);
+            } catch (Exception e) {
+                log.warn("Failed to cache sports analytics summary for key {}: {}", cacheKey, e.getMessage());
+            }
+        }
+        return response;
+    }
+
+    private static String keyPart(String value) {
+        return value == null || value.isBlank() ? "all" : value.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
     /**
      * Atomically invalidates all cached analytics snapshots in O(1) by advancing the version counter.
      */
