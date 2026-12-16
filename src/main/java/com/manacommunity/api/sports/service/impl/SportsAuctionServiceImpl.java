@@ -103,6 +103,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
     private com.manacommunity.api.security.CommunityMembershipService membershipService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.user.repository.FamilyMemberRepository familyMemberRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.service.ChatService chatService;
 
     private String resolveProfilePicUrl(SportsAuctionPlayer player) {
         if (player == null) return null;
@@ -985,6 +987,21 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 player.getId(), player.getPlayerName(),
                 team.getId(), team.getTeamName(), soldPrice,
                 player.getCategory(), player.getPlayerRole()));
+
+        if (chatService != null && player.getUser() != null && player.getUser().getId() != null
+                && team.getTeamName() != null && !team.getTeamName().isBlank()) {
+            try {
+                AppUser primary = team.getOwnerUser() != null ? team.getOwnerUser() : player.getUser();
+                com.manacommunity.api.model.Community comm = team.getCommunity() != null
+                        ? team.getCommunity()
+                        : (player.getConfig() != null ? player.getConfig().getCommunity() : null);
+                chatService.ensureGroupForCommunity(
+                        comm, primary, team.getTeamName(), List.of(player.getUser().getId()));
+            } catch (Exception e) {
+                log.warn("Failed to sync sold player {} into squad group chat for team {}",
+                        player.getId(), team.getId(), e);
+            }
+        }
 
         return savedPlayer;
     }

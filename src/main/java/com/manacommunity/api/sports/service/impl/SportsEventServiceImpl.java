@@ -103,6 +103,8 @@ public class SportsEventServiceImpl implements SportsEventService {
     private com.manacommunity.api.sports.repository.SportsTournamentConfigRepository scheduleConfigRepo;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.sports.repository.SportsTournamentMatchRepository scheduleMatchRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.service.ChatService chatService;
 
     private void invalidateSportsCaches() {
         if (dashboardCacheService != null) dashboardCacheService.invalidateAll();
@@ -944,6 +946,35 @@ public class SportsEventServiceImpl implements SportsEventService {
             }
             regRepo.save(reg);
             results.add(reg);
+        }
+        if (chatService != null && teamReq.getTeamName() != null && !teamReq.getTeamName().isBlank() && !results.isEmpty()) {
+            try {
+                java.util.List<Long> memberUserIds = results.stream()
+                        .map(SportsEventRegistration::getUser)
+                        .filter(java.util.Objects::nonNull)
+                        .map(AppUser::getId)
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .toList();
+                AppUser primary = results.stream()
+                        .map(SportsEventRegistration::getUser)
+                        .filter(java.util.Objects::nonNull)
+                        .filter(u -> captainId == null || captainId.equals(u.getId()))
+                        .findFirst()
+                        .orElseGet(() -> results.stream()
+                                .map(SportsEventRegistration::getUser)
+                                .filter(java.util.Objects::nonNull)
+                                .findFirst()
+                                .orElse(null));
+                Community comm = results.get(0).getCommunity() != null
+                        ? results.get(0).getCommunity()
+                        : (results.get(0).getEvent() != null ? results.get(0).getEvent().getCommunity() : null);
+                if (primary != null) {
+                    chatService.ensureGroupForCommunity(comm, primary, teamReq.getTeamName(), memberUserIds);
+                }
+            } catch (Exception e) {
+                log.warn("Failed to create squad group chat for registered team '{}'", teamReq.getTeamName(), e);
+            }
         }
         return results;
     }

@@ -43,6 +43,8 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     private final com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository playerRepo;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.sports.service.SportsAuctionCacheService auctionCacheService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.service.ChatService chatService;
 
     @Override
     @Transactional(readOnly = true)
@@ -253,6 +255,18 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                     NotificationPriority.NORMAL, null, null);
         } catch (Exception e) {
             log.warn("Failed to persist team-created notification", e);
+        }
+
+        if (chatService != null && savedTeam.getTeamName() != null && !savedTeam.getTeamName().isBlank()) {
+            try {
+                java.util.List<Long> memberIds = adminUserId != null
+                        ? java.util.List.of(teamOwner.getId(), adminUserId)
+                        : java.util.List.of(teamOwner.getId());
+                chatService.ensureGroupForCommunity(
+                        savedTeam.getCommunity(), teamOwner, savedTeam.getTeamName(), memberIds);
+            } catch (Exception e) {
+                log.warn("Failed to create squad group chat for auction team {}", savedTeam.getId(), e);
+            }
         }
 
         return savedTeam;
