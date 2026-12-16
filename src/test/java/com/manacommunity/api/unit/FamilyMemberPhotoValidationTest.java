@@ -151,4 +151,62 @@ class FamilyMemberPhotoValidationTest {
                 .isInstanceOf(InvalidInputException.class)
                 .hasMessageContaining("email");
     }
+
+    @Test
+    void acceptsMediaDownloadUrlWhenUpdatingFamilyMemberPhoto() {
+        FamilyMember existing = FamilyMember.builder()
+                .id(154L)
+                .user(owner)
+                .name("Meera Rao")
+                .relation("Daughter")
+                .gender("Female")
+                .age(12)
+                .avatar("👧")
+                .build();
+        when(repository.findById(154L)).thenReturn(Optional.of(existing));
+        when(repository.save(any(FamilyMember.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        String mediaDownloadUrl = "/api/media/550e8400-e29b-41d4-a716-446655440000/download";
+        FamilyMemberRequest req = FamilyMemberRequest.builder()
+                .name("Meera Rao")
+                .relation("Daughter")
+                .avatar("👧")
+                .photoUrl(mediaDownloadUrl)
+                .build();
+
+        FamilyMemberResponse res = service.updateFamilyMember(154L, req, owner, 1L);
+
+        assertThat(res.getAvatar()).isEqualTo(mediaDownloadUrl);
+        assertThat(res.getPhotoUrl()).isEqualTo(mediaDownloadUrl);
+    }
+
+    @Test
+    void rejectsFieldsExceedingDatabaseColumnLengths() {
+        FamilyMemberRequest longEmailReq = FamilyMemberRequest.builder()
+                .name("Aarav Kumar")
+                .relation("Son")
+                .email("a".repeat(95) + "@test.com")
+                .build();
+        assertThatThrownBy(() -> service.addFamilyMember(longEmailReq, owner, 1L))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("Email cannot exceed 100");
+
+        FamilyMemberRequest longBloodGroupReq = FamilyMemberRequest.builder()
+                .name("Aarav Kumar")
+                .relation("Son")
+                .bloodGroup("O-POSITIVE-VERIFIED-LONG")
+                .build();
+        assertThatThrownBy(() -> service.addFamilyMember(longBloodGroupReq, owner, 1L))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("Blood group cannot exceed 20");
+
+        FamilyMemberRequest longGenderReq = FamilyMemberRequest.builder()
+                .name("Aarav Kumar")
+                .relation("Son")
+                .gender("X".repeat(25))
+                .build();
+        assertThatThrownBy(() -> service.addFamilyMember(longGenderReq, owner, 1L))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("Gender cannot exceed 20");
+    }
 }

@@ -1,11 +1,13 @@
 package com.manacommunity.api.media.service;
 
+import com.manacommunity.api.exception.MediaStorageException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.media.config.MediaProperties;
 import com.manacommunity.api.media.dto.*;
 import com.manacommunity.api.media.entity.*;
 import com.manacommunity.api.media.repository.MediaRepository;
 import com.manacommunity.api.media.repository.MediaUploadSessionRepository;
+import com.manacommunity.api.storage.FileStreamResource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -13,7 +15,13 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.presigner.model.PresignedPutObjectRequest;
+
+import java.io.InputStream;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -249,6 +257,42 @@ public class MediaService {
     @Transactional(readOnly = true)
     public MediaResponse getById(UUID externalId, Long communityId) {
         return toResponse(findActive(externalId, communityId));
+    }
+
+    @Transactional(readOnly = true)
+    public FileStreamResource downloadMedia(UUID externalId, Long communityId) {
+        MediaObject media = findActive(externalId, communityId);
+        try {
+            ResponseInputStream<GetObjectResponse> s3Stream =
+                    s3Gateway.getObjectStream(media.getBucketName(), media.getS3Key());
+            GetObjectResponse response = s3Stream.response();
+
+            StreamingResponseBody body = outputStream -> {
+                try (InputStream in = s3Stream) {
+                    in.transferTo(outputStream);
+                    outputStream.flush();
+                }
+            };
+
+            String contentType = media.getMimeType() != null && !media.getMimeType().isBlank()
+                    ? media.getMimeType()
+                    : (response.contentType() != null ? response.contentType() : "application/octet-stream");
+            Long contentLength = response.contentLength() != null ? response.contentLength() : media.getFileSize();
+
+            return FileStreamResource.builder()
+                    .body(body)
+                    .contentType(contentType)
+                    .contentLength(contentLength)
+                    .eTag(response.eTag())
+                    .filename(media.getOriginalFileName())
+                    .build();
+        } catch (NoSuchKeyException e) {
+            throw new ResourceNotFoundException("Media", "id", externalId.toString());
+        } catch (Exception e) {
+            log.error("Failed to download media externalId={} key={}: {}",
+                    externalId, media.getS3Key(), e.getMessage(), e);
+            throw new MediaStorageException("Failed to stream media file from storage: " + e.getMessage(), e);
+        }
     }
 
     @Transactional(readOnly = true)

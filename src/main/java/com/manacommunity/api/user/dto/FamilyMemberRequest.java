@@ -29,14 +29,27 @@ public class FamilyMemberRequest {
     private Integer age;
 
     @JsonAlias({"dateOfBirth", "date_of_birth", "birthDate"})
+    @Size(max = 50, message = "Date of birth cannot exceed 50 characters")
     private String dob;
 
+    @Size(max = 20, message = "Gender cannot exceed 20 characters")
     private String gender;
+
+    @Size(max = 50, message = "Phone number cannot exceed 50 characters")
     private String phone;
+
+    @Size(max = 100, message = "Email cannot exceed 100 characters")
     private String email;
+
+    @Size(max = 20, message = "Blood group cannot exceed 20 characters")
     private String bloodGroup;
+
+    @Size(max = 100, message = "Gothram cannot exceed 100 characters")
     private String gothram;
+
+    @Size(max = 100, message = "Gothram cannot exceed 100 characters")
     private String gotram;
+
     private Boolean emergencyContact;
     private Boolean isDevotee;
 
@@ -48,6 +61,8 @@ public class FamilyMemberRequest {
     private String photoUrl;
 
     private String notes;
+
+    @Size(max = 30, message = "Status cannot exceed 30 characters")
     private String status;
 
     public String getEffectiveDob() {
