@@ -33,6 +33,9 @@ public class SportsMatchmakingProfile {
     @Column(name = "flat_no", length = 80)
     private String flatNo;
 
+    @Column(name = "location", length = 200)
+    private String location;
+
     @Column(name = "bio", columnDefinition = "TEXT")
     private String bio;
 

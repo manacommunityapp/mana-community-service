@@ -251,6 +251,17 @@ public interface SportsEventRegistrationRepository extends JpaRepository<SportsE
     @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "partner", "familyMember", "familyMember.user", "partnerFamilyMember", "partnerFamilyMember.user"})
     List<SportsEventRegistration> findByUserId(Long userId);
 
+    @org.springframework.data.jpa.repository.Query("""
+        SELECT r.user.id, COUNT(r)
+        FROM SportsEventRegistration r
+        WHERE r.user.id IN :userIds
+        GROUP BY r.user.id
+    """)
+    List<Object[]> countRegistrationsByUserIdIn(
+            @org.springframework.data.repository.query.Param("userIds") List<Long> userIds);
+
+    long countByUserId(Long userId);
+
     @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "partner", "familyMember", "familyMember.user", "partnerFamilyMember", "partnerFamilyMember.user"})
     List<SportsEventRegistration> findByPartnerId(Long partnerId);
 

@@ -13,6 +13,7 @@ import com.manacommunity.api.sports.repository.SportsDirectMessageRepository;
 import com.manacommunity.api.sports.repository.SportsDugoutCommentRepository;
 import com.manacommunity.api.sports.repository.SportsDugoutLikeRepository;
 import com.manacommunity.api.sports.repository.SportsDugoutPostRepository;
+import com.manacommunity.api.sports.repository.SportsEventRegistrationRepository;
 import com.manacommunity.api.sports.repository.SportsMatchmakingProfileRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
@@ -41,6 +42,7 @@ public class SportsDugoutController {
     private final SportsDugoutCommentRepository commentRepo;
     private final SportsDugoutLikeRepository likeRepo;
     private final SportsMatchmakingProfileRepository matchmakingRepo;
+    private final SportsEventRegistrationRepository registrationRepo;
     private final SportsDirectMessageRepository dmRepo;
     private final AppUserRepository userRepo;
     private final LoggedInUserService loggedInUserService;
@@ -221,16 +223,31 @@ public class SportsDugoutController {
                 .findFirst()
                 .orElse(null);
 
-        List<?> myPlaypals = mine != null ? readJson(mine.getPlaypalIdsJson(), List.class) : List.of();
+        List<String> myPlaypals = mine != null ? readStringList(mine.getPlaypalIdsJson()) : List.of();
+
+        List<Long> profileUserIds = rows.stream()
+                .map(SportsMatchmakingProfile::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, Integer> matchesByUser = new HashMap<>();
+        if (!profileUserIds.isEmpty()) {
+            for (Object[] row : registrationRepo.countRegistrationsByUserIdIn(profileUserIds)) {
+                if (row[0] instanceof Number userId && row[1] instanceof Number count) {
+                    matchesByUser.put(userId.longValue(), count.intValue());
+                }
+            }
+        }
+
         List<Map<String, Object>> profiles = rows.stream()
                 .filter(r -> !Objects.equals(r.getUserId(), ctx.userId()))
-                .map(this::toMatchmakingMap)
+                .map(r -> toMatchmakingMap(r, matchesByUser.getOrDefault(r.getUserId(), 0)))
                 .toList();
 
         return ResponseEntity.ok(Map.of(
                 "profiles", profiles,
-                "myProfile", mine != null ? toMatchmakingMap(mine) : Map.of(),
-                "playpals", myPlaypals != null ? myPlaypals : List.of()
+                "myProfile", mine != null ? toMatchmakingMap(mine, matchesByUser.getOrDefault(mine.getUserId(), 0)) : Map.of(),
+                "playpals", myPlaypals
         ));
     }
 
@@ -254,17 +271,26 @@ public class SportsDugoutController {
 
         String defaultName = ctx.user() != null && ctx.user().getFullName() != null
                 ? ctx.user().getFullName() : "Community Player";
-        profile.setDisplayName(String.valueOf(body.getOrDefault("playerName", defaultName)).trim());
+        String requestedName = body.get("playerName") != null ? String.valueOf(body.get("playerName")).trim() : "";
+        profile.setDisplayName(!requestedName.isEmpty() ? requestedName : defaultName);
         profile.setFlatNo(ctx.user() != null ? ctx.user().getFlatNo() : null);
+        if (body.get("location") != null) {
+            String location = String.valueOf(body.get("location")).trim();
+            profile.setLocation(location.isEmpty() ? null : location);
+        }
         profile.setBio(body.get("bio") != null ? String.valueOf(body.get("bio")) : null);
         if (body.get("sports") != null) profile.setSportsJson(writeJson(body.get("sports")));
         if (body.get("availability") != null) profile.setPreferredDaysJson(writeJson(body.get("availability")));
         if (body.get("preferredTime") != null) {
             profile.setPreferredTime(String.valueOf(body.get("preferredTime")).trim().toUpperCase(Locale.ROOT));
         }
+        if (body.get("lookingForPartner") != null) {
+            profile.setLookingForPartner(Boolean.parseBoolean(String.valueOf(body.get("lookingForPartner"))));
+        }
 
         SportsMatchmakingProfile saved = matchmakingRepo.save(profile);
-        return ResponseEntity.ok(toMatchmakingMap(saved));
+        int matchesPlayed = (int) registrationRepo.countByUserId(saved.getUserId());
+        return ResponseEntity.ok(toMatchmakingMap(saved, matchesPlayed));
     }
 
     @PostMapping("/matchmaking/playpals/{targetUserId}")
@@ -286,11 +312,7 @@ public class SportsDugoutController {
                         .displayName(ctx.user() != null && ctx.user().getFullName() != null ? ctx.user().getFullName() : "Player")
                         .build());
 
-        List<String> ids = new ArrayList<>();
-        List<?> raw = readJson(mine.getPlaypalIdsJson(), List.class);
-        if (raw != null) {
-            for (Object o : raw) ids.add(String.valueOf(o));
-        }
+        List<String> ids = new ArrayList<>(readStringList(mine.getPlaypalIdsJson()));
         String targetStr = String.valueOf(targetUserId);
         boolean added;
         if (ids.contains(targetStr)) {
@@ -302,6 +324,20 @@ public class SportsDugoutController {
         }
         mine.setPlaypalIdsJson(writeJson(ids));
         matchmakingRepo.save(mine);
+
+        // Keep the connection mutual so the other player also sees the added/removed PlayPal.
+        matchmakingRepo.findByCommunityIdAndUserId(ctx.communityId(), targetUserId).ifPresent(target -> {
+            List<String> targetIds = new ArrayList<>(readStringList(target.getPlaypalIdsJson()));
+            String myId = String.valueOf(ctx.userId());
+            if (added) {
+                if (!targetIds.contains(myId)) targetIds.add(myId);
+            } else {
+                targetIds.remove(myId);
+            }
+            target.setPlaypalIdsJson(writeJson(targetIds));
+            matchmakingRepo.save(target);
+        });
+
         return ResponseEntity.ok(Map.of("added", added, "playpals", ids));
     }
 
@@ -317,6 +353,8 @@ public class SportsDugoutController {
         }
 
         List<SportsDirectMessage> all = dmRepo.findUserMessages(ctx.communityId(), ctx.userId());
+        String myName = ctx.user() != null && ctx.user().getFullName() != null
+                ? ctx.user().getFullName() : "You";
         Map<Long, Map<String, Object>> convByOther = new LinkedHashMap<>();
         for (SportsDirectMessage msg : all) {
             boolean isSender = Objects.equals(msg.getSenderId(), ctx.userId());
@@ -328,11 +366,10 @@ public class SportsDugoutController {
                 conv = new LinkedHashMap<>();
                 conv.put("id", String.valueOf(otherId));
                 conv.put("participantIds", List.of(String.valueOf(ctx.userId()), String.valueOf(otherId)));
-                conv.put("participants", List.of(Map.of(
-                        "playerId", String.valueOf(otherId),
-                        "playerName", otherName,
-                        "isOnline", false
-                )));
+                List<Map<String, Object>> participants = new ArrayList<>();
+                participants.add(participantMap(String.valueOf(ctx.userId()), myName, true));
+                participants.add(participantMap(String.valueOf(otherId), otherName, false));
+                conv.put("participants", participants);
                 conv.put("lastMessage", msg.getContent());
                 conv.put("lastMessageAt", msg.getCreatedAt());
                 conv.put("unreadCount", (!isSender && !msg.isRead()) ? 1 : 0);
@@ -403,21 +440,44 @@ public class SportsDugoutController {
         return ResponseEntity.ok(toDmMap(saved, otherUserId));
     }
 
-    private Map<String, Object> toMatchmakingMap(SportsMatchmakingProfile p) {
+    private Map<String, Object> toMatchmakingMap(SportsMatchmakingProfile p, int matchesPlayed) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("playerId", String.valueOf(p.getUserId()));
         m.put("playerName", p.getDisplayName());
         List<?> sports = readJson(p.getSportsJson(), List.class);
         m.put("sports", sports != null ? sports : List.of());
-        m.put("location", p.getFlatNo() != null ? p.getFlatNo() : "Community");
+        String location = p.getLocation() != null && !p.getLocation().isBlank()
+                ? p.getLocation()
+                : (p.getFlatNo() != null && !p.getFlatNo().isBlank() ? p.getFlatNo() : "Community");
+        m.put("location", location);
         m.put("bio", p.getBio() != null ? p.getBio() : "");
-        m.put("matchesPlayed", 0);
-        m.put("rating", 4.5);
+        m.put("matchesPlayed", Math.max(0, matchesPlayed));
+        m.put("rating", 0.0);
         List<?> days = readJson(p.getPreferredDaysJson(), List.class);
         m.put("availability", days != null ? days : List.of());
         m.put("preferredTime", p.getPreferredTime());
+        m.put("lookingForPartner", p.isLookingForPartner());
         m.put("lastActive", p.getUpdatedAt());
         return m;
+    }
+
+    private Map<String, Object> participantMap(String playerId, String playerName, boolean isOnline) {
+        Map<String, Object> participant = new LinkedHashMap<>();
+        participant.put("playerId", playerId);
+        participant.put("playerName", playerName != null && !playerName.isBlank() ? playerName : "Player #" + playerId);
+        participant.put("isOnline", isOnline);
+        return participant;
+    }
+
+    private List<String> readStringList(String json) {
+        List<String> values = new ArrayList<>();
+        List<?> raw = readJson(json, List.class);
+        if (raw != null) {
+            for (Object item : raw) {
+                if (item != null) values.add(String.valueOf(item));
+            }
+        }
+        return values;
     }
 
     private Map<String, Object> toDmMap(SportsDirectMessage m, Long conversationOtherId) {
