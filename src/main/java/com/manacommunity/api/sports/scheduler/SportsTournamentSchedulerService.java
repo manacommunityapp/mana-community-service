@@ -59,6 +59,9 @@ public class SportsTournamentSchedulerService {
     private final TournamentStageService            stageService;
     private final SportsScheduleVersionRepository   versionRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SportsAuctionPlayerRepository             playerRepo;
+
     public List<Map<String, Object>> getConfigTeams(Long configId) {
         if (configId == null) {
             return java.util.Collections.emptyList();
@@ -96,6 +99,8 @@ public class SportsTournamentSchedulerService {
             }
         }
 
+        java.util.Map<Long, List<Map<String, Object>>> playersByTeam = loadRosterPlayersByTeam(teams);
+
         return teams.stream().map(t -> {
             java.util.Map<String, Object> map = new java.util.HashMap<>();
             map.put("id", t.getId());
@@ -106,8 +111,53 @@ public class SportsTournamentSchedulerService {
             map.put("colorHex", t.getColorHex() != null ? t.getColorHex() : "#3b82f6");
             map.put("group", teamGroupMap.getOrDefault(t.getId(), "UNASSIGNED"));
             map.put("ownerName", t.getOwnerName() != null ? t.getOwnerName() : "");
+            map.put("players", playersByTeam.getOrDefault(t.getId(), List.of()));
             return map;
         }).toList();
+    }
+
+    /**
+     * Batch-loads active (non-withdrawn) roster players grouped by assigned team id
+     * so live scoring and scorecard entry UIs receive each team's player list in one query.
+     */
+    private java.util.Map<Long, List<Map<String, Object>>> loadRosterPlayersByTeam(List<SportsAuctionTeam> teams) {
+        if (playerRepo == null || teams == null || teams.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        List<Long> teamIds = teams.stream()
+                .map(SportsAuctionTeam::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (teamIds.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        return playerRepo.findByAssignedTeamIdIn(teamIds).stream()
+                .filter(p -> p.getAssignedTeam() != null && p.getAssignedTeam().getId() != null)
+                .filter(p -> p.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN)
+                .sorted(java.util.Comparator
+                        .comparing(SportsAuctionPlayer::getQueueOrder, java.util.Comparator.nullsLast(Integer::compareTo))
+                        .thenComparing(SportsAuctionPlayer::getId, java.util.Comparator.nullsLast(Long::compareTo)))
+                .collect(Collectors.groupingBy(
+                        p -> p.getAssignedTeam().getId(),
+                        Collectors.mapping(this::toConfigTeamPlayerMap, Collectors.toList())
+                ));
+    }
+
+    private Map<String, Object> toConfigTeamPlayerMap(SportsAuctionPlayer p) {
+        java.util.Map<String, Object> pm = new java.util.HashMap<>();
+        pm.put("id", p.getId());
+        pm.put("playerId", p.getId());
+        pm.put("name", p.getPlayerName());
+        pm.put("playerName", p.getPlayerName());
+        pm.put("role", p.getPlayerRole());
+        pm.put("playerRole", p.getPlayerRole());
+        pm.put("category", p.getCategory());
+        pm.put("age", p.getAge());
+        pm.put("rating", p.getRating());
+        pm.put("statsJson", p.getStatsJson());
+        pm.put("soldPrice", p.getSoldPrice());
+        pm.put("status", p.getStatus() != null ? p.getStatus().name() : null);
+        return pm;
     }
 
     // ═══════════════════════════════════════════════════════════════

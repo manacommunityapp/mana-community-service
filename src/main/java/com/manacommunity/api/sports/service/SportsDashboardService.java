@@ -1,6 +1,7 @@
 package com.manacommunity.api.sports.service;
 import com.manacommunity.api.sports.dto.SportsDashboardResponse.*;
 
+import com.manacommunity.api.dto.SponsorDto;
 import com.manacommunity.api.model.Community;
 
 import static com.manacommunity.api.constants.PermissionConstants.*;
@@ -210,6 +211,15 @@ public class SportsDashboardService {
                     .filter(e -> e.getActive() == null || e.getActive())
                     .map(e -> toEventCard(e, regByEvent.get(e.getId()), regCountByEvent.getOrDefault(e.getId(), 0)))
                     .toList();
+            List<SponsorDto> sponsorDtos = t.getSponsors() != null
+                    ? t.getSponsors().stream().map(s -> {
+                        SponsorDto dto = new SponsorDto();
+                        dto.setCategory(s.getCategory());
+                        dto.setName(s.getName());
+                        dto.setUrl(s.getUrl());
+                        return dto;
+                    }).toList()
+                    : List.of();
             cards.add(new TournamentCard(
                     t.getId(),
                     t.getName(),
@@ -219,6 +229,12 @@ public class SportsDashboardService {
                     t.getRegistrationStatus() != null ? t.getRegistrationStatus().name() : null,
                     t.getCommunity() != null ? t.getCommunity().getId() : null,
                     t.getCommunity() != null ? t.getCommunity().getName() : null,
+                    t.getDescription(),
+                    t.getContactName(),
+                    t.getContactNumber(),
+                    t.getContactEmail(),
+                    t.getOtherContacts(),
+                    sponsorDtos,
                     eventCards
             ));
         }

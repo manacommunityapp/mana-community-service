@@ -2,6 +2,7 @@ package com.manacommunity.api.sports.dto;
 import com.manacommunity.api.sports.model.SportsEvent;
 
 
+import com.manacommunity.api.dto.SponsorDto;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -116,6 +117,12 @@ public record SportsDashboardResponse(
             String registrationStatus,
             Long communityId,
             String communityName,
+            String description,
+            String contactName,
+            String contactNumber,
+            String contactEmail,
+            String otherContacts,
+            List<SponsorDto> sponsors,
             List<EventCard> events
     ) {}
 
