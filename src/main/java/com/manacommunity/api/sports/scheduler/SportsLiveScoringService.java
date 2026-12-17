@@ -490,7 +490,9 @@ public class SportsLiveScoringService {
                 match.getTossDecision(),
                 match.getVersion(),
                 match.getScorerFencingToken(),
-                match.isScoringPaused()
+                match.isScoringPaused(),
+                match.getTeamA() != null ? match.getTeamA().getLogoUrl() : null,
+                match.getTeamB() != null ? match.getTeamB().getLogoUrl() : null
         );
     }
 

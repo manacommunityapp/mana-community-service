@@ -35,8 +35,45 @@ public record SportsLiveMatchStateResponse(
     String tossDecision,
     Long matchVersion,
     Long scorerFencingToken,
-    Boolean paused
+    Boolean paused,
+    String teamALogo,
+    String teamBLogo
 ) {
+    public SportsLiveMatchStateResponse(
+        Long matchId,
+        String status,
+        Integer currentInnings,
+        InningsState innings1,
+        InningsState innings2,
+        Long batsmanOnStrikeId,
+        String batsmanOnStrikeName,
+        Long batsmanNonStrikeId,
+        String batsmanNonStrikeName,
+        Long currentBowlerId,
+        String currentBowlerName,
+        List<BallEventResponse> recentBalls,
+        String teamAName,
+        String teamBName,
+        String teamAColor,
+        String teamBColor,
+        Long teamAId,
+        Long teamBId,
+        Integer target,
+        Integer oversLimit,
+        Integer maxOversPerBowler,
+        Integer ballsPerOver,
+        Long tossWinnerTeamId,
+        String tossDecision,
+        Long matchVersion,
+        Long scorerFencingToken
+    ) {
+        this(matchId, status, currentInnings, innings1, innings2, batsmanOnStrikeId,
+             batsmanOnStrikeName, batsmanNonStrikeId, batsmanNonStrikeName, currentBowlerId,
+             currentBowlerName, recentBalls, teamAName, teamBName, teamAColor, teamBColor,
+             teamAId, teamBId, target, oversLimit, maxOversPerBowler, ballsPerOver,
+             tossWinnerTeamId, tossDecision, matchVersion, scorerFencingToken, false, null, null);
+    }
+
     public SportsLiveMatchStateResponse(
         Long matchId,
         String status,
@@ -67,7 +104,7 @@ public record SportsLiveMatchStateResponse(
              batsmanOnStrikeName, batsmanNonStrikeId, batsmanNonStrikeName, currentBowlerId,
              currentBowlerName, recentBalls, teamAName, teamBName, teamAColor, teamBColor,
              teamAId, teamBId, target, oversLimit, maxOversPerBowler, ballsPerOver,
-             tossWinnerTeamId, tossDecision, null, null, false);
+             tossWinnerTeamId, tossDecision, null, null, false, null, null);
     }
     public record InningsState(
         Long battingTeamId,

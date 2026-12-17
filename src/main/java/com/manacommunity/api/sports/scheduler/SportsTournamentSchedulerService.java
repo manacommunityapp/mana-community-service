@@ -864,7 +864,9 @@ public class SportsTournamentSchedulerService {
             teamAFlat,
             teamBFlat,
             m.getPlaceholderTeamA(),
-            m.getPlaceholderTeamB()
+            m.getPlaceholderTeamB(),
+            m.getTeamA() != null ? m.getTeamA().getLogoUrl() : null,
+            m.getTeamB() != null ? m.getTeamB().getLogoUrl() : null
         );
     }
 

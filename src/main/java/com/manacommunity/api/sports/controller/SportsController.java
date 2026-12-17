@@ -1370,6 +1370,8 @@ public class SportsController {
                 .captainNomination(r.getCaptainNomination())
                 .captainConfirmation(r.getCaptainConfirmation())
                 .proposedTeamName(r.getProposedTeamName())
+                .teamLogoUrl(r.getTeamLogoUrl())
+                .teamLogoEmoji(r.getTeamLogoEmoji())
                 .partnerConfirmationStatus(r.getPartnerConfirmationStatus() != null ? r.getPartnerConfirmationStatus().name() : null)
                 .partnerConfirmedAt(r.getPartnerConfirmedAt())
                 .partnerDeclineReason(r.getPartnerDeclineReason())

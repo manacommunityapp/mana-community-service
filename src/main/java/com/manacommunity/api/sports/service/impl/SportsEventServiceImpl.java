@@ -941,6 +941,8 @@ public class SportsEventServiceImpl implements SportsEventService {
             req.setCategoryId(teamReq.getCategoryId());
             SportsEventRegistration reg = registerUser(req, memberId, admin);
             reg.setProposedTeamName(teamReq.getTeamName());
+            reg.setTeamLogoUrl(teamReq.getLogoUrl());
+            reg.setTeamLogoEmoji(teamReq.getLogoEmoji());
             if (memberId.equals(captainId)) {
                 reg.setCaptainNomination(true);
             }

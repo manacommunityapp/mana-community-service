@@ -4,7 +4,10 @@ import com.manacommunity.api.constants.PermissionConstants;
 import com.manacommunity.api.events.repository.EventAuctionItemRepository;
 import com.manacommunity.api.fulfillment.service.OrderTrackingAccess;
 import com.manacommunity.api.repository.ConversationParticipantRepository;
+import com.manacommunity.api.social.repository.SocialGroupMemberRepository;
+import com.manacommunity.api.social.repository.SocialGroupRepository;
 import com.manacommunity.api.socialcircle.repository.KittyPartyGameRoomRepository;
+import com.manacommunity.api.socialcircle.repository.KittyPartyMemberRepository;
 import com.manacommunity.api.sports.repository.SportsAuctionConfigRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentConfigRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentMatchRepository;
@@ -94,6 +97,15 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
     @Autowired(required = false)
     private OrderTrackingAccess orderTrackingAccess;
+
+    @Autowired(required = false)
+    private SocialGroupRepository socialGroupRepository;
+
+    @Autowired(required = false)
+    private SocialGroupMemberRepository socialGroupMemberRepository;
+
+    @Autowired(required = false)
+    private KittyPartyMemberRepository kittyPartyMemberRepository;
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
@@ -193,6 +205,10 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
             } catch (IllegalArgumentException ignored) {
                 try {
                     long legacyId = Long.parseLong(rawGroupId);
+                    if (socialGroupRepository != null && socialGroupRepository.existsById(legacyId)) {
+                        return socialGroupMemberRepository != null
+                                && socialGroupMemberRepository.existsByGroupIdAndUserId(legacyId, userId);
+                    }
                     if (commConversationRepository != null && commRedisStateService != null) {
                         var commOpt = commConversationRepository.findByLegacyId(legacyId);
                         if (commOpt.isPresent()) {
@@ -286,7 +302,7 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
         m = KITTY_GAME_TOPIC.matcher(destination);
         if (m.matches()) {
             long gameRoomId = Long.parseLong(m.group(1));
-            return isUserInResourceCommunity(userId, gameRoomId, ResourceType.KITTY_GAME);
+            return isAuthorizedForKittyGame(userId, gameRoomId);
         }
 
         // Default-deny for unrecognized topics
@@ -301,6 +317,22 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     private boolean hasAnyRole(Long userId, String... roles) {
         return userRepository.findById(userId)
                 .map(u -> java.util.Arrays.stream(roles).anyMatch(u::hasRole))
+                .orElse(false);
+    }
+
+    private boolean isAuthorizedForKittyGame(Long userId, long roomId) {
+        return gameRoomRepository.findById(roomId)
+                .filter(room -> room.getCircle() != null)
+                .map(room -> {
+                    Long circleId = room.getCircle().getId();
+                    Long communityId = room.getCircle().getCommunity() != null
+                            ? room.getCircle().getCommunity().getId() : null;
+                    return communityId != null
+                            && membershipService.isUserAuthorizedForCommunity(userId, communityId)
+                            && kittyPartyMemberRepository != null
+                            && kittyPartyMemberRepository.existsByCircleIdAndUserIdAndMembershipStatus(
+                                    circleId, userId, "ACTIVE");
+                })
                 .orElse(false);
     }
 

@@ -139,7 +139,7 @@ class KittyPartyPhase5FeaturesTest {
 
         when(winnerRepository.findByRoomIdIn(List.of(501L, 502L))).thenReturn(List.of(w1, w2));
 
-        CircleLeaderboardResponse response = housieEngine.getCircleLeaderboard(100L);
+        CircleLeaderboardResponse response = housieEngine.getCircleLeaderboard(100L, player1);
 
         assertNotNull(response);
         assertEquals(100L, response.getCircleId());

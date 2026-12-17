@@ -102,6 +102,7 @@ class KittyPartyGuestFeaturesTest {
         externalGuestUser.setFullName("Rohit Verma (Guest)");
         externalGuestUser.setPhone("9123456789");
         externalGuestUser.setResidentType("GUEST");
+        externalGuestUser.setCommunity(community);
 
         openCircle = KittyPartyCircle.builder()
                 .id(100L)
@@ -166,6 +167,10 @@ class KittyPartyGuestFeaturesTest {
         String token = circleService.inviteMember(100L, residentUser, request);
 
         assertNotNull(token);
+        verify(invitationRepository).save(argThat(inv ->
+                inv.getInviteTokenHash() != null
+                        && inv.getInviteTokenHash().length() == 64
+                        && !token.equals(inv.getInviteTokenHash())));
         verify(memberRepository).save(argThat(m ->
                 Boolean.TRUE.equals(m.getIsExternal()) &&
                 "Palm Meadows".equals(m.getExternalSocietyName()) &&
@@ -363,5 +368,71 @@ class KittyPartyGuestFeaturesTest {
         SecurityException ex = assertThrows(SecurityException.class, () ->
                 housieEngine.joinRoomByCode(externalGuestUser, "PRIV88"));
         assertTrue(ex.getMessage().contains("Guest players are not allowed in this game room"));
+    }
+
+    @Test
+    @DisplayName("Should deny private circle details to non-members")
+    void testGetCircleDetailsPrivateNonMemberDenied() {
+        KittyPartyCircle privateCircle = KittyPartyCircle.builder()
+                .id(300L)
+                .community(community)
+                .circleName("Secret Circle")
+                .status("ACTIVE")
+                .privacyType("PRIVATE")
+                .createdBy(residentUser)
+                .build();
+        when(circleRepository.findByIdAndDeletedAtIsNull(300L)).thenReturn(Optional.of(privateCircle));
+        when(memberRepository.findByCircleIdAndUserId(300L, externalGuestUser.getId())).thenReturn(Optional.empty());
+
+        assertThrows(SecurityException.class, () -> circleService.getCircleDetails(300L, externalGuestUser));
+    }
+
+    @Test
+    @DisplayName("Should deny circle members list to non-members")
+    void testGetCircleMembersNonMemberDenied() {
+        doThrow(new SecurityException("Not a member"))
+                .when(authorizationService).assertCircleMember(100L, externalGuestUser.getId());
+
+        assertThrows(SecurityException.class, () -> circleService.getCircleMembers(100L, externalGuestUser));
+    }
+
+    @Test
+    @DisplayName("Should reject join request for invite-only circle")
+    void testRequestToJoinInviteOnlyDenied() {
+        KittyPartyCircle inviteOnly = KittyPartyCircle.builder()
+                .id(301L)
+                .community(community)
+                .circleName("Invite Only")
+                .status("ACTIVE")
+                .privacyType("INVITE_ONLY")
+                .createdBy(residentUser)
+                .build();
+        when(circleRepository.findByIdAndDeletedAtIsNull(301L)).thenReturn(Optional.of(inviteOnly));
+
+        assertThrows(SecurityException.class, () -> circleService.requestToJoin(301L, externalGuestUser, null));
+    }
+
+    @Test
+    @DisplayName("Should reject join request from a different community")
+    void testRequestToJoinCrossCommunityDenied() {
+        Community otherCommunity = new Community();
+        otherCommunity.setId(99L);
+        otherCommunity.setName("Other Valley");
+        AppUser outsider = new AppUser();
+        outsider.setId(3L);
+        outsider.setFullName("Outsider");
+        outsider.setCommunity(otherCommunity);
+
+        KittyPartyCircle publicCircle = KittyPartyCircle.builder()
+                .id(302L)
+                .community(community)
+                .circleName("Open Circle")
+                .status("ACTIVE")
+                .privacyType("COMMUNITY_PUBLIC")
+                .createdBy(residentUser)
+                .build();
+        when(circleRepository.findByIdAndDeletedAtIsNull(302L)).thenReturn(Optional.of(publicCircle));
+
+        assertThrows(SecurityException.class, () -> circleService.requestToJoin(302L, outsider, null));
     }
 }

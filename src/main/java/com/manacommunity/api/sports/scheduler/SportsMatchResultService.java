@@ -475,11 +475,11 @@ public class SportsMatchResultService {
         SportsMatchResult result = resultRepo.findByMatchId(matchId).orElse(null);
 
         TeamInfo teamAInfo = match.getTeamA() != null
-            ? new TeamInfo(match.getTeamA().getId(), match.getTeamA().getTeamName(), match.getTeamA().getColorHex())
-            : new TeamInfo(null, "TBD", "#555");
+            ? new TeamInfo(match.getTeamA().getId(), match.getTeamA().getTeamName(), match.getTeamA().getColorHex(), match.getTeamA().getLogoUrl())
+            : new TeamInfo(null, "TBD", "#555", null);
         TeamInfo teamBInfo = match.getTeamB() != null
-            ? new TeamInfo(match.getTeamB().getId(), match.getTeamB().getTeamName(), match.getTeamB().getColorHex())
-            : new TeamInfo(null, "TBD", "#555");
+            ? new TeamInfo(match.getTeamB().getId(), match.getTeamB().getTeamName(), match.getTeamB().getColorHex(), match.getTeamB().getLogoUrl())
+            : new TeamInfo(null, "TBD", "#555", null);
 
         PlayerBrief mom = null, bestBat = null, bestBowl = null;
         String tossWinnerName = null;

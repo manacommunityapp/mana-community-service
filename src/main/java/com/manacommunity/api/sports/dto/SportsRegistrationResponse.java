@@ -40,6 +40,8 @@ public class SportsRegistrationResponse {
     private Boolean captainNomination;
     private Boolean captainConfirmation;
     private String proposedTeamName;
+    private String teamLogoUrl;
+    private String teamLogoEmoji;
 
     private String partnerConfirmationStatus;
     private LocalDateTime partnerConfirmedAt;

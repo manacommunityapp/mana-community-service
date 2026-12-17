@@ -94,6 +94,8 @@ class SocialGroupServiceTest {
     @Test
     @DisplayName("sendMessage enriches senderName and broadcasts to WebSocket")
     void sendMessage_enrichesSenderNameAndBroadcasts() {
+        when(groupRepo.findById(5L)).thenReturn(Optional.of(
+                SocialGroup.builder().id(5L).communityId(1L).name("Runners").isActive(true).build()));
         when(memberRepo.existsByGroupIdAndUserId(5L, 42L)).thenReturn(true);
         AppUser sender = new AppUser();
         sender.setId(42L);
@@ -117,6 +119,8 @@ class SocialGroupServiceTest {
     @Test
     @DisplayName("addExpense marks payer's split as settled and calculates accurate share & balance")
     void addExpense_marksPayerSplitSettledAndComputesBalance() {
+        when(groupRepo.findById(5L)).thenReturn(Optional.of(
+                SocialGroup.builder().id(5L).communityId(1L).name("Runners").isActive(true).build()));
         when(memberRepo.existsByGroupIdAndUserId(5L, 10L)).thenReturn(true);
         SocialGroupMember m1 = SocialGroupMember.builder().groupId(5L).userId(10L).role("ADMIN").build();
         SocialGroupMember m2 = SocialGroupMember.builder().groupId(5L).userId(20L).role("MEMBER").build();
@@ -153,6 +157,9 @@ class SocialGroupServiceTest {
     @Test
     @DisplayName("listExpenses computes positive myBalance for payer and negative myBalance for debtor")
     void listExpenses_computesPerExpenseBalanceForPayerAndDebtor() {
+        when(groupRepo.findById(5L)).thenReturn(Optional.of(
+                SocialGroup.builder().id(5L).communityId(1L).name("Runners").isActive(true).build()));
+        when(memberRepo.existsByGroupIdAndUserId(eq(5L), anyLong())).thenReturn(true);
         GroupExpense exp = GroupExpense.builder()
                 .id(77L).groupId(5L).paidBy(10L).amount(new BigDecimal("100.00")).description("Snacks").build();
         when(expenseRepo.findByGroupIdOrderByCreatedAtDesc(5L)).thenReturn(List.of(exp));
@@ -168,5 +175,54 @@ class SocialGroupServiceTest {
 
         List<GroupExpense> forDebtor = service.listExpenses(5L, 20L);
         assertEquals(new BigDecimal("-50.00"), forDebtor.get(0).getMyBalance());
+    }
+
+    @Test
+    @DisplayName("getGroupById rejects non-member access to private group")
+    void getGroupById_privateGroupNonMember_denied() {
+        SocialGroup privateGroup = SocialGroup.builder()
+                .id(9L).communityId(1L).name("Private Club").isPrivate(true).isActive(true).build();
+        when(groupRepo.findById(9L)).thenReturn(Optional.of(privateGroup));
+        when(memberRepo.existsByGroupIdAndUserId(9L, 42L)).thenReturn(false);
+
+        assertThrows(SecurityException.class, () -> service.getGroupById(9L, 42L));
+    }
+
+    @Test
+    @DisplayName("leaveGroup blocks sole admin from leaving while other members remain")
+    void leaveGroup_soleAdminWithMembers_denied() {
+        SocialGroup group = SocialGroup.builder()
+                .id(5L).communityId(1L).name("Runners").memberCount(2).isActive(true).build();
+        SocialGroupMember admin = SocialGroupMember.builder()
+                .id(1L).groupId(5L).userId(10L).role("ADMIN").build();
+        SocialGroupMember member = SocialGroupMember.builder()
+                .id(2L).groupId(5L).userId(20L).role("MEMBER").build();
+        when(groupRepo.findById(5L)).thenReturn(Optional.of(group));
+        when(memberRepo.findByGroupIdAndUserId(5L, 10L)).thenReturn(Optional.of(admin));
+        when(memberRepo.findByGroupId(5L)).thenReturn(List.of(admin, member));
+
+        assertThrows(SecurityException.class, () -> service.leaveGroup(5L, 10L));
+        verify(memberRepo, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("listExpenses rejects non-member")
+    void listExpenses_nonMember_denied() {
+        when(groupRepo.findById(5L)).thenReturn(Optional.of(
+                SocialGroup.builder().id(5L).communityId(1L).name("Runners").isActive(true).build()));
+        when(memberRepo.existsByGroupIdAndUserId(5L, 99L)).thenReturn(false);
+
+        assertThrows(SecurityException.class, () -> service.listExpenses(5L, 99L));
+    }
+
+    @Test
+    @DisplayName("getMessages rejects non-member for public groups too")
+    void getMessages_nonMember_denied() {
+        when(groupRepo.findById(5L)).thenReturn(Optional.of(
+                SocialGroup.builder().id(5L).communityId(1L).name("Runners").isPrivate(false).isActive(true).build()));
+        when(memberRepo.existsByGroupIdAndUserId(5L, 99L)).thenReturn(false);
+
+        assertThrows(SecurityException.class,
+                () -> service.getMessages(5L, 99L, PageRequest.of(0, 20)));
     }
 }

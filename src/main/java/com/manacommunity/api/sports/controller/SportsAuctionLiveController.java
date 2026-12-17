@@ -223,6 +223,8 @@ public class SportsAuctionLiveController {
                 .ownerUserId(t.getOwnerUser() != null ? t.getOwnerUser().getId() : null)
                 .captainUserId(t.getCaptainUser() != null ? t.getCaptainUser().getId() : null)
                 .colorHex(t.getColorHex())
+                .logoUrl(t.getLogoUrl())
+                .emoji(t.getLogoEmoji())
                 .totalBudget(t.getTotalBudget())
                 .remainingBudget(t.getRemainingBudget())
                 .reservedBudget(t.getReservedBudget())

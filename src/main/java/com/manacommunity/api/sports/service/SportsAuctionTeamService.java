@@ -13,6 +13,7 @@ public interface SportsAuctionTeamService {
     SportsAuctionTeam withdrawCaptain(Long teamId);
     SportsAuctionTeam assignCaptain(Long teamId, Long userId);
     SportsAuctionTeam createTeam(SportsAuctionTeamRequest req, Long adminUserId);
+    SportsAuctionTeam updateTeamBranding(Long teamId, String logoUrl, String logoEmoji, String colorHex, Long actorUserId, boolean isAdmin);
     SportsAuctionTeam confirmCaptain(Long teamId, boolean confirm, Long callerUserId, boolean isAdmin);
     default SportsAuctionTeam nominateCaptain(Long eventId, Long userId, boolean nominate, String teamName) {
         return nominateCaptain(eventId, userId, false, nominate, teamName);
