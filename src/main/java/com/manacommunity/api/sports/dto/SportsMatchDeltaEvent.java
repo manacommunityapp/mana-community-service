@@ -30,7 +30,10 @@ public record SportsMatchDeltaEvent(
         String overs,
         String runRate,
         Integer target,
-        Integer leadOrTrail
+        Integer leadOrTrail,
+        /** Score of team A and team B, whichever batted first; "" until that side bats. */
+        String teamAScore,
+        String teamBScore
     ) {}
 
     public record LastBallSummary(

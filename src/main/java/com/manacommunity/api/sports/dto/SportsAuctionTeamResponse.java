@@ -17,6 +17,8 @@ public class SportsAuctionTeamResponse {
     private Long ownerUserId;
     private Long captainUserId;
     private String colorHex;
+    private String logoUrl;
+    private String emoji;
     private Long totalBudget;
     private Long remainingBudget;
     private Long reservedBudget;

@@ -40,14 +40,22 @@ public class KittyPartyHousieController {
 
     @GetMapping("/circles/{circleId}/rooms")
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
-    public ResponseEntity<List<GameRoomResponse>> getCircleRooms(@PathVariable Long circleId) {
-        return ResponseEntity.ok(housieEngine.getCircleRooms(circleId));
+    public ResponseEntity<List<GameRoomResponse>> getCircleRooms(
+            @PathVariable Long circleId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(housieEngine.getCircleRooms(circleId, user));
     }
 
     @GetMapping("/rooms/{roomId}")
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
-    public ResponseEntity<GameRoomResponse> getRoomDetails(@PathVariable Long roomId) {
-        return ResponseEntity.ok(housieEngine.getRoomDetails(roomId));
+    public ResponseEntity<GameRoomResponse> getRoomDetails(
+            @PathVariable Long roomId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(housieEngine.getRoomDetails(roomId, user));
     }
 
     @PostMapping("/rooms/{roomId}/join")
@@ -127,7 +135,11 @@ public class KittyPartyHousieController {
 
     @GetMapping("/circles/{circleId}/leaderboard")
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
-    public ResponseEntity<CircleLeaderboardResponse> getCircleLeaderboard(@PathVariable Long circleId) {
-        return ResponseEntity.ok(housieEngine.getCircleLeaderboard(circleId));
+    public ResponseEntity<CircleLeaderboardResponse> getCircleLeaderboard(
+            @PathVariable Long circleId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(housieEngine.getCircleLeaderboard(circleId, user));
     }
 }

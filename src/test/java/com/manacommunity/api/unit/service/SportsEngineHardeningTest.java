@@ -191,7 +191,8 @@ class SportsEngineHardeningTest {
 
         SportsLiveScoringService liveService = new SportsLiveScoringService(
                 ballRepo, matchRepo, playerRepo, commandRepo, correctionRepo, scoringAuthService,
-                scoringConfigRepo, bracketGenerator, resultNotifier, new ObjectMapper(), support, outboxRelay
+                scoringConfigRepo, resultNotifier, new ObjectMapper(), support, outboxRelay,
+                mock(com.manacommunity.api.sports.scheduler.SportsMatchResultService.class)
         );
         SportsGenericScoringService genericService = new SportsGenericScoringService(
                 matchEventRepo, periodScoreRepo, playerStatsRepo, scoringConfigRepo, matchRepo, teamRepo,
@@ -463,7 +464,7 @@ class SportsEngineHardeningTest {
         SportsScorerConcurrencySupport concurrency = mock(SportsScorerConcurrencySupport.class);
 
         SportsLiveScoringController controller = new SportsLiveScoringController(
-                liveService, cacheService, redisPublisher, outboxRepo, concurrency, null);
+                liveService, cacheService, redisPublisher, outboxRepo, concurrency, null, null);
 
         SportsScorerConcurrencySupport.ScorerLeaseResponse leaseResp =
                 new SportsScorerConcurrencySupport.ScorerLeaseResponse(493L, 1L, 2L, 13L, "2026-12-17T10:20:00");

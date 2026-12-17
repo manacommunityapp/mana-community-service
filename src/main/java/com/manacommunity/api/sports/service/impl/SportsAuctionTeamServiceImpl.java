@@ -169,6 +169,56 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
         invalidateAuctionCache(team.getConfig().getId());
     }
 
+    private static String sanitizeTeamLogoUrl(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.regionMatches(true, 0, "javascript:", 0, 11)
+                || trimmed.regionMatches(true, 0, "data:image/svg", 0, 14)) {
+            return null;
+        }
+        if (trimmed.regionMatches(true, 0, "https://", 0, 8)
+                || trimmed.regionMatches(true, 0, "http://", 0, 7)
+                || trimmed.regionMatches(true, 0, "s3://", 0, 5)
+                || trimmed.startsWith("/")) {
+            return trimmed.length() <= 4096 ? trimmed : null;
+        }
+        if (trimmed.regionMatches(true, 0, "data:image/", 0, 11) && trimmed.length() <= 250_000) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    @Override
+    @Transactional
+    public SportsAuctionTeam updateTeamBranding(Long teamId, String logoUrl, String logoEmoji, String colorHex, Long actorUserId, boolean isAdmin) {
+        SportsAuctionTeam team = teamRepo.findById(teamId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", teamId));
+        boolean isOwnerOrCaptain = actorUserId != null && (
+                (team.getOwnerUser() != null && actorUserId.equals(team.getOwnerUser().getId()))
+                        || (team.getCaptainUser() != null && actorUserId.equals(team.getCaptainUser().getId()))
+        );
+        if (!isAdmin && !isOwnerOrCaptain) {
+            throw new org.springframework.security.access.AccessDeniedException("Only admins or the team owner/captain may update team branding");
+        }
+        if (logoUrl != null) {
+            team.setLogoUrl(sanitizeTeamLogoUrl(logoUrl));
+        }
+        if (logoEmoji != null) {
+            String trimmedEmoji = logoEmoji.trim();
+            team.setLogoEmoji(trimmedEmoji.isEmpty() ? null : trimmedEmoji.substring(0, Math.min(trimmedEmoji.length(), 16)));
+        }
+        if (colorHex != null && !colorHex.isBlank()) {
+            String trimmedColor = colorHex.trim();
+            team.setColorHex(trimmedColor.substring(0, Math.min(trimmedColor.length(), 10)));
+        }
+        SportsAuctionTeam saved = teamRepo.save(team);
+        if (team.getConfig() != null) {
+            invalidateAuctionCache(team.getConfig().getId());
+        }
+        return saved;
+    }
+
     private void invalidateAuctionCache(Long configId) {
         if (auctionCacheService != null) auctionCacheService.invalidate(configId);
     }
@@ -212,6 +262,8 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             .teamName(req.teamName())
             .eventId(config.getEvent() != null ? config.getEvent().getId() : null)
             .colorHex(req.colorHex())
+            .logoUrl(sanitizeTeamLogoUrl(req.logoUrl()))
+            .logoEmoji(req.logoEmoji())
             .totalBudget(req.totalBudget())
             .remainingBudget(req.totalBudget())
             .spent(0L)
@@ -227,6 +279,12 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                     .map(nominated -> {
                         nominated.setTeamName(req.teamName());
                         nominated.setColorHex(req.colorHex());
+                        if (req.logoUrl() != null) {
+                            nominated.setLogoUrl(sanitizeTeamLogoUrl(req.logoUrl()));
+                        }
+                        if (req.logoEmoji() != null) {
+                            nominated.setLogoEmoji(req.logoEmoji());
+                        }
                         nominated.setTotalBudget(req.totalBudget());
                         nominated.setRemainingBudget(req.totalBudget()
                                 - (nominated.getSpent() != null ? nominated.getSpent() : 0L));

@@ -97,9 +97,12 @@ public class KittyPartyCircleDtos {
     @AllArgsConstructor
     public static class InviteRequest {
         private Long invitedUserId;
+        @Size(max = 20, message = "Phone number is too long")
         private String invitedPhone;
+        @Size(max = 120, message = "Invitee name is too long")
         private String invitedFullName;
         private Boolean isExternal;
+        @Size(max = 150, message = "Society name is too long")
         private String externalSocietyName;
     }
 
@@ -108,7 +111,18 @@ public class KittyPartyCircleDtos {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class JoinRequestPayload {
+        @Size(max = 500, message = "Join request message is too long")
         private String requestMessage;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AcceptInvitationRequest {
+        @NotBlank(message = "inviteToken is required")
+        @Size(max = 256, message = "inviteToken is too long")
+        private String inviteToken;
     }
 
     @Data

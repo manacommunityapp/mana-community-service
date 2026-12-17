@@ -172,6 +172,15 @@ public class SportsTournamentMatch {
     @Column(name = "reminder_sent_at")
     private LocalDateTime reminderSentAt;
 
+    // ── Live scoring state ───────────────────────────────────────
+    /** The innings the scorer has moved on to; null until an innings is explicitly started. */
+    @Column(name = "live_innings")
+    private Integer liveInnings;
+
+    @Column(name = "scoring_paused", nullable = false)
+    @Builder.Default
+    private boolean scoringPaused = false;
+
     // ── Scorer lease & fencing protocol ──────────────────────────
     @Column(name = "scorer_user_id")
     private Long scorerUserId;

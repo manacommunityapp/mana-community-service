@@ -112,6 +112,12 @@ public class SportsEventRegistration {
     @Column(name = "proposed_team_name", length = 100)
     private String proposedTeamName;
 
+    @Column(name = "team_logo_url", columnDefinition = "TEXT")
+    private String teamLogoUrl;
+
+    @Column(name = "team_logo_emoji", length = 16)
+    private String teamLogoEmoji;
+
     /** Admin-assigned seed for bracket draw (1 = top seed). Overrides global ranking for this event. */
     @Column(name = "seed")
     private Integer seed;

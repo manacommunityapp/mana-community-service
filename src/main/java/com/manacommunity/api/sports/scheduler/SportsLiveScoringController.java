@@ -5,6 +5,7 @@ import com.manacommunity.api.sports.dto.BallEventResponse;
 import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse;
 import com.manacommunity.api.sports.dto.SportsMatchDeltaEvent;
 import com.manacommunity.api.sports.repository.SportsMatchEventOutboxRepository;
+import com.manacommunity.api.sports.service.SportsFeedCacheService;
 import com.manacommunity.api.sports.service.SportsLiveScoreCacheService;
 import com.manacommunity.api.sports.service.SportsMatchScorecardExportService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -36,17 +37,15 @@ public class SportsLiveScoringController {
     private final SportsMatchEventOutboxRepository outboxRepository;
     private final SportsScorerConcurrencySupport concurrencySupport;
     private final SportsMatchScorecardExportService scorecardExportService;
+    private final SportsFeedCacheService feedCacheService;
 
     @MessageMapping("/match/{matchId}/ball")
     public void handleBallEvent(@DestinationVariable Long matchId, BallEventRequest req, Principal principal) {
         if (principal == null) throw new org.springframework.security.access.AccessDeniedException("Authentication required");
         Long userId = Long.parseLong(principal.getName());
+        requireSameMatch(matchId, req);
         BallEventResponse response = liveScoringService.recordBall(req, userId);
-        SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
-
-        liveScoreCacheService.setLiveSnapshot(matchId, state);
-        SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "BALL_SCORED", response, state);
-        redisPublisher.publishEvent(delta, matchId);
+        SportsLiveMatchStateResponse state = publishState(matchId, "BALL_SCORED", response);
     }
 
     @MessageMapping("/match/{matchId}/undo")
@@ -58,11 +57,7 @@ public class SportsLiveScoringController {
         Long fencingToken = extractLong(payload, "fencingToken");
         BallEventResponse response = liveScoringService.undoLastBall(
                 matchId, inningsNumber, userId, expectedVersion, fencingToken);
-        SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
-
-        liveScoreCacheService.setLiveSnapshot(matchId, state);
-        SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "UNDO_BALL", response, state);
-        redisPublisher.publishEvent(delta, matchId);
+        SportsLiveMatchStateResponse state = publishState(matchId, "UNDO_BALL", response);
     }
 
     @MessageMapping("/match/{matchId}/startInnings")
@@ -73,11 +68,7 @@ public class SportsLiveScoringController {
         Long expectedVersion = extractLong(payload, "expectedVersion");
         Long fencingToken = extractLong(payload, "fencingToken");
         liveScoringService.startInnings(matchId, inningsNumber, userId, expectedVersion, fencingToken);
-        SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
-
-        liveScoreCacheService.setLiveSnapshot(matchId, state);
-        SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "START_INNINGS", null, state);
-        redisPublisher.publishEvent(delta, matchId);
+        publishState(matchId, "START_INNINGS", null);
     }
 
     private Integer extractInt(Map<String, Object> payload, String key, int defaultValue) {
@@ -141,12 +132,9 @@ public class SportsLiveScoringController {
                                             @AuthenticationPrincipal UserPrincipal principal) {
         Long userId = principal != null ? principal.getId() : null;
         log.info("Recording ball event matchId={} userId={}", matchId, userId);
+        requireSameMatch(matchId, req);
         BallEventResponse response = liveScoringService.recordBall(req, userId);
-        SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
-
-        liveScoreCacheService.setLiveSnapshot(matchId, state);
-        SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "BALL_SCORED", response, state);
-        redisPublisher.publishEvent(delta, matchId);
+        SportsLiveMatchStateResponse state = publishState(matchId, "BALL_SCORED", response);
         return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
     }
 
@@ -161,12 +149,78 @@ public class SportsLiveScoringController {
         log.info("Undoing last ball matchId={} inningsNumber={} userId={}", matchId, inningsNumber, userId);
         BallEventResponse response = liveScoringService.undoLastBall(
                 matchId, inningsNumber, userId, expectedVersion, fencingToken);
-        SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
-
-        liveScoreCacheService.setLiveSnapshot(matchId, state);
-        SportsMatchDeltaEvent delta = buildDeltaEvent(matchId, "UNDO_BALL", response, state);
-        redisPublisher.publishEvent(delta, matchId);
+        SportsLiveMatchStateResponse state = publishState(matchId, "UNDO_BALL", response);
         return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
+    }
+
+    /** Replaces the last ball of an innings in one step. */
+    @PostMapping("/api/tournament/match/{matchId}/correct-last-ball")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public BallEventResponse correctLastBall(@PathVariable Long matchId,
+                                             @Valid @RequestBody BallEventRequest req,
+                                             @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        requireSameMatch(matchId, req);
+        BallEventResponse response = liveScoringService.correctLastBall(req, userId);
+        SportsLiveMatchStateResponse state = publishState(matchId, "BALL_SCORED", response);
+        return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
+    }
+
+    @PostMapping("/api/tournament/match/{matchId}/start-innings")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public SportsLiveMatchStateResponse startInnings(@PathVariable Long matchId,
+                                                     @RequestParam(defaultValue = "2") Integer inningsNumber,
+                                                     @RequestParam(required = false) Long expectedVersion,
+                                                     @RequestParam(required = false) Long fencingToken,
+                                                     @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        liveScoringService.startInnings(matchId, inningsNumber, userId, expectedVersion, fencingToken);
+        return publishState(matchId, "START_INNINGS", null);
+    }
+
+    @PostMapping("/api/tournament/match/{matchId}/pause")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public SportsLiveMatchStateResponse pause(@PathVariable Long matchId,
+                                              @RequestParam(defaultValue = "true") boolean paused,
+                                              @RequestParam(required = false) Long fencingToken,
+                                              @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        liveScoringService.setPaused(matchId, paused, userId, fencingToken);
+        return publishState(matchId, paused ? "MATCH_PAUSED" : "MATCH_RESUMED", null);
+    }
+
+    private SportsLiveMatchStateResponse publishState(Long matchId, String eventType, BallEventResponse ball) {
+        SportsLiveMatchStateResponse state = liveScoringService.getMatchState(matchId);
+        liveScoreCacheService.setLiveSnapshot(matchId, state);
+        // Without this the feed's live strip serves the previous score until the cache expires.
+        feedCacheService.invalidateLiveFeed();
+        redisPublisher.publishEvent(buildDeltaEvent(matchId, eventType, ball, state), matchId);
+        return state;
+    }
+
+    /** The match is authorised and published by the path, so the body must not name another. */
+    private static void requireSameMatch(Long matchId, BallEventRequest req) {
+        if (!Objects.equals(matchId, req.matchId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "The ball's matchId does not match the match being scored.");
+        }
+    }
+
+    /** Null when neither innings names the team, so clients keep the score they already have. */
+    private static String teamScore(SportsLiveMatchStateResponse state, Long teamId) {
+        if (teamId == null) return null;
+        int current = state.currentInnings() != null ? state.currentInnings() : 1;
+        var first = state.innings1();
+        var second = state.innings2();
+        if (first != null && teamId.equals(first.battingTeamId())) return inningsScore(first);
+        if (second != null && teamId.equals(second.battingTeamId())) {
+            return current >= 2 ? inningsScore(second) : "";
+        }
+        return null;
+    }
+
+    private static String inningsScore(SportsLiveMatchStateResponse.InningsState innings) {
+        return innings.totalRuns() + "/" + innings.totalWickets() + " (" + innings.totalOvers() + " ov)";
     }
 
     private SportsMatchDeltaEvent buildDeltaEvent(Long matchId, String eventType, BallEventResponse ball, SportsLiveMatchStateResponse state) {
@@ -211,7 +265,9 @@ public class SportsLiveScoringController {
                         activeInnings.totalOvers(),
                         activeInnings.runRate(),
                         state.target(),
-                        null
+                        null,
+                        teamScore(state, state.teamAId()),
+                        teamScore(state, state.teamBId())
                 );
 
                 if (activeInnings.batters() != null) {

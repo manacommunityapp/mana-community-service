@@ -1,5 +1,6 @@
 package com.manacommunity.api.sports.controller;
 
+import com.manacommunity.api.sports.dto.SportsAuctionTeamBrandingRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionTeamRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionTeamResponse;
 import com.manacommunity.api.user.model.AppUser;
@@ -128,6 +129,26 @@ public class SportsAuctionTeamController {
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(created));
     }
 
+    @PutMapping("/{teamId}/branding")
+    public ResponseEntity<SportsAuctionTeamResponse> updateBranding(
+            @PathVariable Long teamId,
+            @RequestBody SportsAuctionTeamBrandingRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD, VIEW_TEAMS_DASHBOARD, VIEW_PLAYER_POOL);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireTeamAccess(teamId, loggedInUser);
+        boolean isAdmin = permissionCheckService.hasAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
+        SportsAuctionTeam updated = auctionTeamService.updateTeamBranding(
+                teamId,
+                req != null ? req.logoUrl() : null,
+                req != null ? req.logoEmoji() : null,
+                req != null ? req.colorHex() : null,
+                loggedInUser.getId(),
+                isAdmin
+        );
+        return ResponseEntity.ok(toResponse(updated));
+    }
+
     @PutMapping("/{teamId}/confirm-captain")
     public ResponseEntity<SportsAuctionTeamResponse> confirmCaptain(
             @PathVariable Long teamId,
@@ -187,6 +208,8 @@ public class SportsAuctionTeamController {
                 .ownerUserId(t.getOwnerUser() != null ? t.getOwnerUser().getId() : null)
                 .captainUserId(t.getCaptainUser() != null ? t.getCaptainUser().getId() : null)
                 .colorHex(t.getColorHex())
+                .logoUrl(t.getLogoUrl())
+                .emoji(t.getLogoEmoji())
                 .totalBudget(t.getTotalBudget())
                 .remainingBudget(t.getRemainingBudget())
                 .reservedBudget(t.getReservedBudget())

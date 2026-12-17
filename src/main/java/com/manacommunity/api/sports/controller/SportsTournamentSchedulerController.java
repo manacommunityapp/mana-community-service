@@ -448,6 +448,27 @@ public class SportsTournamentSchedulerController {
         return ResponseEntity.ok(configs);
     }
 
+    /** Refreshes the cached live score and tells anyone watching, after a result or toss changes. */
+    private void publishLiveState(Long matchId) {
+        if (matchId == null || liveScoringService == null) return;
+        try {
+            if (liveScoreCacheService != null) {
+                liveScoreCacheService.invalidate(matchId);
+            }
+            SportsLiveMatchStateResponse liveState = liveScoringService.getMatchState(matchId);
+            if (liveScoreCacheService != null) {
+                liveScoreCacheService.setLiveSnapshot(matchId, liveState);
+            }
+            if (redisPublisher != null) {
+                redisPublisher.publishEvent(liveState, matchId);
+            } else if (messagingTemplate != null) {
+                messagingTemplate.convertAndSend("/topic/match/" + matchId + "/state", liveState);
+            }
+        } catch (Exception ex) {
+            log.warn("Failed to broadcast live match state on matchId={}: {}", matchId, ex.getMessage());
+        }
+    }
+
     /**
      * POST /api/tournament/match/result
      * Records result, updates standings/NRR, advances bracket.
@@ -459,6 +480,7 @@ public class SportsTournamentSchedulerController {
             @AuthenticationPrincipal UserPrincipal principal) {
         log.info("Recording match result matchId={}", req.matchId());
         SportsTournamentScheduleResponse response = schedulerService.advanceBracket(req);
+        publishLiveState(req.matchId());
         if (analyticsCacheService != null) {
             analyticsCacheService.invalidateAll();
         }
@@ -738,6 +760,7 @@ public class SportsTournamentSchedulerController {
             @AuthenticationPrincipal UserPrincipal principal) {
         log.info("Recording detailed match result");
         SportsMatchDetailResponse response = matchResultService.recordDetailedResult(req);
+        publishLiveState(req.matchId());
         if (analyticsCacheService != null) {
             analyticsCacheService.invalidateAll();
         }
@@ -751,27 +774,15 @@ public class SportsTournamentSchedulerController {
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<SportsMatchDetailResponse> recordMatchToss(
             @PathVariable Long matchId,
-            @Valid @RequestBody SportsMatchTossRequest req) {
+            @Valid @RequestBody SportsMatchTossRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
         log.info("Recording match toss matchId={} winnerTeamId={} decision={}", matchId, req.tossWinnerTeamId(), req.tossDecision());
-        SportsMatchDetailResponse response = matchResultService.recordToss(matchId, req);
+        SportsMatchDetailResponse response = matchResultService.recordToss(
+                matchId, req, principal != null ? principal.getId() : null);
         if (feedService != null) {
             feedService.broadcastLiveFeedUpdate();
         }
-        if (liveScoringService != null) {
-            try {
-                SportsLiveMatchStateResponse liveState = liveScoringService.getMatchState(matchId);
-                if (liveScoreCacheService != null) {
-                    liveScoreCacheService.setLiveSnapshot(matchId, liveState);
-                }
-                if (redisPublisher != null) {
-                    redisPublisher.publishEvent(liveState, matchId);
-                } else if (messagingTemplate != null) {
-                    messagingTemplate.convertAndSend("/topic/match/" + matchId + "/state", liveState);
-                }
-            } catch (Exception ex) {
-                log.warn("Failed to broadcast live match state for toss on matchId={}: {}", matchId, ex.getMessage());
-            }
-        }
+        publishLiveState(matchId);
         return ResponseEntity.ok(response);
     }
 
