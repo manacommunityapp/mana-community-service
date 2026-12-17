@@ -21,12 +21,18 @@ if [ "$ENV_TYPE" = "prod" ]; then
   LOG_DIR="/var/log/mana-community"
   ENV_FILE="/etc/mana-community/env"
   PORT=8081
+  START_WAIT_SECONDS=960
+  ROLLBACK_WAIT_SECONDS=840
 else
   SERVICE_NAME="backend-dev"
   APP_DIR="/opt/mana-community/backend-dev"
   LOG_DIR="/var/log/mana-community-dev"
   ENV_FILE="/etc/mana-community/env"
   PORT=8082
+  # The small dev server takes about 15 minutes to start, too close to the production limits.
+  # A crash is still caught at once: the wait ends as soon as the service is not active.
+  START_WAIT_SECONDS=1500
+  ROLLBACK_WAIT_SECONDS=1500
 fi
 
 ACTIVE_JAR="$APP_DIR/manacommunity.jar"
@@ -169,8 +175,8 @@ echo "🔄 Reloading systemd and restarting $SERVICE_NAME..."
 sudo systemctl daemon-reload
 sudo systemctl restart "$SERVICE_NAME"
 
-echo "⏳ Monitoring startup and health (timeout: 960s)..."
-MAX_ATTEMPTS=320
+echo "⏳ Monitoring startup and health (timeout: ${START_WAIT_SECONDS}s)..."
+MAX_ATTEMPTS=$((START_WAIT_SECONDS / 3))
 if verify_health_loop "$MAX_ATTEMPTS" 3 "CANDIDATE"; then
   echo "=================================================================="
   echo "🎉 SUCCESS: Service [$SERVICE_NAME] is ACTIVE and HEALTHY!"
@@ -201,8 +207,8 @@ else
     sudo systemctl daemon-reload
     sudo systemctl restart "$SERVICE_NAME"
 
-    echo "⏳ Verifying rolled-back build health (timeout: 840s)..."
-    MAX_ATTEMPTS=280
+    echo "⏳ Verifying rolled-back build health (timeout: ${ROLLBACK_WAIT_SECONDS}s)..."
+    MAX_ATTEMPTS=$((ROLLBACK_WAIT_SECONDS / 3))
     if verify_health_loop "$MAX_ATTEMPTS" 3 "ROLLBACK"; then
       echo "✅ ROLLBACK COMPLETE: Service [$SERVICE_NAME] restored and reporting HTTP 200 status=UP!"
     else
