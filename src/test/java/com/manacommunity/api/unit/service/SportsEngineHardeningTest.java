@@ -464,7 +464,7 @@ class SportsEngineHardeningTest {
         SportsScorerConcurrencySupport concurrency = mock(SportsScorerConcurrencySupport.class);
 
         SportsLiveScoringController controller = new SportsLiveScoringController(
-                liveService, cacheService, redisPublisher, outboxRepo, concurrency, null);
+                liveService, cacheService, redisPublisher, outboxRepo, concurrency, null, null);
 
         SportsScorerConcurrencySupport.ScorerLeaseResponse leaseResp =
                 new SportsScorerConcurrencySupport.ScorerLeaseResponse(493L, 1L, 2L, 13L, "2026-12-17T10:20:00");
