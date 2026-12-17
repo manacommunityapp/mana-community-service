@@ -34,7 +34,8 @@ public record SportsLiveMatchStateResponse(
     Long tossWinnerTeamId,
     String tossDecision,
     Long matchVersion,
-    Long scorerFencingToken
+    Long scorerFencingToken,
+    Boolean paused
 ) {
     public SportsLiveMatchStateResponse(
         Long matchId,
@@ -66,7 +67,7 @@ public record SportsLiveMatchStateResponse(
              batsmanOnStrikeName, batsmanNonStrikeId, batsmanNonStrikeName, currentBowlerId,
              currentBowlerName, recentBalls, teamAName, teamBName, teamAColor, teamBColor,
              teamAId, teamBId, target, oversLimit, maxOversPerBowler, ballsPerOver,
-             tossWinnerTeamId, tossDecision, null, null);
+             tossWinnerTeamId, tossDecision, null, null, false);
     }
     public record InningsState(
         Long battingTeamId,

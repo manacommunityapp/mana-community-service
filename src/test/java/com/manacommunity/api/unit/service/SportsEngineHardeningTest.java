@@ -191,7 +191,8 @@ class SportsEngineHardeningTest {
 
         SportsLiveScoringService liveService = new SportsLiveScoringService(
                 ballRepo, matchRepo, playerRepo, commandRepo, correctionRepo, scoringAuthService,
-                scoringConfigRepo, bracketGenerator, resultNotifier, new ObjectMapper(), support, outboxRelay
+                scoringConfigRepo, resultNotifier, new ObjectMapper(), support, outboxRelay,
+                mock(com.manacommunity.api.sports.scheduler.SportsMatchResultService.class)
         );
         SportsGenericScoringService genericService = new SportsGenericScoringService(
                 matchEventRepo, periodScoreRepo, playerStatsRepo, scoringConfigRepo, matchRepo, teamRepo,

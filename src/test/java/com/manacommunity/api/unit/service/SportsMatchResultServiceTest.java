@@ -40,6 +40,8 @@ class SportsMatchResultServiceTest {
     @Mock SportsAuctionPlayerRepository playerRepo;
     @Mock SportsBracketGenerator bracketGenerator;
     @Mock SportsTournamentConfigRepository configRepo;
+    @Mock SportsMatchBallEventRepository ballRepo;
+    @Mock SportsScoringConfigRepository scoringConfigRepo;
 
     @InjectMocks SportsMatchResultService service;
 
