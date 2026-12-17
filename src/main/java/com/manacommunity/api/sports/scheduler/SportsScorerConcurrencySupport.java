@@ -76,10 +76,11 @@ public class SportsScorerConcurrencySupport {
 
     @Transactional
     public ScorerLeaseResponse claimLease(Long matchId, Long userId, boolean forceTakeover, Integer ttlMinutes) {
+        // Lock the row before validateScorerForMatch so Hibernate L1 cache never holds an unlocked stale @Version snapshot.
+        SportsTournamentMatch match = lockOrFindMatch(matchId);
         if (userId != null) {
             authService.validateScorerForMatch(matchId, userId);
         }
-        SportsTournamentMatch match = lockOrFindMatch(matchId);
         LocalDateTime now = LocalDateTime.now();
         boolean leaseActive = match.getScorerLeaseExpiresAt() != null
                 && match.getScorerLeaseExpiresAt().isAfter(now);
@@ -108,10 +109,10 @@ public class SportsScorerConcurrencySupport {
 
     @Transactional
     public ScorerLeaseResponse heartbeatLease(Long matchId, Long userId, Long fencingToken, Integer ttlMinutes) {
+        SportsTournamentMatch match = lockOrFindMatch(matchId);
         if (userId != null) {
             authService.validateScorerForMatch(matchId, userId);
         }
-        SportsTournamentMatch match = lockOrFindMatch(matchId);
         validateVersionAndLease(match, userId, null, fencingToken, false);
         if (match.getScorerUserId() == null || match.getScorerLeaseExpiresAt() == null
                 || !Objects.equals(match.getScorerUserId(), userId) || fencingToken == null) {
@@ -134,10 +135,10 @@ public class SportsScorerConcurrencySupport {
 
     @Transactional
     public void releaseLease(Long matchId, Long userId, Long fencingToken) {
+        SportsTournamentMatch match = lockOrFindMatch(matchId);
         if (userId != null) {
             authService.validateScorerForMatch(matchId, userId);
         }
-        SportsTournamentMatch match = lockOrFindMatch(matchId);
         validateVersionAndLease(match, userId, null, fencingToken, false);
 
         if (match.getScorerUserId() == null || Objects.equals(match.getScorerUserId(), userId)) {

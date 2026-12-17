@@ -70,15 +70,15 @@ public class SportsLiveScoringService {
             }
         }
 
-        // 2. Validate scorer authorization
-        if (userId != null) {
-            authService.validateScorerForMatch(req.matchId(), userId);
-        }
-
+        // 2. Lock match before authorization check so Hibernate L1 cache never caches a stale @Version
         SportsTournamentMatch match = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(req.matchId())
                 : matchRepo.findById(req.matchId())
                         .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
+
+        if (userId != null) {
+            authService.validateScorerForMatch(req.matchId(), userId);
+        }
 
         if (concurrencySupport != null) {
             concurrencySupport.validateVersionAndLease(match, userId, req.expectedVersion(), req.fencingToken());
@@ -328,12 +328,12 @@ public class SportsLiveScoringService {
                                           Long expectedVersion,
                                           Long fencingToken) {
         log.info("Undoing last ball matchId={} innings={} userId={}", matchId, inningsNumber, userId);
-        if (userId != null) {
-            authService.validateScorerForMatch(matchId, userId);
-        }
         SportsTournamentMatch lockedMatch = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : null;
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         if (concurrencySupport != null && lockedMatch != null) {
             concurrencySupport.validateVersionAndLease(lockedMatch, userId, expectedVersion, fencingToken);
         }
@@ -394,13 +394,13 @@ public class SportsLiveScoringService {
                              Long expectedVersion,
                              Long fencingToken) {
         log.info("Starting innings matchId={} innings={} userId={}", matchId, inningsNumber, userId);
-        if (userId != null) {
-            authService.validateScorerForMatch(matchId, userId);
-        }
         SportsTournamentMatch match = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : matchRepo.findById(matchId)
                         .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         if (concurrencySupport != null) {
             concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken);
         }

@@ -487,8 +487,23 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleOptimisticLock(
             OptimisticLockingFailureException ex, HttpServletRequest request) {
         log.warn("Optimistic lock conflict at {}: {}", request.getRequestURI(), ex.getMessage());
+        String msg = ex.getMessage();
+        String clientMessage = isScorerLeaseConflictMessage(msg)
+                ? msg
+                : "This record was updated by someone else. Please reload and try again.";
         return build(HttpStatus.CONFLICT, "CONCURRENT_MODIFICATION",
-                "This record was updated by someone else. Please reload and try again.", request, null);
+                clientMessage, request, null);
+    }
+
+    private static boolean isScorerLeaseConflictMessage(String msg) {
+        if (msg == null || msg.isBlank()) {
+            return false;
+        }
+        return msg.startsWith("Match scoring lease")
+                || msg.startsWith("An active scorer lease")
+                || msg.startsWith("No active scorer lease")
+                || msg.startsWith("Missing or stale scorer fencing token")
+                || msg.startsWith("Invalid scorer fencing token");
     }
 
     /** Cache outage fallback rate-limiter tripped — return 503 instead of queueing onto PostgreSQL. */
