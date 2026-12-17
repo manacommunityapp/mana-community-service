@@ -21,5 +21,31 @@ public record SportsFeedMatchResponse(
     String  winnerName,
     String  scheduledAt,
     String  completedAt,
-    String  venueName
-) {}
+    String  venueName,
+    String  teamALogo,
+    String  teamBLogo
+) {
+    public SportsFeedMatchResponse(
+        Long    matchId,
+        Long    configId,
+        String  sportName,
+        String  tournamentName,
+        String  eventName,
+        String  roundName,
+        String  teamAName,
+        String  teamBName,
+        String  teamAFlat,
+        String  teamBFlat,
+        String  scoreTeamA,
+        String  scoreTeamB,
+        String  status,
+        String  winnerName,
+        String  scheduledAt,
+        String  completedAt,
+        String  venueName
+    ) {
+        this(matchId, configId, sportName, tournamentName, eventName, roundName, teamAName, teamBName,
+             teamAFlat, teamBFlat, scoreTeamA, scoreTeamB, status, winnerName, scheduledAt, completedAt,
+             venueName, null, null);
+    }
+}

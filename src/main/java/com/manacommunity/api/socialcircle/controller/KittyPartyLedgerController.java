@@ -97,7 +97,7 @@ public class KittyPartyLedgerController {
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> verifyContribution(
             @PathVariable Long contributionId,
-            @RequestBody(required = false) VerifyContributionRequest request,
+            @Valid @RequestBody(required = false) VerifyContributionRequest request,
             @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
@@ -110,7 +110,7 @@ public class KittyPartyLedgerController {
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> disbursePayout(
             @PathVariable Long cycleId,
-            @RequestBody(required = false) DisbursePayoutRequest request,
+            @Valid @RequestBody(required = false) DisbursePayoutRequest request,
             @RequestHeader(value = "X-Idempotency-Key", required = false) String idempotencyKey,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
@@ -139,7 +139,7 @@ public class KittyPartyLedgerController {
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<SendRemindersResponse> sendReminders(
             @PathVariable Long cycleId,
-            @RequestBody(required = false) SendRemindersRequest request,
+            @Valid @RequestBody(required = false) SendRemindersRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = loggedInUserService.resolve(principal);

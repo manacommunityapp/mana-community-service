@@ -17,6 +17,7 @@ public class TeamRegistrationRequest {
     @Size(max = 100)
     String teamName;
     String logoEmoji;
+    String logoUrl;
     @NotNull
     @Size(min = 1, max = 20)
     List<Long> memberUserIds;

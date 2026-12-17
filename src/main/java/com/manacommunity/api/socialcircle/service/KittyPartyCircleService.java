@@ -24,8 +24,14 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -105,19 +111,36 @@ public class KittyPartyCircleService {
     }
 
     @Transactional(readOnly = true)
-    public CircleResponse getCircleDetails(Long circleId, Long currentUserId) {
+    public CircleResponse getCircleDetails(Long circleId, AppUser viewer) {
         KittyPartyCircle circle = circleRepository.findByIdAndDeletedAtIsNull(circleId)
                 .orElseThrow(() -> new IllegalArgumentException("Circle not found with id: " + circleId));
 
-        String role = memberRepository.findByCircleIdAndUserId(circleId, currentUserId)
-                .map(KittyPartyMember::getRoleCode).orElse(null);
+        if (!"ACTIVE".equalsIgnoreCase(circle.getStatus())) {
+            throw new IllegalStateException("Circle is not active");
+        }
+
+        String role = memberRepository.findByCircleIdAndUserId(circleId, viewer.getId())
+                .filter(m -> "ACTIVE".equals(m.getMembershipStatus()))
+                .map(KittyPartyMember::getRoleCode)
+                .orElse(null);
+        if (role == null && !"COMMUNITY_PUBLIC".equalsIgnoreCase(circle.getPrivacyType())) {
+            throw new SecurityException("User is not a member of this circle");
+        }
+        if (role == null) {
+            Long viewerCommunityId = viewer.getCommunity() != null ? viewer.getCommunity().getId() : null;
+            Long circleCommunityId = circle.getCommunity() != null ? circle.getCommunity().getId() : null;
+            if (viewerCommunityId == null || !Objects.equals(viewerCommunityId, circleCommunityId)) {
+                throw new SecurityException("Circle belongs to another community");
+            }
+        }
 
         long count = memberRepository.countByCircleIdAndMembershipStatus(circleId, "ACTIVE");
         return mapToResponse(circle, role, count);
     }
 
     @Transactional(readOnly = true)
-    public List<MemberResponse> getCircleMembers(Long circleId) {
+    public List<MemberResponse> getCircleMembers(Long circleId, AppUser viewer) {
+        authorizationService.assertCircleMember(circleId, viewer.getId());
         return memberRepository.findByCircleIdAndMembershipStatus(circleId, "ACTIVE").stream()
                 .map(m -> {
                     String flatInfo = null;
@@ -155,12 +178,28 @@ public class KittyPartyCircleService {
         KittyPartyCircle circle = circleRepository.findByIdAndDeletedAtIsNull(circleId)
                 .orElseThrow(() -> new IllegalArgumentException("Circle not found"));
 
+        if (!"ACTIVE".equalsIgnoreCase(circle.getStatus())) {
+            throw new IllegalStateException("Circle is not accepting join requests");
+        }
+        Long userCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        Long circleCommunityId = circle.getCommunity() != null ? circle.getCommunity().getId() : null;
+        if (userCommunityId == null || !Objects.equals(userCommunityId, circleCommunityId)) {
+            throw new SecurityException("User does not belong to this circle's community");
+        }
+        if ("INVITE_ONLY".equalsIgnoreCase(circle.getPrivacyType())) {
+            throw new SecurityException("This circle is invite-only");
+        }
+
         if (memberRepository.existsByCircleIdAndUserIdAndMembershipStatus(circleId, user.getId(), "ACTIVE")) {
             throw new IllegalStateException("Already an active member of this circle");
         }
 
         // If circle does not require approval, join directly
-        if (!circle.getApprovalRequired()) {
+        if (!Boolean.TRUE.equals(circle.getApprovalRequired())) {
+            if (circle.getMaxMembers() != null
+                    && memberRepository.countByCircleIdAndMembershipStatus(circleId, "ACTIVE") >= circle.getMaxMembers()) {
+                throw new IllegalStateException("Circle has reached maximum member capacity");
+            }
             KittyPartyMember newMember = KittyPartyMember.builder()
                     .circle(circle)
                     .user(user)
@@ -169,6 +208,7 @@ public class KittyPartyCircleService {
                     .membershipStatus("ACTIVE")
                     .approvedBy(user)
                     .approvedAt(LocalDateTime.now())
+                    .joinedAt(LocalDateTime.now())
                     .build();
             memberRepository.save(newMember);
             return;
@@ -295,7 +335,7 @@ public class KittyPartyCircleService {
                 .circle(circle)
                 .invitedUser(invitedUser)
                 .invitedPhone(request.getInvitedPhone())
-                .inviteTokenHash(token)
+                .inviteTokenHash(hashInviteToken(token))
                 .status("PENDING")
                 .expiresAt(LocalDateTime.now().plusDays(7))
                 .createdBy(inviter)
@@ -306,12 +346,31 @@ public class KittyPartyCircleService {
         return token;
     }
 
+    private String hashInviteToken(String token) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(token.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
     @Transactional
     public void acceptInvitation(String token, AppUser user) {
-        KittyPartyInvitation invitation = invitationRepository.findByInviteTokenHash(token)
+        if (token == null || token.isBlank()) {
+            throw new IllegalArgumentException("Invitation token is required");
+        }
+        String tokenHash = hashInviteToken(token);
+        Optional<KittyPartyInvitation> invitationOpt = invitationRepository.findByInviteTokenHash(tokenHash);
+        if (invitationOpt.isEmpty()) {
+            // Backward compatibility for pending invitations created before token hashing.
+            invitationOpt = invitationRepository.findByInviteTokenHash(token);
+            invitationOpt.ifPresent(inv -> inv.setInviteTokenHash(tokenHash));
+        }
+        KittyPartyInvitation invitation = invitationOpt
                 .orElseThrow(() -> new IllegalArgumentException("Invalid invitation token"));
 
-        if (invitation.getExpiresAt().isBefore(LocalDateTime.now())) {
+        if (invitation.getExpiresAt() == null || invitation.getExpiresAt().isBefore(LocalDateTime.now())) {
             invitation.setStatus("EXPIRED");
             invitationRepository.save(invitation);
             throw new IllegalStateException("Invitation token has expired");
@@ -319,6 +378,17 @@ public class KittyPartyCircleService {
 
         if (!"PENDING".equals(invitation.getStatus())) {
             throw new IllegalStateException("Invitation is no longer pending");
+        }
+
+        if (invitation.getInvitedUser() != null
+                && !Objects.equals(invitation.getInvitedUser().getId(), user.getId())) {
+            throw new SecurityException("Invitation is bound to a different user");
+        }
+        if (invitation.getInvitedUser() == null
+                && invitation.getInvitedPhone() != null
+                && !invitation.getInvitedPhone().isBlank()
+                && (user.getPhone() == null || !invitation.getInvitedPhone().trim().equals(user.getPhone().trim()))) {
+            throw new SecurityException("Invitation phone does not match the authenticated user");
         }
 
         invitation.setStatus("ACCEPTED");

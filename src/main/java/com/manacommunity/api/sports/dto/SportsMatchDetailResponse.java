@@ -41,7 +41,11 @@ public record SportsMatchDetailResponse(
     List<PlayerStatsRow> topRunScorers,
     List<PlayerStatsRow> topWicketTakers
 ) {
-    public record TeamInfo(Long id, String name, String color) {}
+    public record TeamInfo(Long id, String name, String color, String logoUrl) {
+        public TeamInfo(Long id, String name, String color) {
+            this(id, name, color, null);
+        }
+    }
 
     public record PlayerBrief(Long id, String name, String teamName) {}
 
