@@ -1,4 +1,8 @@
 package com.manacommunity.api.sports.scheduler;
+import com.manacommunity.api.user.service.LoggedInUserService;
+import org.springframework.security.access.AccessDeniedException;
+import com.manacommunity.api.exception.InvalidInputException;
+import com.manacommunity.api.model.Community;
 import com.manacommunity.api.sports.repository.*;
 import com.manacommunity.api.sports.model.*;
 import com.manacommunity.api.sports.dto.*;
@@ -34,6 +38,7 @@ public class SportsRaceResultService {
     private final SportsTournamentMatchRepository matchRepo;
     private final SportsAuctionPlayerRepository playerRepo;
     private final SportsAuctionTeamRepository teamRepo;
+    private final SportsAuctionConfigRepository auctionConfigRepo;
     private final ObjectMapper objectMapper;
     private final SportsBracketGenerator bracketGenerator;
     private final SportsTournamentResultNotifier resultNotifier;
@@ -43,11 +48,15 @@ public class SportsRaceResultService {
         SportsTournamentMatch match = matchRepo.findById(req.matchId())
             .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
 
-        SportsAuctionPlayer player = playerRepo.findById(req.playerId())
-            .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionPlayer", req.playerId()));
-
         SportsAuctionTeam team = req.teamId() != null
-            ? teamRepo.findById(req.teamId()).orElse(null) : null;
+            ? teamRepo.findById(req.teamId())
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", req.teamId()))
+            : null;
+        if (team != null) requireSameCommunity(match, team.getCommunity(), team.getTeamName());
+
+        SportsAuctionPlayer player = athlete(req.playerId(), team, match);
+        requireSameCommunity(match, player.getCommunity(), player.getPlayerName());
+        if (team == null) team = player.getAssignedTeam();
 
         if (match.getStatus() != MatchStatus.LIVE) {
             match.setStatus(MatchStatus.LIVE);
@@ -64,7 +73,7 @@ public class SportsRaceResultService {
             }
         }
 
-        Long personalBest = getPersonalBest(req.playerId());
+        Long personalBest = getPersonalBest(player.getId());
         boolean isPB = req.finishTimeMillis() != null && personalBest != null
             && req.finishTimeMillis() < personalBest;
         if (req.finishTimeMillis() != null && (personalBest == null || req.finishTimeMillis() < personalBest)) {
@@ -91,6 +100,112 @@ public class SportsRaceResultService {
 
         result = raceRepo.findById(result.getId()).orElse(result);
         return toResponse(result);
+    }
+
+    /**
+     * Everyone who can be given a time: the entrants of the match's event, the match's own two sides
+     * first. Entrants are teams, with or without players, and confirmed players not yet in a team.
+     */
+    @Transactional(readOnly = true)
+    public List<SportsRaceAthleteResponse> getAthletes(Long matchId, LoggedInUserService.ResolvedUser viewer) {
+        SportsTournamentMatch match = matchRepo.findById(matchId)
+            .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (viewer != null && !viewer.superAdmin() && match.getCommunity() != null
+                && !Objects.equals(match.getCommunity().getId(), viewer.communityId())) {
+            throw new AccessDeniedException("This match belongs to another community.");
+        }
+        Long eventId = match.getConfig() != null && match.getConfig().getEvent() != null
+            ? match.getConfig().getEvent().getId() : null;
+        SportsAuctionConfig auction = eventId != null
+            ? auctionConfigRepo.findByEventId(eventId).orElse(null) : null;
+
+        Map<Long, SportsAuctionTeam> teams = new LinkedHashMap<>();
+        addTeam(teams, match.getTeamA());
+        addTeam(teams, match.getTeamB());
+        if (eventId != null) {
+            teamRepo.findByEventIdOrderByTeamName(eventId).forEach(t -> addTeam(teams, t));
+        }
+        if (auction != null) {
+            teamRepo.findByConfigIdOrderByTeamName(auction.getId()).forEach(t -> addTeam(teams, t));
+        }
+
+        Map<Long, List<SportsAuctionPlayer>> rosters = teams.isEmpty() ? Map.of()
+            : playerRepo.findByAssignedTeamIdIn(teams.keySet()).stream()
+                .filter(SportsRaceResultService::isActive)
+                .collect(Collectors.groupingBy(p -> p.getAssignedTeam().getId()));
+
+        List<SportsRaceAthleteResponse> athletes = new ArrayList<>();
+        for (SportsAuctionTeam team : teams.values()) {
+            List<SportsAuctionPlayer> roster = rosters.getOrDefault(team.getId(), List.of());
+            if (roster.isEmpty()) {
+                athletes.add(new SportsRaceAthleteResponse(null, team.getId(), team.getTeamName(), team.getTeamName()));
+            }
+            roster.forEach(p -> athletes.add(
+                new SportsRaceAthleteResponse(p.getId(), team.getId(), p.getPlayerName(), team.getTeamName())));
+        }
+
+        if (auction != null) {
+            playerRepo.findByConfigId(auction.getId()).stream()
+                .filter(SportsRaceResultService::isActive)
+                .filter(p -> p.getAssignedTeam() == null)
+                .forEach(p -> addUnassigned(athletes, p));
+        }
+        return athletes;
+    }
+
+    private static void addTeam(Map<Long, SportsAuctionTeam> teams, SportsAuctionTeam team) {
+        if (team == null || team.getId() == null || team.getTeamName() == null) return;
+        String name = team.getTeamName().trim();
+        if (name.equalsIgnoreCase("BYE") || name.equalsIgnoreCase("TBD")) return;
+        teams.putIfAbsent(team.getId(), team);
+    }
+
+    /** A one-person team named after a player is the same entrant, so the two become one entry. */
+    private static void addUnassigned(List<SportsRaceAthleteResponse> athletes, SportsAuctionPlayer player) {
+        for (int i = 0; i < athletes.size(); i++) {
+            SportsRaceAthleteResponse entry = athletes.get(i);
+            if (entry.playerId() == null && entry.name().equalsIgnoreCase(player.getPlayerName())) {
+                athletes.set(i, new SportsRaceAthleteResponse(
+                    player.getId(), entry.teamId(), entry.name(), entry.teamName()));
+                return;
+            }
+        }
+        athletes.add(new SportsRaceAthleteResponse(player.getId(), null, player.getPlayerName(), null));
+    }
+
+    private static boolean isActive(SportsAuctionPlayer player) {
+        return player.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN;
+    }
+
+    /** The named player, or for an entrant known only as a team, that team's player. */
+    private SportsAuctionPlayer athlete(Long playerId, SportsAuctionTeam team, SportsTournamentMatch match) {
+        if (playerId != null) {
+            return playerRepo.findById(playerId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionPlayer", playerId));
+        }
+        if (team == null) throw new InvalidInputException("Choose an athlete for this result.");
+
+        return playerRepo.findByAssignedTeamIdIn(List.of(team.getId())).stream()
+            .filter(SportsRaceResultService::isActive)
+            .findFirst()
+            .orElseGet(() -> playerRepo.save(SportsAuctionPlayer.builder()
+                .config(team.getConfig())
+                .community(match.getCommunity())
+                .category("GENERAL")
+                .playerName(team.getTeamName())
+                .status(SportsAuctionPlayer.PlayerStatus.SOLD)
+                // Required columns; a race entrant was never up for auction.
+                .basePrice(0)
+                .queueOrder(0)
+                .assignedTeam(team)
+                .build()));
+    }
+
+    private static void requireSameCommunity(SportsTournamentMatch match, Community community, String who) {
+        if (match.getCommunity() != null && community != null
+                && !Objects.equals(match.getCommunity().getId(), community.getId())) {
+            throw new InvalidInputException(who + " is not entered in this race.");
+        }
     }
 
     @Transactional(readOnly = true)

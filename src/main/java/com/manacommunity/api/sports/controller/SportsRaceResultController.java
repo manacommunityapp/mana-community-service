@@ -21,6 +21,7 @@ public class SportsRaceResultController {
 
     private final SportsRaceResultService raceService;
     private final com.manacommunity.api.sports.service.SportsFeedService feedService;
+    private final com.manacommunity.api.user.service.LoggedInUserService loggedInUserService;
 
     @PostMapping("/result")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
@@ -31,6 +32,16 @@ public class SportsRaceResultController {
             feedService.broadcastLiveFeedUpdate();
         }
         return ResponseEntity.ok(response);
+    }
+
+    /** Who can be given a time in this race. For scorers of the match's own community. */
+    @GetMapping("/{matchId}/athletes")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public ResponseEntity<List<com.manacommunity.api.sports.dto.SportsRaceAthleteResponse>> getAthletes(
+            @PathVariable Long matchId,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal
+            com.manacommunity.api.user.security.UserPrincipal principal) {
+        return ResponseEntity.ok(raceService.getAthletes(matchId, loggedInUserService.resolveContext(principal)));
     }
 
     @GetMapping("/{matchId}/results")
