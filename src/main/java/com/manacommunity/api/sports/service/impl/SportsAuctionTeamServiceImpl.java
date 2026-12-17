@@ -199,18 +199,17 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     public SportsAuctionTeam createTeam(SportsAuctionTeamRequest req, Long adminUserId) {
         SportsAuctionConfig config = configRepo.findById(req.configId())
                 .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionConfig", req.configId()));
-        
-        Long ownerUserId = req.ownerUserId() != null ? req.ownerUserId() : adminUserId;
-        AppUser teamOwner = userRepo.findById(ownerUserId).orElseThrow(() -> new ResourceNotFoundException("AppUser", ownerUserId));
-        boolean captainChosen = req.ownerUserId() != null;
+
+        // With no captain chosen the team stays empty, as after a withdrawal. Nobody stands in: an account saved
+        // here would have its own player entry kept out of the auction.
+        Long captainId = req.ownerUserId();
+        AppUser teamOwner = captainId == null ? null
+                : userRepo.findById(captainId).orElseThrow(() -> new ResourceNotFoundException("AppUser", captainId));
         SportsAuctionTeam team = SportsAuctionTeam.builder()
             .config(config)
             .community(config.getCommunity() != null ? config.getCommunity() : (config.getEvent() != null ? config.getEvent().getCommunity() : null))
             .event(config.getEvent())
             .teamName(req.teamName())
-            .ownerName(req.ownerName())
-            .ownerUser(teamOwner)
-            .captainUser(teamOwner)
             .eventId(config.getEvent() != null ? config.getEvent().getId() : null)
             .colorHex(req.colorHex())
             .totalBudget(req.totalBudget())
@@ -220,7 +219,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             .captainConfirmation(false)
             .build();
 
-        if (captainChosen) {
+        if (teamOwner != null) {
             requireNotCaptainElsewhere(config.getId(), teamOwner.getId(), null);
             withdrawOwnPlayerEntry(config, teamOwner);
             // Someone with an unconfirmed nomination keeps that team row instead of getting a second one.
@@ -246,24 +245,31 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             "name=" + savedTeam.getTeamName() + ", budget=" + savedTeam.getTotalBudget());
         invalidateAuctionCache(config.getId());
 
-        try {
-            notificationService.createNotification(
-                    teamOwner.getId(), NotificationType.TEAM_CREATED, NotificationCategory.AUCTION,
-                    "Team Created — " + savedTeam.getTeamName(),
-                    "Budget: ₹" + savedTeam.getTotalBudget(),
-                    null, ReferenceType.AUCTION_TEAM, savedTeam.getId(),
-                    NotificationPriority.NORMAL, null, null);
-        } catch (Exception e) {
-            log.warn("Failed to persist team-created notification", e);
+        if (teamOwner != null) {
+            try {
+                notificationService.createNotification(
+                        teamOwner.getId(), NotificationType.TEAM_CREATED, NotificationCategory.AUCTION,
+                        "Team Created — " + savedTeam.getTeamName(),
+                        "Budget: ₹" + savedTeam.getTotalBudget(),
+                        null, ReferenceType.AUCTION_TEAM, savedTeam.getId(),
+                        NotificationPriority.NORMAL, null, null);
+            } catch (Exception e) {
+                log.warn("Failed to persist team-created notification", e);
+            }
         }
 
         if (chatService != null && savedTeam.getTeamName() != null && !savedTeam.getTeamName().isBlank()) {
             try {
-                java.util.List<Long> memberIds = adminUserId != null
-                        ? java.util.List.of(teamOwner.getId(), adminUserId)
-                        : java.util.List.of(teamOwner.getId());
+                // The organiser still starts the squad chat when there is no captain yet.
+                AppUser starter = teamOwner != null ? teamOwner
+                        : adminUserId != null ? userRepo.findById(adminUserId).orElse(null) : null;
+                java.util.List<Long> memberIds = java.util.stream.Stream
+                        .of(teamOwner != null ? teamOwner.getId() : null, adminUserId)
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .toList();
                 chatService.ensureGroupForCommunity(
-                        savedTeam.getCommunity(), teamOwner, savedTeam.getTeamName(), memberIds);
+                        savedTeam.getCommunity(), starter, savedTeam.getTeamName(), memberIds);
             } catch (Exception e) {
                 log.warn("Failed to create squad group chat for auction team {}", savedTeam.getId(), e);
             }
@@ -485,7 +491,9 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     public void dissolveTeam(Long teamId, Long ownerUserId) {
         SportsAuctionTeam team = teamRepo.findByIdForUpdate(teamId)
                 .orElseThrow(() -> new ResourceNotFoundException("AuctionTeam", teamId));
-        if (team.getOwnerUser() == null || !team.getOwnerUser().getId().equals(ownerUserId)) {
+        // A team with no captain has nobody to do this, so any organiser allowed here may.
+        boolean hasCaptain = team.getOwnerUser() != null || team.getCaptainUser() != null;
+        if (hasCaptain && (team.getOwnerUser() == null || !team.getOwnerUser().getId().equals(ownerUserId))) {
             throw new com.manacommunity.api.exception.InvalidInputException("Only the team owner can dissolve this team.");
         }
         if (team.getConfig() != null && team.getConfig().getStatus() == SportsAuctionConfig.AuctionStatus.LIVE) {
@@ -500,7 +508,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             }
         }
         teamRepo.delete(team);
-        log.info("Team {} dissolved by owner {}", teamId, ownerUserId);
+        log.info("Team {} dissolved by user {}", teamId, ownerUserId);
     }
 
     /** Mirrors AuctionConfigModal.tsx's DEFAULT_CATEGORY_PRESETS so an auto-provisioned
