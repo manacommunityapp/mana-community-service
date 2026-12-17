@@ -181,8 +181,14 @@ public class SportsGenericScoringController {
         }
         log.info("Updating config override for matchId={}: {}", matchId, overrideJson);
         scoringService.updateMatchConfigOverride(matchId, overrideJson);
-        broadcastState(matchId);
-        return ResponseEntity.ok(scoringService.getEffectiveMatchConfig(matchId));
+        liveScoreCacheService.invalidate(matchId);
+        SportsScoringConfigResponse effective = scoringService.getEffectiveMatchConfig(matchId);
+        boolean isCricket = effective != null && effective.sportType() != null
+                && effective.sportType().toUpperCase(java.util.Locale.ROOT).contains("CRICKET");
+        if (!isCricket) {
+            broadcastState(matchId);
+        }
+        return ResponseEntity.ok(effective);
     }
 
     @MessageMapping("/generic-match/{matchId}/score")

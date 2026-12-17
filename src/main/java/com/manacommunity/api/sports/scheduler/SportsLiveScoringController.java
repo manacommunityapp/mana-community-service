@@ -268,7 +268,10 @@ public class SportsLiveScoringController {
             @RequestParam(required = false) Integer ttlMinutes,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long userId = principal != null ? principal.getId() : null;
-        return concurrencySupport.claimLease(matchId, userId, takeover, ttlMinutes);
+        SportsScorerConcurrencySupport.ScorerLeaseResponse response =
+                concurrencySupport.claimLease(matchId, userId, takeover, ttlMinutes);
+        liveScoreCacheService.invalidate(matchId);
+        return response;
     }
 
     @PostMapping("/api/tournament/match/{matchId}/scorer-lease/heartbeat")
@@ -279,7 +282,10 @@ public class SportsLiveScoringController {
             @RequestParam(required = false) Integer ttlMinutes,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long userId = principal != null ? principal.getId() : null;
-        return concurrencySupport.heartbeatLease(matchId, userId, fencingToken, ttlMinutes);
+        SportsScorerConcurrencySupport.ScorerLeaseResponse response =
+                concurrencySupport.heartbeatLease(matchId, userId, fencingToken, ttlMinutes);
+        liveScoreCacheService.invalidate(matchId);
+        return response;
     }
 
     @PostMapping("/api/tournament/match/{matchId}/scorer-lease/release")
@@ -290,6 +296,7 @@ public class SportsLiveScoringController {
             @AuthenticationPrincipal UserPrincipal principal) {
         Long userId = principal != null ? principal.getId() : null;
         concurrencySupport.releaseLease(matchId, userId, fencingToken);
+        liveScoreCacheService.invalidate(matchId);
         return ResponseEntity.ok().build();
     }
 
