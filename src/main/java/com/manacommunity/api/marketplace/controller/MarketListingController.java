@@ -34,6 +34,7 @@ public class MarketListingController {
             @RequestParam(required = false) String search,
             @RequestParam(required = false) java.math.BigDecimal minPrice,
             @RequestParam(required = false) java.math.BigDecimal maxPrice,
+            @RequestParam(required = false) Long sellerId,
             @RequestParam(required = false, defaultValue = "newest") String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size,
@@ -49,7 +50,7 @@ public class MarketListingController {
             default -> Sort.by(Sort.Direction.DESC, "createdAt");
         };
         PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.max(1, Math.min(size, 50)), order);
-        return ResponseEntity.ok(listingService.browseListings(communityId, category, search, minPrice, maxPrice, pageable));
+        return ResponseEntity.ok(listingService.browseListings(communityId, category, search, minPrice, maxPrice, sellerId, pageable));
     }
 
     @GetMapping("/mine")

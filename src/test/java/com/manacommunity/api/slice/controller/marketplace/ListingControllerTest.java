@@ -76,7 +76,7 @@ class ListingControllerTest extends BaseWebMvcTest {
             stubLoggedInUser();
             Page<MarketListingResponse> page = new PageImpl<>(
                     List.of(sampleResponse()), PageRequest.of(0, 12), 1);
-            when(listingService.browseListings(eq(1L), isNull(), isNull(), isNull(), isNull(), any())).thenReturn(page);
+            when(listingService.browseListings(eq(1L), isNull(), isNull(), isNull(), isNull(), isNull(), any())).thenReturn(page);
 
             mockMvc.perform(get("/api/marketplace/listings"))
                     .andExpect(status().isOk())
@@ -92,7 +92,7 @@ class ListingControllerTest extends BaseWebMvcTest {
             stubLoggedInUser();
             Page<MarketListingResponse> page = new PageImpl<>(
                     List.of(sampleResponse()), PageRequest.of(0, 12), 1);
-            when(listingService.browseListings(eq(1L), eq("Electronics"), isNull(), isNull(), isNull(), any())).thenReturn(page);
+            when(listingService.browseListings(eq(1L), eq("Electronics"), isNull(), isNull(), isNull(), isNull(), any())).thenReturn(page);
 
             mockMvc.perform(get("/api/marketplace/listings?category=Electronics"))
                     .andExpect(status().isOk())
@@ -114,14 +114,14 @@ class ListingControllerTest extends BaseWebMvcTest {
             org.mockito.ArgumentCaptor<org.springframework.data.domain.Pageable> pageable =
                     org.mockito.ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
             when(listingService.browseListings(eq(1L), isNull(), isNull(),
-                    eq(new java.math.BigDecimal("100")), eq(new java.math.BigDecimal("900")), any())).thenReturn(page);
+                    eq(new java.math.BigDecimal("100")), eq(new java.math.BigDecimal("900")), eq(42L), any())).thenReturn(page);
 
-            mockMvc.perform(get("/api/marketplace/listings?minPrice=100&maxPrice=900&sort=price_asc"))
+            mockMvc.perform(get("/api/marketplace/listings?minPrice=100&maxPrice=900&sellerId=42&sort=price_asc"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.totalElements").value(1));
 
             org.mockito.Mockito.verify(listingService).browseListings(eq(1L), isNull(), isNull(),
-                    any(), any(), pageable.capture());
+                    any(), any(), eq(42L), pageable.capture());
             org.assertj.core.api.Assertions.assertThat(pageable.getValue().getSort().getOrderFor("price"))
                     .isNotNull();
             org.assertj.core.api.Assertions.assertThat(pageable.getValue().getSort().getOrderFor("price").isAscending())
