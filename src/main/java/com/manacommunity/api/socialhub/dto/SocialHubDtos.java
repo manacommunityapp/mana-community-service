@@ -146,6 +146,32 @@ public class SocialHubDtos {
         private Long currentMembersCount;
         private Long externalMembersCount;
         private List<CapabilityResponse> capabilities;
+        private String legacySourceSystem;
+        private Long legacySourceId;
+        private Long legacyKittyCircleId;
+        private Long legacySocialGroupId;
+    }
+
+    /**
+     * Lightweight rollout/config payload used by web and mobile clients to decide
+     * whether to render the canonical Social Hub or the legacy social/kitty UI.
+     * It intentionally contains no member or financial data.
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class HubBootstrapResponse {
+        private Long communityId;
+        private Boolean enabled;
+        private Boolean readEnabled;
+        private Boolean writeEnabled;
+        private String canonicalBasePath;
+        private List<String> supportedCapabilities;
+        private List<String> readableCapabilities;
+        private List<String> writableCapabilities;
+        private Boolean legacyFallbackAvailable;
+        private OffsetDateTime generatedAt;
     }
 
     @Data

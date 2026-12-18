@@ -11,6 +11,7 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -64,10 +65,14 @@ public class SocialHubCircleService {
     private final SocialCircleCapabilityRepository capabilityRepository;
     private final SocialCircleInvitationRepository invitationRepository;
     private final SocialCircleJoinRequestRepository joinRequestRepository;
+    private final SocialCircleLegacyMapRepository legacyMapRepository;
     private final SocialHubAuthorizationService authorizationService;
     private final SocialHubFeatureFlags featureFlags;
     private final AppUserRepository userRepository;
     private final KittyPartyCycleRepository kittyCycleRepository;
+
+    @Autowired(required = false)
+    private SocialHubBridgeService bridgeService;
 
     // ---------------------------------------------------------------------
     // Circles
@@ -147,6 +152,10 @@ public class SocialHubCircleService {
         }
         capabilityRepository.saveAll(capabilityRows);
 
+        if (bridgeService != null) {
+            bridgeService.ensureBridges(saved, creator, enabledCapabilities);
+        }
+
         log.info("Created social circle id={} source=HUB community={} category={} by user={}",
                 saved.getId(), communityId, category, creator.getId());
         return buildCircleResponse(saved, creator, "OWNER", 1L, 0L, capabilityRows);
@@ -191,6 +200,63 @@ public class SocialHubCircleService {
         authorizationService.assertCanViewCircle(circle, viewer);
         featureFlags.assertReadAllowed(authorizationService.circleCommunityId(circle));
         return buildResponseForViewer(circle, viewer);
+    }
+
+    /**
+     * Compatibility-facade read: my circles mapped to a single legacy source
+     * system (KITTY_CIRCLE or SOCIAL_GROUP). Pagination stays correct because
+     * the source filter runs in the query rather than after mapping.
+     */
+    @Transactional(readOnly = true)
+    public Page<CircleResponse> getMyCirclesByLegacySource(AppUser viewer, String sourceSystem, Pageable pageable) {
+        Long communityId = authorizationService.requireCommunityId(viewer);
+        String source = normalizeLegacySource(sourceSystem);
+        return circleRepository.findMyCirclesByLegacySource(viewer.getId(), communityId, source, pageable)
+                .map(circle -> buildResponseForViewer(circle, viewer));
+    }
+
+    /**
+     * Compatibility-facade read: discoverable circles mapped to a single legacy
+     * source system. Canonical privacy rules are intentionally enforced.
+     */
+    @Transactional(readOnly = true)
+    public Page<CircleResponse> discoverCirclesByLegacySource(
+            AppUser viewer,
+            String sourceSystem,
+            String categoryCode,
+            Pageable pageable
+    ) {
+        Long communityId = authorizationService.requireCommunityId(viewer);
+        String source = normalizeLegacySource(sourceSystem);
+        String category = categoryCode != null && !categoryCode.isBlank()
+                ? categoryCode.trim().toUpperCase(Locale.ROOT) : null;
+        return circleRepository.discoverByLegacySource(source, communityId, viewer.getId(), category, pageable)
+                .map(circle -> buildResponseForViewer(circle, viewer));
+    }
+
+    /**
+     * Compatibility-facade read: resolve a legacy source ID through
+     * {@code social_circle_legacy_map} and return the canonical circle details.
+     */
+    @Transactional(readOnly = true)
+    public CircleResponse getCircleDetailsByLegacySource(AppUser viewer, String sourceSystem, Long sourceId) {
+        String source = normalizeLegacySource(sourceSystem);
+        Long circleId = resolveLegacyCircleId(source, sourceId);
+        SocialCircle circle = authorizationService.getCircleOrThrow(circleId);
+        authorizationService.assertCanViewCircle(circle, viewer);
+        featureFlags.assertReadAllowed(authorizationService.circleCommunityId(circle));
+        return buildResponseForViewer(circle, viewer);
+    }
+
+    @Transactional(readOnly = true)
+    public Long resolveLegacyCircleId(String sourceSystem, Long sourceId) {
+        if (sourceId == null) {
+            throw new IllegalArgumentException("Legacy source id is required");
+        }
+        String source = normalizeLegacySource(sourceSystem);
+        return legacyMapRepository.findBySourceSystemAndSourceId(source, sourceId)
+                .map(SocialCircleLegacyMap::getCircleId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social circle mapping", sourceId));
     }
 
     @Transactional
@@ -327,7 +393,33 @@ public class SocialHubCircleService {
             }
             capabilityRepository.save(capability);
         }
-        return mapCapabilities(capabilityRepository.findByCircleId(circleId));
+        List<SocialCircleCapability> refreshed = capabilityRepository.findByCircleId(circleId);
+        if (bridgeService != null) {
+            Set<String> enabledSet = refreshed.stream()
+                    .filter(c -> Boolean.TRUE.equals(c.getEnabled()))
+                    .map(SocialCircleCapability::getCapabilityCode)
+                    .collect(Collectors.toSet());
+            bridgeService.ensureBridges(circle, actor, enabledSet);
+        }
+        return mapCapabilities(refreshed);
+    }
+
+    @Transactional
+    public CircleResponse provisionModules(Long circleId, AppUser actor) {
+        SocialCircle circle = authorizationService.getActiveCircle(circleId);
+        authorizationService.assertSameCommunity(circle, actor);
+        authorizationService.assertMember(circleId, actor.getId());
+        featureFlags.assertWriteAllowed(authorizationService.circleCommunityId(circle));
+        List<SocialCircleCapability> caps = capabilityRepository.findByCircleId(circleId);
+        if (bridgeService != null) {
+            Set<String> enabledSet = caps.stream()
+                    .filter(c -> Boolean.TRUE.equals(c.getEnabled()))
+                    .map(SocialCircleCapability::getCapabilityCode)
+                    .collect(Collectors.toSet());
+            bridgeService.ensureBridges(circle, actor, enabledSet);
+        }
+        String role = authorizationService.roleIfActive(circleId, actor.getId());
+        return buildResponseForViewer(circle, actor, role);
     }
 
     // ---------------------------------------------------------------------
@@ -381,7 +473,11 @@ public class SocialHubCircleService {
             }
         }
         target.setUpdatedAt(OffsetDateTime.now());
-        return mapMember(memberRepository.save(target));
+        MemberResponse saved = mapMember(memberRepository.save(target));
+        if (bridgeService != null) {
+            bridgeService.syncMembers(circle);
+        }
+        return saved;
     }
 
     @Transactional
@@ -406,6 +502,9 @@ public class SocialHubCircleService {
         target.setStatus("REMOVED");
         target.setUpdatedAt(OffsetDateTime.now());
         memberRepository.save(target);
+        if (bridgeService != null) {
+            bridgeService.syncMembers(circle);
+        }
     }
 
     @Transactional
@@ -431,6 +530,9 @@ public class SocialHubCircleService {
         member.setStatus("LEFT");
         member.setUpdatedAt(now);
         memberRepository.save(member);
+        if (bridgeService != null) {
+            bridgeService.syncMembers(circle);
+        }
     }
 
     @Transactional
@@ -460,6 +562,9 @@ public class SocialHubCircleService {
         owner.setUpdatedAt(now);
         memberRepository.save(target);
         memberRepository.save(owner);
+        if (bridgeService != null) {
+            bridgeService.syncMembers(circle);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -496,6 +601,9 @@ public class SocialHubCircleService {
             member.setApprovedAt(now);
             member.setUpdatedAt(now);
             memberRepository.save(member);
+            if (bridgeService != null) {
+                bridgeService.syncMembers(circle);
+            }
             return JoinRequestResponse.builder()
                     .circleId(circleId)
                     .userId(actor.getId())
@@ -572,6 +680,9 @@ public class SocialHubCircleService {
         member.setApprovedAt(now);
         member.setUpdatedAt(now);
         memberRepository.save(member);
+        if (bridgeService != null) {
+            bridgeService.syncMembers(circle);
+        }
         request.setStatus("APPROVED");
         request.setReviewedByUserId(actor.getId());
         request.setReviewedAt(now);
@@ -745,6 +856,9 @@ public class SocialHubCircleService {
         member.setApprovedAt(now);
         member.setUpdatedAt(now);
         memberRepository.save(member);
+        if (bridgeService != null) {
+            bridgeService.syncMembers(circle);
+        }
 
         invitation.setStatus("ACCEPTED");
         invitation.setAcceptedAt(now);
@@ -785,6 +899,38 @@ public class SocialHubCircleService {
     // ---------------------------------------------------------------------
     // Dashboard / analytics
     // ---------------------------------------------------------------------
+
+    /**
+     * Returns rollout flags and safe capability lists so clients can decide
+     * whether to render the canonical hub or fall back to legacy screens.
+     * This endpoint is intentionally readable even while canonical reads are
+     * disabled, because it only exposes flags/config, never circle data.
+     */
+    @Transactional(readOnly = true)
+    public HubBootstrapResponse getHubBootstrap(AppUser viewer) {
+        Long communityId = authorizationService.requireCommunityId(viewer);
+        boolean enabled = featureFlags.isCommunityEnabled(communityId);
+        boolean readEnabled = featureFlags.isReadEnabled(communityId);
+        boolean writeEnabled = featureFlags.isWriteEnabled(communityId);
+        List<String> readable = SUPPORTED_CAPABILITIES.stream()
+                .filter(code -> featureFlags.isCapabilityReadEnabled(communityId, code))
+                .collect(Collectors.toList());
+        List<String> writable = SUPPORTED_CAPABILITIES.stream()
+                .filter(code -> featureFlags.isCapabilityWriteEnabled(communityId, code))
+                .collect(Collectors.toList());
+        return HubBootstrapResponse.builder()
+                .communityId(communityId)
+                .enabled(enabled)
+                .readEnabled(readEnabled)
+                .writeEnabled(writeEnabled)
+                .canonicalBasePath("/api/v1/social")
+                .supportedCapabilities(SUPPORTED_CAPABILITIES)
+                .readableCapabilities(readable)
+                .writableCapabilities(writable)
+                .legacyFallbackAvailable(true)
+                .generatedAt(OffsetDateTime.now())
+                .build();
+    }
 
     @Transactional(readOnly = true)
     public DashboardResponse getDashboard(AppUser actor) {
@@ -890,6 +1036,33 @@ public class SocialHubCircleService {
     ) {
         Long createdById = circle.getCreatedBy() != null ? circle.getCreatedBy().getId() : null;
         String createdByName = circle.getCreatedBy() != null ? circle.getCreatedBy().getFullName() : null;
+        List<SocialCircleLegacyMap> legacyMaps = legacyMapRepository.findByCircleId(circle.getId());
+        String legacySourceSystem = null;
+        Long legacySourceId = null;
+        Long legacyKittyCircleId = null;
+        Long legacySocialGroupId = null;
+        if (legacyMaps != null && !legacyMaps.isEmpty()) {
+            legacyKittyCircleId = legacyMaps.stream()
+                    .filter(m -> "KITTY_CIRCLE".equalsIgnoreCase(m.getSourceSystem()))
+                    .map(SocialCircleLegacyMap::getSourceId)
+                    .findFirst()
+                    .orElse(null);
+            legacySocialGroupId = legacyMaps.stream()
+                    .filter(m -> "SOCIAL_GROUP".equalsIgnoreCase(m.getSourceSystem()))
+                    .map(SocialCircleLegacyMap::getSourceId)
+                    .findFirst()
+                    .orElse(null);
+            boolean kittyCategory = circle.getCategoryCode() != null
+                    && circle.getCategoryCode().toUpperCase(Locale.ROOT).contains("KITTY");
+            SocialCircleLegacyMap preferred = legacyMaps.stream()
+                    .filter(m -> kittyCategory
+                            ? "KITTY_CIRCLE".equalsIgnoreCase(m.getSourceSystem())
+                            : "SOCIAL_GROUP".equalsIgnoreCase(m.getSourceSystem()))
+                    .findFirst()
+                    .orElse(legacyMaps.get(0));
+            legacySourceSystem = preferred.getSourceSystem();
+            legacySourceId = preferred.getSourceId();
+        }
         return CircleResponse.builder()
                 .id(circle.getId())
                 .communityId(authorizationService.circleCommunityId(circle))
@@ -913,6 +1086,10 @@ public class SocialHubCircleService {
                 .currentMembersCount(activeCount)
                 .externalMembersCount(externalCount)
                 .capabilities(caps)
+                .legacySourceSystem(legacySourceSystem)
+                .legacySourceId(legacySourceId)
+                .legacyKittyCircleId(legacyKittyCircleId)
+                .legacySocialGroupId(legacySocialGroupId)
                 .build();
     }
 
@@ -1102,6 +1279,17 @@ public class SocialHubCircleService {
             throw new IllegalArgumentException("Unsupported capability: " + raw);
         }
         return code;
+    }
+
+    private static String normalizeLegacySource(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("Legacy source system is required");
+        }
+        String source = raw.trim().toUpperCase(Locale.ROOT);
+        if (!Set.of("KITTY_CIRCLE", "SOCIAL_GROUP").contains(source)) {
+            throw new IllegalArgumentException("Unsupported legacy source system: " + raw);
+        }
+        return source;
     }
 
     private static String trimToNull(String value) {

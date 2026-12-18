@@ -16,4 +16,8 @@ public interface JewelleryVendorProfileRepository extends JpaRepository<Jeweller
     Optional<JewelleryVendorProfile> findByIdAndIsActiveTrue(Long id);
 
     boolean existsByUser(AppUser user);
+
+    List<JewelleryVendorProfile> findAllByOrderByCreatedAtDesc();
+
+    List<JewelleryVendorProfile> findByVerificationStatusOrderByCreatedAtDesc(String verificationStatus);
 }

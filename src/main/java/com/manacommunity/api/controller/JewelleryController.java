@@ -62,6 +62,16 @@ public class JewelleryController {
         return ResponseEntity.ok(jewelleryService.registerVendor(user, req));
     }
 
+    @PutMapping("/vendors/me")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<JewelleryDto.VendorResponse> updateMyVendorProfile(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody JewelleryDto.UpdateVendorProfileRequest req) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(jewelleryService.updateMyVendorProfile(user, req));
+    }
+
     /** Public storefront — used by the buyer vendor/[vendorId] screen. */
     @GetMapping("/vendors/{id}")
     @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
@@ -103,6 +113,15 @@ public class JewelleryController {
         return ResponseEntity.noContent().build();
     }
 
+    /** Admin-facing: list all jewellery vendors (optionally filtered by verificationStatus). */
+    @GetMapping("/vendors")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MARKETPLACE_ADMIN', 'VENDOR_MANAGEMENT_ADMIN')")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<List<JewelleryDto.VendorResponse>> getAllVendors(
+            @RequestParam(required = false) String status) {
+        return ResponseEntity.ok(jewelleryService.getAllVendors(status));
+    }
+
     /** Admin-facing: verify and activate a jewellery vendor profile. */
     @PatchMapping("/vendors/{id}/verify")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'MARKETPLACE_ADMIN', 'VENDOR_MANAGEMENT_ADMIN')")
@@ -116,11 +135,22 @@ public class JewelleryController {
 
     // ── Products ──────────────────────────────────────────────────
 
+    @GetMapping("/filters")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<JewelleryDto.CatalogFiltersResponse> getCatalogFilters() {
+        return ResponseEntity.ok(jewelleryService.getCatalogFilters());
+    }
+
     @GetMapping("/products")
     @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
     public ResponseEntity<Page<JewelleryDto.ProductResponse>> getProducts(
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String material,
+            @RequestParam(required = false) String purity,
+            @RequestParam(required = false) String occasion,
+            @RequestParam(required = false) String style,
+            @RequestParam(required = false) java.math.BigDecimal maxPrice,
+            @RequestParam(required = false) String sort,
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) Long vendorId,
@@ -128,11 +158,15 @@ public class JewelleryController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = principal != null ? loggedInUserService.resolve(principal) : null;
         if (vendorId != null && (category == null || category.isBlank()) && (material == null || material.isBlank())
+                && (purity == null || purity.isBlank()) && (occasion == null || occasion.isBlank())
+                && (style == null || style.isBlank())
+                && maxPrice == null && (sort == null || sort.isBlank())
                 && (q == null || q.isBlank()) && (search == null || search.isBlank())) {
             return ResponseEntity.ok(jewelleryService.getVendorProducts(vendorId, pageable, user));
         }
         String effectiveQuery = (q != null && !q.isBlank()) ? q : search;
-        return ResponseEntity.ok(jewelleryService.getProducts(category, material, effectiveQuery, pageable, user));
+        return ResponseEntity.ok(jewelleryService.getProducts(
+                category, material, purity, occasion, style, maxPrice, sort, effectiveQuery, pageable, user));
     }
 
     @GetMapping("/products/featured")
@@ -172,6 +206,17 @@ public class JewelleryController {
         return ResponseEntity.ok(jewelleryService.createProduct(user, req));
     }
 
+    @PutMapping("/products/{id}")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<JewelleryDto.ProductResponse> updateProduct(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id,
+            @Valid @RequestBody JewelleryDto.CreateProductRequest req) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(jewelleryService.updateProduct(user, id, req));
+    }
+
     @PatchMapping("/products/{id}/status")
     @PreAuthorize("isAuthenticated()")
     @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
@@ -181,6 +226,17 @@ public class JewelleryController {
             @RequestBody Map<String, String> body) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(jewelleryService.updateProductStatus(user, id, body.get("status")));
+    }
+
+    @DeleteMapping("/products/{id}")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<Void> deleteProduct(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        AppUser user = loggedInUserService.resolve(principal);
+        jewelleryService.deleteProduct(user, id);
+        return ResponseEntity.noContent().build();
     }
 
     // ── Try-On ────────────────────────────────────────────────────
@@ -328,6 +384,48 @@ public class JewelleryController {
         AppUser user = loggedInUserService.resolve(principal);
         String reason = body != null ? body.get("reason") : null;
         jewelleryService.cancelAppointment(user, id, reason);
+        return ResponseEntity.noContent().build();
+    }
+
+    // ── Enquiries ─────────────────────────────────────────────────
+
+    @PostMapping("/enquiries")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<JewelleryDto.EnquiryResponse> createEnquiry(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody JewelleryDto.CreateEnquiryRequest req) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(jewelleryService.createEnquiry(user, req));
+    }
+
+    @GetMapping("/enquiries")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<List<JewelleryDto.EnquiryResponse>> getMyEnquiries(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(jewelleryService.getMyEnquiries(user));
+    }
+
+    @GetMapping("/vendor/enquiries")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<List<JewelleryDto.EnquiryResponse>> getVendorEnquiries(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(jewelleryService.getVendorEnquiries(user));
+    }
+
+    @PatchMapping("/vendor/enquiries/{id}/status")
+    @PreAuthorize("isAuthenticated()")
+    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    public ResponseEntity<Void> updateEnquiryStatus(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id,
+            @RequestBody Map<String, String> body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        jewelleryService.updateEnquiryStatus(user, id, body.get("status"));
         return ResponseEntity.noContent().build();
     }
 }

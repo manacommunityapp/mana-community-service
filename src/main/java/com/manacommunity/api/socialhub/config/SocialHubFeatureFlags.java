@@ -1,5 +1,8 @@
 package com.manacommunity.api.socialhub.config;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.service.CommunityModuleService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -25,6 +28,11 @@ import java.util.stream.Collectors;
  *   <li>{@code social.hub.capability-read-allowed} - optional comma-separated capability codes;
  *       when omitted, all capabilities are readable once canonical reads are on</li>
  *   <li>{@code social.hub.capability-write-allowed} - optional comma-separated capability codes</li>
+ *   <li>{@code social.hub.compat-read-enabled} (default false) - legacy read endpoints delegate
+ *       to unified hub read models through the legacy ID mapping. Requires canonical reads.</li>
+ *   <li>{@code social.hub.dual-run-enabled} (default false) - legacy read endpoints also run the
+ *       unified projection and log mismatches without changing the legacy response. Requires
+ *       canonical reads.</li>
  * </ul>
  */
 @Component
@@ -33,43 +41,133 @@ public class SocialHubFeatureFlags {
     private final boolean enabled;
     private final boolean canonicalReadEnabled;
     private final boolean canonicalWriteEnabled;
+    private final boolean compatReadEnabled;
+    private final boolean dualRunEnabled;
     private final Set<Long> allowedCommunities;
     private final Set<String> capabilityReadAllowed;
     private final Set<String> capabilityWriteAllowed;
+    private final CommunityModuleService communityModuleService;
 
+    /**
+     * Backward-compatible constructor used by existing unit tests; compatibility
+     * and dual-run switches default to off.
+     */
+    public SocialHubFeatureFlags(
+            boolean enabled,
+            String allowedCommunities,
+            boolean canonicalReadEnabled,
+            boolean canonicalWriteEnabled,
+            String capabilityReadAllowed,
+            String capabilityWriteAllowed
+    ) {
+        this(enabled, allowedCommunities, canonicalReadEnabled, canonicalWriteEnabled, false, false,
+                capabilityReadAllowed, capabilityWriteAllowed, null);
+    }
+
+    /**
+     * Backward-compatible constructor for unit tests verifying compat/dual-run
+     * switches without a Spring {@link CommunityModuleService}.
+     */
+    public SocialHubFeatureFlags(
+            boolean enabled,
+            String allowedCommunities,
+            boolean canonicalReadEnabled,
+            boolean canonicalWriteEnabled,
+            boolean compatReadEnabled,
+            boolean dualRunEnabled,
+            String capabilityReadAllowed,
+            String capabilityWriteAllowed
+    ) {
+        this(enabled, allowedCommunities, canonicalReadEnabled, canonicalWriteEnabled,
+                compatReadEnabled, dualRunEnabled, capabilityReadAllowed, capabilityWriteAllowed, null);
+    }
+
+    @Autowired
     public SocialHubFeatureFlags(
             @Value("${social.hub.enabled:false}") boolean enabled,
             @Value("${social.hub.allowed-communities:}") String allowedCommunities,
             @Value("${social.hub.canonical-read-enabled:false}") boolean canonicalReadEnabled,
             @Value("${social.hub.canonical-write-enabled:false}") boolean canonicalWriteEnabled,
+            @Value("${social.hub.compat-read-enabled:false}") boolean compatReadEnabled,
+            @Value("${social.hub.dual-run-enabled:false}") boolean dualRunEnabled,
             @Value("${social.hub.capability-read-allowed:}") String capabilityReadAllowed,
-            @Value("${social.hub.capability-write-allowed:}") String capabilityWriteAllowed
+            @Value("${social.hub.capability-write-allowed:}") String capabilityWriteAllowed,
+            CommunityModuleService communityModuleService
     ) {
         this.enabled = enabled;
         this.canonicalReadEnabled = canonicalReadEnabled;
         this.canonicalWriteEnabled = canonicalWriteEnabled;
+        this.compatReadEnabled = compatReadEnabled;
+        this.dualRunEnabled = dualRunEnabled;
         this.allowedCommunities = parseLongs(allowedCommunities);
         this.capabilityReadAllowed = parseCapabilities(capabilityReadAllowed);
         this.capabilityWriteAllowed = parseCapabilities(capabilityWriteAllowed);
+        this.communityModuleService = communityModuleService;
     }
 
     public boolean isEnabled() {
         return enabled;
     }
 
+    private boolean isAdminHubModuleEnabled(Long communityId) {
+        return communityId != null
+                && communityModuleService != null
+                && communityModuleService.isModuleEnabled(communityId, ModuleConstants.MODULE_SOCIAL_CIRCLES);
+    }
+
     public boolean isCommunityEnabled(Long communityId) {
-        if (!enabled || communityId == null) {
+        if (communityId == null) {
+            return false;
+        }
+        if (communityModuleService != null) {
+            if (!isAdminHubModuleEnabled(communityId)) {
+                return false;
+            }
+            return allowedCommunities.isEmpty() || allowedCommunities.contains(communityId);
+        }
+        if (!enabled) {
             return false;
         }
         return allowedCommunities.isEmpty() || allowedCommunities.contains(communityId);
     }
 
     public boolean isReadEnabled(Long communityId) {
+        if (communityModuleService != null) {
+            return isCommunityEnabled(communityId);
+        }
         return canonicalReadEnabled && isCommunityEnabled(communityId);
     }
 
     public boolean isWriteEnabled(Long communityId) {
+        if (communityModuleService != null) {
+            return isCommunityEnabled(communityId);
+        }
         return canonicalWriteEnabled && isCommunityEnabled(communityId);
+    }
+
+    /**
+     * Legacy read compatibility facade is only active for communities that are
+     * already allowed to read the canonical Social Hub model.
+     */
+    public boolean isCompatReadEnabled(Long communityId) {
+        return compatReadEnabled && isReadEnabled(communityId);
+    }
+
+    /**
+     * Dual-run comparisons are only active where canonical reads are enabled so
+     * the unified projection can be evaluated safely without changing legacy
+     * responses.
+     */
+    public boolean isDualRunEnabled(Long communityId) {
+        return dualRunEnabled && isReadEnabled(communityId);
+    }
+
+    public boolean isCompatReadSwitchOn() {
+        return compatReadEnabled;
+    }
+
+    public boolean isDualRunSwitchOn() {
+        return dualRunEnabled;
     }
 
     public void assertReadAllowed(Long communityId) {

@@ -1,10 +1,13 @@
 package com.manacommunity.api.socialhub.config;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.service.CommunityModuleService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.server.ResponseStatusException;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 @DisplayName("Social Hub Feature Flags Test Suite")
 class SocialHubFeatureFlagsTest {
@@ -69,5 +72,62 @@ class SocialHubFeatureFlagsTest {
 
         assertTrue(flags.isCapabilityReadEnabled(1L, "CHAT"));
         assertTrue(flags.isCapabilityWriteEnabled(1L, "EXPENSES"));
+    }
+
+    @Test
+    @DisplayName("Compatibility and dual-run switches default off")
+    void compatAndDualRunDefaultOff() {
+        SocialHubFeatureFlags flags = new SocialHubFeatureFlags(
+                true, "", true, true, false, false, "", "");
+
+        assertTrue(flags.isReadEnabled(1L));
+        assertFalse(flags.isCompatReadEnabled(1L));
+        assertFalse(flags.isDualRunEnabled(1L));
+        assertFalse(flags.isCompatReadSwitchOn());
+        assertFalse(flags.isDualRunSwitchOn());
+    }
+
+    @Test
+    @DisplayName("Compatibility and dual-run require canonical reads and community allowlist")
+    void compatAndDualRunRequireCanonicalReadsAndAllowlist() {
+        SocialHubFeatureFlags flags = new SocialHubFeatureFlags(
+                true, "10", true, false, true, true, "", "");
+
+        assertTrue(flags.isCompatReadEnabled(10L));
+        assertTrue(flags.isDualRunEnabled(10L));
+        assertFalse(flags.isCompatReadEnabled(20L));
+        assertFalse(flags.isDualRunEnabled(20L));
+
+        SocialHubFeatureFlags masterOff = new SocialHubFeatureFlags(
+                false, "10", true, false, true, true, "", "");
+        assertFalse(masterOff.isCompatReadEnabled(10L));
+        assertFalse(masterOff.isDualRunEnabled(10L));
+
+        SocialHubFeatureFlags readOff = new SocialHubFeatureFlags(
+                true, "10", false, false, true, true, "", "");
+        assertFalse(readOff.isCompatReadEnabled(10L));
+        assertFalse(readOff.isDualRunEnabled(10L));
+    }
+
+    @Test
+    @DisplayName("Admin Hub module enablement controls Social Hub availability per community")
+    void adminHubModuleEnablementDrivesSocialHub() {
+        CommunityModuleService moduleService = mock(CommunityModuleService.class);
+        when(moduleService.isModuleEnabled(10L, ModuleConstants.MODULE_SOCIAL_CIRCLES)).thenReturn(true);
+        when(moduleService.isModuleEnabled(20L, ModuleConstants.MODULE_SOCIAL_CIRCLES)).thenReturn(false);
+
+        SocialHubFeatureFlags flags = new SocialHubFeatureFlags(
+                false, "", false, false, false, false, "", "", moduleService);
+
+        assertTrue(flags.isCommunityEnabled(10L));
+        assertTrue(flags.isReadEnabled(10L));
+        assertTrue(flags.isWriteEnabled(10L));
+        assertTrue(flags.isCapabilityReadEnabled(10L, "KITTY_LEDGER"));
+
+        assertFalse(flags.isCommunityEnabled(20L));
+        assertFalse(flags.isReadEnabled(20L));
+        assertFalse(flags.isWriteEnabled(20L));
+        assertThrows(ResponseStatusException.class, () -> flags.assertReadAllowed(20L));
+        assertThrows(ResponseStatusException.class, () -> flags.assertWriteAllowed(20L));
     }
 }

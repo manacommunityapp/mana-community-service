@@ -46,6 +46,15 @@ public class SocialHubController {
         return user.getCommunity().getId();
     }
 
+    @GetMapping("/hub/bootstrap")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<HubBootstrapResponse> getHubBootstrap(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = currentUser(principal);
+        return ResponseEntity.ok(circleService.getHubBootstrap(user));
+    }
+
     @PostMapping("/circles")
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CircleResponse> createCircle(
@@ -139,6 +148,17 @@ public class SocialHubController {
         AppUser user = currentUser(principal);
         featureFlags.assertWriteAllowed(communityId(user));
         return ResponseEntity.ok(circleService.updateCapabilities(circleId, user, request));
+    }
+
+    @PostMapping("/circles/{circleId}/provision-modules")
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
+    public ResponseEntity<CircleResponse> provisionModules(
+            @PathVariable Long circleId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        AppUser user = currentUser(principal);
+        featureFlags.assertWriteAllowed(communityId(user));
+        return ResponseEntity.ok(circleService.provisionModules(circleId, user));
     }
 
     @GetMapping("/circles/{circleId}/members")

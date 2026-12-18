@@ -1,5 +1,6 @@
 package com.manacommunity.api.socialhub.service;
 
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.socialhub.config.SocialHubFeatureFlags;
 import com.manacommunity.api.socialhub.dto.SocialHubDtos.*;
@@ -17,6 +18,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
@@ -41,6 +46,7 @@ class SocialHubCircleServiceTest {
     @Mock private SocialCircleCapabilityRepository capabilityRepository;
     @Mock private SocialCircleInvitationRepository invitationRepository;
     @Mock private SocialCircleJoinRequestRepository joinRequestRepository;
+    @Mock private SocialCircleLegacyMapRepository legacyMapRepository;
     @Mock private AppUserRepository userRepository;
     @Mock private KittyPartyCycleRepository kittyCycleRepository;
 
@@ -62,7 +68,7 @@ class SocialHubCircleServiceTest {
                 circleRepository, memberRepository, capabilityRepository);
         service = new SocialHubCircleService(
                 circleRepository, memberRepository, capabilityRepository,
-                invitationRepository, joinRequestRepository,
+                invitationRepository, joinRequestRepository, legacyMapRepository,
                 authorizationService, featureFlags, userRepository, kittyCycleRepository);
 
         community = new Community();
@@ -177,6 +183,66 @@ class SocialHubCircleServiceTest {
         assertFalse(response.getIsMember());
         assertNull(response.getCurrentUserRole());
         assertEquals("COMMUNITY_PUBLIC", response.getPrivacyType());
+    }
+
+    @Test
+    @DisplayName("Hub bootstrap exposes rollout flags and readable/writable capabilities")
+    void getHubBootstrap_exposesFlagsAndCapabilities() {
+        HubBootstrapResponse bootstrap = service.getHubBootstrap(owner);
+
+        assertTrue(bootstrap.getEnabled());
+        assertTrue(bootstrap.getReadEnabled());
+        assertTrue(bootstrap.getWriteEnabled());
+        assertEquals(10L, bootstrap.getCommunityId());
+        assertEquals("/api/v1/social", bootstrap.getCanonicalBasePath());
+        assertEquals(9, bootstrap.getSupportedCapabilities().size());
+        assertTrue(bootstrap.getReadableCapabilities().contains("KITTY_LEDGER"));
+        assertTrue(bootstrap.getWritableCapabilities().contains("KITTY_LEDGER"));
+        assertTrue(bootstrap.getLegacyFallbackAvailable());
+    }
+
+    @Test
+    @DisplayName("Hub bootstrap reports disabled state for a community outside the allowlist")
+    void getHubBootstrap_reportsDisabledForCommunityOutsideAllowlist() {
+        SocialHubFeatureFlags scoped = new SocialHubFeatureFlags(true, "20", true, true, "", "");
+        SocialHubAuthorizationService scopedAuth = new SocialHubAuthorizationService(
+                circleRepository, memberRepository, capabilityRepository);
+        SocialHubCircleService scopedService = new SocialHubCircleService(
+                circleRepository, memberRepository, capabilityRepository,
+                invitationRepository, joinRequestRepository, legacyMapRepository,
+                scopedAuth, scoped, userRepository, kittyCycleRepository);
+
+        HubBootstrapResponse bootstrap = scopedService.getHubBootstrap(owner);
+
+        assertFalse(bootstrap.getEnabled());
+        assertFalse(bootstrap.getReadEnabled());
+        assertFalse(bootstrap.getWriteEnabled());
+        assertTrue(bootstrap.getReadableCapabilities().isEmpty());
+        assertTrue(bootstrap.getWritableCapabilities().isEmpty());
+    }
+
+    @Test
+    @DisplayName("Circle responses expose the legacy source so clients can deep-link to existing screens")
+    void getCircleDetails_includesLegacySourceReference() {
+        circle.setPrivacyType("COMMUNITY_PUBLIC");
+        when(circleRepository.findByIdAndDeletedAtIsNull(100L)).thenReturn(Optional.of(circle));
+        when(memberRepository.findByCircleIdAndUser_Id(100L, 3L)).thenReturn(Optional.empty());
+        when(capabilityRepository.findByCircleId(100L)).thenReturn(List.of());
+        when(memberRepository.countByCircleIdAndStatus(100L, "ACTIVE")).thenReturn(2L);
+        when(memberRepository.countByCircleIdAndStatusAndIsExternalTrue(100L, "ACTIVE")).thenReturn(0L);
+        when(legacyMapRepository.findByCircleId(100L)).thenReturn(List.of(
+                SocialCircleLegacyMap.builder()
+                        .sourceSystem("KITTY_CIRCLE")
+                        .sourceId(77L)
+                        .circleId(100L)
+                        .migratedAt(OffsetDateTime.now())
+                        .migrationBatch("test")
+                        .build()));
+
+        CircleResponse response = service.getCircleDetails(100L, outsider);
+
+        assertEquals("KITTY_CIRCLE", response.getLegacySourceSystem());
+        assertEquals(77L, response.getLegacySourceId());
     }
 
     @Test
@@ -430,7 +496,7 @@ class SocialHubCircleServiceTest {
                 circleRepository, memberRepository, capabilityRepository);
         SocialHubCircleService scopedService = new SocialHubCircleService(
                 circleRepository, memberRepository, capabilityRepository,
-                invitationRepository, joinRequestRepository,
+                invitationRepository, joinRequestRepository, legacyMapRepository,
                 scopedAuth, scoped, userRepository, kittyCycleRepository);
 
         when(circleRepository.findByIdAndDeletedAtIsNull(100L)).thenReturn(Optional.of(circle));
@@ -441,6 +507,113 @@ class SocialHubCircleServiceTest {
                 org.springframework.web.server.ResponseStatusException.class,
                 () -> scopedService.getCircleDetails(100L, owner));
         assertEquals(404, ex.getStatusCode().value());
+    }
+
+    @Test
+    @DisplayName("Compatibility my-circles query filters by legacy source and viewer community")
+    void getMyCirclesByLegacySource_usesSourceAndCommunityScope() {
+        Pageable pageable = PageRequest.of(0, 20);
+        SocialCircleLegacyMap map = SocialCircleLegacyMap.builder()
+                .sourceSystem("KITTY_CIRCLE").sourceId(77L).circleId(100L)
+                .migratedAt(OffsetDateTime.now()).migrationBatch("TEST").build();
+        when(circleRepository.findMyCirclesByLegacySource(1L, 10L, "KITTY_CIRCLE", pageable))
+                .thenReturn(new PageImpl<>(List.of(circle), pageable, 1));
+        when(memberRepository.findByCircleIdAndUser_Id(100L, 1L))
+                .thenReturn(Optional.of(member(100L, owner, "OWNER", "ACTIVE")));
+        when(capabilityRepository.findByCircleId(100L)).thenReturn(List.of());
+        when(memberRepository.countByCircleIdAndStatus(100L, "ACTIVE")).thenReturn(1L);
+        when(memberRepository.countByCircleIdAndStatusAndIsExternalTrue(100L, "ACTIVE")).thenReturn(0L);
+        when(legacyMapRepository.findByCircleId(100L)).thenReturn(List.of(map));
+
+        Page<CircleResponse> response = service.getMyCirclesByLegacySource(owner, "kitty_circle", pageable);
+
+        assertEquals(1, response.getTotalElements());
+        assertEquals(100L, response.getContent().get(0).getId());
+        assertEquals(77L, response.getContent().get(0).getLegacySourceId());
+        assertEquals("KITTY_CIRCLE", response.getContent().get(0).getLegacySourceSystem());
+        verify(circleRepository).findMyCirclesByLegacySource(1L, 10L, "KITTY_CIRCLE", pageable);
+    }
+
+    @Test
+    @DisplayName("Compatibility discover query normalizes source/category and scopes to viewer community")
+    void discoverCirclesByLegacySource_usesSourceCategoryAndCommunityScope() {
+        Pageable pageable = PageRequest.of(0, 20);
+        circle.setPrivacyType("COMMUNITY_PUBLIC");
+        SocialCircleLegacyMap map = SocialCircleLegacyMap.builder()
+                .sourceSystem("SOCIAL_GROUP").sourceId(55L).circleId(100L)
+                .migratedAt(OffsetDateTime.now()).migrationBatch("TEST").build();
+        when(circleRepository.discoverByLegacySource("SOCIAL_GROUP", 10L, 1L, "INTEREST", pageable))
+                .thenReturn(new PageImpl<>(List.of(circle), pageable, 1));
+        when(memberRepository.findByCircleIdAndUser_Id(100L, 1L))
+                .thenReturn(Optional.of(member(100L, owner, "OWNER", "ACTIVE")));
+        when(capabilityRepository.findByCircleId(100L)).thenReturn(List.of());
+        when(memberRepository.countByCircleIdAndStatus(100L, "ACTIVE")).thenReturn(1L);
+        when(memberRepository.countByCircleIdAndStatusAndIsExternalTrue(100L, "ACTIVE")).thenReturn(0L);
+        when(legacyMapRepository.findByCircleId(100L)).thenReturn(List.of(map));
+
+        Page<CircleResponse> response = service.discoverCirclesByLegacySource(
+                owner, "social_group", " interest ", pageable);
+
+        assertEquals(100L, response.getContent().get(0).getId());
+        assertEquals(55L, response.getContent().get(0).getLegacySourceId());
+        verify(circleRepository).discoverByLegacySource("SOCIAL_GROUP", 10L, 1L, "INTEREST", pageable);
+    }
+
+    @Test
+    @DisplayName("Compatibility detail lookup resolves legacy source mapping and enforces privacy")
+    void getCircleDetailsByLegacySource_resolvesMappingAndEnforcesPrivacy() {
+        SocialCircleLegacyMap map = SocialCircleLegacyMap.builder()
+                .sourceSystem("KITTY_CIRCLE").sourceId(77L).circleId(100L)
+                .migratedAt(OffsetDateTime.now()).migrationBatch("TEST").build();
+        when(legacyMapRepository.findBySourceSystemAndSourceId("KITTY_CIRCLE", 77L))
+                .thenReturn(Optional.of(map));
+        when(circleRepository.findByIdAndDeletedAtIsNull(100L)).thenReturn(Optional.of(circle));
+        when(memberRepository.findByCircleIdAndUser_Id(100L, 1L))
+                .thenReturn(Optional.of(member(100L, owner, "OWNER", "ACTIVE")));
+        when(capabilityRepository.findByCircleId(100L)).thenReturn(List.of());
+        when(memberRepository.countByCircleIdAndStatus(100L, "ACTIVE")).thenReturn(1L);
+        when(memberRepository.countByCircleIdAndStatusAndIsExternalTrue(100L, "ACTIVE")).thenReturn(0L);
+        when(legacyMapRepository.findByCircleId(100L)).thenReturn(List.of(map));
+
+        CircleResponse response = service.getCircleDetailsByLegacySource(owner, "kitty_circle", 77L);
+
+        assertEquals(100L, response.getId());
+        assertEquals(77L, response.getLegacySourceId());
+        assertEquals("KITTY_CIRCLE", response.getLegacySourceSystem());
+    }
+
+    @Test
+    @DisplayName("Compatibility detail lookup denies private circle to non-member through mapping")
+    void getCircleDetailsByLegacySource_deniesPrivateNonMember() {
+        SocialCircleLegacyMap map = SocialCircleLegacyMap.builder()
+                .sourceSystem("KITTY_CIRCLE").sourceId(77L).circleId(100L)
+                .migratedAt(OffsetDateTime.now()).migrationBatch("TEST").build();
+        when(legacyMapRepository.findBySourceSystemAndSourceId("KITTY_CIRCLE", 77L))
+                .thenReturn(Optional.of(map));
+        when(circleRepository.findByIdAndDeletedAtIsNull(100L)).thenReturn(Optional.of(circle));
+        when(memberRepository.findByCircleIdAndUser_Id(100L, 3L)).thenReturn(Optional.empty());
+
+        assertThrows(SecurityException.class,
+                () -> service.getCircleDetailsByLegacySource(outsider, "KITTY_CIRCLE", 77L));
+    }
+
+    @Test
+    @DisplayName("Compatibility detail lookup fails closed when no legacy mapping exists")
+    void getCircleDetailsByLegacySource_missingMappingNotFound() {
+        when(legacyMapRepository.findBySourceSystemAndSourceId("SOCIAL_GROUP", 88L))
+                .thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> service.getCircleDetailsByLegacySource(owner, "SOCIAL_GROUP", 88L));
+    }
+
+    @Test
+    @DisplayName("Legacy source resolution rejects unsupported source systems")
+    void resolveLegacyCircleId_rejectsUnsupportedSource() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.resolveLegacyCircleId("UNKNOWN_SOURCE", 1L));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.resolveLegacyCircleId("KITTY_CIRCLE", null));
     }
 
     private static boolean capabilityEnabled(CircleResponse response, String code) {

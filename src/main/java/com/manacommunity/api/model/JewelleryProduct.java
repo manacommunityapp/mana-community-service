@@ -72,6 +72,20 @@ public class JewelleryProduct {
     @Column(name = "total_price", nullable = false, precision = 12, scale = 2)
     private BigDecimal totalPrice;
 
+    @Column(name = "price_type", nullable = false, length = 20)
+    @Builder.Default
+    private String priceType = "FIXED";
+
+    @Column(name = "occasion", length = 40)
+    private String occasion;
+
+    @Column(name = "style", length = 40)
+    private String style;
+
+    @Column(name = "made_to_order", nullable = false)
+    @Builder.Default
+    private Boolean madeToOrder = false;
+
     @Column(name = "gst_percent", precision = 4, scale = 2)
     private BigDecimal gstPercent;
 

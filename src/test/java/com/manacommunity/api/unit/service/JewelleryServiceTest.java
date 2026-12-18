@@ -40,6 +40,7 @@ class JewelleryServiceTest {
     @Mock private JewelleryPhotoJobRepository photoJobRepo;
     @Mock private JewelleryWishlistRepository wishlistRepo;
     @Mock private JewelleryAppointmentRepository appointmentRepo;
+    @Mock private JewelleryEnquiryRepository enquiryRepo;
     @Mock private MediaUrlService mediaUrlService;
 
     @InjectMocks
@@ -300,5 +301,240 @@ class JewelleryServiceTest {
         assertThat(withAttrs.get(0).productId()).isEqualTo(2L);
         assertThat(withAttrs.get(0).score()).isEqualTo(1.0);
         assertThat(withAttrs.get(0).reason()).isEqualTo("Suits your proportions");
+    }
+
+    @Test
+    @DisplayName("createProduct forces DRAFT status when vendor is not yet verified and toVendorResponse exposes bisHallmarkLicense")
+    void unverifiedVendorProductForcedDraftAndLicenseMapped() {
+        JewelleryVendorProfile pendingVendor = JewelleryVendorProfile.builder()
+                .id(12L)
+                .user(user)
+                .shopName("Pending Studio")
+                .ownerName("Meera")
+                .phoneNumber("9876543211")
+                .address("Indiranagar")
+                .bisHallmarkLicense("HM-KA-55112")
+                .verificationStatus("PENDING")
+                .isActive(false)
+                .build();
+
+        when(vendorRepo.findByUser(user)).thenReturn(Optional.of(pendingVendor));
+        when(productRepo.save(any(JewelleryProduct.class))).thenAnswer(inv -> {
+            JewelleryProduct p = inv.getArgument(0);
+            p.setId(303L);
+            return p;
+        });
+        when(assetRepo.findByProductAndAssetTypeAndApprovalStatus(any(), any(), any())).thenReturn(List.of());
+        when(vendorRepo.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(pendingVendor));
+
+        JewelleryDto.CreateProductRequest req = new JewelleryDto.CreateProductRequest();
+        req.setName("Silver Anklet");
+        req.setCategory("OTHER");
+        req.setMaterial("SILVER");
+        req.setTotalPrice(new BigDecimal("4500"));
+        req.setStockQuantity(2);
+        req.setStatus("ACTIVE");
+
+        JewelleryDto.ProductResponse created = jewelleryService.createProduct(user, req);
+        assertThat(created.getStatus()).isEqualTo("DRAFT");
+
+        List<JewelleryDto.VendorResponse> adminList = jewelleryService.getAllVendors(null);
+        assertThat(adminList).hasSize(1);
+        assertThat(adminList.get(0).getBisHallmarkLicense()).isEqualTo("HM-KA-55112");
+        assertThat(adminList.get(0).getVerificationStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    @DisplayName("createEnquiry persists enquiry with reference and returns vendor phone for WhatsApp")
+    void createEnquiry_savesWithReferenceAndVendorPhone() {
+        when(productRepo.findByIdAndStatus(101L, "ACTIVE")).thenReturn(Optional.of(product));
+        when(enquiryRepo.save(any(JewelleryEnquiry.class))).thenAnswer(inv -> {
+            JewelleryEnquiry e = inv.getArgument(0);
+            e.setId(501L);
+            return e;
+        });
+
+        user.setFullName("Priya Nair");
+        user.setPhone("9876543219");
+        JewelleryDto.CreateEnquiryRequest req = new JewelleryDto.CreateEnquiryRequest(
+                101L, null, null, "Is custom length available?", "WHATSAPP");
+
+        JewelleryDto.EnquiryResponse res = jewelleryService.createEnquiry(user, req);
+
+        assertThat(res.getId()).isEqualTo(501L);
+        assertThat(res.getEnquiryRef()).startsWith("JWL-ENQ-");
+        assertThat(res.getProductSku()).isEqualTo("JWL-5-101");
+        assertThat(res.getVendorPhone()).isEqualTo("9876543210");
+        assertThat(res.getCustomerName()).isEqualTo("Priya Nair");
+        assertThat(res.getStatus()).isEqualTo("OPEN");
+    }
+
+    @Test
+    @DisplayName("getProducts filters by purity, maxPrice, and sorts price_asc")
+    void getProducts_filtersByPurityMaxPriceAndSorts() {
+        JewelleryProduct p2 = JewelleryProduct.builder()
+                .id(102L)
+                .vendor(vendor)
+                .sku("JWL-5-102")
+                .name("22K Daily Pendant")
+                .category("PENDANT")
+                .material("GOLD")
+                .purity("22K (916)")
+                .totalPrice(new BigDecimal("35000"))
+                .stockQuantity(4)
+                .status("ACTIVE")
+                .build();
+        JewelleryProduct p3 = JewelleryProduct.builder()
+                .id(103L)
+                .vendor(vendor)
+                .sku("JWL-5-103")
+                .name("18K Diamond Ring")
+                .category("RING")
+                .material("DIAMOND")
+                .purity("18K")
+                .totalPrice(new BigDecimal("75000"))
+                .stockQuantity(2)
+                .status("ACTIVE")
+                .build();
+
+        when(productRepo.findByStatusOrderByCreatedAtDesc("ACTIVE", Pageable.unpaged()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(product, p2, p3)));
+
+        Page<JewelleryDto.ProductResponse> result = jewelleryService.getProducts(
+                null, null, "22K", null, new BigDecimal("150000"), "price_asc", null, PageRequest.of(0, 10), user);
+
+        assertThat(result.getContent()).hasSize(2);
+        assertThat(result.getContent().get(0).getId()).isEqualTo(102L);
+        assertThat(result.getContent().get(1).getId()).isEqualTo(101L);
+    }
+
+    @Test
+    @DisplayName("updateProduct updates fields, price breakdown, and fit attributes for owning vendor")
+    void updateProduct_updatesOwnerProduct() {
+        when(productRepo.findById(101L)).thenReturn(Optional.of(product));
+        when(productRepo.save(any(JewelleryProduct.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(assetRepo.findByProductAndAssetTypeAndApprovalStatus(any(), any(), any())).thenReturn(List.of());
+
+        JewelleryDto.CreateProductRequest req = new JewelleryDto.CreateProductRequest();
+        req.setName("Mahalakshmi Temple Haar Pro");
+        req.setCategory("NECKLACE");
+        req.setMaterial("GOLD");
+        req.setPurity("22K (916)");
+        req.setNetWeightG(new BigDecimal("44.50"));
+        req.setGoldRatePerGram(new BigDecimal("7480"));
+        req.setMakingCharges(new BigDecimal("21000"));
+        req.setGstPercent(new BigDecimal("3.0"));
+        req.setTotalPrice(new BigDecimal("364000"));
+        req.setPriceType("ESTIMATED");
+        req.setStockQuantity(3);
+
+        JewelleryDto.ProductResponse updated = jewelleryService.updateProduct(user, 101L, req);
+
+        assertThat(updated.getName()).isEqualTo("Mahalakshmi Temple Haar Pro");
+        assertThat(updated.getPriceType()).isEqualTo("ESTIMATED");
+        assertThat(updated.getTotalPrice()).isEqualByComparingTo("364000");
+        assertThat(updated.getStockQuantity()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("updateMyVendorProfile updates open hours and resets REJECTED status to PENDING")
+    void updateMyVendorProfile_resetsRejectedToPending() {
+        vendor.setVerificationStatus("REJECTED");
+        vendor.setIsActive(false);
+        when(vendorRepo.findByUser(user)).thenReturn(Optional.of(vendor));
+        when(vendorRepo.save(any(JewelleryVendorProfile.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        JewelleryDto.UpdateVendorProfileRequest req = new JewelleryDto.UpdateVendorProfileRequest(
+                "Mana Heritage Jewels",
+                "Rajeshwar",
+                "9876543210",
+                "shop@manajewels.in",
+                "Jubilee Hills Rd 36",
+                "10:30 AM - 8:30 PM",
+                "Hyderabad",
+                "Temple Gold, Polki",
+                "36ABCDE1234F1Z5",
+                null,
+                "HM-TG-9921"
+        );
+
+        JewelleryDto.VendorResponse res = jewelleryService.updateMyVendorProfile(user, req);
+
+        assertThat(res.getOpenHours()).isEqualTo("10:30 AM - 8:30 PM");
+        assertThat(res.getVerificationStatus()).isEqualTo("PENDING");
+        assertThat(res.getIsVerified()).isFalse();
+    }
+
+    @Test
+    @DisplayName("getCatalogFilters returns dynamic counts strictly from active verified published products including made-to-order")
+    void getCatalogFilters_aggregatesOnlyPublishedActiveProducts() {
+        JewelleryVendorProfile inactiveVendor = JewelleryVendorProfile.builder()
+                .id(8L).shopName("Suspended Store").verificationStatus("REJECTED").isActive(false).build();
+
+        JewelleryProduct panchalohaNecklace = JewelleryProduct.builder()
+                .id(201L).vendor(vendor).name("Panchaloham Temple Haar")
+                .category("NECKLACE").material("PANCHALOHA").style("TEMPLE")
+                .madeToOrder(true).stockQuantity(0).status("ACTIVE").totalPrice(new BigDecimal("4500")).build();
+        JewelleryProduct goldPlatedEarrings = JewelleryProduct.builder()
+                .id(202L).vendor(vendor).name("1G Gold Plated Jhumkas")
+                .category("EARRINGS").material("GOLD_PLATED").style("ANTIQUE")
+                .madeToOrder(false).stockQuantity(5).status("ACTIVE").totalPrice(new BigDecimal("1800")).build();
+        JewelleryProduct draftPlatinumRing = JewelleryProduct.builder()
+                .id(203L).vendor(vendor).name("Draft Platinum Ring")
+                .category("RING").material("PLATINUM").style("MINIMALIST")
+                .stockQuantity(3).status("DRAFT").totalPrice(new BigDecimal("65000")).build();
+        JewelleryProduct archivedSilverBangle = JewelleryProduct.builder()
+                .id(204L).vendor(vendor).name("Archived Silver Bangle")
+                .category("BANGLE").material("SILVER").style("NAKSHI")
+                .stockQuantity(2).status("ARCHIVED").totalPrice(new BigDecimal("9500")).build();
+        JewelleryProduct suspendedVendorDiamond = JewelleryProduct.builder()
+                .id(205L).vendor(inactiveVendor).name("Hidden Diamond Pendant")
+                .category("PENDANT").material("DIAMOND").style("VICTORIAN")
+                .stockQuantity(2).status("ACTIVE").totalPrice(new BigDecimal("85000")).build();
+
+        when(productRepo.findPublishedByActiveVendors()).thenReturn(List.of(
+                panchalohaNecklace, goldPlatedEarrings, draftPlatinumRing, archivedSilverBangle, suspendedVendorDiamond));
+
+        JewelleryDto.CatalogFiltersResponse filters = jewelleryService.getCatalogFilters();
+
+        assertThat(filters.getTotalProducts()).isEqualTo(2L);
+        assertThat(filters.getMaterials()).extracting(JewelleryDto.FilterOption::getId)
+                .containsExactly("PANCHALOHA", "GOLD_PLATED");
+        assertThat(filters.getCategories()).extracting(JewelleryDto.FilterOption::getId)
+                .containsExactly("NECKLACE", "EARRINGS");
+        assertThat(filters.getStyles()).extracting(JewelleryDto.FilterOption::getId)
+                .containsExactly("ANTIQUE", "TEMPLE");
+    }
+
+    @Test
+    @DisplayName("createProduct normalizes standardized aliases and deleteProduct soft-deletes SKU")
+    void createProduct_normalizesTaxonomyAliasesAndDeleteSoftDeletes() {
+        when(vendorRepo.findByUser(user)).thenReturn(Optional.of(vendor));
+        when(productRepo.save(any(JewelleryProduct.class))).thenAnswer(inv -> {
+            JewelleryProduct p = inv.getArgument(0);
+            if (p.getId() == null) p.setId(501L);
+            return p;
+        });
+        when(assetRepo.findByProductAndAssetTypeAndApprovalStatus(any(), any(), any())).thenReturn(List.of());
+
+        JewelleryDto.CreateProductRequest req = new JewelleryDto.CreateProductRequest();
+        req.setName("Panchaloha Lakshmi Necklace");
+        req.setCategory("necklaces");
+        req.setMaterial("gold-plated");
+        req.setStyle("nakshi");
+        req.setMadeToOrder(true);
+        req.setTotalPrice(new BigDecimal("3200"));
+        req.setStockQuantity(0);
+
+        JewelleryDto.ProductResponse created = jewelleryService.createProduct(user, req);
+        assertThat(created.getCategory()).isEqualTo("NECKLACE");
+        assertThat(created.getMaterial()).isEqualTo("GOLD_PLATED");
+        assertThat(created.getStyle()).isEqualTo("NAKSHI");
+        assertThat(created.getMadeToOrder()).isTrue();
+        assertThat(created.getStatus()).isEqualTo("ACTIVE");
+
+        when(productRepo.findById(101L)).thenReturn(Optional.of(product));
+        jewelleryService.deleteProduct(user, 101L);
+        assertThat(product.getStatus()).isEqualTo("DELETED");
     }
 }

@@ -1,4 +1,4 @@
--- U706: Rollback for V706__social_hub_foundation.sql
+-- U708: Rollback for V708__social_hub_foundation.sql
 -- Safe only before unified hub writes are approved/live, or after exporting
 -- unified-only rows. Legacy tables are never touched by this rollback.
 

@@ -4,7 +4,10 @@ import com.manacommunity.api.constants.ModuleConstants;
 import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.social.entity.*;
 import com.manacommunity.api.social.service.SocialGroupService;
+import com.manacommunity.api.socialhub.service.SocialHubCompatibilityFacade;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -27,6 +30,8 @@ import java.util.Map;
 public class SocialGroupController {
 
     private final SocialGroupService service;
+    private final LoggedInUserService loggedInUserService;
+    private final SocialHubCompatibilityFacade compatibilityFacade;
 
     private Long requireUserId(UserPrincipal principal) {
         if (principal == null || principal.getId() == null) {
@@ -71,11 +76,16 @@ public class SocialGroupController {
             @RequestParam(defaultValue = "50") int size) {
         Long resolvedCommunityId = resolveCommunityId(principal, communityId);
         Long currentUserId = requireUserId(principal);
-        Page<SocialGroup> result = service.getGroupsByCommunity(
-                resolvedCommunityId,
+        AppUser viewer = loggedInUserService.resolve(principal);
+        PageRequest pageRequest = PageRequest.of(
+                Math.max(0, page),
+                Math.min(Math.max(1, size), 100),
+                Sort.by("createdAt").descending());
+        Page<SocialGroup> result = compatibilityFacade.getSocialGroups(
+                viewer,
                 type,
-                PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100), Sort.by("createdAt").descending()),
-                currentUserId);
+                pageRequest,
+                () -> service.getGroupsByCommunity(resolvedCommunityId, type, pageRequest, currentUserId));
         return ResponseEntity.ok(result.getContent());
     }
 
@@ -104,7 +114,9 @@ public class SocialGroupController {
     public ResponseEntity<List<SocialGroup>> myGroups(
             @AuthenticationPrincipal UserPrincipal principal) {
         Long resolvedUserId = requireUserId(principal);
-        return ResponseEntity.ok(service.getMyGroups(resolvedUserId));
+        AppUser viewer = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(compatibilityFacade.getMySocialGroups(
+                viewer, () -> service.getMyGroups(resolvedUserId)));
     }
 
     @GetMapping({"/{id}", "/groups/{id}"})
@@ -113,7 +125,9 @@ public class SocialGroupController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long currentUserId = requireUserId(principal);
-        return ResponseEntity.ok(service.getGroupById(id, currentUserId));
+        AppUser viewer = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(compatibilityFacade.getSocialGroupDetails(
+                viewer, id, () -> service.getGroupById(id, currentUserId)));
     }
 
     @PostMapping({"/{id}/join", "/groups/{id}/join"})

@@ -4,6 +4,7 @@ import com.manacommunity.api.constants.ModuleConstants;
 import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyCircleDtos.*;
 import com.manacommunity.api.socialcircle.service.KittyPartyCircleService;
+import com.manacommunity.api.socialhub.service.SocialHubCompatibilityFacade;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -27,6 +28,7 @@ public class KittyPartyCircleController {
 
     private final KittyPartyCircleService circleService;
     private final LoggedInUserService loggedInUserService;
+    private final SocialHubCompatibilityFacade compatibilityFacade;
 
     @PostMapping
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
@@ -46,7 +48,8 @@ public class KittyPartyCircleController {
             @PageableDefault(size = 20) Pageable pageable
     ) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(circleService.getCirclesForUser(user.getId(), pageable));
+        return ResponseEntity.ok(compatibilityFacade.getKittyMyCircles(
+                user, pageable, () -> circleService.getCirclesForUser(user.getId(), pageable)));
     }
 
     @GetMapping("/discover")
@@ -60,7 +63,10 @@ public class KittyPartyCircleController {
         if (user.getCommunity() == null || user.getCommunity().getId() == null) {
             throw new IllegalStateException("User does not belong to an active community");
         }
-        return ResponseEntity.ok(circleService.discoverCircles(user.getCommunity().getId(), categoryCode, pageable));
+        Long communityId = user.getCommunity().getId();
+        return ResponseEntity.ok(compatibilityFacade.discoverKittyCircles(
+                user, categoryCode, pageable,
+                () -> circleService.discoverCircles(communityId, categoryCode, pageable)));
     }
 
     @GetMapping("/{circleId}")
@@ -70,7 +76,8 @@ public class KittyPartyCircleController {
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(circleService.getCircleDetails(circleId, user));
+        return ResponseEntity.ok(compatibilityFacade.getKittyCircleDetails(
+                user, circleId, () -> circleService.getCircleDetails(circleId, user)));
     }
 
     @GetMapping("/{circleId}/members")

@@ -1,5 +1,7 @@
 package com.manacommunity.api.service.impl;
 
+import com.manacommunity.api.media.config.MediaProperties;
+import com.manacommunity.api.media.service.S3MediaGateway;
 import com.manacommunity.api.model.JewelleryPhotoJob;
 import com.manacommunity.api.model.JewelleryProduct;
 import com.manacommunity.api.model.JewelleryProductAsset;
@@ -7,6 +9,7 @@ import com.manacommunity.api.repository.JewelleryPhotoJobRepository;
 import com.manacommunity.api.repository.JewelleryProductAssetRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -35,6 +38,12 @@ public class JewelleryPhotoWorker {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+
+    @Autowired(required = false)
+    private S3MediaGateway s3MediaGateway;
+
+    @Autowired(required = false)
+    private MediaProperties mediaProperties;
 
     private static final String QUEUE_KEY = "queue:jewellery:jobs";
     private long lastDbPollTime = 0L;
@@ -130,12 +139,26 @@ public class JewelleryPhotoWorker {
     }
 
     /**
-     * DPDP compliance: purge expired jobs (>24h) and schedule source photo deletion.
+     * DPDP compliance: purge expired jobs (>24h) and delete source photos from S3.
      */
     @Scheduled(cron = "${app.jewellery.tryon.cleanup-cron:0 0 * * * *}")
     @Transactional
     public void cleanupExpiredPhotos() {
         LocalDateTime now = LocalDateTime.now();
+        List<JewelleryPhotoJob> pending = photoJobRepo.findJobsPendingDeletion(now);
+        if (s3MediaGateway != null && mediaProperties != null && pending != null) {
+            String bucket = mediaProperties.getS3().getBucket();
+            for (JewelleryPhotoJob job : pending) {
+                String sourceKey = job.getSourceObjectKey();
+                if (sourceKey != null && !sourceKey.isBlank() && !sourceKey.startsWith("http")) {
+                    try {
+                        s3MediaGateway.deleteObject(bucket, sourceKey);
+                    } catch (Exception ex) {
+                        log.warn("DPDP S3 delete failed for job id={} key={}: {}", job.getId(), sourceKey, ex.getMessage());
+                    }
+                }
+            }
+        }
         int expiredCount = photoJobRepo.markExpiredJobs(now);
         if (expiredCount > 0) {
             log.info("DPDP compliance cleanup: marked {} expired try-on photo jobs for deletion", expiredCount);
