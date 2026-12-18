@@ -16,10 +16,16 @@ Environment=APP_RSA_KEY_STORE_PATH=/var/lib/mana-community/rsa-dev
 
 EnvironmentFile=-/etc/mana-community/env
 
-# Same 2GB-host memory constraints as backend.service — see that file's
-# comment for the full reasoning (MaxMetaspaceSize cap + SerialGC to
-# bound RAM a small heap can't be tuned past indefinitely).
-ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms384m -Xmx768m \
+# Same 2GB host as backend.service — see that file's comment for why Metaspace is
+# capped and SerialGC is used.
+#
+# The heap is larger than backend.service's 768m on purpose. On 2026-12-17 jstat on
+# this service showed the old generation 100% full, 738 full collections and 1355s
+# spent in GC (about 22 of the 25 minutes of startup). 768m is too small for the
+# ~1600 entities and ~1500 repositories. Only ~120MB of RAM was free, so this leans
+# on the 2GB swap file; the proper fix is a 4GB host with -Xmx near 1536m.
+# Xms equals Xmx so startup does not repeat full collections while the heap grows.
+ExecStart=/bin/bash -c 'exec /usr/bin/java -Xms1024m -Xmx1024m \
   -XX:MaxMetaspaceSize=384m -XX:+UseSerialGC \
   -Djava.security.egd=file:/dev/./urandom \
   -DLOG_DIR=/var/log/mana-community-dev \
