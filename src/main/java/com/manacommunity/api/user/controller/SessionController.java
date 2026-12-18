@@ -311,38 +311,6 @@ public class SessionController {
             // Safe fallback
         }
 
-        // 3. Fallback baseline milestones if brand new user with sparse logs
-        if (items.isEmpty()) {
-            LocalDateTime now = LocalDateTime.now();
-            items.add(new SecurityAuditItemDto(
-                    1L,
-                    "Successful login via Web App",
-                    "Hyderabad, IN • Chrome / Windows 11",
-                    "Active now",
-                    now,
-                    "LOGIN",
-                    "text-emerald-500"
-            ));
-            items.add(new SecurityAuditItemDto(
-                    2L,
-                    "Privacy preferences initialized",
-                    "Privacy & PII Protection Center",
-                    "Recently",
-                    now.minusHours(1),
-                    "SHIELD",
-                    "text-primary"
-            ));
-            items.add(new SecurityAuditItemDto(
-                    3L,
-                    "KYC verification confirmed",
-                    "Resident Verified by Society Admin",
-                    "Verified",
-                    now.minusDays(3),
-                    "AWARD",
-                    "text-amber-500"
-            ));
-        }
-
         // Sort combined list descending by timestamp
         items.sort(Comparator.comparing(SecurityAuditItemDto::timestamp, Comparator.nullsLast(Comparator.reverseOrder())));
 

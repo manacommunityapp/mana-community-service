@@ -71,6 +71,13 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     long countByKycStatus(String kycStatus);
     long countByCommunityIdAndKycStatus(Long communityId, String kycStatus);
     long countByCommunityId(Long communityId);
+    @Query("""
+            SELECT COUNT(DISTINCT u.id) FROM AppUser u
+            LEFT JOIN FlatMembership fm ON fm.user.id = u.id
+            WHERE u.community.id = :communityId
+               OR (fm.flat.community.id = :communityId AND UPPER(COALESCE(fm.appAccessStatus, '')) <> 'REVOKED')
+            """)
+    long countCommunityMembersIncludingFlatMemberships(@Param("communityId") Long communityId);
     long countByCommunityIdAndOccupancyStatusIgnoreCase(Long communityId, String occupancyStatus);
     long countByCommunityIdAndOccupancyStatusIgnoreCaseAndIsActiveTrue(Long communityId, String occupancyStatus);
     long countByIsActiveTrue();

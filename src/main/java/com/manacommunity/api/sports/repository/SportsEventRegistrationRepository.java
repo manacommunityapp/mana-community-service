@@ -3,6 +3,8 @@ import com.manacommunity.api.sports.model.SportsEvent;
 
 
 import com.manacommunity.api.sports.model.SportsEventRegistration;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -250,6 +252,31 @@ public interface SportsEventRegistrationRepository extends JpaRepository<SportsE
 
     @EntityGraph(attributePaths = {"event", "event.sport", "user", "category", "partner", "familyMember", "familyMember.user", "partnerFamilyMember", "partnerFamilyMember.user"})
     List<SportsEventRegistration> findByUserId(Long userId);
+
+    @EntityGraph(attributePaths = {"event", "event.sport"})
+    @org.springframework.data.jpa.repository.Query("""
+        SELECT r FROM SportsEventRegistration r
+        WHERE r.user.id = :userId
+          AND (r.status IS NULL OR r.status <> com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.WITHDRAWN)
+        ORDER BY r.registeredAt DESC
+    """)
+    Page<SportsEventRegistration> findProfileActivitiesByUserId(
+            @org.springframework.data.repository.query.Param("userId") Long userId, Pageable pageable);
+
+    @org.springframework.data.jpa.repository.Query("""
+        SELECT COUNT(r) FROM SportsEventRegistration r
+        WHERE r.user.id = :userId
+          AND (r.status IS NULL OR r.status <> com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.WITHDRAWN)
+    """)
+    long countProfileEventsByUserId(@org.springframework.data.repository.query.Param("userId") Long userId);
+
+    @org.springframework.data.jpa.repository.Query("""
+        SELECT COUNT(DISTINCT r.event.sport.id) FROM SportsEventRegistration r
+        WHERE r.user.id = :userId
+          AND r.event.sport.id IS NOT NULL
+          AND (r.status IS NULL OR r.status <> com.manacommunity.api.sports.model.SportsEventRegistration$RegistrationStatus.WITHDRAWN)
+    """)
+    long countProfileSportsByUserId(@org.springframework.data.repository.query.Param("userId") Long userId);
 
     @org.springframework.data.jpa.repository.Query("""
         SELECT r.user.id, COUNT(r)
