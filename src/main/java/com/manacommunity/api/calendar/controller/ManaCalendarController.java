@@ -47,7 +47,8 @@ public class ManaCalendarController {
 
     @GetMapping("/month-summary")
     public ResponseEntity<CalendarMonthSummaryDto> getMonthSummary(
-            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth month) {
-        return ResponseEntity.ok(calendarService.getMonthSummary(month));
+            @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(calendarService.getMonthSummary(principal.getCommunityId(), month));
     }
 }

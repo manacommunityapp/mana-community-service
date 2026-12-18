@@ -19,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.util.List;
 import java.util.Optional;
 
 import com.manacommunity.api.exception.UnauthorizedActionException;
@@ -38,6 +39,7 @@ class SportsCaptainAppointmentAutoProvisionTest {
         @Mock private SportsEventRegistrationRepository regRepo;
         @Mock private SportsAuctionConfigRepository auctionConfigRepo;
         @Mock private SportsAuctionTeamRepository auctionTeamRepo;
+        @Mock private com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository playerRepo;
         @Mock private com.manacommunity.api.security.AuditService auditService;
         @Mock private com.manacommunity.api.sports.repository.SportsMetaRepository sportMetaRepo;
 
@@ -59,7 +61,7 @@ class SportsCaptainAppointmentAutoProvisionTest {
                     mock(com.manacommunity.api.sports.repository.SportsVenueRepository.class),
                     auctionConfigRepo,
                     auctionTeamRepo,
-                    mock(com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository.class),
+                    playerRepo,
                     mock(com.manacommunity.api.sports.repository.SportsTournamentRepository.class),
                     mock(com.manacommunity.api.email.RegistrationEmailService.class),
                     mock(com.manacommunity.api.service.NotificationManagementService.class),
@@ -156,6 +158,19 @@ class SportsCaptainAppointmentAutoProvisionTest {
             verify(auctionConfigRepo).save(any(SportsAuctionConfig.class));
             verify(auctionTeamRepo).save(any(SportsAuctionTeam.class));
         }
+
+        @Test
+        @DisplayName("auto-provisioned config backfills already-confirmed registrations into the auction pool")
+        void testAutoProvisionedConfigBackfillsConfirmedPlayers() {
+            AppUser playerUser = AppUser.builder().id(88L).fullName("Anil Kumble").build();
+            when(regRepo.findByEventIdAndStatus(771L, SportsEventRegistration.RegistrationStatus.CONFIRMED))
+                    .thenReturn(List.of(
+                            SportsEventRegistration.builder().user(playerUser).playerName("Anil Kumble").role("Bowler").build()));
+
+            sportsEventService.nominateCaptain(904L, true, "Team Bangalore");
+
+            verify(playerRepo).save(any(SportsAuctionPlayer.class));
+        }
     }
 
     @Nested
@@ -169,6 +184,7 @@ class SportsCaptainAppointmentAutoProvisionTest {
         @Mock private SportsEventRepository eventRepo;
         @Mock private com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository auctionConfigCategoryRepo;
         @Mock private SportsEventRegistrationRepository registrationRepo;
+        @Mock private com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository playerRepo;
 
         private SportsAuctionTeamServiceImpl auctionTeamService;
         private SportsEvent event;
@@ -185,7 +201,7 @@ class SportsCaptainAppointmentAutoProvisionTest {
                     eventRepo,
                     auctionConfigCategoryRepo,
                     registrationRepo,
-                    org.mockito.Mockito.mock(com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository.class)
+                    playerRepo
             );
 
             SportsMeta sport = SportsMeta.builder().id(10L).name("Cricket").build();
@@ -246,6 +262,19 @@ class SportsCaptainAppointmentAutoProvisionTest {
                     org.mockito.ArgumentCaptor.forClass(SportsAuctionConfig.class);
             verify(configRepo).save(captor.capture());
             assertThat(captor.getValue().getTotalPlayers()).isEqualTo(23);
+        }
+
+        @Test
+        @DisplayName("auto-provisioned config from team service backfills confirmed registrations into the pool")
+        void testAutoProvisionedConfigFromTeamServiceBackfillsConfirmedPlayers() {
+            AppUser playerUser = AppUser.builder().id(88L).fullName("Anil Kumble").build();
+            when(registrationRepo.findByEventIdAndStatus(771L, SportsEventRegistration.RegistrationStatus.CONFIRMED))
+                    .thenReturn(List.of(
+                            SportsEventRegistration.builder().user(playerUser).playerName("Anil Kumble").role("Bowler").build()));
+
+            auctionTeamService.nominateCaptain(771L, 50L, true, "Warriors");
+
+            verify(playerRepo).save(any(SportsAuctionPlayer.class));
         }
     }
 }

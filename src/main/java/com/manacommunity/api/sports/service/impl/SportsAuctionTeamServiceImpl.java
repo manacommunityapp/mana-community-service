@@ -450,6 +450,8 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                     String sportName = event.getSport() != null ? event.getSport().getName() : null;
                     defaultCategoriesForSport(sportName).forEach(cat ->
                             auctionConfigCategoryRepo.save(new com.manacommunity.api.sports.model.SportsAuctionConfigCategory(savedConfig, cat)));
+                    AuctionPlayerDefaults.syncMissingConfirmedRegistrations(
+                            savedConfig, registrationRepo, playerRepo, auctionConfigCategoryRepo, teamRepo);
                     return savedConfig;
                 });
 
