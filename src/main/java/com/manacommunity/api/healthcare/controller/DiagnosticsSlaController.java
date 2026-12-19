@@ -72,7 +72,7 @@ public class DiagnosticsSlaController {
         return ResponseEntity.ok(slaService.getBreaches(scopedCid));
     }
 
-    @PreAuthorize(HealthRecordAccess.PATIENT_ID_OR_OFFICE)
+    @PreAuthorize(HealthRecordAccess.REPORTS_FOR_PATIENT_ID)
     @GetMapping("/patient/{patientId}")
     public ResponseEntity<List<DiagnosticsSla>> forPatient(
             @PathVariable Long patientId,

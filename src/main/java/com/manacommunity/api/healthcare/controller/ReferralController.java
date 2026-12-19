@@ -67,7 +67,7 @@ public class ReferralController {
         return ResponseEntity.ok(referralService.getPendingReferrals(principal.getCommunityId()));
     }
 
-    @PreAuthorize(HealthRecordAccess.PATIENT_OR_OFFICE)
+    @PreAuthorize(HealthRecordAccess.PATIENT_CAREGIVER_OR_OFFICE)
     @GetMapping("/patient/{patientUserId}")
     public ResponseEntity<List<Referral>> forPatient(
             @PathVariable Long patientUserId,

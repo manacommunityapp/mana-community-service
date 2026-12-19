@@ -1,5 +1,6 @@
 package com.manacommunity.api.privacy;
 
+import com.manacommunity.api.healthcare.service.CaregiverConsentService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -31,6 +32,7 @@ class HealthRecordsConsentTest {
     @Mock private LoggedInUserService loggedInUserService;
     @Mock private ConsentRecordRepository consents;
     @Mock private PrivacyNoticeMetadata notice;
+    @Mock private CaregiverConsentService caregivers;
     @Mock private UserPrincipal principal;
     @InjectMocks private PrivacyController controller;
 
@@ -64,6 +66,16 @@ class HealthRecordsConsentTest {
                 .filteredOn(row -> "HEALTH_RECORDS".equals(row.get("id")))
                 .singleElement()
                 .satisfies(row -> assertThat(row.get("granted")).isEqualTo(false));
+    }
+
+    @Test
+    void withdrawingCaregiverAccessRemovesEveryCaregiver() {
+        when(consents.findFirstByUserIdAndConsentPurposeOrderByCreatedAtDesc(USER, "CAREGIVER_ACCESS"))
+                .thenReturn(Optional.empty());
+
+        controller.revokeConsent("CAREGIVER_ACCESS", principal, new MockHttpServletRequest());
+
+        verify(caregivers).revokeAllForPatient(USER);
     }
 
     @Test

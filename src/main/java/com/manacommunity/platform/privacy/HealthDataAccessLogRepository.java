@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface HealthDataAccessLogRepository extends JpaRepository<HealthDataAccessLog, Long> {
     List<HealthDataAccessLog> findBySubjectUserIdOrderByAccessedAtDesc(Long subjectUserId);
+    List<HealthDataAccessLog> findTop100BySubjectUserIdOrderByAccessedAtDesc(Long subjectUserId);
 }
