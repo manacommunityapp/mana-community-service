@@ -75,7 +75,7 @@ public class SportsMatchResultService {
         String decision = req.tossDecision().toUpperCase(Locale.ROOT);
         match.setTossWinner(tossWinner);
         match.setTossDecision(decision);
-        if (match.getStatus() == MatchStatus.SCHEDULED) {
+        if (match.getStatus() == MatchStatus.SCHEDULED || match.getStatus() == MatchStatus.PUBLISHED) {
             match.setStatus(MatchStatus.LIVE);
             if (match.getStartedAt() == null) match.setStartedAt(java.time.LocalDateTime.now());
         }
