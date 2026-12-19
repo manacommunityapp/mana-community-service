@@ -16,8 +16,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -57,6 +59,7 @@ public class SportsAdminMatchController {
     private com.manacommunity.api.sports.service.SportsScoringAuthorizationService scoringAuthorizationService;
 
     @GetMapping("/matches")
+    @Transactional(readOnly = true)
     public ResponseEntity<PagedResponse<SportsMatchResponse>> getMatches(
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "0") int page,
@@ -97,6 +100,7 @@ public class SportsAdminMatchController {
     }
 
     @GetMapping("/matches/live")
+    @Transactional(readOnly = true)
     public ResponseEntity<List<SportsMatchResponse>> getLiveMatches(
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, VIEW_SPORTS_MAIN);
@@ -112,6 +116,7 @@ public class SportsAdminMatchController {
     }
 
     @PutMapping("/matches/{matchId}/status")
+    @Transactional
     @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<SportsMatchResponse> updateMatchStatus(
             @PathVariable Long matchId,
@@ -126,7 +131,11 @@ public class SportsAdminMatchController {
                 .orElseThrow(() -> new ResourceNotFoundException("Match", matchId));
         String statusStr = body.get("status");
         if (statusStr != null && !statusStr.isBlank()) {
-            match.setStatus(MatchStatus.valueOf(statusStr.toUpperCase()));
+            MatchStatus nextStatus = MatchStatus.valueOf(statusStr.toUpperCase());
+            match.setStatus(nextStatus);
+            if (nextStatus == MatchStatus.LIVE && match.getStartedAt() == null) {
+                match.setStartedAt(LocalDateTime.now());
+            }
             match = matchRepo.save(match);
             if (liveScoreCacheService != null) {
                 if (match.getStatus() == MatchStatus.COMPLETED) {
