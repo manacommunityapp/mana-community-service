@@ -18,9 +18,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
+import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -210,6 +212,13 @@ public class SportsGenericScoringController {
         Long fencingToken = payload != null ? toLong(payload.get("fencingToken")) : null;
         scoringService.undoLastEvent(matchId, userId, expectedVersion, fencingToken);
         broadcastState(matchId);
+    }
+
+    @MessageExceptionHandler(Exception.class)
+    @SendToUser("/queue/errors")
+    public Map<String, String> handleScoringError(Exception ex) {
+        log.warn("Generic scoring WebSocket command rejected: {}", ex.getMessage());
+        return Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Score update rejected");
     }
 
     private Integer toInteger(Object value) {
