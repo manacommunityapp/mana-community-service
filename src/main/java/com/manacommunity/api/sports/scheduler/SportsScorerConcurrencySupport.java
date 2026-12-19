@@ -100,7 +100,7 @@ public class SportsScorerConcurrencySupport {
         match.setScorerUserId(userId);
         match.setScorerFencingToken(nextToken);
         match.setScorerLeaseExpiresAt(expiresAt);
-        SportsTournamentMatch saved = matchRepo.save(match);
+        SportsTournamentMatch saved = matchRepo.saveAndFlush(match);
         long currentVersion = saved != null && saved.getVersion() != null
                 ? saved.getVersion() : (match.getVersion() != null ? match.getVersion() : 0L);
 
@@ -125,7 +125,7 @@ public class SportsScorerConcurrencySupport {
         LocalDateTime expiresAt = LocalDateTime.now().plusMinutes(effectiveTtl);
         match.setScorerUserId(userId);
         match.setScorerLeaseExpiresAt(expiresAt);
-        SportsTournamentMatch saved = matchRepo.save(match);
+        SportsTournamentMatch saved = matchRepo.saveAndFlush(match);
         long currentVersion = saved != null && saved.getVersion() != null
                 ? saved.getVersion() : (match.getVersion() != null ? match.getVersion() : 0L);
         long token = match.getScorerFencingToken() != null ? match.getScorerFencingToken() : 0L;
