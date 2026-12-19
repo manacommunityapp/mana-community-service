@@ -63,20 +63,8 @@ public class AdminServiceImpl implements AdminService {
     @Override
     public AdminStatsResponse getStats(AppUser admin) {
         Long cid = requireCommunityId(admin);
-
-        // Member counts by status
-        List<AppUser> allMembers = userRepo.findByCommunityId(cid);
-        long total     = allMembers.size();
-        long pending   = allMembers.stream().filter(u -> "PENDING".equalsIgnoreCase(u.getKycStatus())).count();
-        long active    = allMembers.stream().filter(u ->
-                Boolean.TRUE.equals(u.getIsActive()) && "VERIFIED".equalsIgnoreCase(u.getKycStatus())).count();
-        long suspended = allMembers.stream().filter(u -> Boolean.FALSE.equals(u.getIsActive())).count();
-
-        // New members this month
         LocalDateTime monthStart = LocalDate.now().withDayOfMonth(1).atStartOfDay();
-        long newThisMonth = allMembers.stream()
-                .filter(u -> u.getCreatedAt() != null && u.getCreatedAt().isAfter(monthStart))
-                .count();
+        Object[] memberStats = userRepo.getAdminStatsForCommunity(cid, monthStart);
 
         // Posts
         long totalPosts = postRepo.countByCommunityId(cid);
@@ -87,16 +75,21 @@ public class AdminServiceImpl implements AdminService {
         long pendingReports = reportRepo.countByCommunityIdAndStatus(cid, "PENDING");
 
         return AdminStatsResponse.builder()
-                .totalMembers(total)
-                .pendingApprovals(pending)
-                .activeMembers(active)
-                .suspendedMembers(suspended)
+                .totalMembers(asLong(memberStats, 0))
+                .pendingApprovals(asLong(memberStats, 1))
+                .activeMembers(asLong(memberStats, 2))
+                .suspendedMembers(asLong(memberStats, 3))
                 .postsToday(postsToday)
                 .totalPosts(totalPosts)
                 .eventsThisWeek(0L)   // wire up EventRepository when available
                 .pendingReports(pendingReports)
-                .newMembersThisMonth(newThisMonth)
+                .newMembersThisMonth(asLong(memberStats, 4))
                 .build();
+    }
+
+    private long asLong(Object[] values, int index) {
+        return values == null || values.length <= index || values[index] == null
+                ? 0L : ((Number) values[index]).longValue();
     }
 
     // ── Members ───────────────────────────────────────────────────────
@@ -106,50 +99,13 @@ public class AdminServiceImpl implements AdminService {
             AppUser admin, String status, String search, int page, int size) {
 
         Long cid = requireCommunityId(admin);
-        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(size, 50),
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.max(1, Math.min(size, 50)),
                 Sort.by("fullName").ascending());
-
-        // Fetch the right page from the DB
-        Page<AppUser> userPage;
-
-        if (search != null && !search.isBlank()) {
-            // Search with optional status filter
-            List<AppUser> searched = userRepo
-                    .findByCommunityIdAndFullNameContainingIgnoreCase(cid, search.trim());
-            searched = filterByStatus(searched, status);
-            int start = (int) pageable.getOffset();
-            int end   = Math.min(start + pageable.getPageSize(), searched.size());
-            List<AppUser> slice = start > searched.size() ? List.of() : searched.subList(start, end);
-            userPage = new PageImpl<>(slice, pageable, searched.size());
-        } else {
-            // No search — pull from DB with status filter
-            userPage = fetchByStatus(cid, status, pageable);
-        }
+        String normalizedStatus = status == null || status.isBlank() ? "ALL" : status.trim().toUpperCase(Locale.ROOT);
+        String normalizedSearch = search == null || search.isBlank() ? null : search.trim();
+        Page<AppUser> userPage = userRepo.findAdminMembers(cid, normalizedStatus, normalizedSearch, pageable);
 
         return PagedAdminResponse.from(userPage, AdminMemberResponse::from);
-    }
-
-    private List<AppUser> filterByStatus(List<AppUser> users, String status) {
-        if (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)) return users;
-        return switch (status.toUpperCase()) {
-            case "PENDING"   -> users.stream().filter(u -> "PENDING".equalsIgnoreCase(u.getKycStatus())).collect(Collectors.toList());
-            case "ACTIVE"    -> users.stream().filter(u -> Boolean.TRUE.equals(u.getIsActive()) && "VERIFIED".equalsIgnoreCase(u.getKycStatus())).collect(Collectors.toList());
-            case "SUSPENDED" -> users.stream().filter(u -> Boolean.FALSE.equals(u.getIsActive())).collect(Collectors.toList());
-            default          -> users;
-        };
-    }
-
-    private Page<AppUser> fetchByStatus(Long communityId, String status, Pageable pageable) {
-        if (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)) {
-            return userRepo.findByCommunityId(communityId, pageable);
-        }
-        // Filter in memory from full community list (acceptable for community sizes)
-        List<AppUser> all = userRepo.findByCommunityId(communityId);
-        List<AppUser> filtered = filterByStatus(all, status);
-        int start = (int) pageable.getOffset();
-        int end   = Math.min(start + pageable.getPageSize(), filtered.size());
-        List<AppUser> slice = start > filtered.size() ? List.of() : filtered.subList(start, end);
-        return new PageImpl<>(slice, pageable, filtered.size());
     }
 
     @Override

@@ -26,6 +26,8 @@ public class MarketListingResponse {
     private MarketListing.ListingVisibility visibility;
     private String location;
     private List<String> imageUrls;
+    /** How many are left; the order service refuses a quantity above this. */
+    private Integer availableQuantity;
     private SellerSummary seller;
     private Long communityId;
     private LocalDateTime createdAt;

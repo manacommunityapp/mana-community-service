@@ -19,6 +19,30 @@ import java.util.Optional;
 
 public interface ResourceBookingRepository extends JpaRepository<ResourceBooking, Long> {
 
+    interface BookingUtilizationInterval {
+        Long getResourceId();
+        LocalDate getBookingDate();
+        LocalTime getStartTime();
+        LocalTime getEndTime();
+    }
+
+    @Query("""
+            SELECT b.resource.id AS resourceId, b.bookingDate AS bookingDate,
+                   b.startTime AS startTime, b.endTime AS endTime
+            FROM ResourceBooking b
+            WHERE b.resource.community.id = :communityId
+              AND b.resource.status = com.manacommunity.api.booking.entity.enums.ResourceStatus.ACTIVE
+              AND b.resource.deleted = false
+              AND b.bookingDate BETWEEN :from AND :to
+              AND b.status IN :statuses
+            ORDER BY b.bookingDate ASC
+            """)
+    List<BookingUtilizationInterval> findUtilizationIntervals(
+            @Param("communityId") Long communityId,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to,
+            @Param("statuses") List<BookingStatus> statuses);
+
     List<ResourceBooking> findByResourceIdAndBookingDateAndStatusInOrderByStartTimeAsc(
             Long resourceId, LocalDate date, List<BookingStatus> statuses);
 

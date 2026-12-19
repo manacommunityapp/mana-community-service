@@ -11,5 +11,7 @@ public interface ResourceScheduleRepository extends JpaRepository<ResourceSchedu
 
     List<ResourceSchedule> findByResourceIdOrderByDayOfWeekAsc(Long resourceId);
 
+    List<ResourceSchedule> findByResourceIdInOrderByResourceIdAscDayOfWeekAsc(List<Long> resourceIds);
+
     Optional<ResourceSchedule> findByResourceIdAndDayOfWeek(Long resourceId, DayOfWeek dayOfWeek);
 }

@@ -41,4 +41,16 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long> {
     BigDecimal sumApprovedAmountByCommunityAndCreatedAtBetween(@Param("communityId") Long communityId,
                                                                 @Param("from") LocalDateTime from,
                                                                 @Param("to") LocalDateTime to);
+
+    @Query("""
+            SELECT SUM(CASE WHEN e.status = 'PENDING' THEN 1 ELSE 0 END),
+                   COALESCE(SUM(e.amount), 0),
+                   COALESCE(SUM(CASE WHEN e.status = 'PENDING' THEN e.amount ELSE 0 END), 0),
+                   COALESCE(SUM(CASE WHEN e.status = 'APPROVED' AND e.createdAt BETWEEN :from AND :to
+                                     THEN e.amount ELSE 0 END), 0)
+            FROM Expense e WHERE e.community.id = :communityId
+            """)
+    Object[] getDashboardSummary(@Param("communityId") Long communityId,
+                                 @Param("from") LocalDateTime from,
+                                 @Param("to") LocalDateTime to);
 }

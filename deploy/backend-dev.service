@@ -19,7 +19,7 @@ EnvironmentFile=-/etc/mana-community/env
 # Same 2GB host as backend.service — see that file's comment for why Metaspace is
 # capped and SerialGC is used.
 #
-# The heap is larger than backend.service's 768m on purpose. On 2026-12-17 jstat on
+# The heap was raised from 768m here first. On 2026-12-17 jstat on
 # this service showed the old generation 100% full, 738 full collections and 1355s
 # spent in GC (about 22 of the 25 minutes of startup). 768m is too small for the
 # ~1600 entities and ~1500 repositories. Only ~120MB of RAM was free, so this leans

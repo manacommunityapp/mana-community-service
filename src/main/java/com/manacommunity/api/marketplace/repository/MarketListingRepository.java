@@ -21,7 +21,27 @@ public interface MarketListingRepository extends JpaRepository<MarketListing, Lo
            "(LOWER(l.title) LIKE LOWER(CONCAT('%', :search, '%')) OR LOWER(l.description) LIKE LOWER(CONCAT('%', :search, '%')))")
     Page<MarketListing> searchActiveListings(@Param("communityId") Long communityId, @Param("search") String search, Pageable pageable);
 
+    /**
+     * Active listings narrowed by category, text and price in one query so paging and totals are
+     * right. Empty string means "no filter" for the text parameters (a null would not bind reliably).
+     */
+    @Query("SELECT l FROM MarketListing l WHERE l.community.id = :communityId AND l.status = 'ACTIVE' " +
+           "AND (:category = '' OR l.category = :category) " +
+           "AND (:search = '' OR LOWER(l.title) LIKE LOWER(CONCAT('%', :search, '%')) " +
+           "     OR LOWER(l.description) LIKE LOWER(CONCAT('%', :search, '%'))) " +
+           "AND l.price >= :minPrice AND l.price <= :maxPrice " +
+           "AND (:sellerId = 0L OR l.seller.id = :sellerId)")
+    Page<MarketListing> browseActive(@Param("communityId") Long communityId,
+                                     @Param("category") String category,
+                                     @Param("search") String search,
+                                     @Param("minPrice") java.math.BigDecimal minPrice,
+                                     @Param("maxPrice") java.math.BigDecimal maxPrice,
+                                     @Param("sellerId") Long sellerId,
+                                     Pageable pageable);
+
     List<MarketListing> findBySellerIdOrderByCreatedAtDesc(Long sellerId);
+
+    Page<MarketListing> findBySellerIdOrderByCreatedAtDesc(Long sellerId, Pageable pageable);
 
     long countBySellerId(Long sellerId);
 

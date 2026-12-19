@@ -34,6 +34,66 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     boolean existsByPhone(String phone);
     java.util.List<AppUser> findByCommunityIdAndFullNameContainingIgnoreCase(Long communityId, String query);
 
+    interface CommunityMemberSummary {
+        Long getId();
+        String getFullName();
+        String getEmail();
+        String getFlatNo();
+    }
+
+    @Query("""
+            SELECT COUNT(u),
+                   SUM(CASE WHEN UPPER(u.kycStatus) = 'PENDING' THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN u.isActive = true AND UPPER(u.kycStatus) = 'VERIFIED' THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN u.isActive = false THEN 1 ELSE 0 END),
+                   SUM(CASE WHEN u.createdAt > :monthStart THEN 1 ELSE 0 END)
+            FROM AppUser u WHERE u.community.id = :communityId
+            """)
+    Object[] getAdminStatsForCommunity(@Param("communityId") Long communityId,
+                                       @Param("monthStart") java.time.LocalDateTime monthStart);
+
+    @Query("""
+            SELECT u.id AS id, u.fullName AS fullName, u.email AS email, u.flatNo AS flatNo
+            FROM AppUser u WHERE u.community.id = :communityId AND u.id IN :ids
+            """)
+    List<CommunityMemberSummary> findCommunityMemberSummariesByCommunityIdAndIdIn(
+            @Param("communityId") Long communityId, @Param("ids") List<Long> ids);
+
+    @Query(value = """
+            SELECT u FROM AppUser u
+            WHERE u.community.id = :communityId
+              AND (:search IS NULL OR :search = '' OR
+                   LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.phone) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.flatNo) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.block) LIKE LOWER(CONCAT('%', :search, '%')))
+              AND (:status IS NULL OR :status = '' OR :status = 'ALL'
+                   OR :status NOT IN ('PENDING', 'ACTIVE', 'SUSPENDED')
+                   OR (:status = 'PENDING' AND UPPER(u.kycStatus) = 'PENDING')
+                   OR (:status = 'ACTIVE' AND u.isActive = true AND UPPER(u.kycStatus) = 'VERIFIED')
+                   OR (:status = 'SUSPENDED' AND u.isActive = false))
+            """,
+            countQuery = """
+            SELECT COUNT(u) FROM AppUser u
+            WHERE u.community.id = :communityId
+              AND (:search IS NULL OR :search = '' OR
+                   LOWER(u.fullName) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.email) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.phone) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.flatNo) LIKE LOWER(CONCAT('%', :search, '%')) OR
+                   LOWER(u.block) LIKE LOWER(CONCAT('%', :search, '%')))
+              AND (:status IS NULL OR :status = '' OR :status = 'ALL'
+                   OR :status NOT IN ('PENDING', 'ACTIVE', 'SUSPENDED')
+                   OR (:status = 'PENDING' AND UPPER(u.kycStatus) = 'PENDING')
+                   OR (:status = 'ACTIVE' AND u.isActive = true AND UPPER(u.kycStatus) = 'VERIFIED')
+                   OR (:status = 'SUSPENDED' AND u.isActive = false))
+            """)
+    Page<AppUser> findAdminMembers(@Param("communityId") Long communityId,
+                                   @Param("status") String status,
+                                   @Param("search") String search,
+                                   Pageable pageable);
+
     @Query("""
             SELECT u FROM AppUser u
             WHERE u.community.id = :communityId
@@ -71,6 +131,13 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     long countByKycStatus(String kycStatus);
     long countByCommunityIdAndKycStatus(Long communityId, String kycStatus);
     long countByCommunityId(Long communityId);
+    @Query("""
+            SELECT COUNT(DISTINCT u.id) FROM AppUser u
+            LEFT JOIN FlatMembership fm ON fm.user.id = u.id
+            WHERE u.community.id = :communityId
+               OR (fm.flat.community.id = :communityId AND UPPER(COALESCE(fm.appAccessStatus, '')) <> 'REVOKED')
+            """)
+    long countCommunityMembersIncludingFlatMemberships(@Param("communityId") Long communityId);
     long countByCommunityIdAndOccupancyStatusIgnoreCase(Long communityId, String occupancyStatus);
     long countByCommunityIdAndOccupancyStatusIgnoreCaseAndIsActiveTrue(Long communityId, String occupancyStatus);
     long countByIsActiveTrue();
@@ -78,6 +145,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
 
     @Query("SELECT u.role, COUNT(u.id) FROM AppUser u WHERE u.community.id = :communityId GROUP BY u.role")
     List<Object[]> countByRoleGroupedForCommunity(@Param("communityId") Long communityId);
+
+    @Query("""
+            SELECT UPPER(u.occupancyStatus), COUNT(u.id) FROM AppUser u
+            WHERE u.community.id = :communityId AND u.isActive = true
+              AND UPPER(u.occupancyStatus) IN ('OWNER', 'TENANT')
+            GROUP BY UPPER(u.occupancyStatus)
+            """)
+    List<Object[]> countActiveOwnersAndTenants(@Param("communityId") Long communityId);
 
     @Query("SELECT u.role, COUNT(u.id) FROM AppUser u GROUP BY u.role")
     List<Object[]> countByRoleGrouped();

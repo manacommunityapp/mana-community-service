@@ -122,7 +122,7 @@ public class CanonicalLedgerPostingService {
             case EVENT_REGISTRATION, POOJA_BOOKING -> SourceModule.EVENTS;
             case SPORTS_REGISTRATION -> SourceModule.SPORTS;
             case AMENITY_BOOKING -> SourceModule.RESOURCE_BOOKING;
-            case MARKETPLACE_ORDER -> SourceModule.MARKETPLACE;
+            case MARKETPLACE_ORDER, MARKET_LISTING_ORDER -> SourceModule.MARKETPLACE;
             case FOOD_ORDER, FOOD_GROCERY_ORDER -> SourceModule.MANA_FRESH;
             case HOME_SERVICE, VENDOR_BOOKING -> SourceModule.HOME_SERVICES;
             case TRIP_SETTLEMENT -> SourceModule.TRIPS;

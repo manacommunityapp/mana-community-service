@@ -136,7 +136,7 @@ public class UserProfileServiceImpl implements UserProfileService {
         long realNetwork = 0;
         try {
             if (user.getCommunity() != null && user.getCommunity().getId() != null) {
-                realNetwork = appUserRepository.countByCommunityId(user.getCommunity().getId());
+                realNetwork = appUserRepository.countCommunityMembersIncludingFlatMemberships(user.getCommunity().getId());
             }
         } catch (Exception e) {
             // fallback
@@ -159,22 +159,11 @@ public class UserProfileServiceImpl implements UserProfileService {
         }
 
         // 5. Real events attended and sports played from registrations
-        int realEventsAttended = 0;
-        int realSportsPlayed = 0;
+        long realEventsAttended = 0;
+        long realSportsPlayed = 0;
         try {
-            List<com.manacommunity.api.sports.model.SportsEventRegistration> regs = 
-                    sportsEventRegistrationRepository.findByUserId(user.getId());
-
-            realEventsAttended = (int) regs.stream()
-                    .filter(r -> r.getStatus() != com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.WITHDRAWN)
-                    .count();
-
-            realSportsPlayed = (int) regs.stream()
-                    .filter(r -> r.getStatus() != com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.WITHDRAWN &&
-                                 r.getEvent() != null && r.getEvent().getSport() != null && r.getEvent().getSport().getId() != null)
-                    .map(r -> r.getEvent().getSport().getId())
-                    .distinct()
-                    .count();
+            realEventsAttended = sportsEventRegistrationRepository.countProfileEventsByUserId(user.getId());
+            realSportsPlayed = sportsEventRegistrationRepository.countProfileSportsByUserId(user.getId());
         } catch (Exception e) {
             // fallback
         }
@@ -182,10 +171,10 @@ public class UserProfileServiceImpl implements UserProfileService {
         return UserProfileResponse.UserStats.builder()
                 .posts((int) realPosts)
                 .connections((int) realNetwork)
-                .eventsAttended(realEventsAttended)
+                .eventsAttended(Math.toIntExact(realEventsAttended))
                 .itemsSold((int) realItems)
                 .jobsPosted((int) realJobs)
-                .sportsPlayed(realSportsPlayed)
+                .sportsPlayed(Math.toIntExact(realSportsPlayed))
                 .build();
     }
 
@@ -218,8 +207,8 @@ public class UserProfileServiceImpl implements UserProfileService {
 
         // 2. User's Marketplace Listings
         try {
-            List<com.manacommunity.api.marketplace.entity.MarketListing> listings = 
-                    marketListingRepository.findBySellerIdOrderByCreatedAtDesc(user.getId());
+            Page<com.manacommunity.api.marketplace.entity.MarketListing> listings =
+                    marketListingRepository.findBySellerIdOrderByCreatedAtDesc(user.getId(), PageRequest.of(0, 20));
             for (com.manacommunity.api.marketplace.entity.MarketListing l : listings) {
                 String priceStr = l.getPrice() != null ? " for ₹" + l.getPrice().toPlainString() : "";
                 candidates.add(new ActivityCandidate(
@@ -237,8 +226,8 @@ public class UserProfileServiceImpl implements UserProfileService {
 
         // 3. User's Sports & Event Registrations
         try {
-            List<com.manacommunity.api.sports.model.SportsEventRegistration> regs = 
-                    sportsEventRegistrationRepository.findByUserId(user.getId());
+            Page<com.manacommunity.api.sports.model.SportsEventRegistration> regs =
+                    sportsEventRegistrationRepository.findProfileActivitiesByUserId(user.getId(), PageRequest.of(0, 20));
             for (com.manacommunity.api.sports.model.SportsEventRegistration r : regs) {
                 if (r.getStatus() != com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.WITHDRAWN) {
                     String eventName = r.getEvent() != null && r.getEvent().getName() != null 
@@ -257,31 +246,6 @@ public class UserProfileServiceImpl implements UserProfileService {
         } catch (Exception e) {
             // Silently fallback
         }
-
-        // 4. KYC Status Milestone
-        if ("VERIFIED".equalsIgnoreCase(user.getKycStatus())) {
-            candidates.add(new ActivityCandidate(
-                    99901L,
-                    "security",
-                    "Completed Resident KYC verification successfully",
-                    user.getCreatedAt() != null ? user.getCreatedAt().plusMinutes(5) : java.time.LocalDateTime.now(),
-                    "emerald",
-                    "shield-check"
-            ));
-        }
-
-        // 5. User Joined Community Milestone
-        String commName = user.getCommunity() != null && user.getCommunity().getName() != null 
-                ? user.getCommunity().getName() 
-                : "Mana Community";
-        candidates.add(new ActivityCandidate(
-                99900L,
-                "community",
-                "Joined " + commName + " community",
-                user.getCreatedAt() != null ? user.getCreatedAt() : java.time.LocalDateTime.now().minusDays(30),
-                "indigo",
-                "users"
-        ));
 
         // Sort descending by timestamp (null safe)
         candidates.sort((a, b) -> {

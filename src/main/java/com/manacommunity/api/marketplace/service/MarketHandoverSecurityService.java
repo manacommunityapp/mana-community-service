@@ -55,6 +55,37 @@ public class MarketHandoverSecurityService {
                 .build();
     }
 
+    /**
+     * Gives the buyer a PIN to read out at handover. The PIN is only stored hashed, so it cannot be
+     * shown again; a new one replaces the old (which stops working) and the pass is valid for another
+     * 48 hours. Only the order's buyer may ask, and only while the order is still to be handed over.
+     */
+    @Transactional
+    public MarketHandoverPassDto issuePinToBuyer(Long orderId, AppUser buyer) {
+        MarketHandoverPass pass = passRepository.findByOrderId(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("No handover pass for order: " + orderId));
+        MarketOrder order = pass.getOrder();
+        if (order == null || order.getBuyer() == null || buyer == null || buyer.getId() == null
+                || !buyer.getId().equals(order.getBuyer().getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the buyer can get the handover PIN");
+        }
+        if (pass.getStatus() == MarketHandoverPass.PassStatus.VERIFIED
+                || order.getStatus() == MarketOrder.OrderStatus.DELIVERED
+                || order.getStatus() == MarketOrder.OrderStatus.COMPLETED
+                || order.getStatus() == MarketOrder.OrderStatus.CANCELLED
+                || order.getStatus() == MarketOrder.OrderStatus.REFUNDED) {
+            throw new InvalidInputException("This order is already closed, so there is no handover PIN");
+        }
+
+        String plainPin = String.valueOf(1000 + random.nextInt(9000));
+        pass.setOtpPinHash(passwordEncoder.encode(plainPin));
+        pass.setStatus(MarketHandoverPass.PassStatus.ACTIVE);
+        pass.setExpiresAt(LocalDateTime.now().plusHours(48));
+        MarketHandoverPassDto dto = toDto(passRepository.save(pass));
+        dto.setOtpPin(plainPin);
+        return dto;
+    }
+
     /** Same checks as a gate scan, for a handover confirmed against the order instead of the QR code. */
     @Transactional
     public MarketHandoverPassDto verifyPinForOrder(Long orderId, String pin, AppUser verifier) {

@@ -399,7 +399,8 @@ class CodAndCashLedgerTest {
         MarketOrderService marketSvc = new MarketOrderService(
                 mOrderRepo, mock(MarketOrderItemRepository.class), mock(MarketListingRepository.class),
                 mock(AppUserRepository.class), mock(MarketHandoverSecurityService.class),
-                mock(MarketInventoryEngine.class), settlementSvc);
+                mock(MarketInventoryEngine.class), settlementSvc,
+                mock(com.manacommunity.api.marketplace.service.MarketCouponService.class));
         ReflectionTestUtils.setField(marketSvc, "eventPublisher", publisher);
         marketSvc.updateStatus(80L, "DELIVERED");
 
