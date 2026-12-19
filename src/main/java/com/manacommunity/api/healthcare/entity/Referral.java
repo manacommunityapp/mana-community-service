@@ -1,5 +1,6 @@
 package com.manacommunity.api.healthcare.entity;
 
+import com.manacommunity.platform.privacy.PatientRecord;
 import jakarta.persistence.*;
 import lombok.Data;
 import java.time.Instant;
@@ -8,7 +9,7 @@ import java.time.LocalDate;
 @Entity
 @Table(name = "referral")
 @Data
-public class Referral {
+public class Referral implements PatientRecord {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     @Column(name = "community_id", nullable = false) private Long communityId;

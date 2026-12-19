@@ -4,6 +4,8 @@ import com.manacommunity.api.healthcare.entity.ProviderCredential;
 import com.manacommunity.api.healthcare.service.ProviderCredentialService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.manacommunity.api.healthcare.security.HealthRecordAccess;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -12,6 +14,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/healthcare/credentials")
 @RequiredArgsConstructor
+@PreAuthorize(HealthRecordAccess.OFFICE)
 public class ProviderCredentialController {
 
     private final ProviderCredentialService credentialService;
@@ -20,6 +23,11 @@ public class ProviderCredentialController {
     public ResponseEntity<ProviderCredential> add(
             @RequestBody ProviderCredential cred,
             @AuthenticationPrincipal UserPrincipal principal) {
+        // A new credential always starts unverified, whatever the request says.
+        cred.setId(null);
+        cred.setVerified(false);
+        cred.setVerifiedBy(null);
+        cred.setVerifiedAt(null);
         cred.setCommunityId(principal.getCommunityId());
         return ResponseEntity.status(201).body(credentialService.addCredential(cred));
     }
@@ -48,9 +56,7 @@ public class ProviderCredentialController {
             @RequestParam(required = false) Long communityId,
             @RequestParam(defaultValue = "30") int days,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long scopedCid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId()
-                : communityId;
+        Long scopedCid = HealthRecordAccess.societyFor(principal, communityId);
         return ResponseEntity.ok(credentialService.getExpiring(scopedCid, days));
     }
 

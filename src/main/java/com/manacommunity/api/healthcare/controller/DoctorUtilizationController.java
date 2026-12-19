@@ -4,6 +4,8 @@ import com.manacommunity.api.healthcare.entity.DoctorSlotUtilization;
 import com.manacommunity.api.healthcare.service.DoctorUtilizationService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.manacommunity.api.healthcare.security.HealthRecordAccess;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -15,6 +17,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/healthcare/utilization")
 @RequiredArgsConstructor
+@PreAuthorize(HealthRecordAccess.OFFICE)
 public class DoctorUtilizationController {
 
     private final DoctorUtilizationService utilizationService;
@@ -74,9 +77,7 @@ public class DoctorUtilizationController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long scopedCid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId()
-                : communityId;
+        Long scopedCid = HealthRecordAccess.societyFor(principal, communityId);
         return ResponseEntity.ok(utilizationService.getSummary(scopedCid, from, to));
     }
 }

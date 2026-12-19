@@ -6,6 +6,8 @@ import com.manacommunity.api.healthcare.entity.DiagnosticsSla;
 import com.manacommunity.api.healthcare.service.DiagnosticsSlaService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.manacommunity.api.healthcare.security.HealthRecordAccess;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -15,6 +17,7 @@ import java.util.Map;
 @RestController
 @RequestMapping({"/api/healthcare/diagnostics-sla", "/api/healthcare/diagnostics"})
 @RequiredArgsConstructor
+@PreAuthorize(HealthRecordAccess.OFFICE)
 public class DiagnosticsSlaController {
 
     private final DiagnosticsSlaService slaService;
@@ -24,6 +27,7 @@ public class DiagnosticsSlaController {
     public ResponseEntity<DiagnosticsSla> create(
             @RequestBody DiagnosticsSla sla,
             @AuthenticationPrincipal UserPrincipal principal) {
+        sla.setId(null);
         sla.setCommunityId(principal.getCommunityId());
         return ResponseEntity.status(201).body(slaService.create(sla));
     }
@@ -64,12 +68,11 @@ public class DiagnosticsSlaController {
     public ResponseEntity<List<DiagnosticsSla>> breaches(
             @RequestParam(required = false) Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long scopedCid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId()
-                : communityId;
+        Long scopedCid = HealthRecordAccess.societyFor(principal, communityId);
         return ResponseEntity.ok(slaService.getBreaches(scopedCid));
     }
 
+    @PreAuthorize(HealthRecordAccess.PATIENT_ID_OR_OFFICE)
     @GetMapping("/patient/{patientId}")
     public ResponseEntity<List<DiagnosticsSla>> forPatient(
             @PathVariable Long patientId,

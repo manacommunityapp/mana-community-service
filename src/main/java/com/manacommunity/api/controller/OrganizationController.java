@@ -18,7 +18,8 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/organizations")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
+// Organisations sit above communities, so a community's own admin has no say over, or sight of, them.
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 public class OrganizationController {
 
     private final OrganizationRepository organizationRepository;
@@ -47,7 +48,6 @@ public class OrganizationController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public ResponseEntity<?> createOrganization(@RequestBody CreateOrganizationRequest req) {
         if (req.getCode() != null && organizationRepository.existsByCodeIgnoreCase(req.getCode())) {
             return ResponseEntity.status(HttpStatus.CONFLICT)

@@ -3,6 +3,7 @@ package com.manacommunity.api.healthcare.service;
 import com.manacommunity.api.healthcare.entity.ProviderCredential;
 import com.manacommunity.api.healthcare.repository.ProviderCredentialRepository;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.security.AccessRules;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -25,7 +26,9 @@ public class ProviderCredentialService {
 
     @Transactional
     public ProviderCredential verify(Long id, Long verifiedBy) {
-        ProviderCredential cred = repo.findById(id).orElseThrow();
+        ProviderCredential cred = repo.findById(id)
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("ProviderCredential", id));
+        AccessRules.requireCallersSociety(cred.getCommunityId(), "ProviderCredential");
         cred.setVerified(true);
         cred.setVerifiedBy(verifiedBy);
         cred.setVerifiedAt(Instant.now());

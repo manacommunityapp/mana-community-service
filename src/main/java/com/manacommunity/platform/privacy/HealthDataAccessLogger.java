@@ -3,7 +3,6 @@ package com.manacommunity.platform.privacy;
 import com.manacommunity.api.platform.web.CorrelationContext;
 import jakarta.persistence.*;
 import lombok.*;
-import lombok.extern.slf4j.Slf4j;
 import org.hibernate.annotations.CreationTimestamp;
 import org.springframework.stereotype.Repository;
 import org.springframework.stereotype.Service;
@@ -11,41 +10,35 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 /**
  * Persists every health data read in a separate transaction so a failure here
- * does NOT roll back the caller's read operation.
+ * does NOT roll back the caller's read operation; the aspect that calls it swallows the failure.
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class HealthDataAccessLogger {
 
     private final HealthDataAccessLogRepository logRepository;
 
+    /** One entry for each record seen, against the patient it is about. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void log(Long accessorId, String accessorType, Long subjectUserId,
-                    String recordType, String recordId, Long communityId,
-                    String accessPurpose, String ipAddress) {
-        try {
-            HealthDataAccessLog entry = HealthDataAccessLog.builder()
-                    .accessorId(accessorId)
-                    .accessorType(accessorType)
-                    .subjectUserId(subjectUserId)
-                    .recordType(recordType)
-                    .recordId(recordId)
-                    .communityId(communityId)
-                    .accessPurpose(accessPurpose)
-                    .ipAddress(ipAddress)
-                    .correlationId(CorrelationContext.get())
-                    .build();
-            logRepository.save(entry);
-        } catch (Exception e) {
-            // Access logging must never block health data reads
-            log.warn("Health data access log failed: type={} id={} error={}",
-                    recordType, recordId, e.getMessage());
-        }
+    public void log(Long accessorId, List<? extends PatientRecord> seen,
+                    String recordType, String accessPurpose, String ipAddress) {
+        String correlationId = CorrelationContext.get();
+        logRepository.saveAll(seen.stream().map(record -> HealthDataAccessLog.builder()
+                .accessorId(accessorId)
+                .accessorType("USER")
+                .subjectUserId(record.getPatientUserId())
+                .recordType(recordType)
+                .recordId(String.valueOf(record.getId()))
+                .communityId(record.getCommunityId())
+                .accessPurpose(accessPurpose)
+                .ipAddress(ipAddress)
+                .correlationId(correlationId)
+                .build()).toList());
     }
 
     // ── Entity ─────────────────────────────────────────────────────────────
