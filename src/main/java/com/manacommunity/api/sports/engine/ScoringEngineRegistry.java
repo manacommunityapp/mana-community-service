@@ -27,7 +27,7 @@ public class ScoringEngineRegistry {
     public ScoringEngineRegistry(List<ScoringEngine> engineList, DefaultScoringEngine defaultEngine) {
         this.defaultEngine = defaultEngine;
         for (ScoringEngine engine : engineList) {
-            engines.put(engine.getSportType().toUpperCase(Locale.ROOT), engine);
+            engine.getSportTypes().forEach(type -> engines.put(type.toUpperCase(Locale.ROOT), engine));
         }
     }
 

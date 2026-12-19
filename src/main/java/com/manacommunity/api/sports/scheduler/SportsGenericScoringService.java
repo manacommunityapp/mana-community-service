@@ -94,6 +94,10 @@ public class SportsGenericScoringService {
             concurrencySupport.validateVersionAndLease(match, userId, req.expectedVersion(), req.fencingToken());
         }
 
+        if (match.getStatus() == MatchStatus.COMPLETED) {
+            throw new InvalidInputException("This match is already completed. Undo the last point to reopen it.");
+        }
+
         ensureTeamsForMatch(match);
 
         // 3. Validate team membership in match
@@ -146,6 +150,9 @@ public class SportsGenericScoringService {
         }
 
         updateMatchScore(match, sportType);
+        if (POINT_BASED_SPORTS.contains(sportType) && req.pointsAwarded() > 0) {
+            finishIfWonBy(match, req.periodNumber(), sportType);
+        }
 
         SportsGenericScoreResponse response = toResponse(event);
 
@@ -202,14 +209,20 @@ public class SportsGenericScoringService {
         if (events.isEmpty()) throw new InvalidInputException("No events to undo for this match.");
 
         SportsMatchEvent last = events.get(events.size() - 1);
+        SportsTournamentMatch match = lockedMatch != null ? lockedMatch : last.getMatch();
+        String sportType = resolveSportType(match);
+        boolean wonOnPoints = match.getStatus() == MatchStatus.COMPLETED && isWonOnSets(match, sportType);
+
         last.setIsUndone(true);
         eventRepo.save(last);
 
-        SportsTournamentMatch match = lockedMatch != null ? lockedMatch : last.getMatch();
-        String sportType = resolveSportType(match);
-
         if (POINT_BASED_SPORTS.contains(sportType) && last.getPointsAwarded() > 0) {
             recalculatePeriodScore(match, last.getPeriodNumber(), sportType);
+        }
+
+        if (wonOnPoints && !isWonOnSets(match, sportType)) {
+            // Refuses, and so rolls the undo back, if the winner's next match has already started.
+            bracketGenerator.revertResult(match);
         }
 
         updateMatchScore(match, sportType);
@@ -355,9 +368,7 @@ public class SportsGenericScoringService {
         periodScoreRepo.save(period);
 
         updateMatchScore(match, sportType);
-
-        SportsScoringConfig config = resolveConfig(match, sportType);
-        checkPeriodWon(match, period, config, sportType);
+        finishIfWonBy(match, periodNumber, sportType);
 
         SportsPeriodScoreResponse response = new SportsPeriodScoreResponse(periodNumber, label, scoreA, scoreB);
         if (outboxRelay != null) {
@@ -485,68 +496,10 @@ public class SportsGenericScoringService {
 
         List<SportsMatchPeriodScore> periods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(matchId);
 
-        boolean matchWon = engine.checkMatchWon(match, periods, config);
+        if (match.getStatus() == MatchStatus.COMPLETED) return; // the winning point already finished it
 
-        if (matchWon) {
-            match.setStatus(MatchStatus.COMPLETED);
-            match.setCompletedAt(LocalDateTime.now());
-            match.setResultType(ResultType.WIN);
-
-            int periodsWonA = 0;
-            int periodsWonB = 0;
-            for (SportsMatchPeriodScore ps : periods) {
-                if (ps.getScoreTeamA() > ps.getScoreTeamB()) periodsWonA++;
-                else if (ps.getScoreTeamB() > ps.getScoreTeamA()) periodsWonB++;
-            }
-
-            boolean aWon = false;
-            if (config.getPeriodsToWin() != null) {
-                if (periodsWonA > periodsWonB) {
-                    aWon = true;
-                    if (match.getTeamA() != null) match.setWinner(match.getTeamA());
-                } else if (periodsWonB > periodsWonA) {
-                    if (match.getTeamB() != null) match.setWinner(match.getTeamB());
-                }
-            } else {
-                int totalA = periods.stream().mapToInt(SportsMatchPeriodScore::getScoreTeamA).sum();
-                int totalB = periods.stream().mapToInt(SportsMatchPeriodScore::getScoreTeamB).sum();
-                if (totalA > totalB) {
-                    aWon = true;
-                    if (match.getTeamA() != null) match.setWinner(match.getTeamA());
-                } else if (totalB > totalA) {
-                    if (match.getTeamB() != null) match.setWinner(match.getTeamB());
-                } else {
-                    match.setResultType(ResultType.DRAW);
-                }
-            }
-
-            String winnerName = null;
-            if (match.getWinner() != null) {
-                winnerName = match.getWinner().getTeamName();
-            } else if (match.getResultType() == ResultType.WIN) {
-                winnerName = aWon ? extractCompetitorName(match, true) : extractCompetitorName(match, false);
-            }
-            match.setWinnerName(winnerName);
-            match.setWinnerSide(match.getResultType() == ResultType.WIN ? (aWon ? "A" : "B") : null);
-
-            updateMatchScore(match, sportType);
-            match = matchRepo.save(match);
-
-            try {
-                bracketGenerator.applyResult(new SportsMatchResultRequest(
-                    match.getId(),
-                    match.getWinner() != null ? match.getWinner().getId() : null,
-                    match.getScoreTeamA(),
-                    match.getScoreTeamB(),
-                    match.getMatchNotes(),
-                    null, null, null, null,
-                    winnerName,
-                    match.getWinnerSide()
-                ));
-                resultNotifier.notifyMatchResult(match.getId());
-            } catch (Exception ex) {
-                log.warn("Failed to advance bracket or notify on generic match completion: {}", ex.getMessage());
-            }
+        if (engine.checkMatchWon(match, periods, config)) {
+            finishMatch(match, sportType, config, periods);
         } else {
             int nextPeriod = periodNumber + 1;
             String label = buildPeriodLabel(sportType, nextPeriod);
@@ -561,6 +514,81 @@ public class SportsGenericScoringService {
                         .build();
                 periodScoreRepo.save(next);
             }
+        }
+    }
+
+    /** True when the sport is decided by winning sets and one side has won enough of them. */
+    private boolean isWonOnSets(SportsTournamentMatch match, String sportType) {
+        SportsScoringConfig config = resolveConfig(match, sportType);
+        if (config.getPeriodsToWin() == null) return false;
+        return engineRegistry.getRequiredEngine(sportType)
+                .checkMatchWon(match, periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId()), config);
+    }
+
+    /** Finishes the match if the set just scored is won and it was the deciding one. */
+    private void finishIfWonBy(SportsTournamentMatch match, Integer periodNumber, String sportType) {
+        if (match.getStatus() == MatchStatus.COMPLETED) return;
+        SportsScoringConfig config = resolveConfig(match, sportType);
+        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
+        List<SportsMatchPeriodScore> periods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId());
+        boolean setWon = periods.stream()
+                .filter(p -> p.getPeriodNumber().equals(periodNumber))
+                .anyMatch(p -> engine.checkPeriodWon(match, p, config));
+        if (setWon && engine.checkMatchWon(match, periods, config)) {
+            finishMatch(match, sportType, config, periods);
+        }
+    }
+
+    /** Declares the result, moves the winner on in the bracket and sends the result notification. */
+    private void finishMatch(SportsTournamentMatch match, String sportType, SportsScoringConfig config,
+                             List<SportsMatchPeriodScore> periods) {
+        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
+        int totalA = 0;
+        int totalB = 0;
+        for (SportsMatchPeriodScore ps : periods) {
+            if (config.getPeriodsToWin() == null) {
+                totalA += ps.getScoreTeamA();
+                totalB += ps.getScoreTeamB();
+            } else if (engine.checkPeriodWon(match, ps, config)) {
+                if (ps.getScoreTeamA() > ps.getScoreTeamB()) totalA++;
+                else if (ps.getScoreTeamB() > ps.getScoreTeamA()) totalB++;
+            }
+        }
+        String side = totalA > totalB ? "A" : totalB > totalA ? "B" : null;
+        SportsAuctionTeam winner = "A".equals(side) ? match.getTeamA() : "B".equals(side) ? match.getTeamB() : null;
+        String winnerName = winner != null ? winner.getTeamName()
+                : side == null ? null : extractCompetitorName(match, "A".equals(side));
+
+        updateMatchScore(match, sportType);
+        match.setResultType(side == null ? ResultType.DRAW : ResultType.WIN);
+
+        // The bracket sees the match as it was before: it completes it and counts the result once.
+        try {
+            bracketGenerator.applyResult(new SportsMatchResultRequest(
+                    match.getId(),
+                    winner != null ? winner.getId() : null,
+                    match.getScoreTeamA(),
+                    match.getScoreTeamB(),
+                    match.getMatchNotes(),
+                    null, null, null, null,
+                    winnerName,
+                    side
+            ));
+        } catch (Exception ex) {
+            log.warn("Failed to advance bracket on generic match completion: {}", ex.getMessage());
+        }
+
+        match.setStatus(MatchStatus.COMPLETED);
+        if (match.getCompletedAt() == null) match.setCompletedAt(LocalDateTime.now());
+        match.setWinner(winner);
+        match.setWinnerName(winnerName);
+        match.setWinnerSide(side);
+        matchRepo.save(match);
+
+        try {
+            resultNotifier.notifyMatchResult(match.getId());
+        } catch (Exception ex) {
+            log.warn("Failed to notify generic match result: {}", ex.getMessage());
         }
     }
 
@@ -657,7 +685,11 @@ public class SportsGenericScoringService {
                     null, null, "BASKETBALL", 4, null, false, null, 12, true, false, null,
                     null, null, null, 15, null, null
             );
-            case "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL" -> new SportsScoringConfigResponse(
+            case "BEACH_VOLLEYBALL" -> new SportsScoringConfigResponse(
+                    null, null, "BEACH_VOLLEYBALL", 3, 21, true, 2, null, false, false, 15,
+                    null, null, null, 5, null, null
+            );
+            case "VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL" -> new SportsScoringConfigResponse(
                     null, null, normalized, 5, 25, true, 3, null, false, false, 15,
                     null, null, null, 5, null, null
             );
@@ -735,9 +767,6 @@ public class SportsGenericScoringService {
         }
 
         periodScoreRepo.save(period);
-
-        SportsScoringConfig config = resolveConfig(match, sportType);
-        checkPeriodWon(match, period, config, sportType);
     }
 
     private void recalculatePeriodScore(SportsTournamentMatch match, Integer periodNumber, String sportType) {
@@ -763,39 +792,6 @@ public class SportsGenericScoringService {
         period.setScoreTeamA(scoreA);
         period.setScoreTeamB(scoreB);
         periodScoreRepo.save(period);
-    }
-
-    private void checkPeriodWon(SportsTournamentMatch match, SportsMatchPeriodScore period, SportsScoringConfig config, String sportType) {
-        ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
-        boolean periodWon = engine.checkPeriodWon(match, period, config);
-
-        if (periodWon && config != null) {
-            List<SportsMatchPeriodScore> allPeriods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId());
-            if (engine.checkMatchWon(match, allPeriods, config)) {
-                match.setStatus(MatchStatus.COMPLETED);
-                match.setCompletedAt(LocalDateTime.now());
-                match.setResultType(ResultType.WIN);
-
-                if (config.getPeriodsToWin() != null) {
-                    int wonA = 0;
-                    int wonB = 0;
-                    for (SportsMatchPeriodScore ps : allPeriods) {
-                        if (engine.checkPeriodWon(match, ps, config)) {
-                            if (ps.getScoreTeamA() > ps.getScoreTeamB()) wonA++;
-                            else if (ps.getScoreTeamB() > ps.getScoreTeamA()) wonB++;
-                        }
-                    }
-                    match.setWinner(wonA > wonB ? match.getTeamA() : match.getTeamB());
-                } else {
-                    int totalA = allPeriods.stream().mapToInt(SportsMatchPeriodScore::getScoreTeamA).sum();
-                    int totalB = allPeriods.stream().mapToInt(SportsMatchPeriodScore::getScoreTeamB).sum();
-                    if (totalA != totalB) {
-                        match.setWinner(totalA > totalB ? match.getTeamA() : match.getTeamB());
-                    }
-                }
-                matchRepo.save(match);
-            }
-        }
     }
 
     private void updateMatchScore(SportsTournamentMatch match, String sportType) {
@@ -949,7 +945,10 @@ public class SportsGenericScoringService {
             case "BASKETBALL" -> SportsScoringConfig.builder()
                     .sportType("BASKETBALL").periodsCount(4).periodDurationMinutes(12)
                     .hasOvertime(true).build();
-            case "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL" -> SportsScoringConfig.builder()
+            case "BEACH_VOLLEYBALL" -> SportsScoringConfig.builder()
+                    .sportType("BEACH_VOLLEYBALL").periodsCount(3).pointsToWinPeriod(21)
+                    .mustWinByTwo(true).periodsToWin(2).tiebreakPointsToWin(15).build();
+            case "VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL" -> SportsScoringConfig.builder()
                     .sportType(normalized).periodsCount(5).pointsToWinPeriod(25)
                     .mustWinByTwo(true).periodsToWin(3).tiebreakPointsToWin(15).build();
             case "TENNIS" -> SportsScoringConfig.builder()
@@ -1062,15 +1061,12 @@ public class SportsGenericScoringService {
         match = matchRepo.save(match);
 
         String sportType = resolveSportType(match);
-        SportsScoringConfig effectiveConfig = resolveConfig(match, sportType);
-
         List<SportsMatchPeriodScore> allPeriods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId());
         if (!allPeriods.isEmpty()) {
-            ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
-            for (SportsMatchPeriodScore ps : allPeriods) {
-                checkPeriodWon(match, ps, effectiveConfig, sportType);
-            }
             updateMatchScore(match, sportType);
+            for (SportsMatchPeriodScore ps : allPeriods) {
+                finishIfWonBy(match, ps.getPeriodNumber(), sportType);
+            }
         }
 
         return match;
