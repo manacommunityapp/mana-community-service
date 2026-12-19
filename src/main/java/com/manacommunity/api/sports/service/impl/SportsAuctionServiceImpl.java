@@ -1443,6 +1443,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
             player.setSoldAt(null);
         }
         playerRepo.saveAll(players);
+        withdrawCaptainPlayers(config);
 
         List<SportsAuctionTeam> configuredTeams = teamRepo.findByConfigIdOrderByTeamName(configId);
         for (SportsAuctionTeam configuredTeam : configuredTeams) {
@@ -1503,11 +1504,12 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
      * fixes pools built before the team existed.
      */
     private int withdrawCaptainPlayers(SportsAuctionConfig config) {
-        java.util.Set<Long> captainIds = AuctionCaptains.captainUserIds(teamRepo.findByConfigIdOrderByTeamName(config.getId()));
+        List<SportsAuctionTeam> teams = teamRepo.findByConfigIdOrderByTeamName(config.getId());
+        Set<String> captainRegKeys = captainRegistrationKeysFor(config);
         List<SportsAuctionPlayer> captains = playerRepo.findByConfigId(config.getId()).stream()
                 .filter(p -> p.getStatus() == SportsAuctionPlayer.PlayerStatus.QUEUED
                         || p.getStatus() == SportsAuctionPlayer.PlayerStatus.PASSED)
-                .filter(p -> AuctionCaptains.isCaptainEntry(p, captainIds))
+                .filter(p -> AuctionCaptains.isCaptainEntry(p, teams, captainRegKeys))
                 .toList();
         if (captains.isEmpty()) return 0;
         captains.forEach(p -> p.setStatus(SportsAuctionPlayer.PlayerStatus.WITHDRAWN));
@@ -1515,6 +1517,15 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         invalidateAuctionCaches(config.getId());
         log.info("Kept {} captain(s) out of auction {}", captains.size(), config.getId());
         return captains.size();
+    }
+
+    private Set<String> captainRegistrationKeysFor(SportsAuctionConfig config) {
+        if (config == null || config.getEvent() == null || config.getEvent().getId() == null) {
+            return Set.of();
+        }
+        return AuctionCaptains.captainRegistrationKeys(
+                registrationRepo.findByEventIdAndStatus(
+                        config.getEvent().getId(), SportsEventRegistration.RegistrationStatus.CONFIRMED));
     }
 
     private void invalidateAuctionCaches(Long configId) {
@@ -1577,11 +1588,11 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         // Captains lead their teams and are not auctioned, and only teams with a confirmed captain take
         // part: the counts leave out both, as the auction screens do.
         List<SportsAuctionTeam> allTeams = teamRepo.findByConfigIdOrderByTeamName(configId);
-        java.util.Set<Long> captainIds = AuctionCaptains.captainUserIds(allTeams);
+        Set<String> captainRegKeys = captainRegistrationKeysFor(config);
         List<SportsAuctionPlayer> pool = playerRepo.findByConfigId(configId);
         List<SportsAuctionPlayer> auctionable = pool.stream()
                 .filter(p -> p.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN)
-                .filter(p -> !AuctionCaptains.isCaptainEntry(p, captainIds))
+                .filter(p -> !AuctionCaptains.isCaptainEntry(p, allTeams, captainRegKeys))
                 .toList();
 
         long totalPlayers = auctionable.size();
@@ -1591,10 +1602,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                                 config.getEvent().getId(),
                                 com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED)
                         .stream()
-                        .filter(r -> !AuctionCaptains.isCaptainRole(r.getRole()))
+                        .filter(r -> !AuctionCaptains.isCaptainRegistration(r))
                         .filter(r -> !AuctionCaptains.isCaptainEntry(r.getUser(),
                                 r.getPlayerName() != null && !r.getPlayerName().isBlank() ? r.getPlayerName()
-                                        : (r.getUser() != null ? r.getUser().getFullName() : null), captainIds))
+                                        : (r.getUser() != null ? r.getUser().getFullName() : null), allTeams))
                         .count();
             } else {
                 Long communityId = resolveConfigCommunityId(config);

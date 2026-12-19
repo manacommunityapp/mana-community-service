@@ -136,4 +136,21 @@ class SportsAuctionStatsTest {
         reg.setUser(user);
         return reg;
     }
+
+    @Test
+    @DisplayName("excludes Under-18 family-member captain matched via team ownerName while keeping sibling")
+    void excludesUnder18FamilyMemberCaptain() {
+        AppUser parent = account(7L, "Chethan Kumar");
+        SportsAuctionTeam u18Team = team(1L, "U18 Warriors", parent, true, 100_000, 0);
+        u18Team.setOwnerName("Aarav Kumar");
+        when(teamRepo.findByConfigIdOrderByTeamName(1L)).thenReturn(List.of(u18Team));
+        when(playerRepo.findByConfigId(1L)).thenReturn(List.of(
+                player(5L, "Aarav Kumar", "Batter", PlayerStatus.QUEUED, parent),
+                player(6L, "Diya Kumar", "Bowler", PlayerStatus.QUEUED, parent)));
+
+        SportsAuctionStatsResponse stats = auctionService.getAuctionStats(1L);
+
+        assertThat(stats.totalPlayers()).isEqualTo(1);
+        assertThat(stats.queuedPlayers()).isEqualTo(1);
+    }
 }

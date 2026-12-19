@@ -295,4 +295,31 @@ class SportsAuctionAssignPlayerTest {
         assertThat(stranger.getStatus()).isEqualTo(PlayerStatus.QUEUED);
         assertThat(alreadySold.getStatus()).isEqualTo(PlayerStatus.SOLD);
     }
+
+    @Test
+    @DisplayName("drawing the next player withdraws an Under-18 family-member captain while keeping their sibling")
+    void under18FamilyMemberCaptainIsWithdrawnWhileSiblingIsDrawn() {
+        AppUser parent = account(7L, "Chethan Kumar");
+        alpha.setOwnerUser(parent);
+        alpha.setCaptainUser(parent);
+        alpha.setOwnerName("Aarav Kumar");
+
+        onTheBlock.setStatus(PlayerStatus.QUEUED);
+        SportsAuctionPlayer childCaptain = player(201L, "Aarav Kumar", PlayerStatus.QUEUED);
+        childCaptain.setPlayerRole("Batsman");
+        childCaptain.setUser(parent);
+        SportsAuctionPlayer sibling = player(202L, "Diya Kumar", PlayerStatus.QUEUED);
+        sibling.setPlayerRole("Bowler");
+        sibling.setUser(parent);
+
+        when(playerRepo.findSellingPlayer(1L)).thenReturn(Optional.empty());
+        when(playerRepo.findByConfigId(1L)).thenReturn(List.of(childCaptain, sibling));
+        when(playerRepo.findQueuedByConfig(1L)).thenReturn(List.of(sibling));
+        when(playerRepo.findByIdForUpdate(202L)).thenReturn(Optional.of(sibling));
+
+        auctionService.pickRandomPlayer(1L);
+
+        assertThat(childCaptain.getStatus()).isEqualTo(PlayerStatus.WITHDRAWN);
+        assertThat(sibling.getStatus()).isEqualTo(PlayerStatus.SELLING);
+    }
 }

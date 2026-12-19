@@ -1,6 +1,7 @@
 package com.manacommunity.api.unit.sports;
 
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
+import com.manacommunity.api.sports.model.SportsEventRegistration;
 import com.manacommunity.api.sports.util.AuctionCaptains;
 import com.manacommunity.api.user.model.AppUser;
 import org.junit.jupiter.api.Test;
@@ -53,5 +54,42 @@ class AuctionCaptainsTest {
         assertThat(AuctionCaptains.isCaptainEntry(user(8L, "Ravi Rao"), "Ravi Rao", Set.of(7L))).isFalse();
         assertThat(AuctionCaptains.isCaptainEntry(null, "Walk-in Player", Set.of(7L))).isFalse();
         assertThat(AuctionCaptains.isCaptainEntry(user(7L, null), "Chethan Kumar", Set.of(7L))).isFalse();
+    }
+
+    @Test
+    void familyMemberCaptainInUnder18IsExcludedViaTeamOwnerNameWhileSiblingStaysInPool() {
+        AppUser parent = user(7L, "Chethan Kumar");
+        SportsAuctionTeam u18Team = SportsAuctionTeam.builder()
+                .ownerUser(parent)
+                .captainUser(parent)
+                .ownerName("Aarav Kumar")
+                .build();
+
+        assertThat(AuctionCaptains.isCaptainEntry(parent, "Aarav Kumar", List.of(u18Team))).isTrue();
+        assertThat(AuctionCaptains.isCaptainEntry(parent, "Diya Kumar", List.of(u18Team))).isFalse();
+    }
+
+    @Test
+    void confirmedCaptainRegistrationKeyExcludesUnder18CaptainEvenAcrossSiblings() {
+        AppUser parent = user(7L, "Chethan Kumar");
+        SportsEventRegistration captainReg = SportsEventRegistration.builder()
+                .user(parent)
+                .playerName("Aarav Kumar")
+                .captainNomination(true)
+                .captainConfirmation(true)
+                .build();
+        SportsEventRegistration siblingReg = SportsEventRegistration.builder()
+                .user(parent)
+                .playerName("Diya Kumar")
+                .captainNomination(false)
+                .captainConfirmation(false)
+                .build();
+
+        Set<String> keys = AuctionCaptains.captainRegistrationKeys(List.of(captainReg, siblingReg));
+
+        assertThat(AuctionCaptains.isCaptainEntry(parent, "Aarav Kumar", List.of(), keys)).isTrue();
+        assertThat(AuctionCaptains.isCaptainEntry(parent, "Diya Kumar", List.of(), keys)).isFalse();
+        assertThat(AuctionCaptains.isCaptainRegistration(captainReg)).isTrue();
+        assertThat(AuctionCaptains.isCaptainRegistration(siblingReg)).isFalse();
     }
 }

@@ -3,6 +3,7 @@ package com.manacommunity.api.sports.service.impl;
 import com.manacommunity.api.sports.model.SportsAuctionConfig;
 import com.manacommunity.api.sports.model.SportsAuctionConfigCategory;
 import com.manacommunity.api.sports.model.SportsAuctionPlayer;
+import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.sports.model.SportsEventRegistration;
 import com.manacommunity.api.sports.repository.SportsAuctionConfigCategoryRepository;
 import com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository;
@@ -74,7 +75,7 @@ final class AuctionPlayerDefaults {
         List<String> categories = categoryRepo.findByConfigId(config.getId()).stream()
                 .map(SportsAuctionConfigCategory::getCategoryName)
                 .toList();
-        Set<Long> captainIds = AuctionCaptains.captainUserIds(teamRepo.findByConfigIdOrderByTeamName(config.getId()));
+        List<SportsAuctionTeam> teams = teamRepo.findByConfigIdOrderByTeamName(config.getId());
 
         int order = existing.size();
         int added = 0;
@@ -86,8 +87,8 @@ final class AuctionPlayerDefaults {
             if (name == null || name.isBlank() || !known.add(playerKey(reg.getUser(), name))) {
                 continue;
             }
-            if (AuctionCaptains.isCaptainRole(reg.getRole())
-                    || AuctionCaptains.isCaptainEntry(reg.getUser(), name, captainIds)) {
+            if (AuctionCaptains.isCaptainRegistration(reg)
+                    || AuctionCaptains.isCaptainEntry(reg.getUser(), name, teams)) {
                 continue;
             }
 
@@ -111,6 +112,29 @@ final class AuctionPlayerDefaults {
             added++;
         }
         return added;
+    }
+
+    /**
+     * Withdraws any queued or unsold pool entry matching the given team's captain (adult self or
+     * family-member captain via {@code team.getOwnerName()}).
+     */
+    static void withdrawTeamCaptainFromPool(
+            SportsAuctionConfig config,
+            SportsAuctionTeam team,
+            SportsAuctionPlayerRepository playerRepo) {
+        if (config == null || config.getId() == null || team == null) {
+            return;
+        }
+        for (SportsAuctionPlayer player : playerRepo.findByConfigId(config.getId())) {
+            if (player.getStatus() != SportsAuctionPlayer.PlayerStatus.QUEUED
+                    && player.getStatus() != SportsAuctionPlayer.PlayerStatus.PASSED) {
+                continue;
+            }
+            if (AuctionCaptains.isCaptainEntry(player, List.of(team))) {
+                player.setStatus(SportsAuctionPlayer.PlayerStatus.WITHDRAWN);
+                playerRepo.save(player);
+            }
+        }
     }
 
     private static String playerKey(AppUser user, String playerName) {

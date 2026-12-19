@@ -1370,8 +1370,15 @@ public class SportsEventServiceImpl implements SportsEventService {
             String resolvedPlayerName = saved.getPlayerName() != null && !saved.getPlayerName().isBlank()
                     ? saved.getPlayerName().trim()
                     : (saved.getUser() != null && saved.getUser().getFullName() != null ? saved.getUser().getFullName().trim() : "");
+            if (com.manacommunity.api.sports.util.AuctionCaptains.isCaptainRegistration(saved)) {
+                return;
+            }
+            List<SportsAuctionTeam> teams = auctionTeamRepo.findByConfigIdOrderByTeamName(config.getId());
+            if (com.manacommunity.api.sports.util.AuctionCaptains.isCaptainEntry(saved.getUser(), resolvedPlayerName, teams)) {
+                return;
+            }
             boolean exists = playerRepo.findByConfigId(config.getId()).stream()
-                    .anyMatch(p -> p.getUser() != null
+                    .anyMatch(p -> p.getUser() != null && saved.getUser() != null
                             && p.getUser().getId().equals(saved.getUser().getId())
                             && (resolvedPlayerName.isEmpty() || p.getPlayerName() == null || p.getPlayerName().trim().equalsIgnoreCase(resolvedPlayerName)));
             if (!exists) {
@@ -1571,6 +1578,9 @@ public class SportsEventServiceImpl implements SportsEventService {
             reg.setProposedTeamName(teamName);
         }
         regRepo.save(reg);
+        if (nominate) {
+            AuctionPlayerDefaults.withdrawTeamCaptainFromPool(config, savedTeam, playerRepo);
+        }
 
         hydrateCaptaincy(List.of(reg), reg.getEvent().getId());
 
@@ -1627,6 +1637,9 @@ public class SportsEventServiceImpl implements SportsEventService {
             reg.setProposedTeamName(team.getTeamName());
         }
         regRepo.save(reg);
+        if (confirm) {
+            AuctionPlayerDefaults.withdrawTeamCaptainFromPool(config, savedTeam, playerRepo);
+        }
         
         hydrateCaptaincy(List.of(reg), reg.getEvent().getId());
 

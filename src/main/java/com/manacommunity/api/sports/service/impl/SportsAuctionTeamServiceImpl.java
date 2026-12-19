@@ -137,11 +137,16 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                 });
     }
 
-    /** A captain is not auctioned, so their own entry leaves the pool. Family members stay in it. */
+    /** A captain is not auctioned, so their own entry leaves the pool. Non-captain family members stay in it. */
     private void withdrawOwnPlayerEntry(SportsAuctionConfig config, AppUser captain) {
+        if (config == null || config.getId() == null || captain == null || captain.getId() == null) return;
+        List<SportsAuctionTeam> teams = teamRepo.findByConfigIdOrderByTeamName(config.getId());
         for (SportsAuctionPlayer player : playerRepo.findByConfigId(config.getId())) {
-            if (!com.manacommunity.api.sports.util.AuctionCaptains.isCaptainEntry(
-                    player.getUser(), player.getPlayerName(), java.util.Set.of(captain.getId()))) continue;
+            boolean matches = com.manacommunity.api.sports.util.AuctionCaptains.isCaptainEntry(
+                    player.getUser(), player.getPlayerName(), java.util.Set.of(captain.getId()))
+                    || com.manacommunity.api.sports.util.AuctionCaptains.isCaptainEntry(
+                    player.getUser(), player.getPlayerName(), teams);
+            if (!matches) continue;
             if (player.getStatus() == SportsAuctionPlayer.PlayerStatus.SOLD
                     || player.getStatus() == SportsAuctionPlayer.PlayerStatus.SELLING) {
                 throw new AuctionStateException(player.getPlayerName()
@@ -358,6 +363,9 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
 
         team.setCaptainConfirmation(confirm);
         SportsAuctionTeam saved = teamRepo.save(team);
+        if (confirm) {
+            AuctionPlayerDefaults.withdrawTeamCaptainFromPool(saved.getConfig(), saved, playerRepo);
+        }
 
         auditService.record(
             com.manacommunity.api.security.AuditAction.CAPTAIN_CONFIRMED,
@@ -481,6 +489,9 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
         }
 
         SportsAuctionTeam saved = teamRepo.save(team);
+        if (nominate) {
+            AuctionPlayerDefaults.withdrawTeamCaptainFromPool(config, saved, playerRepo);
+        }
 
         auditService.record(
             com.manacommunity.api.security.AuditAction.CAPTAIN_NOMINATED,
