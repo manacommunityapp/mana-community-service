@@ -4,6 +4,8 @@ import com.manacommunity.api.healthcare.entity.AppointmentNoShow;
 import com.manacommunity.api.healthcare.service.NoShowService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.manacommunity.api.healthcare.security.HealthRecordAccess;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -14,6 +16,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/healthcare/no-shows")
 @RequiredArgsConstructor
+@PreAuthorize(HealthRecordAccess.OFFICE)
 public class NoShowController {
 
     private final NoShowService noShowService;
@@ -56,6 +59,7 @@ public class NoShowController {
         return ResponseEntity.ok(noShowService.getByCommunity(principal.getCommunityId()));
     }
 
+    @PreAuthorize(HealthRecordAccess.PATIENT_OR_OFFICE)
     @GetMapping("/patient/{patientUserId}/count")
     public ResponseEntity<Map<String, Integer>> count(
             @PathVariable Long patientUserId,

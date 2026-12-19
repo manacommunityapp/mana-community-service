@@ -6,6 +6,8 @@ import com.manacommunity.api.healthcare.entity.Referral;
 import com.manacommunity.api.healthcare.service.ReferralService;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import com.manacommunity.api.healthcare.security.HealthRecordAccess;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -16,6 +18,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/healthcare/referrals")
 @RequiredArgsConstructor
+@PreAuthorize(HealthRecordAccess.OFFICE)
 public class ReferralController {
 
     private final ReferralService referralService;
@@ -25,6 +28,7 @@ public class ReferralController {
     public ResponseEntity<Referral> create(
             @RequestBody Referral referral,
             @AuthenticationPrincipal UserPrincipal principal) {
+        referral.setId(null);
         referral.setCommunityId(principal.getCommunityId());
         return ResponseEntity.status(201).body(referralService.create(referral));
     }
@@ -63,6 +67,7 @@ public class ReferralController {
         return ResponseEntity.ok(referralService.getPendingReferrals(principal.getCommunityId()));
     }
 
+    @PreAuthorize(HealthRecordAccess.PATIENT_OR_OFFICE)
     @GetMapping("/patient/{patientUserId}")
     public ResponseEntity<List<Referral>> forPatient(
             @PathVariable Long patientUserId,

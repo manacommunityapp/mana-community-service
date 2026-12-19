@@ -3,6 +3,7 @@ package com.manacommunity.api.healthcare.service;
 import com.manacommunity.api.healthcare.entity.DiagnosticsSla;
 import com.manacommunity.api.healthcare.repository.DiagnosticsSlaRepository;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.platform.privacy.HealthDataAccess;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -38,14 +39,17 @@ public class DiagnosticsSlaService {
         return repo.save(sla);
     }
 
+    @HealthDataAccess(recordType = "DIAGNOSTICS", purpose = "COMMUNITY_VIEW")
     public List<DiagnosticsSla> getByCommunity(Long communityId) {
         return repo.findByCommunityIdOrderByReportDueAtAsc(communityId);
     }
 
+    @HealthDataAccess(recordType = "DIAGNOSTICS", purpose = "BREACH_VIEW")
     public List<DiagnosticsSla> getBreaches(Long communityId) {
         return repo.findByCommunityIdAndBreach(communityId, true);
     }
 
+    @HealthDataAccess(recordType = "DIAGNOSTICS", purpose = "PATIENT_VIEW")
     public List<DiagnosticsSla> getByPatient(Long communityId, Long patientUserId) {
         return repo.findByCommunityIdAndPatientUserIdOrderByReportDueAtDesc(communityId, patientUserId);
     }

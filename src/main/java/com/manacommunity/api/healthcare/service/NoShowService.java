@@ -3,6 +3,8 @@ package com.manacommunity.api.healthcare.service;
 import com.manacommunity.api.healthcare.entity.AppointmentNoShow;
 import com.manacommunity.api.healthcare.repository.AppointmentNoShowRepository;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.security.AccessRules;
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
@@ -30,7 +32,7 @@ public class NoShowService {
 
     @Transactional
     public AppointmentNoShow waiveFee(Long id, Long reviewedBy, String reason) {
-        AppointmentNoShow ns = repo.findById(id).orElseThrow();
+        AppointmentNoShow ns = ownSociety(id);
         ns.setFeeWaived(true);
         ns.setWaiverReason(reason);
         ns.setReviewedBy(reviewedBy);
@@ -39,13 +41,20 @@ public class NoShowService {
 
     @Transactional
     public AppointmentNoShow confirmNoShow(Long id, Long reviewedBy, BigDecimal fee) {
-        AppointmentNoShow ns = repo.findById(id).orElseThrow();
+        AppointmentNoShow ns = ownSociety(id);
         ns.setFeeWaived(false);
         if (fee != null) {
             ns.setFeeCharged(fee);
         }
         ns.setReviewedBy(reviewedBy);
         return repo.save(ns);
+    }
+
+    private AppointmentNoShow ownSociety(Long id) {
+        AppointmentNoShow ns = repo.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("No-show not found"));
+        AccessRules.requireCallersSociety(ns.getCommunityId(), "No-show");
+        return ns;
     }
 
     public List<AppointmentNoShow> getByCommunity(Long communityId) {

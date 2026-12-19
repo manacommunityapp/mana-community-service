@@ -8,7 +8,8 @@ import java.lang.annotation.Target;
 /**
  * Marks a service method that reads health/medical data.
  * {@link HealthDataAccessAspect} intercepts annotated methods and records
- * every access in {@code health_data_access_log}.
+ * every access in {@code health_data_access_log}. The method must return {@link PatientRecord}s: they say
+ * whose data was seen.
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
