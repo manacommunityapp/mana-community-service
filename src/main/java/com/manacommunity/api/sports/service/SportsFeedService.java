@@ -571,7 +571,9 @@ public class SportsFeedService {
                 m.getCompletedAt() != null ? m.getCompletedAt().toString() : null,
                 r.venueName(),
                 r.teamALogo(),
-                r.teamBLogo());
+                r.teamBLogo(),
+                r.teamAId(),
+                r.teamBId());
     }
 
     // ── Result post on completion ─────────────────────────────────────────

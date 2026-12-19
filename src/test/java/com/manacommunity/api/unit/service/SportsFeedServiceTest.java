@@ -158,6 +158,8 @@ class SportsFeedServiceTest {
         assertThat(result).hasSize(1);
         SportsFeedMatchResponse feedMatch = result.get(0);
         assertThat(feedMatch.matchId()).isEqualTo(777L);
+        assertThat(feedMatch.teamAId()).isEqualTo(1L);
+        assertThat(feedMatch.teamBId()).isEqualTo(2L);
         assertThat(feedMatch.teamAName()).isEqualTo("Breeze Blasters");
         assertThat(feedMatch.status()).isEqualTo("LIVE");
     }
