@@ -206,7 +206,7 @@ class SportsEngineHardeningTest {
         SportsTournamentMatch match = SportsTournamentMatch.builder()
                 .id(88L).version(4L).teamA(teamA).teamB(teamB).status(MatchStatus.LIVE).scorerFencingToken(0L).build();
         when(matchRepo.findByIdForUpdate(88L)).thenReturn(Optional.of(match));
-        when(matchRepo.save(any(SportsTournamentMatch.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(matchRepo.saveAndFlush(any(SportsTournamentMatch.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // Unleased calls to undo/completePeriod are rejected before mutating events or periods
         assertThatThrownBy(() -> liveService.undoLastBall(88L, 1, 1001L, 4L, null))
