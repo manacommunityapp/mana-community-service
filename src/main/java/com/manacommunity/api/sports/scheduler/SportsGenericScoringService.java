@@ -318,7 +318,9 @@ public class SportsGenericScoringService {
                 match.getVersion(),
                 match.getScorerFencingToken(),
                 match.getTeamA() != null ? match.getTeamA().getLogoUrl() : null,
-                match.getTeamB() != null ? match.getTeamB().getLogoUrl() : null
+                match.getTeamB() != null ? match.getTeamB().getLogoUrl() : null,
+                match.getTossWinner() != null ? match.getTossWinner().getId() : null,
+                match.getTossDecision()
         );
     }
 

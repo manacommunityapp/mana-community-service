@@ -57,6 +57,8 @@ public class SportsTournamentSchedulerController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.sports.scheduler.SportsLiveScoringService liveScoringService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.scheduler.SportsGenericScoringService genericScoringService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.websocket.SportsMatchRedisPublisher redisPublisher;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.sports.service.SportsLiveScoreCacheService liveScoreCacheService;
@@ -450,11 +452,29 @@ public class SportsTournamentSchedulerController {
 
     /** Refreshes the cached live score and tells anyone watching, after a result or toss changes. */
     private void publishLiveState(Long matchId) {
-        if (matchId == null || liveScoringService == null) return;
+        if (matchId == null) return;
         try {
             if (liveScoreCacheService != null) {
                 liveScoreCacheService.invalidate(matchId);
             }
+            if (genericScoringService != null) {
+                SportsScoringConfigResponse cfg = genericScoringService.getEffectiveMatchConfig(matchId);
+                String sportType = cfg != null ? cfg.sportType() : null;
+                boolean isCricket = sportType != null && sportType.toUpperCase(java.util.Locale.ROOT).contains("CRICKET");
+                if (!isCricket) {
+                    SportsGenericMatchStateResponse genericState = genericScoringService.getMatchState(matchId);
+                    if (liveScoreCacheService != null) {
+                        liveScoreCacheService.setGenericLiveSnapshot(matchId, genericState);
+                    }
+                    if (redisPublisher != null) {
+                        redisPublisher.publishEvent(genericState, matchId);
+                    } else if (messagingTemplate != null) {
+                        messagingTemplate.convertAndSend("/topic/match/" + matchId + "/generic-state", genericState);
+                    }
+                    return;
+                }
+            }
+            if (liveScoringService == null) return;
             SportsLiveMatchStateResponse liveState = liveScoringService.getMatchState(matchId);
             if (liveScoreCacheService != null) {
                 liveScoreCacheService.setLiveSnapshot(matchId, liveState);
