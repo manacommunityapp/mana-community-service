@@ -80,15 +80,15 @@ public class SportsGenericScoringService {
             }
         }
 
-        // 2. Authorize scorer
-        if (userId != null) {
-            authService.validateScorerForMatch(req.matchId(), userId);
-        }
-
+        // 2. Lock match before authorization check so Hibernate L1 cache never caches a stale @Version
         SportsTournamentMatch match = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(req.matchId())
                 : matchRepo.findById(req.matchId())
                         .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
+
+        if (userId != null) {
+            authService.validateScorerForMatch(req.matchId(), userId);
+        }
 
         if (concurrencySupport != null) {
             concurrencySupport.validateVersionAndLease(match, userId, req.expectedVersion(), req.fencingToken());
@@ -189,12 +189,12 @@ public class SportsGenericScoringService {
                                                     Long expectedVersion,
                                                     Long fencingToken) {
         log.info("Undoing last generic score event matchId={} userId={}", matchId, userId);
-        if (userId != null) {
-            authService.validateScorerForMatch(matchId, userId);
-        }
         SportsTournamentMatch lockedMatch = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : null;
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         if (concurrencySupport != null && lockedMatch != null) {
             concurrencySupport.validateVersionAndLease(lockedMatch, userId, expectedVersion, fencingToken);
         }
@@ -303,7 +303,9 @@ public class SportsGenericScoringService {
                 recentEvents,
                 configResponse,
                 match.getVersion(),
-                match.getScorerFencingToken()
+                match.getScorerFencingToken(),
+                match.getTeamA() != null ? match.getTeamA().getLogoUrl() : null,
+                match.getTeamB() != null ? match.getTeamB().getLogoUrl() : null
         );
     }
 
@@ -322,13 +324,13 @@ public class SportsGenericScoringService {
                                                         Long fencingToken) {
         log.info("Recording period result matchId={} period={} scoreA={} scoreB={} userId={}",
                 matchId, periodNumber, scoreA, scoreB, userId);
-        if (userId != null) {
-            authService.validateScorerForMatch(matchId, userId);
-        }
         SportsTournamentMatch match = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : matchRepo.findById(matchId)
                         .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         if (concurrencySupport != null) {
             concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken);
         }
@@ -377,13 +379,13 @@ public class SportsGenericScoringService {
                                                                Long fencingToken) {
         log.info("Replacing period scores matchId={} count={} userId={}",
                 matchId, periodInputs != null ? periodInputs.size() : 0, userId);
-        if (userId != null) {
-            authService.validateScorerForMatch(matchId, userId);
-        }
         SportsTournamentMatch match = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : matchRepo.findById(matchId)
                         .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         if (concurrencySupport != null) {
             concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken, false);
         }
@@ -464,13 +466,13 @@ public class SportsGenericScoringService {
                                Long expectedVersion,
                                Long fencingToken) {
         log.info("Completing period matchId={} period={} userId={}", matchId, periodNumber, userId);
-        if (userId != null) {
-            authService.validateScorerForMatch(matchId, userId);
-        }
         SportsTournamentMatch match = concurrencySupport != null
                 ? concurrencySupport.lockOrFindMatch(matchId)
                 : matchRepo.findById(matchId)
                         .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
         if (concurrencySupport != null) {
             concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken);
         }
@@ -631,7 +633,7 @@ public class SportsGenericScoringService {
     public SportsScoringConfigResponse getDefaultScoringConfig(String sportType) {
         String normalized = normalizeSportType(sportType);
         return switch (normalized) {
-            case "CRICKET", "BOX_CRICKET", "GULLY_CRICKET" -> new SportsScoringConfigResponse(
+            case "CRICKET", "CRICKET_TENNIS_BALL", "BOX_CRICKET", "GULLY_CRICKET" -> new SportsScoringConfigResponse(
                     null, null, normalized, 2, null, false, null, null, false, false, null,
                     20, 4, 6, 15, null, null
             );
@@ -824,7 +826,12 @@ public class SportsGenericScoringService {
 
     private String normalizeSportType(String sportType) {
         if (sportType == null || sportType.isBlank()) return "UNKNOWN";
-        return sportType.trim().toUpperCase(Locale.ROOT).replaceAll("[\\s-]+", "_");
+        return sportType.trim()
+                .toUpperCase(Locale.ROOT)
+                .replaceAll("[()]+", "")
+                .replaceAll("[\\s-]+", "_")
+                .replaceAll("_+", "_")
+                .replaceAll("^_|_$", "");
     }
 
     private String resolveSportType(SportsTournamentMatch match) {
@@ -924,6 +931,9 @@ public class SportsGenericScoringService {
     private SportsScoringConfig buildDefaultConfig(String sportType) {
         String normalized = normalizeSportType(sportType);
         return switch (normalized) {
+            case "CRICKET", "CRICKET_TENNIS_BALL", "BOX_CRICKET", "GULLY_CRICKET" -> SportsScoringConfig.builder()
+                    .sportType(normalized).periodsCount(2).oversPerInnings(20)
+                    .maxOversPerBowler(4).ballsPerOver(6).breakDurationMinutes(15).build();
             case "BADMINTON" -> SportsScoringConfig.builder()
                     .sportType("BADMINTON").periodsCount(3).pointsToWinPeriod(21)
                     .mustWinByTwo(true).periodsToWin(2).tiebreakPointsToWin(30).build();

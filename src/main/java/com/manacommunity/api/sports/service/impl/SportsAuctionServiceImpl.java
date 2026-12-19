@@ -414,6 +414,7 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 committeeRepo.save(SportsAuctionDisputeCommittee.builder()
                     .config(saved).memberName(name).role("COMMITTEE_MEMBER").build()));
         }
+        syncMissingRegistrationsAndEnsureTotalPlayers(saved);
         log.info("Auction config created: sport={} season={}", req.sportId(), req.seasonName());
 
         auditService.record(
@@ -496,6 +497,8 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                     .config(saved).memberName(name).role("COMMITTEE_MEMBER").build()));
         }
 
+        syncMissingRegistrationsAndEnsureTotalPlayers(saved);
+
         auditService.record(
             com.manacommunity.api.security.AuditAction.AUCTION_CONFIG_UPDATED,
             com.manacommunity.api.security.AuditModule.AUCTION,
@@ -537,6 +540,15 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 throw new AuctionStateException("Cannot start auction: At least 2 teams must be configured.");
             }
             long playerCount = playerRepo.countByConfigId(configId);
+            if (playerCount == 0 && config.getEvent() != null) {
+                int added = addMissingConfirmedRegistrations(config);
+                if (added > 0) {
+                    playerCount = Math.max(playerRepo.countByConfigId(configId), added);
+                    if (config.getTotalPlayers() == null || config.getTotalPlayers() < playerCount) {
+                        config.setTotalPlayers((int) playerCount);
+                    }
+                }
+            }
             if (playerCount == 0) {
                 throw new AuctionStateException("Cannot start auction: Player pool is empty.");
             }
@@ -1464,50 +1476,25 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 "teamsReset", configuredTeams.size(), "playersAdded", addedCount);
     }
 
+    /** Backfills confirmed event registrations not yet in the pool and expands totalPlayers if needed. */
+    private void syncMissingRegistrationsAndEnsureTotalPlayers(SportsAuctionConfig config) {
+        if (config.getEvent() == null) {
+            return;
+        }
+        int added = addMissingConfirmedRegistrations(config);
+        if (added > 0) {
+            long poolSize = Math.max(playerRepo.countByConfigId(config.getId()), added);
+            if (config.getTotalPlayers() == null || config.getTotalPlayers() < poolSize) {
+                config.setTotalPlayers((int) poolSize);
+                configRepo.save(config);
+            }
+        }
+    }
+
     /** Registrations confirmed before the auction config existed never reached its player pool. */
     private int addMissingConfirmedRegistrations(SportsAuctionConfig config) {
-        if (config.getEvent() == null) return 0;
-        var registrations = registrationRepo.findByEventIdAndStatus(config.getEvent().getId(),
-                com.manacommunity.api.sports.model.SportsEventRegistration.RegistrationStatus.CONFIRMED);
-        List<SportsAuctionPlayer> existing = playerRepo.findByConfigId(config.getId());
-        Set<String> known = existing.stream()
-                .map(p -> playerKey(p.getUser(), p.getPlayerName()))
-                .collect(Collectors.toCollection(HashSet::new));
-        List<String> categories = auctionConfigCategoryRepo.findByConfigId(config.getId()).stream()
-                .map(SportsAuctionConfigCategory::getCategoryName)
-                .toList();
-
-        java.util.Set<Long> captainIds = AuctionCaptains.captainUserIds(teamRepo.findByConfigIdOrderByTeamName(config.getId()));
-        int order = existing.size();
-        int added = 0;
-        for (var reg : registrations) {
-            String name = reg.getPlayerName() != null && !reg.getPlayerName().isBlank()
-                    ? reg.getPlayerName().trim()
-                    : (reg.getUser() != null ? reg.getUser().getFullName() : null);
-            if (name == null || name.isBlank() || !known.add(playerKey(reg.getUser(), name))) continue;
-            if (AuctionCaptains.isCaptainRole(reg.getRole())
-                    || AuctionCaptains.isCaptainEntry(reg.getUser(), name, captainIds)) continue;
-
-            playerRepo.save(SportsAuctionPlayer.builder()
-                    .config(config)
-                    .community(config.getCommunity() != null ? config.getCommunity() : config.getEvent().getCommunity())
-                    .user(reg.getUser())
-                    .playerName(name)
-                    .category(AuctionPlayerDefaults.category(config, reg.getRole(), categories))
-                    .playerRole(AuctionPlayerDefaults.role(config, reg.getRole()))
-                    .age(reg.getAge())
-                    .basePrice(config.getBasePrice())
-                    .cricheroesUrl(reg.getCricheroesUrl())
-                    .cricheroesId(reg.getCricheroesId())
-                    .verifiedAt(reg.getVerifiedAt())
-                    .statsJson("{}")
-                    .queueOrder(++order)
-                    .status(SportsAuctionPlayer.PlayerStatus.QUEUED)
-                    .uploadedAt(LocalDateTime.now())
-                    .build());
-            added++;
-        }
-        return added;
+        return AuctionPlayerDefaults.syncMissingConfirmedRegistrations(
+                config, registrationRepo, playerRepo, auctionConfigCategoryRepo, teamRepo);
     }
 
     /**
@@ -1528,11 +1515,6 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
         invalidateAuctionCaches(config.getId());
         log.info("Kept {} captain(s) out of auction {}", captains.size(), config.getId());
         return captains.size();
-    }
-
-    private static String playerKey(AppUser user, String playerName) {
-        return (user != null ? user.getId() : null) + "|"
-                + (playerName == null ? "" : playerName.trim().toLowerCase());
     }
 
     private void invalidateAuctionCaches(Long configId) {

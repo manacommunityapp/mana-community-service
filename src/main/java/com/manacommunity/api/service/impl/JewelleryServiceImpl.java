@@ -1,5 +1,6 @@
 package com.manacommunity.api.service.impl;
 
+import com.manacommunity.api.constants.JewelleryTaxonomy;
 import com.manacommunity.api.dto.JewelleryDto;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.*;
@@ -30,6 +31,7 @@ public class JewelleryServiceImpl implements JewelleryService {
     private final JewelleryPhotoJobRepository photoJobRepo;
     private final JewelleryWishlistRepository wishlistRepo;
     private final JewelleryAppointmentRepository appointmentRepo;
+    private final JewelleryEnquiryRepository enquiryRepo;
     private final MediaUrlService mediaUrlService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -54,12 +56,35 @@ public class JewelleryServiceImpl implements JewelleryService {
                 .phoneNumber(req.getPhoneNumber())
                 .email(req.getEmail())
                 .address(req.getAddress())
+                .openHours(req.getOpenHours())
                 .serviceAreas(req.getServiceAreas())
                 .specialties(req.getSpecialties())
                 .gstNumber(req.getGstNumber())
                 .panNumber(req.getPanNumber())
                 .bisHallmarkLicense(req.getBisHallmarkLicense())
                 .build();
+        return toVendorResponse(vendorRepo.save(vendor));
+    }
+
+    @Override
+    public JewelleryDto.VendorResponse updateMyVendorProfile(AppUser user, JewelleryDto.UpdateVendorProfileRequest req) {
+        JewelleryVendorProfile vendor = vendorRepo.findByUser(user)
+                .orElseThrow(() -> new ResourceNotFoundException("Vendor profile not found"));
+        vendor.setShopName(req.getShopName().trim());
+        vendor.setOwnerName(req.getOwnerName().trim());
+        vendor.setPhoneNumber(req.getPhoneNumber().trim());
+        vendor.setEmail(req.getEmail() != null && !req.getEmail().isBlank() ? req.getEmail().trim() : null);
+        vendor.setAddress(req.getAddress().trim());
+        vendor.setOpenHours(req.getOpenHours() != null && !req.getOpenHours().isBlank() ? req.getOpenHours().trim() : null);
+        vendor.setServiceAreas(req.getServiceAreas() != null && !req.getServiceAreas().isBlank() ? req.getServiceAreas().trim() : null);
+        vendor.setSpecialties(req.getSpecialties() != null && !req.getSpecialties().isBlank() ? req.getSpecialties().trim() : null);
+        vendor.setGstNumber(req.getGstNumber() != null && !req.getGstNumber().isBlank() ? req.getGstNumber().trim() : null);
+        vendor.setPanNumber(req.getPanNumber() != null && !req.getPanNumber().isBlank() ? req.getPanNumber().trim() : null);
+        vendor.setBisHallmarkLicense(req.getBisHallmarkLicense() != null && !req.getBisHallmarkLicense().isBlank() ? req.getBisHallmarkLicense().trim() : null);
+        if ("REJECTED".equalsIgnoreCase(vendor.getVerificationStatus())) {
+            vendor.setVerificationStatus("PENDING");
+            vendor.setIsActive(false);
+        }
         return toVendorResponse(vendorRepo.save(vendor));
     }
 
@@ -76,6 +101,17 @@ public class JewelleryServiceImpl implements JewelleryService {
     public List<JewelleryDto.VendorResponse> getNearbyVendors(String area) {
         return vendorRepo.findByIsActiveTrueOrderByRatingDesc()
                 .stream()
+                .map(this::toVendorResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<JewelleryDto.VendorResponse> getAllVendors(String verificationStatus) {
+        List<JewelleryVendorProfile> vendors = (verificationStatus != null && !verificationStatus.isBlank())
+                ? vendorRepo.findByVerificationStatusOrderByCreatedAtDesc(verificationStatus.trim().toUpperCase())
+                : vendorRepo.findAllByOrderByCreatedAtDesc();
+        return vendors.stream()
                 .map(this::toVendorResponse)
                 .collect(Collectors.toList());
     }
@@ -103,7 +139,13 @@ public class JewelleryServiceImpl implements JewelleryService {
             java.util.Set.of("PENDING", "CONFIRMED", "COMPLETED", "CANCELLED");
 
     private static final java.util.Set<String> VALID_PRODUCT_STATUSES =
-            java.util.Set.of("ACTIVE", "OUT_OF_STOCK", "DRAFT", "ARCHIVED");
+            java.util.Set.of("ACTIVE", "OUT_OF_STOCK", "DRAFT", "ARCHIVED", "DELETED");
+
+    private static final java.util.Set<String> VALID_PRICE_TYPES =
+            java.util.Set.of("FIXED", "ESTIMATED", "ENQUIRY");
+
+    private static final java.util.Set<String> VALID_ENQUIRY_STATUSES =
+            java.util.Set.of("OPEN", "RESPONDED", "CLOSED");
 
     @Override
     public void updateAppointmentStatus(AppUser user, Long appointmentId, String status) {
@@ -138,28 +180,60 @@ public class JewelleryServiceImpl implements JewelleryService {
     @Transactional(readOnly = true)
     public Page<JewelleryDto.ProductResponse> getProducts(
             String category, String material, String q, Pageable pageable, AppUser user) {
+        return getProducts(category, material, null, null, null, null, null, q, pageable, user);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<JewelleryDto.ProductResponse> getProducts(
+            String category,
+            String material,
+            String purity,
+            String occasion,
+            String style,
+            java.math.BigDecimal maxPrice,
+            String sort,
+            String q,
+            Pageable pageable,
+            AppUser user) {
         boolean hasCategory = category != null && !category.isBlank();
         boolean hasMaterial = material != null && !material.isBlank();
+        boolean hasPurity = purity != null && !purity.isBlank();
+        boolean hasOccasion = occasion != null && !occasion.isBlank();
+        boolean hasStyle = style != null && !style.isBlank();
+        boolean hasMaxPrice = maxPrice != null && maxPrice.compareTo(java.math.BigDecimal.ZERO) > 0;
+        boolean hasSort = sort != null && !sort.isBlank() && !"newest".equalsIgnoreCase(sort.trim());
         boolean hasQuery = q != null && !q.isBlank();
 
-        if (!hasCategory && !hasMaterial && !hasQuery) {
-            return productRepo.findByStatusOrderByCreatedAtDesc("ACTIVE", pageable)
+        if (!hasCategory && !hasMaterial && !hasStyle && !hasQuery && !hasPurity && !hasOccasion && !hasMaxPrice && !hasSort) {
+            return productRepo.findByStatusAndVendorIsActiveTrueOrderByCreatedAtDesc("ACTIVE", pageable)
                     .map(p -> toProductResponse(p, user));
         }
+
+        String normalizedCategory = hasCategory ? JewelleryTaxonomy.normalizeCategory(category) : null;
+        String normalizedMaterial = hasMaterial ? JewelleryTaxonomy.normalizeMaterial(material) : null;
+        String normalizedStyle = hasStyle ? JewelleryTaxonomy.normalizeStyleOptional(style) : null;
 
         List<JewelleryProduct> list;
         if (hasCategory && hasMaterial) {
             list = productRepo.findByCategoryAndMaterialAndStatusOrderByCreatedAtDesc(
-                    category.trim().toUpperCase(), material.trim().toUpperCase(), "ACTIVE");
+                    normalizedCategory, normalizedMaterial, "ACTIVE");
         } else if (hasCategory) {
             list = productRepo.findByCategoryAndStatusOrderByCreatedAtDesc(
-                    category.trim().toUpperCase(), "ACTIVE");
+                    normalizedCategory, "ACTIVE");
         } else if (hasMaterial) {
             list = productRepo.findByMaterialAndStatusOrderByCreatedAtDesc(
-                    material.trim().toUpperCase(), "ACTIVE");
-        } else {
+                    normalizedMaterial, "ACTIVE");
+        } else if (hasQuery) {
             list = productRepo.searchActive(q.trim(), Pageable.unpaged());
+        } else {
+            list = productRepo.findByStatusOrderByCreatedAtDesc("ACTIVE", Pageable.unpaged()).getContent();
         }
+
+        list = list.stream()
+                .filter(p -> "ACTIVE".equalsIgnoreCase(p.getStatus()))
+                .filter(p -> p.getVendor() != null && Boolean.TRUE.equals(p.getVendor().getIsActive()))
+                .collect(Collectors.toList());
 
         if (hasQuery && (hasCategory || hasMaterial)) {
             String queryLower = q.trim().toLowerCase();
@@ -170,6 +244,46 @@ public class JewelleryServiceImpl implements JewelleryService {
                     .collect(Collectors.toList());
         }
 
+        if (hasPurity) {
+            String purityLower = purity.trim().toLowerCase();
+            list = list.stream()
+                    .filter(p -> p.getPurity() != null && p.getPurity().toLowerCase().contains(purityLower))
+                    .collect(Collectors.toList());
+        }
+
+        if (hasOccasion) {
+            String occLower = occasion.trim().toLowerCase();
+            list = list.stream()
+                    .filter(p -> (p.getOccasion() != null && p.getOccasion().equalsIgnoreCase(occasion.trim()))
+                            || (p.getTags() != null && p.getTags().toLowerCase().contains(occLower)))
+                    .collect(Collectors.toList());
+        }
+
+        if (normalizedStyle != null) {
+            list = list.stream()
+                    .filter(p -> p.getStyle() != null && normalizedStyle.equalsIgnoreCase(p.getStyle()))
+                    .collect(Collectors.toList());
+        }
+
+        if (hasMaxPrice) {
+            list = list.stream()
+                    .filter(p -> p.getTotalPrice() != null && p.getTotalPrice().compareTo(maxPrice) <= 0)
+                    .collect(Collectors.toList());
+        }
+
+        if (hasSort) {
+            String normalizedSort = sort.trim().toLowerCase();
+            list = new java.util.ArrayList<>(list);
+            if ("price_asc".equals(normalizedSort)) {
+                list.sort(java.util.Comparator.comparing(
+                        p -> p.getTotalPrice() != null ? p.getTotalPrice() : java.math.BigDecimal.ZERO));
+            } else if ("price_desc".equals(normalizedSort)) {
+                list.sort(java.util.Comparator.comparing(
+                        (JewelleryProduct p) -> p.getTotalPrice() != null ? p.getTotalPrice() : java.math.BigDecimal.ZERO)
+                        .reversed());
+            }
+        }
+
         int start = pageable.isPaged() ? (int) pageable.getOffset() : 0;
         int pageSize = pageable.isPaged() ? pageable.getPageSize() : Math.max(list.size(), 1);
         int end = Math.min(start + pageSize, list.size());
@@ -178,6 +292,87 @@ public class JewelleryServiceImpl implements JewelleryService {
                 pageSlice.stream().map(p -> toProductResponse(p, user)).collect(Collectors.toList()),
                 pageable,
                 list.size());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public JewelleryDto.CatalogFiltersResponse getCatalogFilters() {
+        List<JewelleryProduct> published = productRepo.findPublishedByActiveVendors();
+        java.util.Map<String, Long> materialCounts = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Long> categoryCounts = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Long> styleCounts = new java.util.LinkedHashMap<>();
+
+        long visibleTotal = 0;
+        for (JewelleryProduct p : published) {
+            if (!"ACTIVE".equalsIgnoreCase(p.getStatus())) continue;
+            if (p.getVendor() == null || !Boolean.TRUE.equals(p.getVendor().getIsActive())) continue;
+            if (p.getVendor().getVerificationStatus() != null
+                    && !"VERIFIED".equalsIgnoreCase(p.getVendor().getVerificationStatus())) {
+                continue;
+            }
+            visibleTotal++;
+            if (p.getMaterial() != null && !p.getMaterial().isBlank()) {
+                try {
+                    String mKey = JewelleryTaxonomy.normalizeMaterial(p.getMaterial());
+                    materialCounts.merge(mKey, 1L, Long::sum);
+                } catch (IllegalArgumentException ignored) {}
+            }
+            if (p.getCategory() != null && !p.getCategory().isBlank()) {
+                try {
+                    String cKey = JewelleryTaxonomy.normalizeCategory(p.getCategory());
+                    categoryCounts.merge(cKey, 1L, Long::sum);
+                } catch (IllegalArgumentException ignored) {}
+            }
+            if (p.getStyle() != null && !p.getStyle().isBlank()) {
+                try {
+                    String sKey = JewelleryTaxonomy.normalizeStyleOptional(p.getStyle());
+                    if (sKey != null) styleCounts.merge(sKey, 1L, Long::sum);
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
+
+        List<JewelleryDto.FilterOption> materials = new java.util.ArrayList<>();
+        for (var entry : JewelleryTaxonomy.MATERIAL_LABELS.entrySet()) {
+            long count = materialCounts.getOrDefault(entry.getKey(), 0L);
+            if (count > 0) {
+                materials.add(JewelleryDto.FilterOption.builder()
+                        .id(entry.getKey())
+                        .name(entry.getValue())
+                        .count(count)
+                        .build());
+            }
+        }
+
+        List<JewelleryDto.FilterOption> categories = new java.util.ArrayList<>();
+        for (var entry : JewelleryTaxonomy.CATEGORY_LABELS.entrySet()) {
+            long count = categoryCounts.getOrDefault(entry.getKey(), 0L);
+            if (count > 0) {
+                categories.add(JewelleryDto.FilterOption.builder()
+                        .id(entry.getKey())
+                        .name(entry.getValue())
+                        .count(count)
+                        .build());
+            }
+        }
+
+        List<JewelleryDto.FilterOption> styles = new java.util.ArrayList<>();
+        for (var entry : JewelleryTaxonomy.STYLE_LABELS.entrySet()) {
+            long count = styleCounts.getOrDefault(entry.getKey(), 0L);
+            if (count > 0) {
+                styles.add(JewelleryDto.FilterOption.builder()
+                        .id(entry.getKey())
+                        .name(entry.getValue())
+                        .count(count)
+                        .build());
+            }
+        }
+
+        return JewelleryDto.CatalogFiltersResponse.builder()
+                .totalProducts(visibleTotal)
+                .materials(materials)
+                .categories(categories)
+                .styles(styles)
+                .build();
     }
 
     @Override
@@ -200,9 +395,18 @@ public class JewelleryServiceImpl implements JewelleryService {
     @Override
     @Transactional(readOnly = true)
     public Page<JewelleryDto.ProductResponse> getVendorProducts(Long vendorId, Pageable pageable, AppUser user) {
-        JewelleryVendorProfile vendor = vendorRepo.findByIdAndIsActiveTrue(vendorId)
+        JewelleryVendorProfile vendor = vendorRepo.findById(vendorId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vendor not found"));
-        List<JewelleryProduct> list = productRepo.findByVendorAndStatusOrderByCreatedAtDesc(vendor, "ACTIVE");
+        boolean isOwner = user != null && vendor.getUser() != null && vendor.getUser().getId().equals(user.getId());
+        boolean isAdmin = user != null && (user.hasRole("SUPER_ADMIN") || user.hasRole("ADMIN") || user.hasRole("MARKETPLACE_ADMIN"));
+        if (!Boolean.TRUE.equals(vendor.getIsActive()) && !isOwner && !isAdmin) {
+            throw new ResourceNotFoundException("Vendor not found");
+        }
+        List<JewelleryProduct> list = (isOwner || isAdmin)
+                ? productRepo.findByVendorOrderByCreatedAtDesc(vendor).stream()
+                        .filter(p -> !"DELETED".equalsIgnoreCase(p.getStatus()))
+                        .collect(Collectors.toList())
+                : productRepo.findByVendorAndStatusOrderByCreatedAtDesc(vendor, "ACTIVE");
         int start = (int) pageable.getOffset();
         int end   = Math.min(start + pageable.getPageSize(), list.size());
         List<JewelleryProduct> pageSlice = start >= list.size() ? List.of() : list.subList(start, end);
@@ -216,19 +420,26 @@ public class JewelleryServiceImpl implements JewelleryService {
     public JewelleryDto.ProductResponse createProduct(AppUser user, JewelleryDto.CreateProductRequest req) {
         JewelleryVendorProfile vendor = vendorRepo.findByUser(user)
                 .orElseThrow(() -> new ResourceNotFoundException("Vendor profile not found. Please register as a vendor first."));
+        String category = normalizeAndValidateCategory(req.getCategory());
+        String material = normalizeAndValidateMaterial(req.getMaterial());
+        String style = JewelleryTaxonomy.normalizeStyleOptional(req.getStyle());
         String sku = (req.getSku() != null && !req.getSku().isBlank())
                 ? req.getSku().trim()
                 : "JWL-" + vendor.getId() + "-" + System.currentTimeMillis();
-        String status = (req.getStatus() != null && VALID_PRODUCT_STATUSES.contains(req.getStatus().trim().toUpperCase()))
+        String requestedStatus = (req.getStatus() != null && VALID_PRODUCT_STATUSES.contains(req.getStatus().trim().toUpperCase()))
                 ? req.getStatus().trim().toUpperCase()
                 : "ACTIVE";
+        // Unverified vendors can stage DRAFT products, but cannot publish ACTIVE items until verified.
+        String status = Boolean.TRUE.equals(vendor.getIsActive()) ? requestedStatus : "DRAFT";
+        String priceType = normalizePriceType(req.getPriceType());
+        java.math.BigDecimal totalPrice = validateTotalPrice(req.getTotalPrice(), priceType);
 
         JewelleryProduct product = JewelleryProduct.builder()
                 .vendor(vendor)
                 .sku(sku)
                 .name(req.getName())
-                .category(req.getCategory().trim().toUpperCase())
-                .material(req.getMaterial().trim().toUpperCase())
+                .category(category)
+                .material(material)
                 .purity(req.getPurity())
                 .netWeightG(req.getNetWeightG())
                 .description(req.getDescription())
@@ -237,15 +448,107 @@ public class JewelleryServiceImpl implements JewelleryService {
                 .goldRatePerGram(req.getGoldRatePerGram())
                 .makingCharges(req.getMakingCharges())
                 .stoneCost(req.getStoneCost())
-                .totalPrice(req.getTotalPrice())
+                .totalPrice(totalPrice)
+                .priceType(priceType)
+                .occasion(req.getOccasion() != null && !req.getOccasion().isBlank() ? req.getOccasion().trim().toUpperCase() : null)
+                .style(style)
+                .madeToOrder(Boolean.TRUE.equals(req.getMadeToOrder()))
                 .gstPercent(req.getGstPercent())
                 .stockQuantity(req.getStockQuantity())
                 .status(status)
                 .stoneDetails(req.getStoneDetails())
                 .build();
         JewelleryProduct saved = productRepo.save(product);
+        saveProductAssetsAndFit(saved, req, false);
+        return toProductResponse(saved, user);
+    }
 
+    @Override
+    public JewelleryDto.ProductResponse updateProduct(AppUser user, Long productId, JewelleryDto.CreateProductRequest req) {
+        JewelleryProduct product = productRepo.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
+        boolean isOwner = product.getVendor() != null
+                && product.getVendor().getUser() != null
+                && product.getVendor().getUser().getId().equals(user.getId());
+        boolean isAdmin = user.hasRole("SUPER_ADMIN") || user.hasRole("ADMIN") || user.hasRole("MARKETPLACE_ADMIN");
+        if (!isOwner && !isAdmin) {
+            throw new IllegalStateException("Not authorized to update this product");
+        }
+
+        String category = normalizeAndValidateCategory(req.getCategory());
+        String material = normalizeAndValidateMaterial(req.getMaterial());
+        String style = JewelleryTaxonomy.normalizeStyleOptional(req.getStyle());
+        String priceType = normalizePriceType(req.getPriceType());
+        java.math.BigDecimal totalPrice = validateTotalPrice(req.getTotalPrice(), priceType);
+
+        if (req.getSku() != null && !req.getSku().isBlank()) {
+            product.setSku(req.getSku().trim());
+        }
+        product.setName(req.getName().trim());
+        product.setCategory(category);
+        product.setMaterial(material);
+        product.setPurity(req.getPurity());
+        product.setNetWeightG(req.getNetWeightG());
+        product.setDescription(req.getDescription());
+        product.setHuid(req.getHuid());
+        product.setTags(req.getTags());
+        product.setGoldRatePerGram(req.getGoldRatePerGram());
+        product.setMakingCharges(req.getMakingCharges());
+        product.setStoneCost(req.getStoneCost());
+        product.setTotalPrice(totalPrice);
+        product.setPriceType(priceType);
+        product.setOccasion(req.getOccasion() != null && !req.getOccasion().isBlank() ? req.getOccasion().trim().toUpperCase() : null);
+        product.setStyle(style);
+        if (req.getMadeToOrder() != null) {
+            product.setMadeToOrder(req.getMadeToOrder());
+        }
+        product.setGstPercent(req.getGstPercent());
+        product.setStockQuantity(req.getStockQuantity());
+        if (req.getStoneDetails() != null) {
+            product.setStoneDetails(req.getStoneDetails());
+        }
+        if (req.getStatus() != null && VALID_PRODUCT_STATUSES.contains(req.getStatus().trim().toUpperCase())) {
+            String normalizedStatus = req.getStatus().trim().toUpperCase();
+            if (!"ACTIVE".equals(normalizedStatus) || isAdmin || (product.getVendor() != null && Boolean.TRUE.equals(product.getVendor().getIsActive()))) {
+                product.setStatus(normalizedStatus);
+            }
+        }
+
+        JewelleryProduct saved = productRepo.save(product);
+        saveProductAssetsAndFit(saved, req, true);
+        return toProductResponse(saved, user);
+    }
+
+    private String normalizeAndValidateCategory(String rawCategory) {
+        return JewelleryTaxonomy.normalizeCategory(rawCategory);
+    }
+
+    private String normalizeAndValidateMaterial(String rawMaterial) {
+        return JewelleryTaxonomy.normalizeMaterial(rawMaterial);
+    }
+
+    private String normalizePriceType(String rawPriceType) {
+        return (rawPriceType != null && VALID_PRICE_TYPES.contains(rawPriceType.trim().toUpperCase()))
+                ? rawPriceType.trim().toUpperCase()
+                : "FIXED";
+    }
+
+    private java.math.BigDecimal validateTotalPrice(java.math.BigDecimal rawPrice, String priceType) {
+        java.math.BigDecimal totalPrice = rawPrice != null ? rawPrice : java.math.BigDecimal.ZERO;
+        if (!"ENQUIRY".equals(priceType) && totalPrice.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Total price must be greater than zero for FIXED or ESTIMATED products");
+        }
+        return totalPrice;
+    }
+
+    private void saveProductAssetsAndFit(
+            JewelleryProduct saved, JewelleryDto.CreateProductRequest req, boolean replaceExisting) {
         if (req.getImageUrls() != null) {
+            if (replaceExisting) {
+                List<JewelleryProductAsset> existingImgs =
+                        assetRepo.findByProductAndAssetTypeAndApprovalStatus(saved, "IMAGE_MAIN", "APPROVED");
+                if (!existingImgs.isEmpty()) assetRepo.deleteAll(existingImgs);
+            }
             for (String url : req.getImageUrls()) {
                 if (url != null && !url.isBlank()) {
                     assetRepo.save(JewelleryProductAsset.builder()
@@ -257,13 +560,20 @@ public class JewelleryServiceImpl implements JewelleryService {
                 }
             }
         }
-        if (req.getTryOnAssetUrl() != null && !req.getTryOnAssetUrl().isBlank()) {
-            assetRepo.save(JewelleryProductAsset.builder()
-                    .product(saved)
-                    .assetType("AR_2D")
-                    .assetUrl(req.getTryOnAssetUrl().trim())
-                    .approvalStatus("APPROVED")
-                    .build());
+        if (req.getTryOnAssetUrl() != null) {
+            if (replaceExisting) {
+                List<JewelleryProductAsset> existingAr =
+                        assetRepo.findByProductAndAssetTypeAndApprovalStatus(saved, "AR_2D", "APPROVED");
+                if (!existingAr.isEmpty()) assetRepo.deleteAll(existingAr);
+            }
+            if (!req.getTryOnAssetUrl().isBlank()) {
+                assetRepo.save(JewelleryProductAsset.builder()
+                        .product(saved)
+                        .assetType("AR_2D")
+                        .assetUrl(req.getTryOnAssetUrl().trim())
+                        .approvalStatus("APPROVED")
+                        .build());
+            }
         }
 
         if (jdbcTemplate != null
@@ -278,8 +588,6 @@ public class JewelleryServiceImpl implements JewelleryService {
                     """,
                     saved.getId(), req.getDropLengthMm(), req.getSizeMm(), req.getNecklaceLengthIn());
         }
-
-        return toProductResponse(saved, user);
     }
 
     @Override
@@ -300,8 +608,26 @@ public class JewelleryServiceImpl implements JewelleryService {
         if (!isOwner && !isAdmin) {
             throw new IllegalStateException("Not authorized to update this product");
         }
+        if ("ACTIVE".equals(normalized) && !isAdmin && (product.getVendor() == null || !Boolean.TRUE.equals(product.getVendor().getIsActive()))) {
+            throw new IllegalStateException("Vendor profile must be verified before publishing active products");
+        }
         product.setStatus(normalized);
         return toProductResponse(productRepo.save(product), user);
+    }
+
+    @Override
+    public void deleteProduct(AppUser user, Long productId) {
+        JewelleryProduct product = productRepo.findById(productId)
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
+        boolean isOwner = product.getVendor() != null
+                && product.getVendor().getUser() != null
+                && product.getVendor().getUser().getId().equals(user.getId());
+        boolean isAdmin = user.hasRole("SUPER_ADMIN") || user.hasRole("ADMIN") || user.hasRole("MARKETPLACE_ADMIN");
+        if (!isOwner && !isAdmin) {
+            throw new IllegalStateException("Not authorized to delete this product");
+        }
+        product.setStatus("DELETED");
+        productRepo.save(product);
     }
 
     // ── Try-On ────────────────────────────────────────────────────
@@ -513,6 +839,10 @@ public class JewelleryServiceImpl implements JewelleryService {
                 .reviewCount(v.getReviewCount())
                 .openHours(v.getOpenHours())
                 .isVerified("VERIFIED".equals(v.getVerificationStatus()))
+                .verificationStatus(v.getVerificationStatus())
+                .bisHallmarkLicense(v.getBisHallmarkLicense())
+                .gstNumber(v.getGstNumber())
+                .email(v.getEmail())
                 .build();
     }
 
@@ -557,6 +887,10 @@ public class JewelleryServiceImpl implements JewelleryService {
                 .makingCharges(p.getMakingCharges())
                 .stoneCost(p.getStoneCost())
                 .totalPrice(p.getTotalPrice())
+                .priceType(p.getPriceType() != null ? p.getPriceType() : "FIXED")
+                .occasion(p.getOccasion())
+                .style(p.getStyle())
+                .madeToOrder(Boolean.TRUE.equals(p.getMadeToOrder()))
                 .gstPercent(p.getGstPercent())
                 .stockQuantity(p.getStockQuantity())
                 .status(p.getStatus())
@@ -598,6 +932,92 @@ public class JewelleryServiceImpl implements JewelleryService {
                 .purpose(a.getPurpose())
                 .notes(a.getNotes())
                 .status(a.getStatus())
+                .build();
+    }
+
+    // ── Enquiries ─────────────────────────────────────────────────
+
+    @Override
+    public JewelleryDto.EnquiryResponse createEnquiry(AppUser user, JewelleryDto.CreateEnquiryRequest req) {
+        JewelleryProduct product = productRepo.findByIdAndStatus(req.getProductId(), "ACTIVE")
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found"));
+        String customerName = (req.getCustomerName() != null && !req.getCustomerName().isBlank())
+                ? req.getCustomerName().trim()
+                : (user.getFullName() != null && !user.getFullName().isBlank() ? user.getFullName() : user.getEmail());
+        String customerPhone = (req.getCustomerPhone() != null && !req.getCustomerPhone().isBlank())
+                ? req.getCustomerPhone().trim()
+                : user.getPhone();
+        String channel = (req.getPreferredChannel() != null && !req.getPreferredChannel().isBlank())
+                ? req.getPreferredChannel().trim().toUpperCase()
+                : "WHATSAPP";
+        String ref = "JWL-ENQ-" + Long.toString(System.currentTimeMillis(), 36).toUpperCase();
+
+        JewelleryEnquiry enquiry = JewelleryEnquiry.builder()
+                .enquiryRef(ref)
+                .user(user)
+                .product(product)
+                .vendor(product.getVendor())
+                .customerName(customerName != null ? customerName : "Community Resident")
+                .customerPhone(customerPhone)
+                .message(req.getMessage() != null ? req.getMessage().trim() : null)
+                .preferredChannel(channel)
+                .build();
+        return toEnquiryResponse(enquiryRepo.save(enquiry));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<JewelleryDto.EnquiryResponse> getMyEnquiries(AppUser user) {
+        return enquiryRepo.findByUserOrderByCreatedAtDesc(user)
+                .stream()
+                .map(this::toEnquiryResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<JewelleryDto.EnquiryResponse> getVendorEnquiries(AppUser user) {
+        JewelleryVendorProfile vendor = vendorRepo.findByUser(user)
+                .orElseThrow(() -> new ResourceNotFoundException("Vendor profile not found"));
+        return enquiryRepo.findByVendorOrderByCreatedAtDesc(vendor)
+                .stream()
+                .map(this::toEnquiryResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Override
+    public void updateEnquiryStatus(AppUser user, Long enquiryId, String status) {
+        JewelleryVendorProfile vendor = vendorRepo.findByUser(user)
+                .orElseThrow(() -> new ResourceNotFoundException("Vendor profile not found"));
+        JewelleryEnquiry enquiry = enquiryRepo.findByIdAndVendor(enquiryId, vendor)
+                .orElseThrow(() -> new ResourceNotFoundException("Enquiry not found"));
+        if (status == null || status.isBlank()) {
+            throw new IllegalArgumentException("Status must not be blank");
+        }
+        String normalized = status.trim().toUpperCase();
+        if (!VALID_ENQUIRY_STATUSES.contains(normalized)) {
+            throw new IllegalArgumentException("Invalid enquiry status: " + status);
+        }
+        enquiry.setStatus(normalized);
+        enquiryRepo.save(enquiry);
+    }
+
+    private JewelleryDto.EnquiryResponse toEnquiryResponse(JewelleryEnquiry e) {
+        return JewelleryDto.EnquiryResponse.builder()
+                .id(e.getId())
+                .enquiryRef(e.getEnquiryRef())
+                .productId(e.getProduct().getId())
+                .productName(e.getProduct().getName())
+                .productSku(e.getProduct().getSku())
+                .vendorId(e.getVendor().getId())
+                .vendorName(e.getVendor().getShopName())
+                .vendorPhone(e.getVendor().getPhoneNumber())
+                .customerName(e.getCustomerName())
+                .customerPhone(e.getCustomerPhone())
+                .message(e.getMessage())
+                .preferredChannel(e.getPreferredChannel())
+                .status(e.getStatus())
+                .createdAt(e.getCreatedAt() != null ? e.getCreatedAt().format(DT) : null)
                 .build();
     }
 }

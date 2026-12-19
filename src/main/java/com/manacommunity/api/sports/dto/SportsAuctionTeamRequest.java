@@ -10,5 +10,18 @@ public record SportsAuctionTeamRequest(
     @NotBlank String ownerName,
     Long ownerUserId,
     String colorHex,
-    @NotNull @Min(1000) Long totalBudget
-) {}
+    @NotNull @Min(1000) Long totalBudget,
+    String logoUrl,
+    String logoEmoji
+) {
+    public SportsAuctionTeamRequest(
+        Long configId,
+        String teamName,
+        String ownerName,
+        Long ownerUserId,
+        String colorHex,
+        Long totalBudget
+    ) {
+        this(configId, teamName, ownerName, ownerUserId, colorHex, totalBudget, null, null);
+    }
+}

@@ -31,6 +31,10 @@ public class JewelleryDto {
         private Integer reviewCount;
         private String openHours;
         private Boolean isVerified;
+        private String verificationStatus;
+        private String bisHallmarkLicense;
+        private String gstNumber;
+        private String email;
         private String distance;
     }
 
@@ -43,6 +47,24 @@ public class JewelleryDto {
         @NotBlank @Pattern(regexp = "^[6-9]\\d{9}$") private String phoneNumber;
         private String email;
         @NotBlank private String address;
+        private String openHours;
+        private String serviceAreas;
+        private String specialties;
+        private String gstNumber;
+        private String panNumber;
+        private String bisHallmarkLicense;
+    }
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class UpdateVendorProfileRequest {
+        @NotBlank private String shopName;
+        @NotBlank private String ownerName;
+        @NotBlank @Pattern(regexp = "^[6-9]\\d{9}$") private String phoneNumber;
+        private String email;
+        @NotBlank private String address;
+        private String openHours;
         private String serviceAreas;
         private String specialties;
         private String gstNumber;
@@ -75,6 +97,10 @@ public class JewelleryDto {
         private BigDecimal makingCharges;
         private BigDecimal stoneCost;
         private BigDecimal totalPrice;
+        private String priceType;
+        private String occasion;
+        private String style;
+        private Boolean madeToOrder;
         private BigDecimal gstPercent;
         private Integer stockQuantity;
         private String status;
@@ -101,7 +127,11 @@ public class JewelleryDto {
         private BigDecimal goldRatePerGram;
         private BigDecimal makingCharges;
         private BigDecimal stoneCost;
-        @NotNull @DecimalMin("0.01") private BigDecimal totalPrice;
+        @DecimalMin("0.00") private BigDecimal totalPrice;
+        private String priceType;
+        private String occasion;
+        private String style;
+        private Boolean madeToOrder;
         private BigDecimal gstPercent;
         @NotNull @Min(0) private Integer stockQuantity;
         private String status;
@@ -109,6 +139,29 @@ public class JewelleryDto {
         private Integer sizeMm;
         private BigDecimal necklaceLengthIn;
         private Map<String, Object> stoneDetails;
+    }
+
+    // ── Dynamic Catalogue Filters ─────────────────────────────────
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class FilterOption {
+        private String id;
+        private String name;
+        private long count;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CatalogFiltersResponse {
+        private long totalProducts;
+        private List<FilterOption> materials;
+        private List<FilterOption> categories;
+        private List<FilterOption> styles;
     }
 
     // ── Try-On ────────────────────────────────────────────────────
@@ -201,5 +254,40 @@ public class JewelleryDto {
         @NotBlank private String time;
         @NotBlank private String purpose;
         private String notes;
+    }
+
+    // ── Enquiries ─────────────────────────────────────────────────
+
+    @Data
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CreateEnquiryRequest {
+        @NotNull private Long productId;
+        private String customerName;
+        private String customerPhone;
+        private String message;
+        private String preferredChannel;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class EnquiryResponse {
+        private Long id;
+        private String enquiryRef;
+        private Long productId;
+        private String productName;
+        private String productSku;
+        private Long vendorId;
+        private String vendorName;
+        private String vendorPhone;
+        private String customerName;
+        private String customerPhone;
+        private String message;
+        private String preferredChannel;
+        private String status;
+        private String createdAt;
     }
 }

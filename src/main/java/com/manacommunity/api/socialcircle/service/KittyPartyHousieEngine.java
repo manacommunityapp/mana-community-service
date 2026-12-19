@@ -67,13 +67,31 @@ public class KittyPartyHousieEngine {
 
         KittyPartyGameRoom saved = roomRepository.save(room);
         joinRoom(saved.getId(), creator);
-        return getRoomDetails(saved.getId());
+        return buildRoomDetails(saved.getId());
+    }
+
+    private void assertCanParticipate(KittyPartyGameRoom room, AppUser user) {
+        if (room.getCircle() == null) {
+            throw new SecurityException("Game room is not linked to a circle");
+        }
+        boolean activeMember = memberRepository.existsByCircleIdAndUserIdAndMembershipStatus(
+                room.getCircle().getId(), user.getId(), "ACTIVE");
+        if (!Boolean.TRUE.equals(room.getAllowGuestPlayers()) && !activeMember) {
+            throw new SecurityException("Guest players are not allowed in this game room. You must be an active circle member.");
+        }
+        Long circleCommunityId = room.getCircle().getCommunity() != null
+                ? room.getCircle().getCommunity().getId() : null;
+        Long userCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if (!activeMember && (userCommunityId == null || !Objects.equals(userCommunityId, circleCommunityId))) {
+            throw new SecurityException("User does not belong to this circle's community");
+        }
     }
 
     @Transactional
     public void joinRoom(Long roomId, AppUser user) {
         KittyPartyGameRoom room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new IllegalArgumentException("Game room not found"));
+        assertCanParticipate(room, user);
 
         if (!"WAITING".equals(room.getStatus()) && !"IN_PROGRESS".equals(room.getStatus())) {
             throw new IllegalStateException("Room is not accepting new players");
@@ -98,23 +116,17 @@ public class KittyPartyHousieEngine {
         String cleanCode = roomCode.trim().toUpperCase();
         KittyPartyGameRoom room = roomRepository.findByRoomCode(cleanCode)
                 .orElseThrow(() -> new IllegalArgumentException("No game room found with code: " + cleanCode));
-
-        if (!Boolean.TRUE.equals(room.getAllowGuestPlayers())) {
-            boolean isMember = memberRepository.existsByCircleIdAndUserIdAndMembershipStatus(
-                    room.getCircle().getId(), user.getId(), "ACTIVE");
-            if (!isMember) {
-                throw new SecurityException("Guest players are not allowed in this game room. You must be an active circle member.");
-            }
-        }
+        assertCanParticipate(room, user);
 
         joinRoom(room.getId(), user);
-        return getRoomDetails(room.getId());
+        return buildRoomDetails(room.getId());
     }
 
     @Transactional
     public TicketResponse generateTicketForPlayer(Long roomId, AppUser user) {
         KittyPartyGameRoom room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new IllegalArgumentException("Room not found"));
+        assertCanParticipate(room, user);
 
         KittyPartyGamePlayer player = playerRepository.findByRoomIdAndUserId(roomId, user.getId())
                 .orElseGet(() -> {
@@ -196,6 +208,9 @@ public class KittyPartyHousieEngine {
         if (!"IN_PROGRESS".equals(room.getStatus())) {
             throw new IllegalStateException("Game is not in progress");
         }
+        if (room.getCreatedBy() == null || !room.getCreatedBy().getId().equals(caller.getId())) {
+            authorizationService.assertGameHost(room.getCircle().getId(), caller.getId());
+        }
 
         // Get all already called numbers
         List<KittyPartyGameNumberCall> calledList = numberCallRepository.findByRoomIdOrderBySequenceNumAsc(roomId);
@@ -258,8 +273,12 @@ public class KittyPartyHousieEngine {
         KittyPartyGameTicket ticket = ticketRepository.findById(request.getTicketId())
                 .orElseThrow(() -> new IllegalArgumentException("Ticket not found"));
 
-        if (!ticket.getPlayer().getUser().getId().equals(claimant.getId())) {
+        if (ticket.getPlayer() == null || ticket.getPlayer().getUser() == null
+                || !ticket.getPlayer().getUser().getId().equals(claimant.getId())) {
             throw new SecurityException("Ticket does not belong to the claiming user");
+        }
+        if (ticket.getRoom() == null || !roomId.equals(ticket.getRoom().getId())) {
+            throw new SecurityException("Ticket does not belong to this game room");
         }
 
         // Fetch called numbers
@@ -314,16 +333,24 @@ public class KittyPartyHousieEngine {
     }
 
     @Transactional(readOnly = true)
-    public List<GameRoomResponse> getCircleRooms(Long circleId) {
+    public List<GameRoomResponse> getCircleRooms(Long circleId, AppUser requester) {
+        authorizationService.assertCircleMember(circleId, requester.getId());
         circleRepository.findByIdAndDeletedAtIsNull(circleId)
                 .orElseThrow(() -> new IllegalArgumentException("Circle not found"));
 
         List<KittyPartyGameRoom> rooms = roomRepository.findByCircleIdOrderByCreatedAtDesc(circleId);
-        return rooms.stream().map(r -> getRoomDetails(r.getId())).collect(Collectors.toList());
+        return rooms.stream().map(r -> buildRoomDetails(r.getId())).collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
-    public GameRoomResponse getRoomDetails(Long roomId) {
+    public GameRoomResponse getRoomDetails(Long roomId, AppUser requester) {
+        KittyPartyGameRoom room = roomRepository.findById(roomId)
+                .orElseThrow(() -> new IllegalArgumentException("Room not found"));
+        authorizationService.assertCircleMember(room.getCircle().getId(), requester.getId());
+        return buildRoomDetails(roomId);
+    }
+
+    private GameRoomResponse buildRoomDetails(Long roomId) {
         KittyPartyGameRoom room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new IllegalArgumentException("Room not found"));
 
@@ -525,7 +552,8 @@ public class KittyPartyHousieEngine {
     // Role assertions delegated to KittyPartyAuthorizationService
 
     @Transactional(readOnly = true)
-    public CircleLeaderboardResponse getCircleLeaderboard(Long circleId) {
+    public CircleLeaderboardResponse getCircleLeaderboard(Long circleId, AppUser requester) {
+        authorizationService.assertCircleMember(circleId, requester.getId());
         KittyPartyCircle circle = circleRepository.findByIdAndDeletedAtIsNull(circleId)
                 .orElseThrow(() -> new IllegalArgumentException("Circle not found"));
 

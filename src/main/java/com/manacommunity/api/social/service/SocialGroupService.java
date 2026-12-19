@@ -119,11 +119,20 @@ public class SocialGroupService {
         return group;
     }
 
+    private void assertGroupMember(Long groupId, Long userId) {
+        if (userId == null || groupId == null || !memberRepo.existsByGroupIdAndUserId(groupId, userId)) {
+            throw new SecurityException("Not a group member");
+        }
+    }
+
     @Transactional(readOnly = true)
     public SocialGroup getGroupById(Long groupId, Long currentUserId) {
         SocialGroup group = groupRepo.findById(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
         boolean member = currentUserId != null && memberRepo.existsByGroupIdAndUserId(groupId, currentUserId);
+        if (group.isPrivate() && !member) {
+            throw new SecurityException("Not a group member");
+        }
         group.setIsMember(member);
         return group;
     }
@@ -162,6 +171,9 @@ public class SocialGroupService {
     public void joinGroup(Long groupId, Long userId) {
         SocialGroup group = groupRepo.findById(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        if (!group.isActive()) {
+            throw new IllegalStateException("This group is not active");
+        }
         assertVerifiedCommunityMember(group.getCommunityId(), userId);
         if (group.isPrivate()) {
             throw new SecurityException("This group requires an invitation to join");
@@ -178,13 +190,30 @@ public class SocialGroupService {
     }
 
     public void leaveGroup(Long groupId, Long userId) {
-        memberRepo.findByGroupIdAndUserId(groupId, userId).ifPresent(m -> {
-            memberRepo.delete(m);
-            groupRepo.findById(groupId).ifPresent(g -> {
-                g.setMemberCount(Math.max(0, g.getMemberCount() - 1));
-                groupRepo.save(g);
-            });
-        });
+        SocialGroup group = groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        SocialGroupMember membership = memberRepo.findByGroupIdAndUserId(groupId, userId)
+                .orElseThrow(() -> new SecurityException("Not a group member"));
+
+        List<SocialGroupMember> members = memberRepo.findByGroupId(groupId);
+        long otherMembers = members.stream()
+                .filter(m -> !Objects.equals(m.getUserId(), userId))
+                .count();
+        if ("ADMIN".equals(membership.getRole())) {
+            long otherAdmins = members.stream()
+                    .filter(m -> !Objects.equals(m.getUserId(), userId) && "ADMIN".equals(m.getRole()))
+                    .count();
+            if (otherAdmins == 0 && otherMembers > 0) {
+                throw new SecurityException("Transfer admin role before leaving the group");
+            }
+        }
+
+        memberRepo.delete(membership);
+        group.setMemberCount((int) Math.max(0, otherMembers));
+        if (otherMembers == 0) {
+            group.setActive(false);
+        }
+        groupRepo.save(group);
     }
 
     public void inviteMember(Long groupId, Long adminId, Long inviteeId) {
@@ -208,8 +237,14 @@ public class SocialGroupService {
     }
 
     public GroupMessage sendMessage(Long groupId, Long senderId, String content, String messageType) {
-        if (!memberRepo.existsByGroupIdAndUserId(groupId, senderId)) {
-            throw new SecurityException("Not a group member");
+        SocialGroup group = groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        if (!group.isActive()) {
+            throw new IllegalStateException("This group is not active");
+        }
+        assertGroupMember(groupId, senderId);
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("Message content is required");
         }
         if (chatModerationEngine != null && chatModerationEngine.containsInappropriateContent(content)) {
             throw new IllegalArgumentException("Message contains prohibited content");
@@ -251,11 +286,9 @@ public class SocialGroupService {
 
     @Transactional(readOnly = true)
     public Page<GroupMessage> getMessages(Long groupId, Long requesterId, Pageable pageable) {
-        SocialGroup group = groupRepo.findById(groupId).orElse(null);
-        boolean isPrivate = group == null || group.isPrivate();
-        if (isPrivate && (requesterId == null || !memberRepo.existsByGroupIdAndUserId(groupId, requesterId))) {
-            throw new SecurityException("Not a group member");
-        }
+        groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        assertGroupMember(groupId, requesterId);
         Page<GroupMessage> page = messageRepo.findByGroupIdAndDeletedAtIsNullOrderBySentAtDesc(groupId, pageable);
         page.getContent().forEach(m -> {
             m.setSenderName(resolveUserName(m.getSenderId()));
@@ -294,6 +327,9 @@ public class SocialGroupService {
 
     @Transactional(readOnly = true)
     public List<GroupEvent> getUpcomingEvents(Long groupId, Long currentUserId) {
+        groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        assertGroupMember(groupId, currentUserId);
         List<GroupEvent> events = eventRepo.findByGroupIdAndEventDateAfterOrderByEventDateAsc(groupId, OffsetDateTime.now());
         if (currentUserId != null) {
             events.forEach(ev -> rsvpRepo.findByEventIdAndUserId(ev.getId(), currentUserId)
@@ -303,8 +339,17 @@ public class SocialGroupService {
     }
 
     public GroupExpense addExpense(Long groupId, Long paidBy, BigDecimal amount, String description) {
-        if (!memberRepo.existsByGroupIdAndUserId(groupId, paidBy)) {
-            throw new SecurityException("Not a group member");
+        SocialGroup group = groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        if (!group.isActive()) {
+            throw new IllegalStateException("This group is not active");
+        }
+        assertGroupMember(groupId, paidBy);
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Expense amount must be greater than zero");
+        }
+        if (description == null || description.isBlank()) {
+            throw new IllegalArgumentException("Expense description is required");
         }
         List<SocialGroupMember> members = memberRepo.findByGroupId(groupId);
         int memberCount = Math.max(1, members.size());
@@ -332,11 +377,16 @@ public class SocialGroupService {
     }
 
     public void settleExpense(Long expenseId, Long memberId) {
-        splitRepo.findByExpenseIdAndMemberId(expenseId, memberId).ifPresent(s -> {
-            s.setSettled(true);
-            s.setSettledAt(OffsetDateTime.now());
-            splitRepo.save(s);
-        });
+        GroupExpense expense = expenseRepo.findById(expenseId)
+                .orElseThrow(() -> new ResourceNotFoundException("Group Expense", expenseId));
+        assertGroupMember(expense.getGroupId(), memberId);
+        GroupExpenseSplit split = splitRepo.findByExpenseIdAndMemberId(expenseId, memberId)
+                .orElseThrow(() -> new ResourceNotFoundException("Group Expense Split", expenseId));
+        if (!split.isSettled()) {
+            split.setSettled(true);
+            split.setSettledAt(OffsetDateTime.now());
+            splitRepo.save(split);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -346,6 +396,9 @@ public class SocialGroupService {
 
     @Transactional(readOnly = true)
     public List<GroupExpense> listExpenses(Long groupId, Long currentUserId) {
+        groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        assertGroupMember(groupId, currentUserId);
         List<GroupExpense> expenses = expenseRepo.findByGroupIdOrderByCreatedAtDesc(groupId);
         for (GroupExpense e : expenses) {
             e.setPaidByName(resolveUserName(e.getPaidBy()));
@@ -389,6 +442,9 @@ public class SocialGroupService {
 
     @Transactional(readOnly = true)
     public BigDecimal getMyBalance(Long groupId, Long userId) {
+        groupRepo.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("Social Group", groupId));
+        assertGroupMember(groupId, userId);
         BigDecimal owed = splitRepo.sumUnsettledOwedByUser(groupId, userId);
         BigDecimal owedToMe = splitRepo.sumUnsettledOwedToUser(groupId, userId);
         return (owedToMe != null ? owedToMe : BigDecimal.ZERO)

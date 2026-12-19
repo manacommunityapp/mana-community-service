@@ -2,6 +2,7 @@ package com.manacommunity.api.unit.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.exception.AuctionStateException;
+import com.manacommunity.api.exception.GlobalExceptionHandler;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.security.AuditService;
 import com.manacommunity.api.sports.dto.SportsMatchResultRequest;
@@ -190,7 +191,8 @@ class SportsEngineHardeningTest {
 
         SportsLiveScoringService liveService = new SportsLiveScoringService(
                 ballRepo, matchRepo, playerRepo, commandRepo, correctionRepo, scoringAuthService,
-                scoringConfigRepo, bracketGenerator, resultNotifier, new ObjectMapper(), support, outboxRelay
+                scoringConfigRepo, resultNotifier, new ObjectMapper(), support, outboxRelay,
+                mock(com.manacommunity.api.sports.scheduler.SportsMatchResultService.class)
         );
         SportsGenericScoringService genericService = new SportsGenericScoringService(
                 matchEventRepo, periodScoreRepo, playerStatsRepo, scoringConfigRepo, matchRepo, teamRepo,
@@ -229,6 +231,9 @@ class SportsEngineHardeningTest {
                 List.of(new BadmintonScoringEngine()), new DefaultScoringEngine());
         assertThat(registry.getRequiredEngine("BADMINTON")).isInstanceOf(BadmintonScoringEngine.class);
         assertThat(registry.getRequiredEngine("VOLLEYBALL")).isInstanceOf(DefaultScoringEngine.class);
+        assertThat(registry.getRequiredEngine("Cricket (Tennis Ball)")).isInstanceOf(DefaultScoringEngine.class);
+        assertThat(registry.getRequiredEngine("CRICKET_(TENNIS_BALL)")).isInstanceOf(DefaultScoringEngine.class);
+        assertThat(registry.getRequiredEngine("CRICKET")).isInstanceOf(DefaultScoringEngine.class);
         assertThatThrownBy(() -> registry.getRequiredEngine("CALVINBALL"))
                 .isInstanceOf(InvalidInputException.class);
         assertThatThrownBy(() -> registry.getRequiredEngine(null))
@@ -447,5 +452,71 @@ class SportsEngineHardeningTest {
         assertThat(topTeam.getReservedBudget()).isEqualTo(0L);
         assertThat(rtmTeam.getRemainingBudget()).isEqualTo(45000L);
         assertThat(rtmTeam.getSpent()).isEqualTo(5000L);
+    }
+
+    @Test
+    @DisplayName("Lease endpoints invalidate live cache and exception handler preserves lease conflict messages")
+    void leaseMutationsInvalidateCacheAndPreserveLeaseConflictMessage() {
+        SportsLiveScoringService liveService = mock(SportsLiveScoringService.class);
+        SportsLiveScoreCacheService cacheService = mock(SportsLiveScoreCacheService.class);
+        SportsMatchRedisPublisher redisPublisher = mock(SportsMatchRedisPublisher.class);
+        SportsMatchEventOutboxRepository outboxRepo = mock(SportsMatchEventOutboxRepository.class);
+        SportsScorerConcurrencySupport concurrency = mock(SportsScorerConcurrencySupport.class);
+
+        SportsLiveScoringController controller = new SportsLiveScoringController(
+                liveService, cacheService, redisPublisher, outboxRepo, concurrency, null, null);
+
+        SportsScorerConcurrencySupport.ScorerLeaseResponse leaseResp =
+                new SportsScorerConcurrencySupport.ScorerLeaseResponse(493L, 1L, 2L, 13L, "2026-12-17T10:20:00");
+        when(concurrency.claimLease(493L, null, false, null)).thenReturn(leaseResp);
+        when(concurrency.heartbeatLease(493L, null, 2L, null)).thenReturn(leaseResp);
+
+        controller.claimScorerLease(493L, false, null, null);
+        controller.heartbeatScorerLease(493L, 2L, null, null);
+        controller.releaseScorerLease(493L, 2L, null);
+        verify(cacheService, times(3)).invalidate(493L);
+
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        org.springframework.mock.web.MockHttpServletRequest req =
+                new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/tournament/match/493/scorer-lease/claim");
+
+        var leaseErr = handler.handleOptimisticLock(
+                new OptimisticLockingFailureException("Match scoring lease is currently held by another scorer (userId=1). Explicit takeover is required."),
+                req);
+        assertThat(leaseErr.getStatusCode().value()).isEqualTo(409);
+        assertThat(leaseErr.getBody().getMessage()).contains("Match scoring lease is currently held by another scorer");
+
+        var staleErr = handler.handleOptimisticLock(
+                new OptimisticLockingFailureException("Stale match version: expected 11, actual 12"),
+                req);
+        assertThat(staleErr.getStatusCode().value()).isEqualTo(409);
+        assertThat(staleErr.getBody().getMessage())
+                .isEqualTo("This record was updated by someone else. Please reload and try again.");
+    }
+
+    @Test
+    @DisplayName("Lease operations acquire row lock before authorization read to prevent stale Hibernate L1 version")
+    void leaseOperationsLockRowBeforeAuthorizationCheck() {
+        SportsScorerConcurrencySupport support = new SportsScorerConcurrencySupport(matchRepo, scoringAuthService);
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(493L)
+                .version(15L)
+                .scorerFencingToken(0L)
+                .status(MatchStatus.LIVE)
+                .build();
+        when(matchRepo.findByIdForUpdate(493L)).thenReturn(Optional.of(match));
+        when(matchRepo.save(any(SportsTournamentMatch.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        support.claimLease(493L, 1L, false, 5);
+        support.heartbeatLease(493L, 1L, 1L, 5);
+        support.releaseLease(493L, 1L, 1L);
+
+        var order = inOrder(matchRepo, scoringAuthService);
+        order.verify(matchRepo).findByIdForUpdate(493L);
+        order.verify(scoringAuthService).validateScorerForMatch(493L, 1L);
+        order.verify(matchRepo).findByIdForUpdate(493L);
+        order.verify(scoringAuthService).validateScorerForMatch(493L, 1L);
+        order.verify(matchRepo).findByIdForUpdate(493L);
+        order.verify(scoringAuthService).validateScorerForMatch(493L, 1L);
     }
 }

@@ -169,6 +169,56 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
         invalidateAuctionCache(team.getConfig().getId());
     }
 
+    private static String sanitizeTeamLogoUrl(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.regionMatches(true, 0, "javascript:", 0, 11)
+                || trimmed.regionMatches(true, 0, "data:image/svg", 0, 14)) {
+            return null;
+        }
+        if (trimmed.regionMatches(true, 0, "https://", 0, 8)
+                || trimmed.regionMatches(true, 0, "http://", 0, 7)
+                || trimmed.regionMatches(true, 0, "s3://", 0, 5)
+                || trimmed.startsWith("/")) {
+            return trimmed.length() <= 4096 ? trimmed : null;
+        }
+        if (trimmed.regionMatches(true, 0, "data:image/", 0, 11) && trimmed.length() <= 250_000) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    @Override
+    @Transactional
+    public SportsAuctionTeam updateTeamBranding(Long teamId, String logoUrl, String logoEmoji, String colorHex, Long actorUserId, boolean isAdmin) {
+        SportsAuctionTeam team = teamRepo.findById(teamId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionTeam", teamId));
+        boolean isOwnerOrCaptain = actorUserId != null && (
+                (team.getOwnerUser() != null && actorUserId.equals(team.getOwnerUser().getId()))
+                        || (team.getCaptainUser() != null && actorUserId.equals(team.getCaptainUser().getId()))
+        );
+        if (!isAdmin && !isOwnerOrCaptain) {
+            throw new org.springframework.security.access.AccessDeniedException("Only admins or the team owner/captain may update team branding");
+        }
+        if (logoUrl != null) {
+            team.setLogoUrl(sanitizeTeamLogoUrl(logoUrl));
+        }
+        if (logoEmoji != null) {
+            String trimmedEmoji = logoEmoji.trim();
+            team.setLogoEmoji(trimmedEmoji.isEmpty() ? null : trimmedEmoji.substring(0, Math.min(trimmedEmoji.length(), 16)));
+        }
+        if (colorHex != null && !colorHex.isBlank()) {
+            String trimmedColor = colorHex.trim();
+            team.setColorHex(trimmedColor.substring(0, Math.min(trimmedColor.length(), 10)));
+        }
+        SportsAuctionTeam saved = teamRepo.save(team);
+        if (team.getConfig() != null) {
+            invalidateAuctionCache(team.getConfig().getId());
+        }
+        return saved;
+    }
+
     private void invalidateAuctionCache(Long configId) {
         if (auctionCacheService != null) auctionCacheService.invalidate(configId);
     }
@@ -199,20 +249,21 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     public SportsAuctionTeam createTeam(SportsAuctionTeamRequest req, Long adminUserId) {
         SportsAuctionConfig config = configRepo.findById(req.configId())
                 .orElseThrow(() -> new ResourceNotFoundException("SportsAuctionConfig", req.configId()));
-        
-        Long ownerUserId = req.ownerUserId() != null ? req.ownerUserId() : adminUserId;
-        AppUser teamOwner = userRepo.findById(ownerUserId).orElseThrow(() -> new ResourceNotFoundException("AppUser", ownerUserId));
-        boolean captainChosen = req.ownerUserId() != null;
+
+        // With no captain chosen the team stays empty, as after a withdrawal. Nobody stands in: an account saved
+        // here would have its own player entry kept out of the auction.
+        Long captainId = req.ownerUserId();
+        AppUser teamOwner = captainId == null ? null
+                : userRepo.findById(captainId).orElseThrow(() -> new ResourceNotFoundException("AppUser", captainId));
         SportsAuctionTeam team = SportsAuctionTeam.builder()
             .config(config)
             .community(config.getCommunity() != null ? config.getCommunity() : (config.getEvent() != null ? config.getEvent().getCommunity() : null))
             .event(config.getEvent())
             .teamName(req.teamName())
-            .ownerName(req.ownerName())
-            .ownerUser(teamOwner)
-            .captainUser(teamOwner)
             .eventId(config.getEvent() != null ? config.getEvent().getId() : null)
             .colorHex(req.colorHex())
+            .logoUrl(sanitizeTeamLogoUrl(req.logoUrl()))
+            .logoEmoji(req.logoEmoji())
             .totalBudget(req.totalBudget())
             .remainingBudget(req.totalBudget())
             .spent(0L)
@@ -220,7 +271,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             .captainConfirmation(false)
             .build();
 
-        if (captainChosen) {
+        if (teamOwner != null) {
             requireNotCaptainElsewhere(config.getId(), teamOwner.getId(), null);
             withdrawOwnPlayerEntry(config, teamOwner);
             // Someone with an unconfirmed nomination keeps that team row instead of getting a second one.
@@ -228,6 +279,12 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                     .map(nominated -> {
                         nominated.setTeamName(req.teamName());
                         nominated.setColorHex(req.colorHex());
+                        if (req.logoUrl() != null) {
+                            nominated.setLogoUrl(sanitizeTeamLogoUrl(req.logoUrl()));
+                        }
+                        if (req.logoEmoji() != null) {
+                            nominated.setLogoEmoji(req.logoEmoji());
+                        }
                         nominated.setTotalBudget(req.totalBudget());
                         nominated.setRemainingBudget(req.totalBudget()
                                 - (nominated.getSpent() != null ? nominated.getSpent() : 0L));
@@ -246,24 +303,31 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             "name=" + savedTeam.getTeamName() + ", budget=" + savedTeam.getTotalBudget());
         invalidateAuctionCache(config.getId());
 
-        try {
-            notificationService.createNotification(
-                    teamOwner.getId(), NotificationType.TEAM_CREATED, NotificationCategory.AUCTION,
-                    "Team Created — " + savedTeam.getTeamName(),
-                    "Budget: ₹" + savedTeam.getTotalBudget(),
-                    null, ReferenceType.AUCTION_TEAM, savedTeam.getId(),
-                    NotificationPriority.NORMAL, null, null);
-        } catch (Exception e) {
-            log.warn("Failed to persist team-created notification", e);
+        if (teamOwner != null) {
+            try {
+                notificationService.createNotification(
+                        teamOwner.getId(), NotificationType.TEAM_CREATED, NotificationCategory.AUCTION,
+                        "Team Created — " + savedTeam.getTeamName(),
+                        "Budget: ₹" + savedTeam.getTotalBudget(),
+                        null, ReferenceType.AUCTION_TEAM, savedTeam.getId(),
+                        NotificationPriority.NORMAL, null, null);
+            } catch (Exception e) {
+                log.warn("Failed to persist team-created notification", e);
+            }
         }
 
         if (chatService != null && savedTeam.getTeamName() != null && !savedTeam.getTeamName().isBlank()) {
             try {
-                java.util.List<Long> memberIds = adminUserId != null
-                        ? java.util.List.of(teamOwner.getId(), adminUserId)
-                        : java.util.List.of(teamOwner.getId());
+                // The organiser still starts the squad chat when there is no captain yet.
+                AppUser starter = teamOwner != null ? teamOwner
+                        : adminUserId != null ? userRepo.findById(adminUserId).orElse(null) : null;
+                java.util.List<Long> memberIds = java.util.stream.Stream
+                        .of(teamOwner != null ? teamOwner.getId() : null, adminUserId)
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .toList();
                 chatService.ensureGroupForCommunity(
-                        savedTeam.getCommunity(), teamOwner, savedTeam.getTeamName(), memberIds);
+                        savedTeam.getCommunity(), starter, savedTeam.getTeamName(), memberIds);
             } catch (Exception e) {
                 log.warn("Failed to create squad group chat for auction team {}", savedTeam.getId(), e);
             }
@@ -386,6 +450,8 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
                     String sportName = event.getSport() != null ? event.getSport().getName() : null;
                     defaultCategoriesForSport(sportName).forEach(cat ->
                             auctionConfigCategoryRepo.save(new com.manacommunity.api.sports.model.SportsAuctionConfigCategory(savedConfig, cat)));
+                    AuctionPlayerDefaults.syncMissingConfirmedRegistrations(
+                            savedConfig, registrationRepo, playerRepo, auctionConfigCategoryRepo, teamRepo);
                     return savedConfig;
                 });
 
@@ -485,7 +551,9 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
     public void dissolveTeam(Long teamId, Long ownerUserId) {
         SportsAuctionTeam team = teamRepo.findByIdForUpdate(teamId)
                 .orElseThrow(() -> new ResourceNotFoundException("AuctionTeam", teamId));
-        if (team.getOwnerUser() == null || !team.getOwnerUser().getId().equals(ownerUserId)) {
+        // A team with no captain has nobody to do this, so any organiser allowed here may.
+        boolean hasCaptain = team.getOwnerUser() != null || team.getCaptainUser() != null;
+        if (hasCaptain && (team.getOwnerUser() == null || !team.getOwnerUser().getId().equals(ownerUserId))) {
             throw new com.manacommunity.api.exception.InvalidInputException("Only the team owner can dissolve this team.");
         }
         if (team.getConfig() != null && team.getConfig().getStatus() == SportsAuctionConfig.AuctionStatus.LIVE) {
@@ -500,7 +568,7 @@ public class SportsAuctionTeamServiceImpl implements SportsAuctionTeamService {
             }
         }
         teamRepo.delete(team);
-        log.info("Team {} dissolved by owner {}", teamId, ownerUserId);
+        log.info("Team {} dissolved by user {}", teamId, ownerUserId);
     }
 
     /** Mirrors AuctionConfigModal.tsx's DEFAULT_CATEGORY_PRESETS so an auto-provisioned

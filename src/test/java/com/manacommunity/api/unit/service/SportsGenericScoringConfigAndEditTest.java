@@ -13,6 +13,7 @@ import com.manacommunity.api.sports.engine.TennisScoringEngine;
 import com.manacommunity.api.sports.model.MatchRound;
 import com.manacommunity.api.sports.model.MatchStatus;
 import com.manacommunity.api.sports.model.ResultType;
+import com.manacommunity.api.sports.model.SportsMeta;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.sports.repository.*;
 import com.manacommunity.api.sports.scheduler.*;
@@ -225,5 +226,30 @@ class SportsGenericScoringConfigAndEditTest {
         )))
                 .isInstanceOf(InvalidInputException.class)
                 .hasMessageContaining("already COMPLETED");
+    }
+
+    @Test
+    @DisplayName("Normalizes Cricket (Tennis Ball) to CRICKET_TENNIS_BALL and resolves default config without engine error")
+    void cricketTennisBallNormalizedDefaultConfig() {
+        SportsGenericScoringService svc = buildScoringService();
+
+        SportsScoringConfigResponse resp = svc.getDefaultScoringConfig("Cricket (Tennis Ball)");
+
+        assertThat(resp.sportType()).isEqualTo("CRICKET_TENNIS_BALL");
+        assertThat(resp.oversPerInnings()).isEqualTo(20);
+        assertThat(resp.maxOversPerBowler()).isEqualTo(4);
+        assertThat(resp.ballsPerOver()).isEqualTo(6);
+
+        SportsMeta tennisBallCricket = SportsMeta.builder().id(10L).name("Cricket (Tennis Ball)").build();
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder().id(57L).sport(tennisBallCricket).build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(493L).config(cfg).matchConfigOverrideJson("{\"oversPerInnings\":8,\"ballsPerOver\":6}")
+                .build();
+        when(matchRepo.findById(493L)).thenReturn(Optional.of(match));
+        when(scoringConfigRepo.findByConfigId(57L)).thenReturn(Optional.empty());
+
+        SportsScoringConfigResponse effective = svc.getEffectiveMatchConfig(493L);
+        assertThat(effective.sportType()).isEqualTo("CRICKET_TENNIS_BALL");
+        assertThat(effective.oversPerInnings()).isEqualTo(8);
     }
 }

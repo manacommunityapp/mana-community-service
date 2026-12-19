@@ -13,14 +13,18 @@ import java.util.List;
 @Repository
 public interface CalendarEventRepository extends JpaRepository<CalendarEventItem, Long> {
 
-    @Query("SELECT e FROM CalendarEventItem e WHERE e.startTime >= :from AND e.startTime <= :to ORDER BY e.startTime ASC")
-    List<CalendarEventItem> findBetweenDates(
+    @Query("SELECT e FROM CalendarEventItem e WHERE e.communityId = :communityId " +
+            "AND e.startTime <= :to AND e.endTime >= :from ORDER BY e.startTime ASC")
+    List<CalendarEventItem> findOverlappingCommunityEvents(
+            @Param("communityId") Long communityId,
             @Param("from") LocalDateTime from,
             @Param("to") LocalDateTime to
     );
 
-    @Query("SELECT e FROM CalendarEventItem e WHERE e.domain = :domain AND e.startTime >= :from AND e.startTime <= :to ORDER BY e.startTime ASC")
-    List<CalendarEventItem> findByDomainBetweenDates(
+    @Query("SELECT e FROM CalendarEventItem e WHERE e.communityId = :communityId AND e.domain = :domain " +
+            "AND e.startTime <= :to AND e.endTime >= :from ORDER BY e.startTime ASC")
+    List<CalendarEventItem> findOverlappingCommunityEventsByDomain(
+            @Param("communityId") Long communityId,
             @Param("domain") CalendarDomain domain,
             @Param("from") LocalDateTime from,
             @Param("to") LocalDateTime to

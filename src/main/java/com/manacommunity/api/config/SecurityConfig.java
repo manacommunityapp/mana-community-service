@@ -299,6 +299,10 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*/microsite").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/education/public/institutions/*/enquiries").permitAll()
+                // Public check that a generated education document is genuine: GET only, 48-hex unguessable token, minimal fields returned.
+                .requestMatchers(HttpMethod.GET, "/api/education/public/documents/verify/*").permitAll()
+                // Public careers list on a verified institution's microsite: open postings only, no salary or applicant data.
+                .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*/vacancies").permitAll()
                 .requestMatchers("/api/insurance/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 .requestMatchers("/api/payments/cashfree/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 // STOMP/WebSocket handshake — the CONNECT frame is authenticated

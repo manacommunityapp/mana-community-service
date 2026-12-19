@@ -14,6 +14,8 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 @Slf4j
@@ -40,6 +42,8 @@ public class CommunityEventCalendarAdapter implements CalendarAdapter {
         }
         return eventRepository.findByCommunityIdOrderByStartDateDesc(communityId)
                 .stream()
+                // Drafts belong to the organizer workflow; they are not community calendar items.
+                .filter(event -> event.getStatus() != EventCommunity.EventStatus.DRAFT)
                 .map(event -> toCalendarDto(event, from, to))
                 .filter(Objects::nonNull)
                 .toList();
@@ -69,6 +73,12 @@ public class CommunityEventCalendarAdapter implements CalendarAdapter {
         }
 
         String color = event.getType() == EventCommunity.EventType.FESTIVAL ? "#D97706" : "#4F46E5";
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (event.getOrganizerName() != null) metadata.put("organizerName", event.getOrganizerName());
+        if (event.getCategory() != null) metadata.put("category", event.getCategory());
+        if (event.getCapacity() != null) metadata.put("capacity", event.getCapacity());
+        if (event.getImageUrl() != null) metadata.put("imageUrl", event.getImageUrl());
+        if (event.getStatus() != null) metadata.put("status", event.getStatus().name());
 
         return new CalendarEventDto(
                 "COMMUNITY_EVENT:" + event.getId(),
@@ -83,11 +93,11 @@ public class CommunityEventCalendarAdapter implements CalendarAdapter {
                 EventSource.COMMUNITY_EVENT,
                 String.valueOf(event.getId()),
                 color,
-                false,
+                event.getStatus() == EventCommunity.EventStatus.CANCELLED,
                 false,
                 "EVENT",
                 String.valueOf(event.getId()),
-                null
+                metadata
         );
     }
 }

@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ScoringEngineRegistry {
 
     private static final Set<String> SUPPORTED_CONFIGURABLE_SPORTS = Set.of(
+            "CRICKET", "CRICKET_TENNIS_BALL", "BOX_CRICKET", "GULLY_CRICKET",
             "BADMINTON", "VOLLEYBALL", "BEACH_VOLLEYBALL", "GRASS_VOLLEYBALL", "THROWBALL",
             "TABLE_TENNIS", "TENNIS",
             "PICKLEBALL", "SQUASH", "CARROM", "FOOSBALL",
@@ -31,9 +32,8 @@ public class ScoringEngineRegistry {
     }
 
     public ScoringEngine getEngine(String sportType) {
-        if (sportType == null) return defaultEngine;
-        String normalized = sportType.toUpperCase(Locale.ROOT).replaceAll("\\s+", "_");
-        return engines.getOrDefault(normalized, defaultEngine);
+        if (sportType == null || sportType.isBlank()) return defaultEngine;
+        return engines.getOrDefault(normalize(sportType), defaultEngine);
     }
 
     /**
@@ -44,7 +44,7 @@ public class ScoringEngineRegistry {
         if (sportType == null || sportType.isBlank()) {
             throw new InvalidInputException("Sport type is required for scoring engine resolution.");
         }
-        String normalized = sportType.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", "_");
+        String normalized = normalize(sportType);
         if (engines.containsKey(normalized)) {
             return engines.get(normalized);
         }
@@ -52,5 +52,14 @@ public class ScoringEngineRegistry {
             return defaultEngine;
         }
         throw new InvalidInputException("Unsupported sport scoring engine: " + sportType);
+    }
+
+    private static String normalize(String sportType) {
+        return sportType.trim()
+                .toUpperCase(Locale.ROOT)
+                .replaceAll("[()]+", "")
+                .replaceAll("[\\s-]+", "_")
+                .replaceAll("_+", "_")
+                .replaceAll("^_|_$", "");
     }
 }

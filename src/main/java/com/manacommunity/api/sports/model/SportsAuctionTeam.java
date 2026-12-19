@@ -60,6 +60,12 @@ public class SportsAuctionTeam {
     @Column(name = "color_hex", length = 10)
     private String colorHex;
 
+    @Column(name = "logo_url", columnDefinition = "TEXT")
+    private String logoUrl;
+
+    @Column(name = "logo_emoji", length = 16)
+    private String logoEmoji;
+
     @Column(nullable = false)
     private Long totalBudget;
 

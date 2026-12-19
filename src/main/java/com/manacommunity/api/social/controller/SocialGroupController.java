@@ -1,8 +1,13 @@
 package com.manacommunity.api.social.controller;
 
+import com.manacommunity.api.constants.ModuleConstants;
+import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.social.entity.*;
 import com.manacommunity.api.social.service.SocialGroupService;
+import com.manacommunity.api.socialhub.service.SocialHubCompatibilityFacade;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -25,38 +30,25 @@ import java.util.Map;
 public class SocialGroupController {
 
     private final SocialGroupService service;
+    private final LoggedInUserService loggedInUserService;
+    private final SocialHubCompatibilityFacade compatibilityFacade;
 
-    private Long resolveUserId(UserPrincipal principal, Long paramUserId, Map<String, Object> body, String bodyKey) {
-        if (principal != null && principal.getId() != null) {
-            return principal.getId();
+    private Long requireUserId(UserPrincipal principal) {
+        if (principal == null || principal.getId() == null) {
+            throw new SecurityException("Authenticated user is required");
         }
-        if (paramUserId != null && paramUserId > 0) {
-            return paramUserId;
-        }
-        if (body != null && bodyKey != null && body.get(bodyKey) != null) {
-            return Long.valueOf(body.get(bodyKey).toString());
-        }
-        throw new IllegalArgumentException("Authenticated user ID is required");
+        return principal.getId();
     }
 
-    private Long resolveCommunityId(UserPrincipal principal, Long paramCommunityId, Map<String, Object> body) {
-        Long requested = null;
-        if (paramCommunityId != null && paramCommunityId > 0) {
-            requested = paramCommunityId;
-        } else if (body != null && body.get("communityId") != null) {
-            long cid = Long.parseLong(body.get("communityId").toString());
-            if (cid > 0) requested = cid;
+    private Long resolveCommunityId(UserPrincipal principal, Long paramCommunityId) {
+        if (principal == null || principal.getCommunityId() == null || principal.getCommunityId() <= 0) {
+            throw new SecurityException("Verified community context is required");
         }
-        if (principal != null && principal.getCommunityId() != null && principal.getCommunityId() > 0) {
-            if (requested != null && !requested.equals(principal.getCommunityId())) {
-                throw new SecurityException("Cannot access or create groups in another community");
-            }
-            return principal.getCommunityId();
+        Long principalCommunityId = principal.getCommunityId();
+        if (paramCommunityId != null && paramCommunityId > 0 && !paramCommunityId.equals(principalCommunityId)) {
+            throw new SecurityException("Cannot access or create groups in another community");
         }
-        if (requested != null) {
-            return requested;
-        }
-        throw new IllegalArgumentException("Community context is required");
+        return principalCommunityId;
     }
 
     private OffsetDateTime parseDateTime(Object raw) {
@@ -75,29 +67,36 @@ public class SocialGroupController {
     }
 
     @GetMapping({"", "/groups"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<SocialGroup>> listGroups(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) String type,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
-        Long resolvedCommunityId = resolveCommunityId(principal, communityId, null);
-        Long currentUserId = principal != null ? principal.getId() : null;
-        Page<SocialGroup> result = service.getGroupsByCommunity(
-                resolvedCommunityId,
+        Long resolvedCommunityId = resolveCommunityId(principal, communityId);
+        Long currentUserId = requireUserId(principal);
+        AppUser viewer = loggedInUserService.resolve(principal);
+        PageRequest pageRequest = PageRequest.of(
+                Math.max(0, page),
+                Math.min(Math.max(1, size), 100),
+                Sort.by("createdAt").descending());
+        Page<SocialGroup> result = compatibilityFacade.getSocialGroups(
+                viewer,
                 type,
-                PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100), Sort.by("createdAt").descending()),
-                currentUserId);
+                pageRequest,
+                () -> service.getGroupsByCommunity(resolvedCommunityId, type, pageRequest, currentUserId));
         return ResponseEntity.ok(result.getContent());
     }
 
     @PostMapping({"", "/groups"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<SocialGroup> createGroup(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
             @RequestBody Map<String, Object> body) {
-        Long resolvedCommunityId = resolveCommunityId(principal, communityId, body);
-        Long createdBy = resolveUserId(principal, null, body, "createdBy");
+        Long resolvedCommunityId = resolveCommunityId(principal, communityId);
+        Long createdBy = requireUserId(principal);
         String name = body.get("name") != null ? body.get("name").toString().trim() : "";
         if (name.isEmpty()) {
             throw new IllegalArgumentException("Group name is required");
@@ -111,54 +110,55 @@ public class SocialGroupController {
     }
 
     @GetMapping({"/my", "/groups/my"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<SocialGroup>> myGroups(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long userId) {
-        Long resolvedUserId = resolveUserId(principal, userId, null, null);
-        return ResponseEntity.ok(service.getMyGroups(resolvedUserId));
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long resolvedUserId = requireUserId(principal);
+        AppUser viewer = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(compatibilityFacade.getMySocialGroups(
+                viewer, () -> service.getMyGroups(resolvedUserId)));
     }
 
     @GetMapping({"/{id}", "/groups/{id}"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<SocialGroup> getGroup(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long currentUserId = principal != null ? principal.getId() : null;
-        return ResponseEntity.ok(service.getGroupById(id, currentUserId));
+        Long currentUserId = requireUserId(principal);
+        AppUser viewer = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(compatibilityFacade.getSocialGroupDetails(
+                viewer, id, () -> service.getGroupById(id, currentUserId)));
     }
 
     @PostMapping({"/{id}/join", "/groups/{id}/join"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Boolean>> join(
             @PathVariable Long id,
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long userId,
-            @RequestBody(required = false) Map<String, Object> body) {
-        Long resolvedUserId = resolveUserId(principal, userId, body, "userId");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long resolvedUserId = requireUserId(principal);
         service.joinGroup(id, resolvedUserId);
         return ResponseEntity.ok(Map.of("success", true));
     }
 
     @PostMapping({"/{id}/leave", "/groups/{id}/leave"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Boolean>> leave(
             @PathVariable Long id,
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long userId,
-            @RequestBody(required = false) Map<String, Object> body) {
-        Long resolvedUserId = resolveUserId(principal, userId, body, "userId");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long resolvedUserId = requireUserId(principal);
         service.leaveGroup(id, resolvedUserId);
         return ResponseEntity.ok(Map.of("success", true));
     }
 
     @PostMapping({"/{id}/invite", "/groups/{id}/invite"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Boolean>> invite(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long adminId,
-            @RequestParam(required = false) Long inviteeId,
-            @RequestBody(required = false) Map<String, Object> body) {
-        Long resolvedAdminId = resolveUserId(principal, adminId, body, "adminId");
-        Long resolvedInviteeId = inviteeId != null
-                ? inviteeId
-                : (body != null && body.get("inviteeId") != null ? Long.valueOf(body.get("inviteeId").toString()) : null);
+            @RequestBody Map<String, Object> body) {
+        Long resolvedAdminId = requireUserId(principal);
+        Long resolvedInviteeId = body != null && body.get("inviteeId") != null
+                ? Long.valueOf(body.get("inviteeId").toString()) : null;
         if (resolvedInviteeId == null) {
             throw new IllegalArgumentException("inviteeId is required");
         }
@@ -167,45 +167,49 @@ public class SocialGroupController {
     }
 
     @GetMapping({"/{id}/messages", "/groups/{id}/messages"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Page<GroupMessage>> messages(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long requesterId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
-        Long resolvedRequesterId = principal != null && principal.getId() != null
-                ? principal.getId()
-                : requesterId;
+        Long resolvedRequesterId = requireUserId(principal);
         return ResponseEntity.ok(service.getMessages(id, resolvedRequesterId,
                 PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 100))));
     }
 
     @PostMapping({"/{id}/messages", "/groups/{id}/messages"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<GroupMessage> sendMessage(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
-        Long senderId = resolveUserId(principal, null, body, "senderId");
+        Long senderId = requireUserId(principal);
         String content = body.get("content") != null ? body.get("content").toString() : "";
         String type = body.get("type") != null ? body.get("type").toString() : "TEXT";
         return ResponseEntity.ok(service.sendMessage(id, senderId, content, type));
     }
 
     @GetMapping({"/{id}/events", "/groups/{id}/events"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<GroupEvent>> upcomingEvents(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long currentUserId = principal != null ? principal.getId() : null;
+        Long currentUserId = requireUserId(principal);
         return ResponseEntity.ok(service.getUpcomingEvents(id, currentUserId));
     }
 
     @PostMapping({"/{id}/events", "/groups/{id}/events"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<GroupEvent> createEvent(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
-        Long createdBy = resolveUserId(principal, null, body, "createdBy");
-        String title = body.get("title") != null ? body.get("title").toString() : "";
+        Long createdBy = requireUserId(principal);
+        String title = body.get("title") != null ? body.get("title").toString().trim() : "";
+        if (title.isEmpty()) {
+            throw new IllegalArgumentException("Event title is required");
+        }
         String description = body.get("description") != null ? body.get("description").toString() : null;
         Object rawDate = body.get("eventDate") != null ? body.get("eventDate") : body.get("scheduledAt");
         OffsetDateTime eventDate = parseDateTime(rawDate);
@@ -219,13 +223,13 @@ public class SocialGroupController {
     }
 
     @PostMapping({"/events/{id}/rsvp", "/{groupId}/events/{id}/rsvp", "/groups/{groupId}/events/{id}/rsvp"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Boolean>> rsvp(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long userId,
             @RequestParam(required = false) String response,
             @RequestBody(required = false) Map<String, Object> body) {
-        Long resolvedUserId = resolveUserId(principal, userId, body, "userId");
+        Long resolvedUserId = requireUserId(principal);
         String resolvedResponse = response;
         if ((resolvedResponse == null || resolvedResponse.isBlank()) && body != null) {
             Object statusObj = body.get("status") != null ? body.get("status") : body.get("response");
@@ -239,41 +243,50 @@ public class SocialGroupController {
     }
 
     @GetMapping({"/{id}/expenses", "/groups/{id}/expenses"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<GroupExpense>> expenses(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long currentUserId = principal != null ? principal.getId() : null;
+        Long currentUserId = requireUserId(principal);
         return ResponseEntity.ok(service.listExpenses(id, currentUserId));
     }
 
     @PostMapping({"/{id}/expenses", "/groups/{id}/expenses"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<GroupExpense> addExpense(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
-        Long paidBy = resolveUserId(principal, null, body, "paidBy");
-        BigDecimal amount = new BigDecimal(body.get("amount").toString());
-        String description = body.get("description") != null ? body.get("description").toString() : "";
+        Long paidBy = requireUserId(principal);
+        BigDecimal amount;
+        try {
+            amount = new BigDecimal(String.valueOf(body.get("amount")));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Valid expense amount is required");
+        }
+        String description = body.get("description") != null ? body.get("description").toString().trim() : "";
+        if (description.isEmpty()) {
+            throw new IllegalArgumentException("Expense description is required");
+        }
         return ResponseEntity.ok(service.addExpense(id, paidBy, amount, description));
     }
 
     @PostMapping({"/expenses/{id}/settle", "/{groupId}/expenses/{id}/settle", "/groups/{groupId}/expenses/{id}/settle"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Boolean>> settle(
             @PathVariable Long id,
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long memberId,
-            @RequestBody(required = false) Map<String, Object> body) {
-        Long resolvedMemberId = resolveUserId(principal, memberId, body, "memberId");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long resolvedMemberId = requireUserId(principal);
         service.settleExpense(id, resolvedMemberId);
         return ResponseEntity.ok(Map.of("success", true));
     }
 
     @GetMapping({"/{id}/balance", "/groups/{id}/balance"})
+    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> balance(
             @PathVariable Long id,
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long userId) {
-        Long resolvedUserId = resolveUserId(principal, userId, null, null);
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long resolvedUserId = requireUserId(principal);
         BigDecimal bal = service.getMyBalance(id, resolvedUserId);
         return ResponseEntity.ok(Map.of("groupId", id, "userId", resolvedUserId, "balance", bal));
     }

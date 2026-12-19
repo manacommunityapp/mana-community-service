@@ -315,6 +315,111 @@ public class SportsBracketGenerator {
         return match.getConfig();
     }
 
+    /**
+     * Takes back a match result so it can be corrected: the group table points and the
+     * places it filled in later matches. Refuses, changing nothing, when one of those
+     * matches has already started.
+     */
+    @Transactional
+    public void revertResult(SportsTournamentMatch match) {
+        boolean advanced = match.getWinner() != null || match.getWinnerName() != null;
+        SportsTournamentMatch next = advanced && match.getWinnerAdvancesToMatchId() != null
+                ? matchRepo.findById(match.getWinnerAdvancesToMatchId()).orElse(null) : null;
+        SportsTournamentMatch losers = advanced && match.getLoserSentToMatchId() != null
+                ? matchRepo.findById(match.getLoserSentToMatchId()).orElse(null) : null;
+        requireNotStarted(next);
+        requireNotStarted(losers);
+
+        if (match.getGroup() != null) {
+            revertPreviousGroupStanding(match, match.getWinner(), match.getWinnerSide(), match.getResultType());
+        }
+
+        if (next != null) {
+            String slot = "Winner of Match #" + (match.getMatchNumber() != null ? match.getMatchNumber() : match.getId());
+            if (Objects.equals(next.getWinnerFeedFromMatchA(), match.getId())) {
+                next.setTeamA(null);
+                next.setPlaceholderTeamA(slot);
+            } else if (Objects.equals(next.getWinnerFeedFromMatchB(), match.getId())) {
+                next.setTeamB(null);
+                next.setPlaceholderTeamB(slot);
+            }
+            matchRepo.save(next);
+        }
+        if (losers != null && match.getWinner() != null) {
+            Long winnerId = match.getWinner().getId();
+            SportsAuctionTeam loser = match.getTeamA() != null && winnerId.equals(match.getTeamA().getId())
+                    ? match.getTeamB() : match.getTeamA();
+            if (loser != null) {
+                if (losers.getTeamA() != null && loser.getId().equals(losers.getTeamA().getId())) losers.setTeamA(null);
+                if (losers.getTeamB() != null && loser.getId().equals(losers.getTeamB().getId())) losers.setTeamB(null);
+                matchRepo.save(losers);
+            }
+        }
+
+        if (match.getRound() == MatchRound.FINAL && match.getConfig() != null) {
+            SportsTournamentConfig cfg = match.getConfig();
+            cfg.setStatus(SportsTournamentConfig.TournamentStatus.LIVE);
+            configRepo.save(cfg);
+            if (cfg.getEvent() != null && cfg.getEvent().getTournament() != null) {
+                SportsTournament t = cfg.getEvent().getTournament();
+                t.setRegistrationStatus(SportsEventStatus.IN_PROGRESS);
+                tournamentRepo.save(t);
+            }
+        }
+
+        match.setStatus(MatchStatus.LIVE);
+        match.setCompletedAt(null);
+        match.setWinner(null);
+        match.setWinnerName(null);
+        match.setWinnerSide(null);
+        match.setResultType(null);
+        match.setWinMargin(null);
+        match.setMatchSummary(null);
+        match.setManOfMatch(null);
+        matchRepo.save(match);
+    }
+
+    /** Removes one match's runs and balls from both teams' net run rate. */
+    @Transactional
+    public void removeFromNetRunRate(SportsTournamentMatch match, int runsA, int ballsA, int runsB, int ballsB) {
+        if (match.getGroup() == null) return;
+        removeFromNetRunRate(match.getGroup().getId(), match.getTeamA(), runsA, ballsA, runsB, ballsB);
+        removeFromNetRunRate(match.getGroup().getId(), match.getTeamB(), runsB, ballsB, runsA, ballsA);
+    }
+
+    private void removeFromNetRunRate(Long groupId, SportsAuctionTeam team,
+                                      int runsFor, int ballsFor, int runsAgainst, int ballsAgainst) {
+        if (team == null) return;
+        SportsGroupTeamStanding standing = standingRepo.findByGroupIdAndTeamId(groupId, team.getId());
+        if (standing == null) return;
+
+        int totalRunsFor = Math.max(0, Objects.requireNonNullElse(standing.getRunsFor(), 0) - runsFor);
+        int totalRunsAgainst = Math.max(0, Objects.requireNonNullElse(standing.getRunsAgainst(), 0) - runsAgainst);
+        int totalBallsFor = Math.max(0, Objects.requireNonNullElse(standing.getBallsFor(), 0) - ballsFor);
+        int totalBallsAgainst = Math.max(0, Objects.requireNonNullElse(standing.getBallsAgainst(), 0) - ballsAgainst);
+
+        standing.setRunsFor(totalRunsFor);
+        standing.setRunsAgainst(totalRunsAgainst);
+        standing.setBallsFor(totalBallsFor);
+        standing.setBallsAgainst(totalBallsAgainst);
+        standing.setOversFor(totalBallsFor / 6);
+        standing.setOversAgainst(totalBallsAgainst / 6);
+        double nrr = (totalBallsFor > 0 ? totalRunsFor / (totalBallsFor / 6.0) : 0.0)
+                   - (totalBallsAgainst > 0 ? totalRunsAgainst / (totalBallsAgainst / 6.0) : 0.0);
+        standing.setNetRunRate(Math.round(nrr * 1000.0) / 1000.0);
+        standingRepo.save(standing);
+    }
+
+    private void requireNotStarted(SportsTournamentMatch next) {
+        if (next == null) return;
+        if (next.getStatus() == MatchStatus.LIVE || next.getStatus() == MatchStatus.IN_PROGRESS
+                || next.getStatus() == MatchStatus.COMPLETED) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "Cannot reopen this match: match #" + (next.getMatchNumber() != null ? next.getMatchNumber() : next.getId())
+                            + ", which depends on its result, is already " + next.getStatus().name() + ".");
+        }
+    }
+
     private void advanceWinnerToNextMatch(SportsTournamentMatch match, String winnerName) {
         advanceWinnerToNextMatch(match, null, winnerName);
     }

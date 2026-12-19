@@ -573,6 +573,10 @@ public final class ModuleConstants {
         menuMap.put("trips", List.of(MODULE_TRIPS));
         menuMap.put("kitty-party", List.of(MODULE_SOCIAL_CIRCLES));
         menuMap.put("social-circles", List.of(MODULE_SOCIAL_CIRCLES));
+        menuMap.put("social-hub", List.of(MODULE_SOCIAL_CIRCLES));
+        menuMap.put("social-hub-discover", List.of(MODULE_SOCIAL_CIRCLES));
+        menuMap.put("social-hub-invitations", List.of(MODULE_SOCIAL_CIRCLES));
+        menuMap.put("social-hub-create", List.of(MODULE_SOCIAL_CIRCLES));
         menuMap.put("manakit-tools", List.of(MODULE_MANAKIT_TOOLS));
         menuMap.put("split-bill", List.of(MODULE_FINANCE_MGMT, MODULE_PERSONAL_FINANCE));
         menuMap.put("pets", List.of(MODULE_HOME_SERVICES));

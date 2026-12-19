@@ -26,6 +26,10 @@ psql -q -v ON_ERROR_STOP=1 -f "$work/prepare.sql"
 export JWT_SECRET=$(openssl rand -hex 48 | tr -d '\r\n')
 export APP_AUDIT_HMAC_SECRET=$(openssl rand -hex 32 | tr -d '\r\n')
 export MANA_ENCRYPTION_FIELD_KEY=$(openssl rand -hex 16 | tr -d '\r\n')
+# The production settings have no default S3 keys, and the S3 clients refuse blank ones at startup.
+# Nothing here calls S3.
+export S3_ACCESS_KEY=$(openssl rand -hex 10 | tr -d '\r\n')
+export S3_SECRET_KEY=$(openssl rand -hex 20 | tr -d '\r\n')
 export DB_HOST="$PGHOST" DB_PORT="$PGPORT" DB_NAME="$PGDATABASE" DB_USERNAME="$PGUSER" DB_PASSWORD="$PGPASSWORD"
 export LOG_DIR="$work/logs" SERVER_PORT=${SERVER_PORT:-8099} APP_MAIL_ENABLED=false APP_STORAGE_TYPE=postgres
 export APP_REQUIRE_HTTPS=false APP_COOKIE_SECURE=false APP_FLYWAY_REPAIR_ON_STARTUP=false

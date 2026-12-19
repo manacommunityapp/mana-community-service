@@ -12,6 +12,10 @@ import java.util.Optional;
 
 public interface JewelleryProductRepository extends JpaRepository<JewelleryProduct, Long> {
 
+    /** Paginated unfiltered product list (active products from active vendors). */
+    org.springframework.data.domain.Page<JewelleryProduct> findByStatusAndVendorIsActiveTrueOrderByCreatedAtDesc(
+            String status, Pageable pageable);
+
     /** Paginated unfiltered product list. */
     org.springframework.data.domain.Page<JewelleryProduct> findByStatusOrderByCreatedAtDesc(String status, Pageable pageable);
 
@@ -24,6 +28,8 @@ public interface JewelleryProductRepository extends JpaRepository<JewelleryProdu
             String category, String material, String status);
 
     List<JewelleryProduct> findByVendorAndStatusOrderByCreatedAtDesc(JewelleryVendorProfile vendor, String status);
+
+    List<JewelleryProduct> findByVendorOrderByCreatedAtDesc(JewelleryVendorProfile vendor);
 
     Optional<JewelleryProduct> findByIdAndStatus(Long id, String status);
 
@@ -42,4 +48,13 @@ public interface JewelleryProductRepository extends JpaRepository<JewelleryProdu
             ORDER BY p.createdAt DESC
             """)
     List<JewelleryProduct> findFeatured(Pageable pageable);
+
+    @Query("""
+            SELECT p FROM JewelleryProduct p
+            JOIN p.vendor v
+            WHERE p.status = 'ACTIVE'
+              AND v.isActive = true
+              AND (v.verificationStatus = 'VERIFIED' OR v.verificationStatus IS NULL)
+            """)
+    List<JewelleryProduct> findPublishedByActiveVendors();
 }

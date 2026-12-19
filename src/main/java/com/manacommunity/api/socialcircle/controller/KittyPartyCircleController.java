@@ -4,6 +4,7 @@ import com.manacommunity.api.constants.ModuleConstants;
 import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.socialcircle.dto.KittyPartyCircleDtos.*;
 import com.manacommunity.api.socialcircle.service.KittyPartyCircleService;
+import com.manacommunity.api.socialhub.service.SocialHubCompatibilityFacade;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -27,6 +28,7 @@ public class KittyPartyCircleController {
 
     private final KittyPartyCircleService circleService;
     private final LoggedInUserService loggedInUserService;
+    private final SocialHubCompatibilityFacade compatibilityFacade;
 
     @PostMapping
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
@@ -46,7 +48,8 @@ public class KittyPartyCircleController {
             @PageableDefault(size = 20) Pageable pageable
     ) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(circleService.getCirclesForUser(user.getId(), pageable));
+        return ResponseEntity.ok(compatibilityFacade.getKittyMyCircles(
+                user, pageable, () -> circleService.getCirclesForUser(user.getId(), pageable)));
     }
 
     @GetMapping("/discover")
@@ -57,8 +60,13 @@ public class KittyPartyCircleController {
             @PageableDefault(size = 20) Pageable pageable
     ) {
         AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : 1L;
-        return ResponseEntity.ok(circleService.discoverCircles(communityId, categoryCode, pageable));
+        if (user.getCommunity() == null || user.getCommunity().getId() == null) {
+            throw new IllegalStateException("User does not belong to an active community");
+        }
+        Long communityId = user.getCommunity().getId();
+        return ResponseEntity.ok(compatibilityFacade.discoverKittyCircles(
+                user, categoryCode, pageable,
+                () -> circleService.discoverCircles(communityId, categoryCode, pageable)));
     }
 
     @GetMapping("/{circleId}")
@@ -68,20 +76,24 @@ public class KittyPartyCircleController {
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(circleService.getCircleDetails(circleId, user.getId()));
+        return ResponseEntity.ok(compatibilityFacade.getKittyCircleDetails(
+                user, circleId, () -> circleService.getCircleDetails(circleId, user)));
     }
 
     @GetMapping("/{circleId}/members")
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
-    public ResponseEntity<List<MemberResponse>> getCircleMembers(@PathVariable Long circleId) {
-        return ResponseEntity.ok(circleService.getCircleMembers(circleId));
+    public ResponseEntity<List<MemberResponse>> getCircleMembers(
+            @PathVariable Long circleId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(circleService.getCircleMembers(circleId, user));
     }
 
     @PostMapping("/{circleId}/join")
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> requestToJoin(
             @PathVariable Long circleId,
-            @RequestBody(required = false) JoinRequestPayload payload,
+            @Valid @RequestBody(required = false) JoinRequestPayload payload,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -115,7 +127,7 @@ public class KittyPartyCircleController {
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> inviteMember(
             @PathVariable Long circleId,
-            @RequestBody InviteRequest request,
+            @Valid @RequestBody InviteRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -126,15 +138,11 @@ public class KittyPartyCircleController {
     @PostMapping("/invitations/accept")
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> acceptInvitation(
-            @RequestBody Map<String, String> body,
+            @Valid @RequestBody AcceptInvitationRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
-        String token = body.get("inviteToken");
-        if (token == null || token.isBlank()) {
-            throw new IllegalArgumentException("inviteToken is required");
-        }
         AppUser user = loggedInUserService.resolve(principal);
-        circleService.acceptInvitation(token.trim(), user);
+        circleService.acceptInvitation(request.getInviteToken().trim(), user);
         return ResponseEntity.ok(Map.of("success", true, "message", "Invitation accepted"));
     }
 }

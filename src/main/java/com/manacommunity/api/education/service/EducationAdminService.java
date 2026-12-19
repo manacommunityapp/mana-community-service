@@ -25,6 +25,10 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class EducationAdminService {
+    /** Records the catalogue role and keeps the stored primary role in step; optional so the service still works standalone in tests. */
+    @Autowired(required = false)
+    private com.manacommunity.api.education.security.EducationPermissionService permissionService;
+
     private final JdbcTemplate jdbc;
     private final CommunityRepository communities;
     private final AppUserRepository users;
@@ -97,8 +101,10 @@ public class EducationAdminService {
         long cid=community(actor); requireAdmin(actor,institutionId); long uid=number(body,"userId");
         if(users.findById(uid).filter(u->u.getCommunity()!=null&&Objects.equals(u.getCommunity().getId(),cid)).isEmpty()) throw bad("Member must belong to this community");
         String role=value(body,"role","TEACHER").toUpperCase(Locale.ROOT);
-        if(!Set.of("ADMIN","PRINCIPAL","TEACHER","FINANCE_OFFICER","TRANSPORT_MANAGER","LIBRARIAN","WARDEN","STAFF").contains(role))throw bad("Unsupported institution member role");
-        jdbc.update("INSERT INTO manacommunity.education_institution_members(institution_id,community_id,user_id,role,status,created_by) VALUES (?,?,?,?,'ACTIVE',?) ON CONFLICT (institution_id,user_id) DO UPDATE SET role=EXCLUDED.role,status='ACTIVE',updated_at=NOW()",institutionId,cid,uid,role,user(actor));
+        com.manacommunity.api.education.security.EducationRole catalogueRole=com.manacommunity.api.education.security.EducationRole.parse(role).filter(r->r!=com.manacommunity.api.education.security.EducationRole.OWNER).orElseThrow(()->bad("Unsupported institution member role"));
+        String storedRole=catalogueRole.legacyAlias();
+        jdbc.update("INSERT INTO manacommunity.education_institution_members(institution_id,community_id,user_id,role,status,created_by) VALUES (?,?,?,?,'ACTIVE',?) ON CONFLICT (institution_id,user_id) DO UPDATE SET role=EXCLUDED.role,status='ACTIVE',updated_at=NOW()",institutionId,cid,uid,storedRole,user(actor));
+        if(permissionService!=null)permissionService.assignRoles(actor,institutionId,uid,java.util.List.of(catalogueRole.name()));
         return one("SELECT * FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=?",institutionId,cid,uid);
     }
 
@@ -384,8 +390,8 @@ public class EducationAdminService {
         long cid=community(actor),uid=user(actor);
         String priority=value(b,"priority","MEDIUM").toUpperCase(Locale.ROOT);
         if(!Set.of("LOW","MEDIUM","HIGH").contains(priority))throw bad("Invalid ticket priority");
-        Long id=insertId("INSERT INTO manacommunity.education_support_tickets(institution_id,community_id,requester_user_id,category,subject,description,priority) VALUES (?,?,?,?,?,?,?) RETURNING id",
-                institutionId,cid,uid,value(b,"category","GENERAL").toUpperCase(Locale.ROOT),required(b,"subject"),required(b,"description"),priority);
+        Long id=insertId("INSERT INTO manacommunity.education_support_tickets(institution_id,community_id,requester_user_id,category,subject,description,priority,due_at) VALUES (?,?,?,?,?,?,?, NOW() + (? || ' hours')::interval) RETURNING id",
+                institutionId,cid,uid,value(b,"category","GENERAL").toUpperCase(Locale.ROOT),required(b,"subject"),required(b,"description"),priority,String.valueOf(EducationComplaintService.slaHours(priority)));
         return one("SELECT * FROM manacommunity.education_support_tickets WHERE id=? AND community_id=?",id,cid);
     }
 

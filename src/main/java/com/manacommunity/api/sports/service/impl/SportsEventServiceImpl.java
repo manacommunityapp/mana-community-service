@@ -941,6 +941,8 @@ public class SportsEventServiceImpl implements SportsEventService {
             req.setCategoryId(teamReq.getCategoryId());
             SportsEventRegistration reg = registerUser(req, memberId, admin);
             reg.setProposedTeamName(teamReq.getTeamName());
+            reg.setTeamLogoUrl(teamReq.getLogoUrl());
+            reg.setTeamLogoEmoji(teamReq.getLogoEmoji());
             if (memberId.equals(captainId)) {
                 reg.setCaptainNomination(true);
             }
@@ -1491,6 +1493,8 @@ public class SportsEventServiceImpl implements SportsEventService {
                     String sportName = sport != null ? sport.getName() : null;
                     defaultCategoriesForSport(sportName).forEach(cat ->
                             auctionConfigCategoryRepo.save(new com.manacommunity.api.sports.model.SportsAuctionConfigCategory(savedConfig, cat)));
+                    AuctionPlayerDefaults.syncMissingConfirmedRegistrations(
+                            savedConfig, regRepo, playerRepo, auctionConfigCategoryRepo, auctionTeamRepo);
                     return savedConfig;
                 });
     }
