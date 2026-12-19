@@ -264,7 +264,8 @@ class P0AuthzAndIsolationTest {
 
         MarketOrderService service = new MarketOrderService(
                 marketOrderRepo, marketOrderItemRepo, marketListingRepo, userRepo,
-                handoverSecurityService, inventoryEngine, settlementService);
+                handoverSecurityService, inventoryEngine, settlementService,
+                mock(com.manacommunity.api.marketplace.service.MarketCouponService.class));
 
         Community c1 = community(1L);
         AppUser buyer = appUser(10L, c1);

@@ -5,6 +5,7 @@ import com.manacommunity.api.marketplace.dto.MarketOrderRequest;
 import com.manacommunity.api.marketplace.dto.MarketOrderResponse;
 import com.manacommunity.api.marketplace.service.MarketHandoverSecurityService;
 import com.manacommunity.api.marketplace.service.MarketOrderService;
+import com.manacommunity.api.marketplace.service.MarketOrderStatusPolicy;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -80,6 +81,11 @@ public class MarketOrderController {
         AppUser caller = loggedInUserService.resolve(principal);
         MarketOrderResponse existing = orderService.getById(id);
         assertOrderAccess(caller, existing, true);
+        boolean admin = caller.hasRole("SUPER_ADMIN") || caller.hasRole("ADMIN") || caller.hasRole("COMMUNITY_ADMIN");
+        boolean seller = caller.getId() != null && caller.getId().equals(existing.getSellerId());
+        boolean buyer = caller.getId() != null && caller.getId().equals(existing.getBuyerId());
+        MarketOrderStatusPolicy.check(admin, seller, buyer, existing.getStatus(),
+                MarketOrderStatusPolicy.parse(status), existing.getPaymentMethod(), existing.getPaymentStatus());
         return ResponseEntity.ok(orderService.updateStatus(id, status));
     }
 
@@ -97,6 +103,18 @@ public class MarketOrderController {
         if (mutation ? (!isAdmin && !isSeller && !isBuyer) : (!isAdmin && !isSeller && !isBuyer)) {
             throw new org.springframework.security.access.AccessDeniedException("Only order participants or community admins may access this order");
         }
+    }
+
+    /** The buyer asks for a PIN to give the seller at handover (it replaces any earlier one). */
+    @PostMapping("/{id}/handover-pin")
+    @PreAuthorize("hasAuthority('View Marketplace')")
+    public ResponseEntity<MarketHandoverPassDto> issueHandoverPin(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        MarketOrderResponse existing = orderService.getById(id);
+        assertOrderAccess(caller, existing, true);
+        return ResponseEntity.ok(handoverSecurityService.issuePinToBuyer(id, caller));
     }
 
     /** The seller confirms handover by entering the PIN the buyer was given. */

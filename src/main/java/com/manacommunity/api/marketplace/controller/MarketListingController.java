@@ -32,6 +32,10 @@ public class MarketListingController {
     public ResponseEntity<Page<MarketListingResponse>> getListings(
             @RequestParam(required = false) String category,
             @RequestParam(required = false) String search,
+            @RequestParam(required = false) java.math.BigDecimal minPrice,
+            @RequestParam(required = false) java.math.BigDecimal maxPrice,
+            @RequestParam(required = false) Long sellerId,
+            @RequestParam(required = false, defaultValue = "newest") String sort,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -40,11 +44,13 @@ public class MarketListingController {
         if (communityId == null) {
             return ResponseEntity.ok(Page.empty());
         }
-        PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by(Sort.Direction.DESC, "createdAt"));
-        if (search != null && !search.isBlank()) {
-            return ResponseEntity.ok(listingService.searchListings(communityId, search, pageable));
-        }
-        return ResponseEntity.ok(listingService.getCommunityListings(communityId, category, pageable));
+        Sort order = switch (sort == null ? "" : sort.trim().toLowerCase()) {
+            case "price_asc" -> Sort.by(Sort.Direction.ASC, "price").and(Sort.by(Sort.Direction.DESC, "createdAt"));
+            case "price_desc" -> Sort.by(Sort.Direction.DESC, "price").and(Sort.by(Sort.Direction.DESC, "createdAt"));
+            default -> Sort.by(Sort.Direction.DESC, "createdAt");
+        };
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.max(1, Math.min(size, 50)), order);
+        return ResponseEntity.ok(listingService.browseListings(communityId, category, search, minPrice, maxPrice, sellerId, pageable));
     }
 
     @GetMapping("/mine")

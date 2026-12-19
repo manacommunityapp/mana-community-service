@@ -53,6 +53,9 @@ public class ModulePaymentConfirmationListener {
     private final com.manacommunity.api.payments.service.PayablePricing pricing;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.marketplace.repository.MarketOrderRepository marketOrderRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.socialcircle.repository.KittyPartyVendorBookingRepository kittyVendorBookingRepo;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -119,6 +122,22 @@ public class ModulePaymentConfirmationListener {
                         commerceOrderRepo.save(co);
                         log.info("[ModuleConfirm] Commerce order {} marked PAID", order.getReferenceId());
                     });
+
+                case MARKET_LISTING_ORDER -> {
+                    if (marketOrderRepo != null) {
+                        marketOrderRepo.findById(order.getReferenceId()).ifPresent(mo -> {
+                            if (mo.getPaymentStatus() != com.manacommunity.api.marketplace.entity.MarketOrder.PaymentStatus.PAID) {
+                                mo.setPaymentStatus(com.manacommunity.api.marketplace.entity.MarketOrder.PaymentStatus.PAID);
+                                // An online order waits as PENDING for its payment; paid, the seller can act on it.
+                                if (mo.getStatus() == com.manacommunity.api.marketplace.entity.MarketOrder.OrderStatus.PENDING) {
+                                    mo.setStatus(com.manacommunity.api.marketplace.entity.MarketOrder.OrderStatus.CONFIRMED);
+                                }
+                                marketOrderRepo.save(mo);
+                            }
+                            log.info("[ModuleConfirm] Market order {} marked PAID", order.getReferenceId());
+                        });
+                    }
+                }
 
                 case TRIP_SETTLEMENT ->
                     pricing.tripBooking(order.getPayerUserId(), order.getReferenceId()).ifPresent(tb -> {
@@ -251,6 +270,20 @@ public class ModulePaymentConfirmationListener {
                                     event.getReferenceId(), ex.getMessage());
                         }
                     });
+
+                case MARKET_LISTING_ORDER -> {
+                    // Stock stays committed: a failed attempt can be retried, and cancelling the order releases it.
+                    // A late failure never undoes a payment that already succeeded on another attempt.
+                    if (marketOrderRepo != null) {
+                        marketOrderRepo.findById(event.getReferenceId()).ifPresent(mo -> {
+                            if (mo.getPaymentStatus() == com.manacommunity.api.marketplace.entity.MarketOrder.PaymentStatus.PENDING) {
+                                mo.setPaymentStatus(com.manacommunity.api.marketplace.entity.MarketOrder.PaymentStatus.FAILED);
+                                marketOrderRepo.save(mo);
+                                log.info("[ModuleConfirm] Market order {} marked FAILED", event.getReferenceId());
+                            }
+                        });
+                    }
+                }
 
                 case TRIP_SETTLEMENT ->
                     pricing.tripBooking(failed.getPayerUserId(), event.getReferenceId()).ifPresent(tb -> {

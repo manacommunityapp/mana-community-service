@@ -49,7 +49,8 @@ public class PayablePricing {
             PaymentReferenceType.EVENT_REGISTRATION, PaymentReferenceType.POOJA_BOOKING,
             PaymentReferenceType.AMENITY_BOOKING, PaymentReferenceType.HEALTH_BOOKING,
             PaymentReferenceType.FOOD_ORDER, PaymentReferenceType.FOOD_GROCERY_ORDER,
-            PaymentReferenceType.MARKETPLACE_ORDER, PaymentReferenceType.TRIP_SETTLEMENT,
+            PaymentReferenceType.MARKETPLACE_ORDER, PaymentReferenceType.MARKET_LISTING_ORDER,
+            PaymentReferenceType.TRIP_SETTLEMENT,
             PaymentReferenceType.KITTY_VENDOR_BOOKING, PaymentReferenceType.KITTY_EXPENSE_SHARE);
 
     private final EventBookingRegistrationRepository eventRegistrations;
@@ -62,6 +63,10 @@ public class PayablePricing {
     private final TripBookingRepository tripBookings;
     private final TripRepository trips;
     private final PaymentOrderRepository paymentOrders;
+
+    // Field-injected like the kitty repositories, so the constructor other code builds this with is unchanged.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.marketplace.repository.MarketOrderRepository marketOrders;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.socialcircle.repository.KittyPartyVendorBookingRepository kittyVendorBookings;
@@ -136,6 +141,16 @@ public class PayablePricing {
                     .filter(o -> in(o.getCommunity(), communityId))
                     .map(o -> new Payable(idOf(o.getBuyer()), o.getTotalAmount(),
                             "PAID".equalsIgnoreCase(o.getPaymentStatus()), false));
+            // What is owed is the server's own total, and only the buyer may pay it. Cash-on-handover
+            // orders are settled in person, never through a gateway, so nothing is due online on them.
+            case MARKET_LISTING_ORDER -> marketOrders == null ? Optional.empty()
+                    : marketOrders.findById(referenceId)
+                            .filter(o -> in(o.getCommunity(), communityId))
+                            .map(o -> new Payable(idOf(o.getBuyer()), o.getTotalAmount(),
+                                    o.getPaymentStatus() == com.manacommunity.api.marketplace.entity.MarketOrder.PaymentStatus.PAID,
+                                    o.getStatus() == com.manacommunity.api.marketplace.entity.MarketOrder.OrderStatus.CANCELLED
+                                            || o.getStatus() == com.manacommunity.api.marketplace.entity.MarketOrder.OrderStatus.REFUNDED
+                                            || o.getPaymentMethod() == com.manacommunity.api.marketplace.entity.MarketOrder.PaymentMethod.CASH_ON_HANDOVER));
             case TRIP_SETTLEMENT -> tripBooking(payerId, referenceId)
                     .filter(b -> trips.findById(b.getTripId())
                             .map(t -> communityId.equals(t.getCommunityId())).orElse(false))

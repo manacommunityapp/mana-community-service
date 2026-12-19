@@ -42,6 +42,18 @@ public class MarketListingService {
                 .map(this::toResponse);
     }
 
+    /** Category, text, price range and seller together; any of them may be absent. */
+    public Page<MarketListingResponse> browseListings(Long communityId, String category, String search,
+                                                      java.math.BigDecimal minPrice, java.math.BigDecimal maxPrice,
+                                                      Long sellerId, Pageable pageable) {
+        java.math.BigDecimal min = minPrice == null ? java.math.BigDecimal.ZERO : minPrice.max(java.math.BigDecimal.ZERO);
+        java.math.BigDecimal max = maxPrice == null ? new java.math.BigDecimal("999999999") : maxPrice;
+        return listingRepository.browseActive(communityId,
+                category == null ? "" : category.trim(),
+                search == null ? "" : search.trim(),
+                min, max, sellerId == null ? 0L : sellerId, pageable).map(this::toResponse);
+    }
+
     public Page<MarketListingResponse> searchListings(Long communityId, String query, Pageable pageable) {
         return listingRepository.searchActiveListings(communityId, query, pageable).map(this::toResponse);
     }
@@ -190,6 +202,7 @@ public class MarketListingService {
                 .visibility(l.getVisibility())
                 .location(l.getLocation())
                 .imageUrls(imageUrls)
+                .availableQuantity(l.getAvailableQuantity())
                 .seller(sellerSummary)
                 .communityId(l.getCommunity() != null ? l.getCommunity().getId() : null)
                 .createdAt(l.getCreatedAt())

@@ -4,7 +4,9 @@ import com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand;
 import com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent;
 import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.marketplace.dto.MarketCouponDto;
 import com.manacommunity.api.marketplace.dto.MarketHandoverPassDto;
+import com.manacommunity.api.marketplace.entity.MarketCoupon;
 import com.manacommunity.api.marketplace.dto.MarketOrderRequest;
 import com.manacommunity.api.marketplace.dto.MarketOrderResponse;
 import com.manacommunity.api.marketplace.entity.MarketListing;
@@ -46,6 +48,7 @@ public class MarketOrderService {
     private final MarketHandoverSecurityService handoverSecurityService;
     private final MarketInventoryEngine inventoryEngine;
     private final MarketplaceSettlementService settlementService;
+    private final MarketCouponService couponService;
 
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
@@ -74,7 +77,6 @@ public class MarketOrderService {
 
         BigDecimal subtotal = BigDecimal.ZERO;
 
-        BigDecimal discount = req.getCouponCode() != null ? BigDecimal.valueOf(50) : BigDecimal.ZERO;
         BigDecimal deliveryFee = req.getDeliveryFee() != null ? req.getDeliveryFee().max(BigDecimal.ZERO) : BigDecimal.ZERO;
         MarketOrder.PaymentMethod payMethod = req.getPaymentMethod() != null ? req.getPaymentMethod() : MarketOrder.PaymentMethod.UPI;
         boolean cod = payMethod == MarketOrder.PaymentMethod.CASH_ON_HANDOVER;
@@ -86,10 +88,9 @@ public class MarketOrderService {
                 .community(community)
                 .status(cod ? MarketOrder.OrderStatus.CONFIRMED : MarketOrder.OrderStatus.PENDING)
                 .subtotalAmount(BigDecimal.ZERO)
-                .discountAmount(discount)
+                .discountAmount(BigDecimal.ZERO)
                 .deliveryFee(deliveryFee)
                 .totalAmount(BigDecimal.ZERO)
-                .couponCode(req.getCouponCode())
                 .paymentMethod(payMethod)
                 .paymentStatus(MarketOrder.PaymentStatus.PENDING)
                 .deliveryMode(req.getDeliveryMode() != null ? req.getDeliveryMode() : MarketOrder.DeliveryMode.DOORSTEP)
@@ -131,7 +132,21 @@ public class MarketOrderService {
             savedOrder.getItems().add(orderItemRepository.save(item));
         }
 
+        // The discount is whatever the coupon is worth on the server's own subtotal; the client's
+        // figures are never trusted. An unusable code fails the whole order (and rolls back the
+        // stock reserved above) rather than being quietly ignored.
+        BigDecimal discount = BigDecimal.ZERO;
+        if (req.getCouponCode() != null && !req.getCouponCode().isBlank()) {
+            MarketCouponDto.Response coupon = couponService.redeemForOrder(
+                    req.getCouponCode(), subtotal, community != null ? community.getId() : null);
+            discount = coupon.getDiscountType() == MarketCoupon.DiscountType.FREE_DELIVERY
+                    ? deliveryFee
+                    : coupon.getCalculatedDiscount();
+            savedOrder.setCouponCode(coupon.getCode());
+        }
+
         BigDecimal serverTotal = subtotal.subtract(discount).add(deliveryFee).max(BigDecimal.ZERO);
+        savedOrder.setDiscountAmount(discount);
         savedOrder.setSubtotalAmount(subtotal);
         savedOrder.setTotalAmount(serverTotal);
         savedOrder = orderRepository.save(savedOrder);
