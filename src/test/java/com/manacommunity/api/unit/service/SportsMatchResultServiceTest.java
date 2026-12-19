@@ -100,4 +100,40 @@ class SportsMatchResultServiceTest {
         assertThat(match.getResultType()).isEqualTo(ResultType.WIN);
         assertThat(response).isNotNull();
     }
+
+    @Test
+    @DisplayName("recordToss transitions PUBLISHED match to LIVE and persists toss fields")
+    void recordTossTransitionsPublishedToLive() {
+        SportsTournamentConfig config = SportsTournamentConfig.builder()
+                .id(12L)
+                .tournamentName("Premier Cricket")
+                .build();
+        com.manacommunity.api.sports.model.SportsAuctionTeam teamA =
+                com.manacommunity.api.sports.model.SportsAuctionTeam.builder().id(101L).teamName("Alpha").build();
+        com.manacommunity.api.sports.model.SportsAuctionTeam teamB =
+                com.manacommunity.api.sports.model.SportsAuctionTeam.builder().id(102L).teamName("Beta").build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(77L)
+                .config(config)
+                .teamA(teamA)
+                .teamB(teamB)
+                .round(MatchRound.LEAGUE_MATCH)
+                .matchNumber(1)
+                .status(MatchStatus.PUBLISHED)
+                .build();
+
+        when(matchRepo.findById(77L)).thenReturn(Optional.of(match));
+        when(teamRepo.findById(101L)).thenReturn(Optional.of(teamA));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(resultRepo.findByMatchId(77L)).thenReturn(Optional.empty());
+        when(resultRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(77L)).thenReturn(List.of());
+
+        service.recordToss(77L, new com.manacommunity.api.sports.dto.SportsMatchTossRequest(101L, "BAT"));
+
+        assertThat(match.getStatus()).isEqualTo(MatchStatus.LIVE);
+        assertThat(match.getStartedAt()).isNotNull();
+        assertThat(match.getTossWinner()).isEqualTo(teamA);
+        assertThat(match.getTossDecision()).isEqualTo("BAT");
+    }
 }

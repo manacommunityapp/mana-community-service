@@ -15,7 +15,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
+import org.springframework.messaging.handler.annotation.MessageExceptionHandler;
 import org.springframework.messaging.handler.annotation.MessageMapping;
+import org.springframework.messaging.simp.annotation.SendToUser;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -69,6 +71,13 @@ public class SportsLiveScoringController {
         Long fencingToken = extractLong(payload, "fencingToken");
         liveScoringService.startInnings(matchId, inningsNumber, userId, expectedVersion, fencingToken);
         publishState(matchId, "START_INNINGS", null);
+    }
+
+    @MessageExceptionHandler(Exception.class)
+    @SendToUser("/queue/errors")
+    public Map<String, String> handleScoringError(Exception ex) {
+        log.warn("Cricket live scoring WebSocket command rejected: {}", ex.getMessage());
+        return Map.of("error", ex.getMessage() != null ? ex.getMessage() : "Ball update rejected");
     }
 
     private Integer extractInt(Map<String, Object> payload, String key, int defaultValue) {
