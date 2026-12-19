@@ -225,4 +225,18 @@ class VolleyballScoringTest {
 
         assertThat(new VolleyballScoringEngine().checkPeriodWon(null, fifth, rules)).isTrue();
     }
+
+    @Test
+    void getMatchStateIncludesRecordedTossWinnerAndDecision() {
+        Game game = new Game("Volleyball");
+        game.match.setTossWinner(game.match.getTeamA());
+        game.match.setTossDecision("SERVE");
+        game.match.setVersion(24L);
+
+        var state = game.svc.getMatchState(200L);
+
+        assertThat(state.tossWinnerTeamId()).isEqualTo(1L);
+        assertThat(state.tossDecision()).isEqualTo("SERVE");
+        assertThat(state.matchVersion()).isEqualTo(24L);
+    }
 }
