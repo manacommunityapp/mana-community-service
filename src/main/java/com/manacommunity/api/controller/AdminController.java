@@ -16,6 +16,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -396,18 +398,49 @@ public class AdminController {
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<List<Map<String, Object>>> getPrivacyRequests(
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) String status) {
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
         Long communityId = ErpTenantGuard.requireCommunityId(principal);
         if (dataRightsRequestRepository == null) {
             return ResponseEntity.ok(List.of());
         }
+        Page<DataRightsRequest> requestPage = privacyRequestsPage(communityId, status, page, size);
+        return ResponseEntity.ok(mapPrivacyRequests(requestPage, communityId).getContent());
+    }
+
+    /** Paged variant for admin clients that need total counts and page navigation. */
+    @GetMapping("/privacy/requests/paged")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
+    public ResponseEntity<PagedAdminResponse<Map<String, Object>>> getPagedPrivacyRequests(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        Page<DataRightsRequest> requestPage = dataRightsRequestRepository == null
+                ? Page.empty(PageRequest.of(Math.max(page, 0), Math.max(1, Math.min(size, 100))))
+                : privacyRequestsPage(communityId, status, page, size);
+        return ResponseEntity.ok(PagedAdminResponse.from(mapPrivacyRequests(requestPage, communityId), row -> row));
+    }
+
+    private Page<DataRightsRequest> privacyRequestsPage(Long communityId, String status, int page, int size) {
         String normalized = status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)
-                ? ("PENDING_APPROVAL".equalsIgnoreCase(status) ? "PENDING" : status.trim().toUpperCase())
+                ? ("PENDING_APPROVAL".equalsIgnoreCase(status) ? "PENDING" : status.trim().toUpperCase(Locale.ROOT))
                 : null;
-        List<DataRightsRequest> list = normalized != null
-                ? dataRightsRequestRepository.findByCommunityIdAndStatus(communityId, normalized)
-                : dataRightsRequestRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
-        return ResponseEntity.ok(list.stream().map(this::toPrivacyRequestMap).toList());
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), Math.max(1, Math.min(size, 100)));
+        return dataRightsRequestRepository.findAdminPage(communityId, normalized, pageable);
+    }
+
+    private Page<Map<String, Object>> mapPrivacyRequests(Page<DataRightsRequest> requests, Long communityId) {
+        List<Long> residentIds = requests.getContent().stream()
+                .map(DataRightsRequest::getResidentId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, AppUserRepository.CommunityMemberSummary> users = residentIds.isEmpty() || appUserRepository == null
+                ? Map.of()
+                : appUserRepository.findCommunityMemberSummariesByCommunityIdAndIdIn(communityId, residentIds).stream()
+                        .collect(java.util.stream.Collectors.toMap(AppUserRepository.CommunityMemberSummary::getId,
+                                user -> user));
+        return requests.map(request -> toPrivacyRequestMap(request, users.get(request.getResidentId())));
     }
 
     @PostMapping("/privacy/requests/{requestId}/approve")
@@ -424,7 +457,8 @@ public class AdminController {
         if (body != null && body.get("notes") != null) {
             req.setResolutionNotes(body.get("notes").toString());
         }
-        return ResponseEntity.ok(toPrivacyRequestMap(dataRightsRequestRepository.save(req)));
+        req = dataRightsRequestRepository.save(req);
+        return ResponseEntity.ok(toPrivacyRequestMap(req, findPrivacyResident(communityId, req.getResidentId())));
     }
 
     @PostMapping("/privacy/requests/{requestId}/reject")
@@ -440,7 +474,8 @@ public class AdminController {
         req.setResolvedBy(ErpTenantGuard.requireUserId(principal));
         req.setResolutionNotes(body != null && body.get("reason") != null
                 ? body.get("reason").toString() : "Rejected by community admin");
-        return ResponseEntity.ok(toPrivacyRequestMap(dataRightsRequestRepository.save(req)));
+        req = dataRightsRequestRepository.save(req);
+        return ResponseEntity.ok(toPrivacyRequestMap(req, findPrivacyResident(communityId, req.getResidentId())));
     }
 
     private DataRightsRequest requireCommunityPrivacyRequest(Long requestId, Long communityId) {
@@ -455,9 +490,8 @@ public class AdminController {
         return req;
     }
 
-    private Map<String, Object> toPrivacyRequestMap(DataRightsRequest req) {
-        AppUser user = (appUserRepository != null && req.getResidentId() != null)
-                ? appUserRepository.findById(req.getResidentId()).orElse(null) : null;
+    private Map<String, Object> toPrivacyRequestMap(
+            DataRightsRequest req, AppUserRepository.CommunityMemberSummary user) {
         String mappedStatus = "PENDING".equalsIgnoreCase(req.getStatus()) ? "PENDING_APPROVAL" : req.getStatus();
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", String.valueOf(req.getId()));
@@ -474,5 +508,11 @@ public class AdminController {
         map.put("dualAdminSignoffs", req.getResolvedBy() != null ? List.of(String.valueOf(req.getResolvedBy())) : List.of());
         map.put("completedAt", req.getResolvedAt() != null ? req.getResolvedAt().toString() : null);
         return map;
+    }
+
+    private AppUserRepository.CommunityMemberSummary findPrivacyResident(Long communityId, Long residentId) {
+        if (appUserRepository == null || residentId == null) return null;
+        return appUserRepository.findCommunityMemberSummariesByCommunityIdAndIdIn(communityId, List.of(residentId))
+                .stream().findFirst().orElse(null);
     }
 }

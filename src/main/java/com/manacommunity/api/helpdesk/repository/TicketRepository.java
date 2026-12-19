@@ -46,6 +46,12 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
 
     long countByCommunityIdAndStatus(Long communityId, Ticket.TicketStatus status);
 
+    @Query("SELECT t.status, COUNT(t.id) FROM Ticket t WHERE t.community.id = :communityId "
+            + "AND t.status IN :statuses GROUP BY t.status")
+    List<Object[]> countByCommunityIdAndStatusesGrouped(
+            @Param("communityId") Long communityId,
+            @Param("statuses") List<Ticket.TicketStatus> statuses);
+
     long countByCommunityIdAndSlaStatusAndStatusIn(
             Long communityId, Ticket.SlaStatus slaStatus, List<Ticket.TicketStatus> statuses);
 

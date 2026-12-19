@@ -4,11 +4,12 @@ import com.manacommunity.api.dto.dashboard.UserDashboardStatsResponse;
 import com.manacommunity.api.dto.dashboard.AdminDashboardStatsResponse.BudgetSummary;
 
 import com.manacommunity.api.booking.entity.Resource;
-import com.manacommunity.api.booking.entity.ResourceBooking;
 import com.manacommunity.api.booking.entity.ResourceSchedule;
 import com.manacommunity.api.booking.entity.enums.BookingStatus;
 import com.manacommunity.api.booking.entity.enums.ResourceStatus;
+import com.manacommunity.api.cache.CacheKeyConstants;
 import com.manacommunity.api.booking.repository.ResourceBookingRepository;
+import com.manacommunity.api.booking.repository.ResourceBookingRepository.BookingUtilizationInterval;
 import com.manacommunity.api.booking.repository.ResourceHolidayRepository;
 import com.manacommunity.api.booking.repository.ResourceRepository;
 import com.manacommunity.api.booking.repository.ResourceScheduleRepository;
@@ -43,6 +44,7 @@ import com.manacommunity.api.visitor.repository.VisitorPassRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -90,6 +92,8 @@ public class DashboardServiceImpl implements DashboardService {
 
     @Override
     @Transactional(readOnly = true)
+    @Cacheable(cacheNames = CacheKeyConstants.DASHBOARD,
+            key = "'admin-stats:' + (#caller.community != null ? #caller.community.id : 'global')")
     public AdminDashboardStatsResponse getAdminStats(AppUser caller) {
         Long communityId = caller.getCommunity() != null ? caller.getCommunity().getId() : null;
 
@@ -151,30 +155,35 @@ public class DashboardServiceImpl implements DashboardService {
             expectedVisitorsToday = visitorPassRepository.countExpectedToday(
                     communityId, today.atStartOfDay(), today.plusDays(1).atStartOfDay());
 
-            openTickets = ticketRepository.countByCommunityIdAndStatus(communityId, Ticket.TicketStatus.OPEN);
-            inProgressTickets = ticketRepository.countByCommunityIdAndStatus(communityId, Ticket.TicketStatus.IN_PROGRESS);
+            Map<String, Long> ticketCounts = toCountMap(ticketRepository.countByCommunityIdAndStatusesGrouped(
+                    communityId, List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS)));
+            openTickets = ticketCounts.getOrDefault(Ticket.TicketStatus.OPEN.name(), 0L);
+            inProgressTickets = ticketCounts.getOrDefault(Ticket.TicketStatus.IN_PROGRESS.name(), 0L);
 
             activeVendors = vmsVendorRepository.countByCommunityIdAndStatus(communityId, VmsVendor.VendorStatus.APPROVED);
-            pendingWorkOrders = vmsWorkOrderRepository.countByCommunityIdAndStatus(communityId, VmsWorkOrder.WorkOrderStatus.CREATED)
-                    + vmsWorkOrderRepository.countByCommunityIdAndStatus(communityId, VmsWorkOrder.WorkOrderStatus.ASSIGNED);
+            Map<String, Long> workOrderCounts = toCountMap(vmsWorkOrderRepository.countByCommunityIdAndStatusesGrouped(
+                    communityId, List.of(VmsWorkOrder.WorkOrderStatus.CREATED, VmsWorkOrder.WorkOrderStatus.ASSIGNED)));
+            pendingWorkOrders = workOrderCounts.getOrDefault(VmsWorkOrder.WorkOrderStatus.CREATED.name(), 0L)
+                    + workOrderCounts.getOrDefault(VmsWorkOrder.WorkOrderStatus.ASSIGNED.name(), 0L);
 
-            pendingExpenses = expenseRepository.countByCommunityIdAndStatus(communityId, "PENDING");
+            Object[] expenseSummary = expenseRepository.getDashboardSummary(communityId, monthStartTime, monthEndTime);
+            pendingExpenses = summaryLong(expenseSummary, 0);
             totalBookingResources = resourceRepository.countByCommunityIdAndDeletedFalse(communityId);
             pendingContentReports = contentReportRepository.countByCommunityIdAndStatus(communityId, "PENDING");
 
             activeEvents = communityEventRepository.countByCommunityId(communityId);
             activeNotices = noticeRepository.countByCommunityId(communityId);
 
-            ownerCount = appUserRepository.countByCommunityIdAndOccupancyStatusIgnoreCaseAndIsActiveTrue(communityId, "Owner");
-            tenantCount = appUserRepository.countByCommunityIdAndOccupancyStatusIgnoreCaseAndIsActiveTrue(communityId, "Tenant");
+            Map<String, Long> occupancyCounts = toCountMap(appUserRepository.countActiveOwnersAndTenants(communityId));
+            ownerCount = occupancyCounts.getOrDefault("OWNER", 0L);
+            tenantCount = occupancyCounts.getOrDefault("TENANT", 0L);
             overdueInvoices = invoiceRepository.countOverdue(communityId, LocalDate.now());
             outstandingDues = invoiceRepository.sumOutstandingAmount(communityId);
             outstandingInvoiceCount = invoiceRepository.countOutstanding(communityId);
             maintenanceCollectedThisMonth = invoiceRepository.sumCollectedBetween(communityId, monthStartTime, monthEndTime);
-            totalExpenses = expenseRepository.sumAmountByCommunity(communityId);
-            pendingExpenseAmount = expenseRepository.sumAmountByCommunityAndStatus(communityId, "PENDING");
-            monthlyApprovedExpense = expenseRepository.sumApprovedAmountByCommunityAndCreatedAtBetween(
-                    communityId, monthStartTime, monthEndTime);
+            totalExpenses = summaryAmount(expenseSummary, 1);
+            pendingExpenseAmount = summaryAmount(expenseSummary, 2);
+            monthlyApprovedExpense = summaryAmount(expenseSummary, 3);
             breachedSlaTickets = ticketRepository.countByCommunityIdAndSlaStatusAndStatusIn(
                     communityId, Ticket.SlaStatus.BREACHED,
                     List.of(Ticket.TicketStatus.OPEN, Ticket.TicketStatus.IN_PROGRESS, Ticket.TicketStatus.ON_HOLD));
@@ -252,24 +261,43 @@ public class DashboardServiceImpl implements DashboardService {
                 .build();
     }
 
+    private Map<String, Long> toCountMap(List<Object[]> rows) {
+        Map<String, Long> counts = new java.util.HashMap<>();
+        for (Object[] row : rows) {
+            if (row != null && row.length > 1 && row[0] != null && row[1] instanceof Number count) {
+                counts.put(row[0].toString().toUpperCase(java.util.Locale.ROOT), count.longValue());
+            }
+        }
+        return counts;
+    }
+
+    private long summaryLong(Object[] summary, int index) {
+        return summary != null && summary.length > index && summary[index] instanceof Number value
+                ? value.longValue() : 0L;
+    }
+
+    private BigDecimal summaryAmount(Object[] summary, int index) {
+        if (summary == null || summary.length <= index || summary[index] == null) return BigDecimal.ZERO;
+        Object value = summary[index];
+        return value instanceof BigDecimal amount ? amount : new BigDecimal(value.toString());
+    }
+
     private Double calculateFacilityUtilizationPercent(Long communityId, LocalDate from, LocalDate to) {
         List<Resource> resources = resourceRepository.findByCommunityIdAndStatusAndDeletedFalseOrderByNameAsc(
                 communityId, ResourceStatus.ACTIVE);
         if (resources.isEmpty()) return null;
 
-        Map<Long, List<ResourceBooking>> bookingsByResource = resourceBookingRepository
-                .findByCommunityIdAndBookingDateBetweenOrderByBookingDateAsc(communityId, from, to).stream()
-                .filter(booking -> booking.getStatus() == BookingStatus.CONFIRMED
-                        || booking.getStatus() == BookingStatus.CHECKED_IN
-                        || booking.getStatus() == BookingStatus.COMPLETED)
-                .collect(Collectors.groupingBy(booking -> booking.getResource().getId()));
+        Map<Long, Map<LocalDate, List<BookingUtilizationInterval>>> bookingsByResourceAndDate =
+                resourceBookingRepository.findUtilizationIntervals(communityId, from, to,
+                                List.of(BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN, BookingStatus.COMPLETED))
+                        .stream().collect(Collectors.groupingBy(BookingUtilizationInterval::getResourceId,
+                                Collectors.groupingBy(BookingUtilizationInterval::getBookingDate)));
         Map<Long, Map<DayOfWeek, ResourceSchedule>> schedulesByResource = new java.util.HashMap<>();
-        for (Resource resource : resources) {
-            Map<DayOfWeek, ResourceSchedule> scheduleByDay = new java.util.EnumMap<>(DayOfWeek.class);
-            resourceScheduleRepository.findByResourceIdOrderByDayOfWeekAsc(resource.getId())
-                    .forEach(schedule -> scheduleByDay.put(schedule.getDayOfWeek(), schedule));
-            schedulesByResource.put(resource.getId(), scheduleByDay);
-        }
+        List<Long> resourceIds = resources.stream().map(Resource::getId).toList();
+        resourceScheduleRepository.findByResourceIdInOrderByResourceIdAscDayOfWeekAsc(resourceIds)
+                .forEach(schedule -> schedulesByResource
+                        .computeIfAbsent(schedule.getResource().getId(), ignored -> new java.util.EnumMap<>(DayOfWeek.class))
+                        .put(schedule.getDayOfWeek(), schedule));
         java.util.Set<String> holidays = resourceHolidayRepository.findByCommunityIdAndHolidayDateBetween(communityId, from, to)
                 .stream().map(holiday -> holiday.getResource().getId() + ":" + holiday.getHolidayDate())
                 .collect(Collectors.toSet());
@@ -278,7 +306,8 @@ public class DashboardServiceImpl implements DashboardService {
         long bookedMinutes = 0;
         for (Resource resource : resources) {
             Map<DayOfWeek, ResourceSchedule> schedules = schedulesByResource.get(resource.getId());
-            List<ResourceBooking> bookings = bookingsByResource.getOrDefault(resource.getId(), List.of());
+            Map<LocalDate, List<BookingUtilizationInterval>> bookingsByDate =
+                    bookingsByResourceAndDate.getOrDefault(resource.getId(), Map.of());
             for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
                 if (holidays.contains(resource.getId() + ":" + date)) continue;
                 ResourceSchedule schedule = schedules.get(date.getDayOfWeek());
@@ -289,8 +318,8 @@ public class DashboardServiceImpl implements DashboardService {
                         ? schedule.getCloseTime() : resource.getCloseTime();
                 if (opens == null || closes == null || !closes.isAfter(opens)) continue;
                 availableMinutes += Duration.between(opens, closes).toMinutes();
-                for (ResourceBooking booking : bookings) {
-                    if (!date.equals(booking.getBookingDate()) || booking.getStartTime() == null || booking.getEndTime() == null) continue;
+                for (BookingUtilizationInterval booking : bookingsByDate.getOrDefault(date, List.of())) {
+                    if (booking.getStartTime() == null || booking.getEndTime() == null) continue;
                     LocalTime bookedStart = booking.getStartTime().isAfter(opens) ? booking.getStartTime() : opens;
                     LocalTime bookedEnd = booking.getEndTime().isBefore(closes) ? booking.getEndTime() : closes;
                     if (bookedEnd.isAfter(bookedStart)) bookedMinutes += Duration.between(bookedStart, bookedEnd).toMinutes();

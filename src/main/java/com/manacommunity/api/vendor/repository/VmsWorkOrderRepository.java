@@ -4,6 +4,8 @@ import com.manacommunity.api.vendor.entity.VmsWorkOrder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Optional;
 
@@ -22,4 +24,10 @@ public interface VmsWorkOrderRepository extends JpaRepository<VmsWorkOrder, Long
     Optional<VmsWorkOrder> findByWorkOrderNumberAndCommunityId(String workOrderNumber, Long communityId);
 
     long countByCommunityIdAndStatus(Long communityId, VmsWorkOrder.WorkOrderStatus status);
+
+    @Query("SELECT w.status, COUNT(w.id) FROM VmsWorkOrder w WHERE w.community.id = :communityId "
+            + "AND w.status IN :statuses GROUP BY w.status")
+    java.util.List<Object[]> countByCommunityIdAndStatusesGrouped(
+            @Param("communityId") Long communityId,
+            @Param("statuses") java.util.List<VmsWorkOrder.WorkOrderStatus> statuses);
 }
