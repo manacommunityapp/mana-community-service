@@ -493,6 +493,15 @@
                         <exclude>**/karate/KarateRunner.java</exclude>
                     </excludes>
                 </configuration>
+                <!-- Surefire otherwise fetches its JUnit provider only when tests run. CI shares one Maven
+                     cache between jobs, and a job that skips tests saved it without the provider. -->
+                <dependencies>
+                    <dependency>
+                        <groupId>org.apache.maven.surefire</groupId>
+                        <artifactId>surefire-junit-platform</artifactId>
+                        <version>${maven-surefire-plugin.version}</version>
+                    </dependency>
+                </dependencies>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
