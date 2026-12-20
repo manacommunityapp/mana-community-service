@@ -35,12 +35,24 @@ public class SportsAuctionWebSocketService {
         send(configId, new AuctionEvent("BID_PLACED", bid));
     }
 
+    public void broadcastBidEdited(Long configId, SportsAuctionBidResponse bid) {
+        send(configId, new AuctionEvent("BID_EDITED", bid));
+    }
+
     public void broadcastPlayerPicked(Long configId, PlayerWithBidResponse player) {
         send(configId, new AuctionEvent("PLAYER_PICKED", player));
     }
 
     public void broadcastPlayerSold(Long configId, PlayerSoldPayload payload) {
         send(configId, new AuctionEvent("PLAYER_SOLD", payload));
+    }
+
+    public void broadcastSaleUpdated(Long configId, PlayerSaleUpdatedPayload payload) {
+        send(configId, new AuctionEvent("PLAYER_SALE_UPDATED", payload));
+    }
+
+    public void broadcastSaleReverted(Long configId, PlayerSaleRevertedPayload payload) {
+        send(configId, new AuctionEvent("PLAYER_SALE_REVERTED", payload));
     }
 
     public void broadcastPlayerPassed(Long configId, PlayerPassedPayload payload) {
@@ -87,6 +99,14 @@ public class SportsAuctionWebSocketService {
     public record PlayerSoldPayload(Long playerId, String playerName, Long teamId,
                                      String teamName, Long soldPrice,
                                      String category, String playerRole) {}
+
+    public record PlayerSaleUpdatedPayload(Long playerId, String playerName,
+                                           Long previousTeamId, String previousTeamName, Long previousPrice,
+                                           Long teamId, String teamName, Long soldPrice) {}
+
+    public record PlayerSaleRevertedPayload(Long playerId, String playerName,
+                                            Long previousTeamId, String previousTeamName, Long refundedAmount,
+                                            int queueOrder) {}
 
     public record PlayerPassedPayload(Long playerId, String playerName, String newStatus,
                                        int queueOrder) {}

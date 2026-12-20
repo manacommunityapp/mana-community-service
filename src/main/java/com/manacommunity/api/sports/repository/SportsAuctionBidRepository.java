@@ -26,7 +26,7 @@ public interface SportsAuctionBidRepository extends JpaRepository<SportsAuctionB
     List<SportsAuctionBid> findByPlayerIdOrderByBidAtDesc(@Param("pid") Long playerId);
 
     /** Last bid entry — tells us which team currently leads */
-    @Query("SELECT b FROM SportsAuctionBid b WHERE b.player.id = :pid ORDER BY b.bidAmount DESC")
+    @Query("SELECT b FROM SportsAuctionBid b WHERE b.player.id = :pid ORDER BY b.bidAmount DESC, b.id DESC")
     List<SportsAuctionBid> findTopBidsForPlayer(@Param("pid") Long playerId, Pageable pageable);
 
     @Modifying

@@ -1,7 +1,9 @@
 package com.manacommunity.api.sports.controller;
 import com.manacommunity.api.sports.dto.PlayerWithBidResponse;
 import com.manacommunity.api.sports.dto.AssignPlayerRequest;
+import com.manacommunity.api.sports.dto.EditLastBidRequest;
 import com.manacommunity.api.sports.dto.SoldPlayerRequest;
+import com.manacommunity.api.sports.dto.UpdateSoldPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionBidResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionTeamResponse;
@@ -76,6 +78,28 @@ public class SportsAuctionLiveController {
             .body(toBidResponse(auctionService.placeBid(req, loggedInUser.getId())));
     }
 
+    @PutMapping("/bid/last")
+    public ResponseEntity<SportsAuctionBidResponse> editLastBid(
+            @Valid @RequestBody EditLastBidRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        log.info("Editing last bid playerId={} teamId={} amount={}", req.playerId(), req.teamId(), req.bidAmount());
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(req.playerId(), loggedInUser);
+        return ResponseEntity.ok(toBidResponse(auctionService.editLastBid(req, loggedInUser.getId())));
+    }
+
+    @DeleteMapping("/{playerId}/last-bid")
+    public ResponseEntity<PlayerWithBidResponse> deleteLastBid(
+            @PathVariable Long playerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        log.info("Deleting last bid playerId={}", playerId);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(playerId, loggedInUser);
+        return ResponseEntity.ok(auctionService.deleteLastBid(playerId, loggedInUser.getId()));
+    }
+
     @PostMapping("/sold")
     public ResponseEntity<SportsAuctionPlayerResponse> soldPlayer(
             @Valid @RequestBody SoldPlayerRequest req,
@@ -85,6 +109,30 @@ public class SportsAuctionLiveController {
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requirePlayerAccess(req.playerId(), loggedInUser);
         SportsAuctionPlayer player = auctionService.soldPlayer(req, loggedInUser.getId());
+        return ResponseEntity.ok(auctionService.toPlayerResponse(player));
+    }
+
+    @PutMapping("/sold")
+    public ResponseEntity<SportsAuctionPlayerResponse> updateSoldPlayer(
+            @Valid @RequestBody UpdateSoldPlayerRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        log.info("Updating sold player playerId={} teamId={} soldPrice={}", req.playerId(), req.teamId(), req.soldPrice());
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(req.playerId(), loggedInUser);
+        SportsAuctionPlayer player = auctionService.updateSoldPlayer(req, loggedInUser.getId());
+        return ResponseEntity.ok(auctionService.toPlayerResponse(player));
+    }
+
+    @PostMapping("/sold/{playerId}/requeue")
+    public ResponseEntity<SportsAuctionPlayerResponse> requeueSoldPlayer(
+            @PathVariable Long playerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_LIVE_AUCTION);
+        log.info("Requeueing sold player playerId={}", playerId);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requirePlayerAccess(playerId, loggedInUser);
+        SportsAuctionPlayer player = auctionService.requeueSoldPlayer(playerId, loggedInUser.getId());
         return ResponseEntity.ok(auctionService.toPlayerResponse(player));
     }
 
@@ -182,8 +230,7 @@ public class SportsAuctionLiveController {
         permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requireConfigAccess(configId, loggedInUser);
-        return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream()
-                .map(this::toTeamResponse).toList());
+        return ResponseEntity.ok(auctionService.getTeamResponses(configId, false));
     }
 
     @GetMapping("/{configId}/players")
@@ -210,30 +257,6 @@ public class SportsAuctionLiveController {
                 .isRtm(b.getIsRtm())
                 .bidByUserId(b.getBidByUser() != null ? b.getBidByUser().getId() : null)
                 .bidAt(b.getBidAt())
-                .build();
-    }
-
-    private SportsAuctionTeamResponse toTeamResponse(SportsAuctionTeam t) {
-        return SportsAuctionTeamResponse.builder()
-                .id(t.getId())
-                .configId(t.getConfig() != null ? t.getConfig().getId() : null)
-                .eventId(t.getEventId())
-                .teamName(t.getTeamName())
-                .ownerName(t.getOwnerName())
-                .ownerUserId(t.getOwnerUser() != null ? t.getOwnerUser().getId() : null)
-                .captainUserId(t.getCaptainUser() != null ? t.getCaptainUser().getId() : null)
-                .colorHex(t.getColorHex())
-                .logoUrl(t.getLogoUrl())
-                .emoji(t.getLogoEmoji())
-                .totalBudget(t.getTotalBudget())
-                .remainingBudget(t.getRemainingBudget())
-                .reservedBudget(t.getReservedBudget())
-                .availableBudget(t.getAvailableBudget())
-                .spent(t.getSpent())
-                .rtmCardsRemaining(t.getRtmCardsRemaining())
-                .captainNomination(t.getCaptainNomination())
-                .captainConfirmation(t.getCaptainConfirmation())
-                .createdAt(t.getCreatedAt())
                 .build();
     }
 }

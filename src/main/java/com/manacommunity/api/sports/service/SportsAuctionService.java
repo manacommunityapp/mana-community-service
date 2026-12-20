@@ -1,12 +1,15 @@
 package com.manacommunity.api.sports.service;
 import com.manacommunity.api.sports.dto.PlayerWithBidResponse;
 import com.manacommunity.api.sports.dto.AssignPlayerRequest;
+import com.manacommunity.api.sports.dto.EditLastBidRequest;
 import com.manacommunity.api.sports.dto.SoldPlayerRequest;
+import com.manacommunity.api.sports.dto.UpdateSoldPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionConfigResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionPlayerResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionStatsResponse;
+import com.manacommunity.api.sports.dto.SportsAuctionTeamResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionUndoResponse;
 import com.manacommunity.api.sports.dto.SportsAuctionActionResponse;
 
@@ -41,7 +44,11 @@ public interface SportsAuctionService {
     
     // Live Auction actions
     SportsAuctionBid placeBid(BidRequest req, Long biddingUserId);
+    SportsAuctionBid editLastBid(EditLastBidRequest req, Long adminUserId);
+    PlayerWithBidResponse deleteLastBid(Long playerId, Long adminUserId);
     SportsAuctionPlayer soldPlayer(SoldPlayerRequest req, Long adminUserId);
+    SportsAuctionPlayer updateSoldPlayer(UpdateSoldPlayerRequest req, Long adminUserId);
+    SportsAuctionPlayer requeueSoldPlayer(Long playerId, Long adminUserId);
 
     /** Assigns a player to a team at an entered amount, without bidding. */
     SportsAuctionPlayer assignPlayer(AssignPlayerRequest req, Long adminUserId);
@@ -53,6 +60,8 @@ public interface SportsAuctionService {
     int requeueUnsoldPlayers(Long configId, Long adminUserId);
     // History and Lists
     SportsAuctionStatsResponse getAuctionStats(Long configId);
+    List<SportsAuctionTeamResponse> getTeamResponses(Long configId, boolean participatingOnly);
+    SportsAuctionTeamResponse toTeamResponse(SportsAuctionTeam team);
     long getConfirmedRegistrationCount(Long configId);
     List<SportsAuctionBid> getBidHistory(Long playerId);
     List<SportsAuctionPlayer> getPlayers(Long configId, String category, String status);
