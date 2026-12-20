@@ -217,7 +217,9 @@ class FreshArchitectureCompletionTest {
     @Test
     void failedDeliveryEnforcesCallsWaitAndPerishableImmediateRefund() {
         FreshDeliveryLifecycleService lifecycle = new FreshDeliveryLifecycleService(
-                orderRepository, groupRepository, fulfilmentItemRepository, attemptLogRepository, refundService);
+                orderRepository, groupRepository, fulfilmentItemRepository, attemptLogRepository, refundService,
+                new com.manacommunity.api.fresh.security.FreshFulfilmentAccess(
+                        mock(com.manacommunity.api.fresh.vendor.repository.FreshVendorStaffRepository.class)));
 
         Community comm = Community.builder().id(1L).build();
         AppUser buyer = AppUser.builder().id(9L).build();

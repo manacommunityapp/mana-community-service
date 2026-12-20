@@ -2,6 +2,7 @@ package com.manacommunity.api.fresh.fulfilment.controller;
 
 import com.manacommunity.api.fresh.fulfilment.dto.FulfilmentGroupDto;
 import com.manacommunity.api.fresh.fulfilment.dto.UpdateFulfilmentGroupStatusRequest;
+import com.manacommunity.api.fresh.fulfilment.dto.VendorDeliveryDto;
 import com.manacommunity.api.fresh.fulfilment.dto.VerifyHandoverRequest;
 import com.manacommunity.api.fresh.fulfilment.service.FreshFulfilmentGroupService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -23,8 +24,10 @@ public class FreshFulfilmentController {
 
     @PostMapping("/orders/{orderId}/split")
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
-    public ResponseEntity<List<FulfilmentGroupDto>> splitOrder(@PathVariable Long orderId) {
-        return ResponseEntity.ok(fulfilmentGroupService.splitOrderIntoFulfilmentGroups(orderId));
+    public ResponseEntity<List<FulfilmentGroupDto>> splitOrder(
+            @PathVariable Long orderId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(fulfilmentGroupService.splitOrderIntoFulfilmentGroups(orderId, principal));
     }
 
     @GetMapping("/orders/{orderId}/groups")
@@ -48,22 +51,31 @@ public class FreshFulfilmentController {
     public ResponseEntity<List<FulfilmentGroupDto>> getGroupsByVendor(
             @PathVariable Long vendorId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(fulfilmentGroupService.getFulfilmentGroupsByVendor(vendorId));
+        return ResponseEntity.ok(fulfilmentGroupService.getFulfilmentGroupsByVendor(vendorId, principal));
+    }
+
+    /** Today's deliveries for the vendors the signed-in person works for. Empty if they work for none. */
+    @GetMapping("/my-deliveries")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<VendorDeliveryDto>> getMyDeliveries(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(fulfilmentGroupService.getMyDeliveries(principal));
     }
 
     @PostMapping("/groups/{groupId}/status")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("isAuthenticated()") // the service checks whose delivery it is
     public ResponseEntity<FulfilmentGroupDto> updateStatus(
             @PathVariable Long groupId,
-            @Valid @RequestBody UpdateFulfilmentGroupStatusRequest req) {
-        return ResponseEntity.ok(fulfilmentGroupService.updateStatus(groupId, req));
+            @Valid @RequestBody UpdateFulfilmentGroupStatusRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(fulfilmentGroupService.updateStatus(groupId, req, principal));
     }
 
     @PostMapping("/groups/{groupId}/verify-handover")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'DELIVERY_PARTNER', 'RESIDENT')")
+    @PreAuthorize("isAuthenticated()") // the service checks whose delivery it is
     public ResponseEntity<FulfilmentGroupDto> verifyHandover(
             @PathVariable Long groupId,
-            @Valid @RequestBody VerifyHandoverRequest req) {
-        return ResponseEntity.ok(fulfilmentGroupService.verifyHandover(groupId, req));
+            @Valid @RequestBody VerifyHandoverRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(fulfilmentGroupService.verifyHandover(groupId, req, principal));
     }
 }

@@ -165,6 +165,19 @@ class CommerceCoreSecurityTest {
     }
 
     @Test
+    @DisplayName("The vendor's order list never carries the buyer's code, and a Fresh order needs it")
+    void vendorListHidesTheCode() {
+        CommerceOrder order = CommerceOrder.builder().id(999L).orderNumber("ORD-ABC12345").buyer(buyer).seller(seller)
+                .channelReferenceId("MANA_FRESH").status(com.manacommunity.api.commerce.core.model.CommerceOrderStatus.OUT_FOR_DELIVERY)
+                .handoverOtp("654321").build();
+        when(orderRepository.findByVendorIdOrderByCreatedAtDesc(String.valueOf(seller.getId()))).thenReturn(java.util.List.of(order));
+        when(orderRepository.findByOrderNumber("ORD-ABC12345")).thenReturn(Optional.of(order));
+
+        assertThat(commerceCoreService.getVendorOrders(seller, null).get(0).getHandoverOtp()).isNull();
+        assertThatThrownBy(() -> commerceCoreService.markDelivered(seller, "ORD-ABC12345")).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     @DisplayName("Should prevent buyer from self-verifying handover")
     void shouldPreventBuyerSelfVerification() {
         CommerceOrder order = CommerceOrder.builder()

@@ -1,5 +1,9 @@
 package com.manacommunity.api.fresh.dispatch.service;
 
+import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.fresh.security.FreshFulfilmentAccess;
+import com.manacommunity.api.user.security.UserPrincipal;
+import org.springframework.security.access.AccessDeniedException;
 import com.manacommunity.api.commerce.core.model.CommerceOrder;
 import com.manacommunity.api.commerce.core.model.CommerceOrderStatus;
 import com.manacommunity.api.commerce.core.repository.CommerceOrderRepository;
@@ -36,6 +40,11 @@ public class FreshDeliveryLifecycleService {
     private final FreshFulfilmentItemRepository itemRepository;
     private final FreshDeliveryAttemptLogRepository attemptLogRepository;
     private final OrderRefundService refundService;
+    private final FreshFulfilmentAccess access;
+
+    /** Orders that are over, or already paid back. */
+    private static final Set<CommerceOrderStatus> FINISHED = EnumSet.of(CommerceOrderStatus.DELIVERED,
+            CommerceOrderStatus.COMPLETED, CommerceOrderStatus.PARTIAL, CommerceOrderStatus.CANCELLED, CommerceOrderStatus.REFUNDED);
 
     /**
      * Partial delivery: cancels unavailable items, refunds them individually,
@@ -88,6 +97,42 @@ public class FreshDeliveryLifecycleService {
         );
     }
 
+    /** Records a failed delivery for a signed-in person, who must be allowed to manage that delivery. */
+    @Transactional
+    public Map<String, Object> markDeliveryFailed(UserPrincipal principal, Long orderId, Long fulfilmentGroupId, boolean isPerishable,
+                                                  int callAttempts, int doorWaitMinutes, String reason) {
+        CommerceOrder order = requireOrder(orderId);
+        if (!access.isAdminFor(principal, order)) {
+            FreshFulfilmentGroup group = fulfilmentGroupId == null ? null : groupRepository.findById(fulfilmentGroupId).orElse(null);
+            if (group == null || group.getOrder() == null || !orderId.equals(group.getOrder().getId())) {
+                throw new AccessDeniedException("Choose the delivery that failed.");
+            }
+            access.requireCanManage(principal, group);
+        }
+        return toAttemptMap(markDeliveryFailed(orderId, fulfilmentGroupId, isPerishable, callAttempts, doorWaitMinutes, reason));
+    }
+
+    @Transactional(readOnly = true)
+    public void requireAdminFor(UserPrincipal principal, Long orderId) {
+        if (!access.isAdminFor(principal, requireOrder(orderId))) {
+            throw new AccessDeniedException("Only an admin can close a partly delivered order.");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public void requireCanSeeAttempts(UserPrincipal principal, Long orderId) {
+        CommerceOrder order = requireOrder(orderId);
+        if (!access.isAdminFor(principal, order) && !access.isBuyer(principal, order)
+                && groupRepository.findByOrderId(orderId).stream().noneMatch(g -> access.isStaffOf(principal, g))) {
+            throw new AccessDeniedException("Access denied to order " + orderId);
+        }
+    }
+
+    private CommerceOrder requireOrder(Long orderId) {
+        return orderRepository.findById(orderId)
+                .orElseThrow(() -> new ResourceNotFoundException("CommerceOrder", orderId));
+    }
+
     /**
      * Failed delivery rules:
      *  - Non-perishable requires >= 2 call attempts and >= 15-min door wait -> DELIVERY_FAILED + auto-retry next slot (refund after 24h)
@@ -105,6 +150,10 @@ public class FreshDeliveryLifecycleService {
         FreshFulfilmentGroup group = fulfilmentGroupId != null
                 ? groupRepository.findById(fulfilmentGroupId).orElse(null)
                 : null;
+        // A second report must not refund the order twice.
+        if (FINISHED.contains(order.getStatus()) || (group != null && group.getStatus() == FulfilmentGroupStatus.DELIVERED)) {
+            throw new IllegalStateException("This order is already " + order.getStatus().name().toLowerCase().replace('_', ' ') + ".");
+        }
 
         order.setStatus(CommerceOrderStatus.DELIVERY_FAILED);
         orderRepository.save(order);
@@ -176,6 +225,15 @@ public class FreshDeliveryLifecycleService {
     public List<Map<String, Object>> getAllAttemptLogs() {
         return attemptLogRepository.findAllByOrderByCreatedAtDesc()
                 .stream()
+                .map(this::toAttemptMap)
+                .toList();
+    }
+
+    /** Failed deliveries in the admin's own society, or everywhere for a platform admin. */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getAttemptLogsFor(UserPrincipal principal) {
+        return attemptLogRepository.findAllByOrderByCreatedAtDesc().stream()
+                .filter(entry -> access.isAdminFor(principal, entry.getOrder()))
                 .map(this::toAttemptMap)
                 .toList();
     }
