@@ -45,4 +45,14 @@ class SquadLimitRuleTest {
         assertThat(SquadLimitRule.message(5, List.of("Rising Stars (4)", "Spikers (0)")))
                 .contains("Still below 5: Rising Stars (4), Spikers (0).");
     }
+
+    @Test
+    void purseReserveProtectsRemainingMandatorySlotsUntilLastSlot() {
+        assertThat(SquadLimitRule.maxSquadSize(4, 21)).isEqualTo(6L);
+        assertThat(SquadLimitRule.mandatoryReserveForRemainingSlots(5, 0, 1000)).isEqualTo(4000L);
+        assertThat(SquadLimitRule.mandatoryReserveForRemainingSlots(5, 4, 1000)).isEqualTo(0L);
+        assertThat(SquadLimitRule.maxBidAllowed(10_000L, 5, 0, 6L, 1000)).isEqualTo(6_000L);
+        assertThat(SquadLimitRule.maxBidAllowed(2_000L, 5, 4, 6L, 1000)).isEqualTo(2_000L);
+        assertThat(SquadLimitRule.maxBidAllowed(2_000L, 5, 6, 6L, 1000)).isEqualTo(0L);
+    }
 }

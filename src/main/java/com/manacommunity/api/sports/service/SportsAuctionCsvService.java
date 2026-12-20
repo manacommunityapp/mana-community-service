@@ -140,6 +140,16 @@ public class SportsAuctionCsvService {
             throw new CsvParseException("Failed to parse player CSV: " + e.getMessage(), e);
         }
 
+        if (imported > 0) {
+            long activePool = playerRepo.findByConfigId(configId).stream()
+                    .filter(p -> p.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN)
+                    .count();
+            if (config.getTotalPlayers() == null || config.getTotalPlayers() < activePool) {
+                config.setTotalPlayers((int) activePool);
+                configRepo.save(config);
+            }
+        }
+
         log.info("CSV upload for config {}: imported={}, skipped={}", configId, imported, skippedReasons.size());
         return new UploadResult(imported, skippedReasons.size(), skippedReasons);
     }

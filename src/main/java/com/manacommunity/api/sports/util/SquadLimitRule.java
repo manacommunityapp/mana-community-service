@@ -34,4 +34,35 @@ public final class SquadLimitRule {
         return "Squad limit reached: every team must have " + limit + " players before extra players can be auctioned."
                 + " Still below " + limit + ": " + String.join(", ", teamsBelow) + ".";
     }
+
+    /** Maximum squad size per team given total teams and total auctionable players. */
+    public static long maxSquadSize(int totalTeams, int totalPlayers) {
+        if (totalTeams <= 0 || totalPlayers <= 0) {
+            return 0L;
+        }
+        return (long) Math.ceil((double) totalPlayers / totalTeams);
+    }
+
+    /**
+     * Minimum purse a team must keep in reserve after winning the current player so it can still
+     * buy its remaining mandatory {@code squadLimit} slots at {@code minBasePrice}.
+     * On the team's last required player ({@code acquiredPlayers == squadLimit - 1}), returns {@code 0}.
+     */
+    public static long mandatoryReserveForRemainingSlots(Integer squadLimit, long acquiredPlayers, int minBasePrice) {
+        if (!isActive(squadLimit) || minBasePrice <= 0 || acquiredPlayers >= squadLimit) {
+            return 0L;
+        }
+        long remainingAfterThis = Math.max(0L, squadLimit - acquiredPlayers - 1);
+        return remainingAfterThis * minBasePrice;
+    }
+
+    /** Maximum amount a team can bid/spend on the current player given config rules and budget. */
+    public static long maxBidAllowed(long availableBudget, Integer squadLimit, long acquiredPlayers,
+                                     long maxSquadSize, int minBasePrice) {
+        if (maxSquadSize > 0 && acquiredPlayers >= maxSquadSize) {
+            return 0L;
+        }
+        long reserve = mandatoryReserveForRemainingSlots(squadLimit, acquiredPlayers, minBasePrice);
+        return Math.max(0L, availableBudget - reserve);
+    }
 }

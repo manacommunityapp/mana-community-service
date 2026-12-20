@@ -29,4 +29,12 @@ public class SportsAuctionTeamResponse {
     private Boolean captainConfirmation;
     private LocalDateTime createdAt;
     private List<SportsAuctionTeamPlayerResponse> players;
+    private long acquiredPlayers;
+    private int maxSquadSize;
+    private int squadLimit;
+    private int playersNeeded;
+    private int slotsRemaining;
+    private long reservedForMinSquad;
+    private long maxBidAllowed;
+    private boolean canBid;
 }

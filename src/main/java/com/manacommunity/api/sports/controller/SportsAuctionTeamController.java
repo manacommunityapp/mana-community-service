@@ -5,8 +5,6 @@ import com.manacommunity.api.sports.dto.SportsAuctionTeamRequest;
 import com.manacommunity.api.sports.dto.SportsAuctionTeamResponse;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
-import com.manacommunity.api.sports.model.SportsAuctionPlayer;
-import com.manacommunity.api.sports.dto.SportsAuctionTeamPlayerResponse;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.sports.service.SportsAuctionService;
 import com.manacommunity.api.sports.service.SportsAuctionTeamService;
@@ -49,9 +47,7 @@ public class SportsAuctionTeamController {
         permissionCheckService.requireAnyPermission(principal, VIEW_TEAMS_DASHBOARD, VIEW_PLAYER_POOL);
         AppUser loggedInUser = loggedInUserService.resolve(principal);
         auctionService.requireConfigAccess(configId, loggedInUser);
-        return ResponseEntity.ok(auctionTeamService.getTeams(configId).stream()
-                .filter(com.manacommunity.api.sports.util.AuctionCaptains::takesPartInAuction)
-                .map(this::toResponse).toList());
+        return ResponseEntity.ok(auctionService.getTeamResponses(configId, true));
     }
 
     /** Captain management: every team, including those waiting for a captain. */
@@ -61,7 +57,7 @@ public class SportsAuctionTeamController {
             @AuthenticationPrincipal UserPrincipal principal) {
         permissionCheckService.requireAnyPermission(principal, CREATE_EDIT_TEAMS_DASHBOARD);
         auctionService.requireConfigAccess(configId, loggedInUserService.resolve(principal));
-        return ResponseEntity.ok(auctionTeamService.getAllTeams(configId).stream().map(this::toResponse).toList());
+        return ResponseEntity.ok(auctionService.getTeamResponses(configId, false));
     }
 
     @PutMapping("/{teamId}/captain")
@@ -199,33 +195,6 @@ public class SportsAuctionTeamController {
     }
 
     private SportsAuctionTeamResponse toResponse(SportsAuctionTeam t) {
-        return SportsAuctionTeamResponse.builder()
-                .id(t.getId())
-                .configId(t.getConfig() != null ? t.getConfig().getId() : null)
-                .eventId(t.getEventId())
-                .teamName(t.getTeamName())
-                .ownerName(t.getOwnerName())
-                .ownerUserId(t.getOwnerUser() != null ? t.getOwnerUser().getId() : null)
-                .captainUserId(t.getCaptainUser() != null ? t.getCaptainUser().getId() : null)
-                .colorHex(t.getColorHex())
-                .logoUrl(t.getLogoUrl())
-                .emoji(t.getLogoEmoji())
-                .totalBudget(t.getTotalBudget())
-                .remainingBudget(t.getRemainingBudget())
-                .reservedBudget(t.getReservedBudget())
-                .availableBudget(t.getAvailableBudget())
-                .spent(t.getSpent())
-                .rtmCardsRemaining(t.getRtmCardsRemaining())
-                .captainNomination(t.getCaptainNomination())
-                .captainConfirmation(t.getCaptainConfirmation())
-                .createdAt(t.getCreatedAt())
-                .players(t.getPlayers() == null ? List.of() : t.getPlayers().stream()
-                        .filter(player -> player.getStatus() != SportsAuctionPlayer.PlayerStatus.WITHDRAWN)
-                        .map(player -> new SportsAuctionTeamPlayerResponse(
-                                player.getId(), player.getPlayerName(), player.getPlayerName(),
-                                player.getPlayerRole(), player.getPlayerRole(), player.getCategory(),
-                                player.getSoldPrice(), player.getStatus() != null ? player.getStatus().name() : null))
-                        .toList())
-                .build();
+        return auctionService.toTeamResponse(t);
     }
 }
