@@ -490,9 +490,12 @@ public class SportsBracketGenerator {
             if (sameTeamId || sameTeamName) {
                 return;
             }
-            throw new com.manacommunity.api.exception.InvalidInputException(
-                    "Cannot change winner because next-round match #" + (next.getMatchNumber() != null ? next.getMatchNumber() : next.getId())
-                            + " is already " + next.getStatus().name() + ".");
+            boolean slotStillPlaceholder = existingName == null || existingName.isBlank() || isPlaceholder(existingName);
+            if (!(next.getStatus() == MatchStatus.LIVE && slotStillPlaceholder)) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Cannot change winner because next-round match #" + (next.getMatchNumber() != null ? next.getMatchNumber() : next.getId())
+                                + " is already " + next.getStatus().name() + ".");
+            }
         }
 
         if (isSideA) {

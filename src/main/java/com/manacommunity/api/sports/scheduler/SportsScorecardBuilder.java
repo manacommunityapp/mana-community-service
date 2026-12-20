@@ -1,5 +1,7 @@
 package com.manacommunity.api.sports.scheduler;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.sports.dto.SportsMatchResultDetailRequest.BattingEntry;
 import com.manacommunity.api.sports.dto.SportsMatchResultDetailRequest.BowlingEntry;
 import com.manacommunity.api.sports.dto.SportsMatchResultDetailRequest.InningsRequest;
@@ -13,6 +15,8 @@ import java.util.*;
 
 /** Turns the recorded deliveries of a cricket match into the innings of its saved scorecard. */
 final class SportsScorecardBuilder {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private SportsScorecardBuilder() {}
 
@@ -115,13 +119,24 @@ final class SportsScorecardBuilder {
         }
 
         SportsMatchBallEvent last = balls.get(balls.size() - 1);
-        String extrasDetail = "b " + extras.getOrDefault("BYE", 0) + ", lb " + extras.getOrDefault("LEG_BYE", 0)
-                + ", w " + extras.getOrDefault("WIDE", 0) + ", nb " + extras.getOrDefault("NO_BALL", 0)
-                + ", p " + extras.getOrDefault("PENALTY", 0);
+        Map<String, Integer> extrasMap = new LinkedHashMap<>();
+        extrasMap.put("b", extras.getOrDefault("BYE", 0));
+        extrasMap.put("lb", extras.getOrDefault("LEG_BYE", 0));
+        extrasMap.put("w", extras.getOrDefault("WIDE", 0));
+        extrasMap.put("nb", extras.getOrDefault("NO_BALL", 0));
+        extrasMap.put("p", extras.getOrDefault("PENALTY", 0));
         return new InningsRequest(number, batting.getId(), bowling.getId(),
                 last.getTotalRuns(), last.getTotalWickets(), CricketOversUtils.ballsToOversNotation(legalBalls),
-                extras.values().stream().mapToInt(Integer::intValue).sum(), extrasDetail, target,
-                battingEntries, bowlingEntries, String.join(", ", fallOfWickets));
+                extras.values().stream().mapToInt(Integer::intValue).sum(), toJson(extrasMap, "{}"), target,
+                battingEntries, bowlingEntries, toJson(fallOfWickets, "[]"));
+    }
+
+    private static String toJson(Object value, String fallback) {
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            return fallback;
+        }
     }
 
     private static int value(Integer n) {
