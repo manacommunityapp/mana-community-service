@@ -3,7 +3,11 @@ package com.manacommunity.api.unit.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.sports.dto.BallEventRequest;
 import com.manacommunity.api.sports.dto.BallEventResponse;
+import com.manacommunity.api.sports.dto.EditBallRequest;
+import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse;
 import com.manacommunity.api.sports.model.MatchStatus;
+import com.manacommunity.api.sports.scheduler.SportsScoringCorrection;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.sports.model.SportsAuctionPlayer;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository;
@@ -207,5 +211,74 @@ class SportsLiveScoringServiceTest {
         match.setTossDecision("BAT");
         assertThat(liveScoringService.isTeamABatting(match, 1)).isFalse();
         assertThat(liveScoringService.isTeamABatting(match, 2)).isTrue();
+    }
+
+    @Test
+    @DisplayName("getMatchState resolves teamACaptainName and teamBCaptainName")
+    void getMatchStateIncludesCaptainNames() {
+        AppUser parentAccount = new AppUser();
+        parentAccount.setId(99L);
+        parentAccount.setFullName("Arun Kumar");
+
+        AppUser captainUserB = new AppUser();
+        captainUserB.setId(100L);
+        captainUserB.setFullName("Gowtham Nettem");
+
+        teamA.setOwnerName("Vijay L");
+        teamA.setCaptainUser(parentAccount);
+        teamB.setOwnerName(null);
+        teamB.setCaptainUser(captainUserB);
+
+        when(matchRepo.findById(100L)).thenReturn(Optional.of(match));
+
+        SportsLiveMatchStateResponse state = liveScoringService.getMatchState(100L);
+
+        assertThat(state.teamACaptainName()).isEqualTo("Vijay L");
+        assertThat(state.teamBCaptainName()).isEqualTo("Gowtham Nettem");
+    }
+
+    @Test
+    @DisplayName("editBall updates earlier delivery batter/runs and recalculates subsequent balls")
+    void editBallUpdatesBatterAndRecalculatesInnings() {
+        SportsAuctionPlayer replacementBatter = SportsAuctionPlayer.builder()
+                .id(11L).playerName("Virat").assignedTeam(teamA).build();
+        SportsAuctionPlayer nonStriker = SportsAuctionPlayer.builder()
+                .id(12L).playerName("Gill").assignedTeam(teamA).build();
+        batsman.setAssignedTeam(teamA);
+        bowler.setAssignedTeam(teamB);
+
+        SportsMatchBallEvent ball1 = SportsMatchBallEvent.builder()
+                .id(101L).match(match).inningsNumber(1).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(1).extrasRuns(0).totalRuns(1).totalWickets(0).totalOvers("0.1")
+                .batsman(batsman).nonStriker(nonStriker).bowler(bowler).isUndone(false).build();
+        SportsMatchBallEvent ball2 = SportsMatchBallEvent.builder()
+                .id(102L).match(match).inningsNumber(1).deliveryNumber(2).overNumber(0).ballNumber(2)
+                .runsScored(4).extrasRuns(0).totalRuns(5).totalWickets(0).totalOvers("0.2")
+                .batsman(nonStriker).nonStriker(batsman).bowler(bowler).isUndone(false).build();
+
+        when(matchRepo.findById(100L)).thenReturn(Optional.of(match));
+        when(ballRepo.findById(101L)).thenReturn(Optional.of(ball1));
+        when(playerRepo.findById(11L)).thenReturn(Optional.of(replacementBatter));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 1))
+                .thenReturn(new ArrayList<>(List.of(ball1, ball2)));
+
+        EditBallRequest editReq = new EditBallRequest(
+                1, 11L, null, null, 6, true, true, null, 0, false, null, null, null,
+                null, "Wrong batsman & runs corrected", null, null);
+
+        BallEventResponse resp = liveScoringService.editBall(100L, 101L, editReq, 501L);
+
+        assertThat(resp.batsmanId()).isEqualTo(11L);
+        assertThat(resp.batsmanName()).isEqualTo("Virat");
+        assertThat(resp.runsScored()).isEqualTo(6);
+        assertThat(ball1.getTotalRuns()).isEqualTo(6);
+        assertThat(ball2.getTotalRuns()).isEqualTo(10);
+        assertThat(ball2.getTotalOvers()).isEqualTo("0.2");
+        assertThat(match.getScoreTeamA()).isEqualTo("10/0 (0.2 ov)");
+
+        ArgumentCaptor<SportsScoringCorrection> corrCaptor = ArgumentCaptor.forClass(SportsScoringCorrection.class);
+        verify(correctionRepo).save(corrCaptor.capture());
+        assertThat(corrCaptor.getValue().getCorrectionType()).isEqualTo("EDIT_BALL");
+        assertThat(corrCaptor.getValue().getOriginalEventId()).isEqualTo(101L);
     }
 }

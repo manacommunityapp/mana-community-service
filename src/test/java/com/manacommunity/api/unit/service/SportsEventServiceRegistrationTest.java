@@ -2056,6 +2056,79 @@ class SportsEventServiceRegistrationTest {
     }
 
     @Test
+    void confirmCaptain_withdrawsUnder18FamilyMemberFromAuctionPoolWhileKeepingSibling() {
+        SportsEvent event = new SportsEvent();
+        event.setId(10L);
+        event.setName("Under-18 Cricket Tennis");
+
+        AppUser parent = new AppUser();
+        parent.setId(50L);
+        parent.setFullName("Amit Sharma");
+
+        SportsAuctionConfig config = SportsAuctionConfig.builder()
+                .id(100L)
+                .event(event)
+                .budgetPerTeam(50000L)
+                .build();
+
+        SportsAuctionPlayer childCaptainPlayer = SportsAuctionPlayer.builder()
+                .id(1L).config(config).user(parent).playerName("Rohan Sharma")
+                .playerRole("Batsman").status(SportsAuctionPlayer.PlayerStatus.QUEUED).build();
+        SportsAuctionPlayer siblingPlayer = SportsAuctionPlayer.builder()
+                .id(2L).config(config).user(parent).playerName("Neha Sharma")
+                .playerRole("Bowler").status(SportsAuctionPlayer.PlayerStatus.QUEUED).build();
+
+        when(auctionConfigRepo.findByEventId(10L)).thenReturn(Optional.of(config));
+        when(auctionTeamRepo.findByConfigIdAndOwnerUserId(100L, 50L)).thenReturn(Optional.empty());
+        when(auctionTeamRepo.save(any(SportsAuctionTeam.class))).thenAnswer(i -> {
+            SportsAuctionTeam t = i.getArgument(0);
+            t.setId(88L);
+            return t;
+        });
+        when(playerRepo.findByConfigId(100L)).thenReturn(List.of(childCaptainPlayer, siblingPlayer));
+
+        SportsEventRegistration childReg = new SportsEventRegistration();
+        childReg.setId(401L);
+        childReg.setEvent(event);
+        childReg.setUser(parent);
+        childReg.setPlayerName("Rohan Sharma");
+
+        when(regRepo.findById(401L)).thenReturn(Optional.of(childReg));
+        when(regRepo.save(any(SportsEventRegistration.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.confirmCaptain(401L, true);
+
+        assertThat(childCaptainPlayer.getStatus()).isEqualTo(SportsAuctionPlayer.PlayerStatus.WITHDRAWN);
+        assertThat(siblingPlayer.getStatus()).isEqualTo(SportsAuctionPlayer.PlayerStatus.QUEUED);
+    }
+
+    @Test
+    void confirmRegistration_skipsAddingCaptainRoleToAuctionPool() {
+        SportsEvent event = new SportsEvent();
+        event.setId(10L);
+        SportsAuctionConfig config = SportsAuctionConfig.builder().id(100L).event(event).basePrice(1000).build();
+        AppUser user = new AppUser();
+        user.setId(50L);
+        user.setFullName("Amit Sharma");
+
+        SportsEventRegistration captainReg = new SportsEventRegistration();
+        captainReg.setId(205L);
+        captainReg.setEvent(event);
+        captainReg.setUser(user);
+        captainReg.setPlayerName("Rohan Sharma");
+        captainReg.setRole("Captain");
+        captainReg.setStatus(SportsEventRegistration.RegistrationStatus.PENDING);
+
+        when(auctionConfigRepo.findByEventId(10L)).thenReturn(Optional.of(config));
+        when(regRepo.findById(205L)).thenReturn(Optional.of(captainReg));
+        when(regRepo.save(any(SportsEventRegistration.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.confirmRegistration(205L);
+
+        org.mockito.Mockito.verify(playerRepo, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
     void respondToPartnerInvitation_whenEventRegistrationClosed_throwsInvalidInputException() {
         SportsEvent event = new SportsEvent();
         event.setId(10L);

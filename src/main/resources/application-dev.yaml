@@ -38,7 +38,10 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      timeout: 2000ms
+      # The first connection is made while the application is still starting, and giving up on it
+      # stops the server from booting. The dev host shares 2GB of memory and can take over 2s.
+      timeout: 10s
+      connect-timeout: 10s
 
   jpa:
     hibernate:

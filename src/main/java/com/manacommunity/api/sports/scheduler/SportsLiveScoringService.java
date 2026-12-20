@@ -6,7 +6,9 @@ import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.sports.dto.BallEventRequest;
 import com.manacommunity.api.sports.dto.BallEventResponse;
+import com.manacommunity.api.sports.dto.EditBallRequest;
 import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse;
+import com.manacommunity.api.sports.util.AuctionCaptains;
 import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse.BatterState;
 import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse.BowlerState;
 import com.manacommunity.api.sports.dto.SportsLiveMatchStateResponse.InningsState;
@@ -236,8 +238,8 @@ public class SportsLiveScoringService {
 
     /**
      * Replaces the last delivery of an innings in one transaction: either the old ball is
-     * swapped for the corrected one, or nothing changes. Players and any wicket stay as
-     * they were recorded; only the runs, extras and commentary are taken from the request.
+     * swapped for the corrected one, or nothing changes. Requested players replace the old
+     * ones when supplied; otherwise existing players stay as recorded.
      */
     @Transactional
     public BallEventResponse correctLastBall(BallEventRequest req, Long userId) {
@@ -252,9 +254,16 @@ public class SportsLiveScoringService {
         if (balls.isEmpty()) throw new InvalidInputException("No balls to correct for this innings.");
         SportsMatchBallEvent original = balls.get(balls.size() - 1);
 
+        Long resolvedBatsmanId = req.batsmanId() != null && req.batsmanId() > 0
+                ? req.batsmanId() : idOf(original.getBatsman());
+        Long resolvedNonStrikerId = req.nonStrikerId() != null && req.nonStrikerId() > 0
+                ? req.nonStrikerId() : idOf(original.getNonStriker());
+        Long resolvedBowlerId = req.bowlerId() != null && req.bowlerId() > 0
+                ? req.bowlerId() : idOf(original.getBowler());
+
         BallEventRequest corrected = new BallEventRequest(
                 req.matchId(), req.inningsNumber(),
-                idOf(original.getBatsman()), idOf(original.getNonStriker()), idOf(original.getBowler()),
+                resolvedBatsmanId, resolvedNonStrikerId, resolvedBowlerId,
                 req.runsScored(), req.isBoundary(), req.isSix(), req.extrasType(), req.extrasRuns(),
                 original.getIsWicket(),
                 original.getDismissalType() != null ? original.getDismissalType().name() : null,
@@ -264,6 +273,198 @@ public class SportsLiveScoringService {
         // The version is checked once, by the undo, before anything changes the match.
         undoLastBall(req.matchId(), req.inningsNumber(), userId, req.expectedVersion(), req.fencingToken());
         return recordBall(corrected, userId);
+    }
+
+    /**
+     * Edits any active delivery in an innings (runs, extras, striker, non-striker, bowler,
+     * wicket details, or commentary) and recalculates cumulative totals for the innings.
+     */
+    @Transactional
+    public BallEventResponse editBall(Long matchId, Long ballId, EditBallRequest req, Long userId) {
+        if (matchId == null || ballId == null) {
+            throw new InvalidInputException("matchId and ballId are required.");
+        }
+        String extrasType = req.extrasType() != null && !req.extrasType().isBlank()
+                ? req.extrasType().trim().toUpperCase(Locale.ROOT)
+                : null;
+        int extrasRuns = extrasType != null
+                ? (req.extrasRuns() != null ? req.extrasRuns()
+                        : ("WIDE".equals(extrasType) || "NO_BALL".equals(extrasType) ? 1 : 0))
+                : 0;
+        int runsScored = req.runsScored() != null ? req.runsScored() : 0;
+
+        validateBallPayload(
+                req.inningsNumber(), runsScored, extrasRuns, extrasType,
+                req.isWicket(), req.dismissalType(), req.dismissedPlayerId());
+
+        SportsTournamentMatch match = lockMatch(matchId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, req.expectedVersion(), req.fencingToken());
+        }
+        if (match.getStatus() == MatchStatus.COMPLETED) {
+            matchResultService.reopenForCorrection(match);
+        } else if (match.getStatus() != MatchStatus.SUSPENDED && CLOSED_STATUSES.contains(match.getStatus())) {
+            throw new InvalidInputException("This match is " + match.getStatus().name() + " and cannot be rescored.");
+        }
+
+        SportsMatchBallEvent target = ballRepo.findById(ballId)
+                .orElseThrow(() -> new ResourceNotFoundException("SportsMatchBallEvent", ballId));
+        if (target.getMatch() == null || !Objects.equals(target.getMatch().getId(), matchId)
+                || Boolean.TRUE.equals(target.getIsUndone())) {
+            throw new InvalidInputException("Ball event does not belong to active scoring for this match.");
+        }
+        int inningsNumber = target.getInningsNumber();
+        if (!Objects.equals(inningsNumber, req.inningsNumber())) {
+            throw new InvalidInputException("Ball event belongs to innings " + inningsNumber + ".");
+        }
+
+        boolean teamABats = isTeamABatting(match, inningsNumber);
+        SportsAuctionTeam batTeam = teamABats ? match.getTeamA() : match.getTeamB();
+        SportsAuctionTeam bowlTeam = teamABats ? match.getTeamB() : match.getTeamA();
+
+        SportsAuctionPlayer batsman = req.batsmanId() != null && req.batsmanId() > 0
+                ? requestedPlayer(req.batsmanId(), match, batTeam, "Striker")
+                : target.getBatsman();
+        SportsAuctionPlayer nonStriker = req.nonStrikerId() != null && req.nonStrikerId() > 0
+                ? requestedPlayer(req.nonStrikerId(), match, batTeam, "Non-striker")
+                : target.getNonStriker();
+        SportsAuctionPlayer bowler = req.bowlerId() != null && req.bowlerId() > 0
+                ? requestedPlayer(req.bowlerId(), match, bowlTeam, "Bowler")
+                : target.getBowler();
+
+        if (nonStriker != null && batsman != null && Objects.equals(nonStriker.getId(), batsman.getId())) {
+            throw new InvalidInputException("The striker and non-striker must be different players.");
+        }
+
+        boolean isWicket = req.isWicket() != null
+                ? Boolean.TRUE.equals(req.isWicket())
+                : Boolean.TRUE.equals(target.getIsWicket());
+        DismissalType dismissal = null;
+        SportsAuctionPlayer dismissedPlayer = null;
+        SportsAuctionPlayer fielder = null;
+        if (isWicket) {
+            dismissal = req.dismissalType() != null && !req.dismissalType().isBlank()
+                    ? DismissalType.valueOf(req.dismissalType())
+                    : target.getDismissalType();
+            dismissedPlayer = req.dismissedPlayerId() != null && req.dismissedPlayerId() > 0
+                    ? requestedPlayer(req.dismissedPlayerId(), match, batTeam, "Dismissed batter")
+                    : (target.getDismissedPlayer() != null ? target.getDismissedPlayer() : batsman);
+            if (dismissedPlayer != null && batsman != null && !Objects.equals(dismissedPlayer.getId(), batsman.getId())
+                    && (nonStriker == null || !Objects.equals(dismissedPlayer.getId(), nonStriker.getId()))) {
+                throw new InvalidInputException("Only the striker or non-striker can be dismissed.");
+            }
+            fielder = req.fielderId() != null && req.fielderId() > 0
+                    ? requestedPlayer(req.fielderId(), match, bowlTeam, "Fielder")
+                    : target.getFielder();
+        }
+
+        target.setRunsScored(runsScored);
+        target.setIsBoundary(Boolean.TRUE.equals(req.isBoundary()) || runsScored == 4 || runsScored == 6);
+        target.setIsSix(Boolean.TRUE.equals(req.isSix()) || runsScored == 6);
+        target.setExtrasType(extrasType);
+        target.setExtrasRuns(extrasRuns);
+        target.setIsWicket(isWicket);
+        target.setDismissalType(dismissal);
+        target.setDismissedPlayer(dismissedPlayer);
+        target.setFielder(fielder);
+        target.setBatsman(batsman);
+        target.setNonStriker(nonStriker);
+        target.setBowler(bowler);
+        if (req.commentary() != null) {
+            target.setCommentary(req.commentary());
+        }
+        ballRepo.save(target);
+
+        MatchRules rules = rulesFor(match);
+        List<SportsMatchBallEvent> innBalls = activeBalls(matchId, inningsNumber).stream()
+                .map(b -> Objects.equals(b.getId(), target.getId()) ? target : b)
+                .toList();
+
+        if (rules.maxOversPerBowler() != null && CricketScoringRules.isLegalDelivery(extrasType)
+                && bowler != null && bowler.getId() != null) {
+            long bowled = innBalls.stream()
+                    .filter(b -> CricketScoringRules.isLegalDelivery(b.getExtrasType()))
+                    .filter(b -> b.getBowler() != null && Objects.equals(b.getBowler().getId(), bowler.getId()))
+                    .count();
+            if (bowled > (long) rules.maxOversPerBowler() * rules.ballsPerOver()) {
+                throw new InvalidInputException(bowler.getPlayerName() + " has already bowled the maximum "
+                        + rules.maxOversPerBowler() + " overs.");
+            }
+        }
+
+        recalculateInningsTotals(match, inningsNumber, innBalls, rules);
+        SportsTournamentMatch saved = matchRepo.save(match);
+        if (saved != null) {
+            match = saved;
+        }
+
+        if (inningsNumber == 2 && !innBalls.isEmpty()) {
+            SportsMatchBallEvent latest = innBalls.get(innBalls.size() - 1);
+            List<SportsMatchBallEvent> first = activeBalls(match.getId(), 1);
+            boolean reached = !first.isEmpty()
+                    && latest.getTotalRuns() > first.get(first.size() - 1).getTotalRuns();
+            int legalBalls = countLegalBalls(innBalls);
+            if (reached || isAllBowled(legalBalls, latest.getTotalWickets(), rules)) {
+                matchResultService.completeFromLiveScoring(match.getId(), rules.ballsPerOver());
+                notifyResult(match.getId());
+            }
+        }
+
+        correctionRepo.save(SportsScoringCorrection.builder()
+                .match(match)
+                .originalEventId(target.getId())
+                .correctionType("EDIT_BALL")
+                .reason(req.reason().trim())
+                .correctedBy(userId != null ? userId : target.getCreatedBy())
+                .createdAt(LocalDateTime.now())
+                .build());
+
+        BallEventResponse response = toBallEventResponse(target);
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(match.getId(), "BALL_EDITED", response);
+        }
+        return response;
+    }
+
+    private void recalculateInningsTotals(SportsTournamentMatch match,
+                                          int inningsNumber,
+                                          List<SportsMatchBallEvent> innBalls,
+                                          MatchRules rules) {
+        int bpo = rules.ballsPerOver();
+        int runningRuns = 0;
+        int runningWickets = 0;
+        int legalBalls = 0;
+        String finalOvers = "0.0";
+        for (SportsMatchBallEvent b : innBalls) {
+            int runs = (b.getRunsScored() != null ? b.getRunsScored() : 0)
+                     + (b.getExtrasRuns() != null ? b.getExtrasRuns() : 0);
+            runningRuns += runs;
+            if (Boolean.TRUE.equals(b.getIsWicket())) {
+                runningWickets += 1;
+            }
+            if (CricketScoringRules.isLegalDelivery(b.getExtrasType())) {
+                legalBalls += 1;
+            }
+            int overNumber = legalBalls > 0 ? (legalBalls - 1) / bpo : 0;
+            int ballInOver = legalBalls > 0 ? ((legalBalls - 1) % bpo) + 1 : 0;
+            finalOvers = overNumber + "." + ballInOver;
+            b.setOverNumber(overNumber);
+            b.setBallNumber(ballInOver);
+            b.setTotalRuns(runningRuns);
+            b.setTotalWickets(runningWickets);
+            b.setTotalOvers(finalOvers);
+        }
+        ballRepo.saveAll(innBalls);
+
+        String scoreFormatted = runningRuns + "/" + runningWickets + " (" + finalOvers + " ov)";
+        if (isTeamABatting(match, inningsNumber)) {
+            match.setScoreTeamA(scoreFormatted);
+        } else {
+            match.setScoreTeamB(scoreFormatted);
+        }
     }
 
     @Transactional
@@ -492,7 +693,9 @@ public class SportsLiveScoringService {
                 match.getScorerFencingToken(),
                 match.isScoringPaused(),
                 match.getTeamA() != null ? match.getTeamA().getLogoUrl() : null,
-                match.getTeamB() != null ? match.getTeamB().getLogoUrl() : null
+                match.getTeamB() != null ? match.getTeamB().getLogoUrl() : null,
+                AuctionCaptains.resolveCaptainName(match.getTeamA()),
+                AuctionCaptains.resolveCaptainName(match.getTeamB())
         );
     }
 
@@ -637,28 +840,39 @@ public class SportsLiveScoringService {
     /** Field checks. The socket entry point does no bean validation, so they are repeated here. */
     private void validateRequest(BallEventRequest req) {
         if (req.matchId() == null) throw new InvalidInputException("matchId is required.");
-        validateInnings(req.inningsNumber());
-        requireRange("runsScored", req.runsScored());
-        requireRange("extrasRuns", req.extrasRuns());
-        String extras = req.extrasType();
+        validateBallPayload(
+                req.inningsNumber(), req.runsScored(), req.extrasRuns(), req.extrasType(),
+                req.isWicket(), req.dismissalType(), req.dismissedPlayerId());
+    }
+
+    private void validateBallPayload(Integer inningsNumber,
+                                     Integer runsScored,
+                                     Integer extrasRuns,
+                                     String extras,
+                                     Boolean isWicket,
+                                     String dismissalType,
+                                     Long dismissedPlayerId) {
+        validateInnings(inningsNumber);
+        requireRange("runsScored", runsScored);
+        requireRange("extrasRuns", extrasRuns);
         if (extras != null && !CricketScoringRules.EXTRAS_TYPES.contains(extras)) {
             throw new InvalidInputException("Unknown extras type: " + extras);
         }
         boolean offTheBat = extras == null || "NO_BALL".equals(extras);
-        if (!offTheBat && req.runsScored() != null && req.runsScored() > 0) {
+        if (!offTheBat && runsScored != null && runsScored > 0) {
             throw new InvalidInputException("The batter cannot score runs off a " + extras + ".");
         }
 
-        boolean wicket = Boolean.TRUE.equals(req.isWicket());
-        if (!wicket && (req.dismissalType() != null || req.dismissedPlayerId() != null)) {
+        boolean wicket = Boolean.TRUE.equals(isWicket);
+        if (!wicket && (dismissalType != null || dismissedPlayerId != null)) {
             throw new InvalidInputException("Dismissal details were sent for a ball that is not a wicket.");
         }
         DismissalType dismissal = null;
-        if (req.dismissalType() != null) {
+        if (dismissalType != null) {
             try {
-                dismissal = DismissalType.valueOf(req.dismissalType());
+                dismissal = DismissalType.valueOf(dismissalType);
             } catch (IllegalArgumentException e) {
-                throw new InvalidInputException("Unknown dismissal type: " + req.dismissalType());
+                throw new InvalidInputException("Unknown dismissal type: " + dismissalType);
             }
         }
         if (!wicket) return;

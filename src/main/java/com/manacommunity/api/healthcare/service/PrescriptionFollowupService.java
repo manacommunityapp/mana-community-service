@@ -5,6 +5,7 @@ import com.manacommunity.api.healthcare.repository.PrescriptionFollowupRepositor
 import com.manacommunity.platform.privacy.HealthDataAccess;
 import com.manacommunity.platform.privacy.HealthDataIsolationGuard;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.healthcare.security.HealthRecordAccess;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -27,7 +28,9 @@ public class PrescriptionFollowupService {
 
     @Transactional
     public PrescriptionFollowup markComplete(Long id) {
-        PrescriptionFollowup f = repo.findById(id).orElseThrow();
+        PrescriptionFollowup f = repo.findById(id)
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("Follow-up not found"));
+        HealthRecordAccess.requirePatientOrOffice(f, "Follow-up");
         f.setCompleted(true);
         f.setCompletedAt(Instant.now());
         return repo.save(f);
@@ -57,10 +60,5 @@ public class PrescriptionFollowupService {
             f.setReminderSentAt(Instant.now());
             repo.save(f);
         }
-    }
-
-    /** The society a record belongs to; empty if there is no such record. */
-    public java.util.Optional<Long> communityOf(Long id) {
-        return repo.findById(id).map(r -> r.getCommunityId());
     }
 }

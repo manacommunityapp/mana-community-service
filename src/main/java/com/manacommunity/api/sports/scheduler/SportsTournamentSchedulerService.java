@@ -99,9 +99,11 @@ public class SportsTournamentSchedulerService {
             }
         }
 
-        java.util.Map<Long, List<Map<String, Object>>> playersByTeam = loadRosterPlayersByTeam(teams);
+        java.util.Map<Long, List<Map<String, Object>>> playersByTeam = new java.util.HashMap<>(loadRosterPlayersByTeam(teams));
+        ensureCaptainRosterEntries(teams, playersByTeam);
 
         return teams.stream().map(t -> {
+            String captainName = com.manacommunity.api.sports.util.AuctionCaptains.resolveCaptainName(t);
             java.util.Map<String, Object> map = new java.util.HashMap<>();
             map.put("id", t.getId());
             map.put("teamId", t.getId());
@@ -111,9 +113,68 @@ public class SportsTournamentSchedulerService {
             map.put("colorHex", t.getColorHex() != null ? t.getColorHex() : "#3b82f6");
             map.put("group", teamGroupMap.getOrDefault(t.getId(), "UNASSIGNED"));
             map.put("ownerName", t.getOwnerName() != null ? t.getOwnerName() : "");
+            map.put("captainName", captainName != null ? captainName : "");
+            map.put("captainUserId", t.getCaptainUser() != null ? t.getCaptainUser().getId() : null);
             map.put("players", playersByTeam.getOrDefault(t.getId(), List.of()));
             return map;
         }).toList();
+    }
+
+    /**
+     * Captains lead their teams outside the auction pool, so completed/non-auction teams may not
+     * yet have a row for the captain in {@code sports_auction_player}. Create one on demand when
+     * no auction is actively in progress so captains can be selected in Cricket scoring dropdowns.
+     */
+    private void ensureCaptainRosterEntries(
+            List<SportsAuctionTeam> teams,
+            java.util.Map<Long, List<Map<String, Object>>> playersByTeam) {
+        if (playerRepo == null || teams == null || teams.isEmpty()) {
+            return;
+        }
+        for (SportsAuctionTeam team : teams) {
+            if (team == null || team.getId() == null) continue;
+            SportsAuctionConfig auctionConfig = team.getConfig();
+            if (auctionConfig != null && auctionConfig.getStatus() != null
+                    && auctionConfig.getStatus() != SportsAuctionConfig.AuctionStatus.COMPLETED) {
+                continue;
+            }
+            String captainName = com.manacommunity.api.sports.util.AuctionCaptains.resolveCaptainName(team);
+            if (captainName == null || captainName.isBlank()) continue;
+
+            List<Map<String, Object>> existingRoster = new java.util.ArrayList<>(
+                    playersByTeam.getOrDefault(team.getId(), List.of()));
+            String normalizedCaptain = captainName.trim().replaceAll("\\s+", " ").toLowerCase();
+            boolean alreadyInRoster = existingRoster.stream().anyMatch(p -> {
+                Object rawName = p.get("name") != null ? p.get("name") : p.get("playerName");
+                return rawName != null
+                        && rawName.toString().trim().replaceAll("\\s+", " ").toLowerCase().equals(normalizedCaptain);
+            });
+            if (alreadyInRoster) continue;
+
+            com.manacommunity.api.model.Community community = auctionConfig != null ? auctionConfig.getCommunity() : null;
+            SportsAuctionPlayer captainPlayer = SportsAuctionPlayer.builder()
+                    .config(auctionConfig)
+                    .community(community)
+                    .user(team.getCaptainUser())
+                    .playerName(captainName)
+                    .category("CAPTAIN")
+                    .playerRole("Captain")
+                    .status(SportsAuctionPlayer.PlayerStatus.SOLD)
+                    .basePrice(0)
+                    .soldPrice(0L)
+                    .queueOrder(0)
+                    .assignedTeam(team)
+                    .build();
+            try {
+                SportsAuctionPlayer saved = playerRepo.save(captainPlayer);
+                if (saved != null && saved.getId() != null) {
+                    existingRoster.add(0, toConfigTeamPlayerMap(saved));
+                    playersByTeam.put(team.getId(), existingRoster);
+                }
+            } catch (Exception ex) {
+                log.warn("Could not auto-add captain roster player for teamId={}: {}", team.getId(), ex.getMessage());
+            }
+        }
     }
 
     /**

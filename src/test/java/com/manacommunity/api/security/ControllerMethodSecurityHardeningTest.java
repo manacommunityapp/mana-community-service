@@ -208,13 +208,24 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
     }
 
     @Test
+    @WithMockUserPrincipal(id = 1L, role = "SUPER_ADMIN")
+    void platformAdminCanListOrganizations() throws Exception {
+        when(organizationRepository.findAll()).thenReturn(List.of());
+        mockMvc.perform(get("/api/v1/organizations")).andExpect(status().isOk());
+    }
+
+    @Test
     @WithMockUserPrincipal(id = 1L, role = "ADMIN")
     void adminCanAccessProtectedEndpoints() throws Exception {
-        when(organizationRepository.findAll()).thenReturn(List.of());
         when(finOpsStorageService.listPolicies()).thenReturn(List.of());
         when(adServingService.listCampaigns(any(), any())).thenReturn(List.of());
 
-        mockMvc.perform(get("/api/v1/organizations")).andExpect(status().isOk());
+        // Organisations belong to the platform, not to one community.
+        mockMvc.perform(get("/api/v1/organizations")).andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/organizations/1/communities")).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/organizations").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Org\",\"code\":\"O1\"}"))
+                .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/finops/storage/policies")).andExpect(status().isOk());
         mockMvc.perform(get("/api/adtech/campaigns")).andExpect(status().isOk());
     }

@@ -5,6 +5,9 @@ import com.manacommunity.api.healthcare.repository.CaregiverConsentRepository;
 import com.manacommunity.platform.privacy.HealthDataAccess;
 import com.manacommunity.platform.privacy.HealthDataIsolationGuard;
 import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.healthcare.security.HealthRecordAccess;
+import com.manacommunity.api.security.AccessRules;
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
@@ -23,7 +26,12 @@ public class CaregiverConsentService {
 
     @Transactional
     public CaregiverConsent revokeConsent(Long id, Long revokedBy) {
-        CaregiverConsent c = repo.findById(id).orElseThrow();
+        CaregiverConsent c = repo.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Consent not found"));
+        // The caregiver may give up their own access.
+        if (!AccessRules.isCaller(c.getCaregiverUserId())) {
+            HealthRecordAccess.requirePatientOrOffice(c, "Consent");
+        }
         c.setRevoked(true);
         c.setRevokedAt(Instant.now());
         c.setRevokedBy(revokedBy);
