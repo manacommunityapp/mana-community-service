@@ -1,5 +1,6 @@
 package com.manacommunity.api.storage;
 
+import com.manacommunity.api.homeservice.service.HomeServiceBookingService;
 import com.manacommunity.api.visitor.service.GatePhotoStore;
 import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.media.repository.MediaRepository;
@@ -140,6 +141,12 @@ public class FileStorageController {
         // Photos of people taken at the gate are for the gate and the office, not every neighbour.
         if (file.getOriginalName() != null && file.getOriginalName().startsWith(GatePhotoStore.NAME_PREFIX)
                 && !appUserRepository.findById(principal.getId()).map(AccessRules::isGateOrOffice).orElse(false)) {
+            return false;
+        }
+
+        // Photos taken inside homes are for the technician who took them and the office.
+        if (file.getOriginalName() != null && file.getOriginalName().startsWith(HomeServiceBookingService.PHOTO_PREFIX)
+                && !appUserRepository.findById(principal.getId()).map(AccessRules::isOffice).orElse(false)) {
             return false;
         }
 

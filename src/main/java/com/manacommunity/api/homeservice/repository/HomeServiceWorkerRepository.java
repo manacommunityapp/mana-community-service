@@ -12,6 +12,7 @@ import java.util.List;
 @Repository("homeServiceWorkerRepository")
 public interface HomeServiceWorkerRepository extends JpaRepository<HomeServiceWorkerEntity, String> {
     List<HomeServiceWorkerEntity> findByCommunityIdAndActiveTrue(String communityId);
+    List<HomeServiceWorkerEntity> findByUserIdAndCommunityId(String userId, String communityId);
     List<HomeServiceWorkerEntity> findByVmsVendorIdAndActiveTrue(Long vmsVendorId);
     List<HomeServiceWorkerEntity> findByVerificationStatus(HomeServiceVerificationStatus status);
 
