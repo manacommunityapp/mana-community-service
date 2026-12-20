@@ -887,7 +887,7 @@ public class VisitorPassService {
             if (groupOpt.isPresent()) {
                 com.manacommunity.api.visitor.entity.GroupInvite gi = groupOpt.get();
                 return VisitorPassResponse.builder()
-                        .id(gi.getId())
+                        .groupInvite(true)
                         .passCode(gi.getPassCode())
                         .visitorName("Group: " + gi.getTitle() + " (" + gi.getCheckedInCount() + "/" + gi.getTotalGuests() + " arrived)")
                         .purpose(gi.getTitle())

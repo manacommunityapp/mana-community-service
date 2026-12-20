@@ -34,6 +34,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -66,21 +67,16 @@ public class GateOfflineSecurityService {
                 .orElseThrow(() -> new ResourceNotFoundException("Community", communityId));
 
         GateOfflineDevice device = deviceRepository.findByCommunityIdAndDeviceId(communityId, deviceId)
-                .orElseGet(() -> {
-                    byte[] secretBytes = new byte[32];
-                    SECURE_RANDOM.nextBytes(secretBytes);
-                    return GateOfflineDevice.builder()
-                            .community(community)
-                            .deviceId(deviceId)
-                            .gateName(gateName)
-                            .signingSecret(HexFormat.of().formatHex(secretBytes))
-                            .status("ACTIVE")
-                            .lastSeq(0L)
-                            .rosterVersion(1L)
-                            .build();
-                });
+                .orElseGet(() -> GateOfflineDevice.builder()
+                        .community(community)
+                        .deviceId(deviceId)
+                        .gateName(gateName)
+                        .signingSecret(newSigningSecret())
+                        .build());
+        device.requireActive();
 
-        device.setGateName(gateName);
+        // Once an admin has assigned a gate, the tablet can no longer rename it.
+        if (!device.isGateAssigned()) device.setGateName(gateName);
         device.setLastSeenAt(LocalDateTime.now());
         device.setRosterVersion(device.getRosterVersion() + 1);
         device = deviceRepository.save(device);
@@ -92,7 +88,19 @@ public class GateOfflineSecurityService {
     public SignedGateRosterBundle getSignedRoster(Long communityId, String deviceId) {
         GateOfflineDevice device = deviceRepository.findByCommunityIdAndDeviceId(communityId, deviceId)
                 .orElseThrow(() -> new ResourceNotFoundException("GateOfflineDevice", deviceId));
+        device.requireActive();
         return buildSignedRosterBundle(communityId, device);
+    }
+
+    static String newSigningSecret() {
+        byte[] secret = new byte[32];
+        SECURE_RANDOM.nextBytes(secret);
+        return HexFormat.of().formatHex(secret);
+    }
+
+    /** Pass times are stored without a zone, so the tablet is told which one they are in. */
+    private static String withZone(LocalDateTime time) {
+        return time == null ? null : time.atZone(ZoneId.systemDefault()).toOffsetDateTime().toString();
     }
 
     private SignedGateRosterBundle buildSignedRosterBundle(Long communityId, GateOfflineDevice device) {
@@ -112,8 +120,8 @@ public class GateOfflineSecurityService {
                         .flatOrStop(vp.getFlatNumber())
                         .vehicleOrBusRef(vp.getVehicleNumber())
                         .status(vp.getStatus().name())
-                        .validFrom(vp.getCreatedAt() != null ? vp.getCreatedAt().toString() : null)
-                        .validUntil(vp.getExpectedAt() != null ? vp.getExpectedAt().plusHours(12).toString() : null)
+                        .validFrom(withZone(vp.getCreatedAt()))
+                        .validUntil(vp.getExpectedAt() != null ? withZone(vp.getExpectedAt().plusHours(12)) : null)
                         .singleUse(true)
                         .build());
             } else if (vp.getStatus() == VisitorPass.PassStatus.REJECTED || vp.getStatus() == VisitorPass.PassStatus.CANCELLED) {
@@ -148,8 +156,8 @@ public class GateOfflineSecurityService {
                     .flatOrStop(child.getStopName())
                     .vehicleOrBusRef(child.getBusId() != null ? "BUS-" + child.getBusId() : child.getSchoolName())
                     .status(child.getStatus())
-                    .validFrom(LocalDate.now().atStartOfDay().toString())
-                    .validUntil(LocalDate.now().plusDays(1).atStartOfDay().toString())
+                    .validFrom(withZone(LocalDate.now().atStartOfDay()))
+                    .validUntil(withZone(LocalDate.now().plusDays(1).atStartOfDay()))
                     .singleUse(false)
                     .build());
         }
@@ -164,6 +172,7 @@ public class GateOfflineSecurityService {
                 .communityId(communityId)
                 .deviceId(device.getDeviceId())
                 .gateName(device.getGateName())
+                .gateAssigned(device.isGateAssigned())
                 .signingSecret(device.getSigningSecret())
                 .rosterVersion(device.getRosterVersion())
                 .serverEpochMs(serverEpochMs)
@@ -207,9 +216,10 @@ public class GateOfflineSecurityService {
         return base + "|" + entriesCanonical + "|" + revokedCanonical;
     }
 
+    /** True only for an entry signed with the key of a tablet registered in this community. */
     public boolean verifyDeviceEnvelopeSignature(GateOfflineDevice device, ClientMutationItem item) {
         if (device == null || item.getDeviceSignature() == null || item.getDeviceSignature().isBlank()) {
-            return device == null; // allow legacy clients without registered device entry
+            return false;
         }
         String canonical = device.getDeviceId() + "|" + item.getClientMutationId() + "|"
                 + (item.getLocalSeq() != null ? item.getLocalSeq() : 0L) + "|"
@@ -223,6 +233,21 @@ public class GateOfflineSecurityService {
         );
     }
 
+    private static final String CHECK_OUT = "CHECK_OUT";
+
+    private String visitorAction(ClientMutationItem item) {
+        if (item.getEntityType() != SyncEntityType.VISITOR_PASS) return null;
+        String action = extractField(item.getPayloadJson(), "action");
+        return CHECK_OUT.equalsIgnoreCase(action) || "VISITOR_CHECK_OUT".equalsIgnoreCase(action) ? CHECK_OUT : "CHECK_IN";
+    }
+
+    /** The tablet's assigned gate wins over the name in the request. */
+    private static String gateFor(GateOfflineDevice device, ClientMutationItem item) {
+        if (device != null && device.isGateAssigned()) return device.getGateName();
+        if (item.getGateName() != null) return item.getGateName();
+        return device != null ? device.getGateName() : GateTabletService.UNASSIGNED;
+    }
+
     @Transactional
     public ReconciliationOutcome reconcileGateMutation(
             Community community,
@@ -232,7 +257,7 @@ public class GateOfflineSecurityService {
             ClientMutationItem item) {
 
         LocalDateTime occurredAt = item.getClientTimestamp() != null ? item.getClientTimestamp() : LocalDateTime.now();
-        String gateName = item.getGateName() != null ? item.getGateName() : (device != null ? device.getGateName() : "Main Gate");
+        String gateName = gateFor(device, item);
         String passCode = item.getPassCode() != null ? item.getPassCode() : extractField(item.getPayloadJson(), "passCode");
         SyncStatus status = SyncStatus.APPLIED;
         boolean offlineOverride = false;
@@ -252,9 +277,7 @@ public class GateOfflineSecurityService {
                     status = SyncStatus.REJECTED_REPLAY;
                     conflictReason = "CROSS_COMMUNITY_PASS_REJECTED";
                 } else {
-                    String action = extractField(item.getPayloadJson(), "action");
-                    boolean isCheckOut = "CHECK_OUT".equalsIgnoreCase(action) || "VISITOR_CHECK_OUT".equalsIgnoreCase(action);
-                    if (isCheckOut) {
+                    if (CHECK_OUT.equals(visitorAction(item))) {
                         if (pass.getStatus() == VisitorPass.PassStatus.CHECKED_IN) {
                             pass.setStatus(VisitorPass.PassStatus.CHECKED_OUT);
                             pass.setCheckedOutAt(occurredAt);
@@ -320,6 +343,9 @@ public class GateOfflineSecurityService {
                 } else {
                     RegisteredChild child = childOpt.get();
                     resolvedEntityId = child.getId();
+                    if (child.getCommunity() == null || !Objects.equals(child.getCommunity().getId(), community.getId())) {
+                        return recordCrossCommunity(community, guardUser, device, deviceId, item, child.getId());
+                    }
                     if (!"ACTIVE".equalsIgnoreCase(child.getStatus())) {
                         status = SyncStatus.CONFLICT_ANOMALY_LOGGED;
                         offlineOverride = true;
@@ -364,6 +390,9 @@ public class GateOfflineSecurityService {
                 conflictReason = "DIGITAL_PASS_NOT_FOUND";
             } else {
                 DigitalPass dp = dpOpt.get();
+                if (!Objects.equals(dp.getCommunityId(), community.getId())) {
+                    return recordCrossCommunity(community, guardUser, device, deviceId, item, dp.getId());
+                }
                 resolvedEntityId = dp.getId();
                 if (dp.getStatus() == PassStatus.REVOKED || dp.getStatus() == PassStatus.EXPIRED) {
                     status = SyncStatus.CONFLICT_ANOMALY_LOGGED;
@@ -392,6 +421,7 @@ public class GateOfflineSecurityService {
                     .clientMutationId(item.getClientMutationId())
                     .entityType(item.getEntityType())
                     .entityId(resolvedEntityId)
+                    .action(visitorAction(item))
                     .passCode(passCode)
                     .passNonce(item.getPassNonce())
                     .gateName(gateName)
@@ -421,9 +451,18 @@ public class GateOfflineSecurityService {
         );
     }
 
+    private ReconciliationOutcome recordCrossCommunity(
+            Community community, AppUser guardUser, GateOfflineDevice device, String deviceId,
+            ClientMutationItem item, Long entityId) {
+        String reason = "CROSS_COMMUNITY_PASS_REJECTED";
+        recordReplayRejectionAudit(community, guardUser, device, deviceId, item, reason);
+        return new ReconciliationOutcome(SyncStatus.REJECTED_REPLAY, entityId, false, reason, true);
+    }
+
     @Transactional
     public void recordReplayRejectionAudit(
-            Community community, AppUser guardUser, String deviceId, ClientMutationItem item, String reason) {
+            Community community, AppUser guardUser, GateOfflineDevice device, String deviceId,
+            ClientMutationItem item, String reason) {
         if (auditRepository.findByDeviceIdAndClientMutationId(deviceId, item.getClientMutationId()).isPresent()) {
             return;
         }
@@ -435,9 +474,10 @@ public class GateOfflineSecurityService {
                 .clientMutationId(item.getClientMutationId())
                 .entityType(item.getEntityType())
                 .entityId(item.getEntityId())
+                .action(visitorAction(item))
                 .passCode(passCode)
                 .passNonce(null) // keep original consumed nonce intact; do not violate unique nonce index
-                .gateName(item.getGateName())
+                .gateName(gateFor(device, item))
                 .guardUserId(guardUser != null ? guardUser.getId() : null)
                 .occurredAt(item.getClientTimestamp() != null ? item.getClientTimestamp() : LocalDateTime.now())
                 .reconciledAt(LocalDateTime.now())
@@ -451,10 +491,43 @@ public class GateOfflineSecurityService {
 
     @Transactional(readOnly = true)
     public List<GateAnomalyDto> getUnresolvedAnomalies(Long communityId) {
-        return auditRepository.findByCommunityIdAndResolvedFalseAndSyncStatusInOrderByReconciledAtDesc(
+        List<GateEntryAudit> audits = auditRepository.findTop200ByCommunityIdAndResolvedFalseAndSyncStatusInOrderByReconciledAtDesc(
                 communityId,
                 List.of(SyncStatus.CONFLICT_ANOMALY_LOGGED, SyncStatus.CONFLICT_SERVER_WINS, SyncStatus.REJECTED_REPLAY)
-        ).stream().map(this::toAnomalyDto).toList();
+        );
+        Map<SyncEntityType, Map<Long, String>> names = subjectNames(communityId, audits);
+        return audits.stream().map(audit -> {
+            GateAnomalyDto dto = toAnomalyDto(audit);
+            dto.setSubjectName(audit.getEntityId() == null ? null
+                    : names.getOrDefault(audit.getEntityType(), Map.of()).get(audit.getEntityId()));
+            return dto;
+        }).toList();
+    }
+
+    /** Names by entry type and ID, only for this community: a refused entry can point at another community's pass. */
+    private Map<SyncEntityType, Map<Long, String>> subjectNames(Long communityId, List<GateEntryAudit> audits) {
+        Map<SyncEntityType, Set<Long>> ids = audits.stream()
+                .filter(audit -> audit.getEntityId() != null)
+                .collect(Collectors.groupingBy(GateEntryAudit::getEntityType,
+                        Collectors.mapping(GateEntryAudit::getEntityId, Collectors.toSet())));
+        Map<SyncEntityType, Map<Long, String>> names = new EnumMap<>(SyncEntityType.class);
+        ids.forEach((type, wanted) -> {
+            Map<Long, String> found = new HashMap<>();
+            switch (type) {
+                case VISITOR_PASS -> visitorPassRepository.findAllById(wanted).stream()
+                        .filter(p -> p.getCommunity() != null && communityId.equals(p.getCommunity().getId()))
+                        .forEach(p -> found.put(p.getId(), p.getVisitorName()));
+                case DIGITAL_PASS -> digitalPassRepository.findAllById(wanted).stream()
+                        .filter(p -> communityId.equals(p.getCommunityId()))
+                        .forEach(p -> found.put(p.getId(), p.getVisitorName()));
+                case SCHOOL_BUS_ENTRY -> registeredChildRepository.findAllById(wanted).stream()
+                        .filter(c -> c.getCommunity() != null && communityId.equals(c.getCommunity().getId()))
+                        .forEach(c -> found.put(c.getId(), c.getName()));
+                default -> { }
+            }
+            names.put(type, found);
+        });
+        return names;
     }
 
     @Transactional
@@ -464,10 +537,11 @@ public class GateOfflineSecurityService {
         if (!Objects.equals(audit.getCommunity().getId(), communityId)) {
             throw new IllegalArgumentException("Anomaly does not belong to community " + communityId);
         }
+        if (audit.isResolved()) return toAnomalyDto(audit); // keep who reviewed it first
         audit.setResolved(true);
         audit.setResolvedBy(resolverUserId);
         audit.setResolvedAt(LocalDateTime.now());
-        audit.setResolutionNote(note);
+        audit.setResolutionNote(note == null || note.isBlank() ? null : note.strip().substring(0, Math.min(note.strip().length(), 500)));
         return toAnomalyDto(auditRepository.save(audit));
     }
 
@@ -479,6 +553,8 @@ public class GateOfflineSecurityService {
                 .clientMutationId(a.getClientMutationId())
                 .entityType(a.getEntityType())
                 .entityId(a.getEntityId())
+                .guardUserId(a.getGuardUserId())
+                .action(a.getAction())
                 .passCode(a.getPassCode())
                 .passNonce(a.getPassNonce())
                 .gateName(a.getGateName())

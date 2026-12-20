@@ -51,7 +51,7 @@ public class DeltaSyncEngine {
     public GateSyncDecision evaluateGateMutation(
             ClientMutationItem mutation,
             Optional<SyncChangeLog> existingMutation,
-            Long lastCommittedSeq,
+            boolean sequenceAlreadyUsed,
             boolean nonceAlreadyConsumed,
             boolean signatureValid,
             boolean deviceActive) {
@@ -89,14 +89,15 @@ public class DeltaSyncEngine {
                     false
             );
         }
-        if (mutation.getLocalSeq() != null && lastCommittedSeq != null && mutation.getLocalSeq() <= lastCommittedSeq) {
+        // A lower number than the last one is allowed: after a shift change, an earlier guard's entries can arrive late.
+        if (sequenceAlreadyUsed) {
             return new GateSyncDecision(
                     SyncStatus.REJECTED_REPLAY,
                     null,
                     mutation.getEntityId(),
                     false,
                     "STALE_SEQUENCE_REPLAY",
-                    "Sequence " + mutation.getLocalSeq() + " <= committed checkpoint " + lastCommittedSeq,
+                    "Sequence " + mutation.getLocalSeq() + " was already recorded for this tablet",
                     false
             );
         }

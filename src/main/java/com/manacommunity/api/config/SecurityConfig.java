@@ -159,7 +159,7 @@ public class SecurityConfig { // BUG FIX: was package-private
                 "X-Community-ID", "X-Organization-Id", "X-Tenant-ID",
                 "X-Tower-Id", "X-Flat-Id", "X-Property-Id", "X-User-Id",
                 "X-Correlation-Id", "X-Correlation-ID", "X-Request-Id",
-                "X-Platform", "X-App-Version", "X-Network-Type",
+                "X-Platform", "X-App-Version", "X-Network-Type", "X-Gate-Device",
                 "X-Trace-Id", "X-Anonymized-Society-ID",
                 "traceparent", "tracestate", "baggage"
         ));

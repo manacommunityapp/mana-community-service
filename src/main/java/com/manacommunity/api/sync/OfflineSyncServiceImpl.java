@@ -18,6 +18,8 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -71,11 +73,15 @@ public class OfflineSyncServiceImpl implements OfflineSyncService {
                 if (isGateMutation(item) && gateSecurityService != null) {
                     boolean nonceConsumed = item.getPassNonce() != null && gateAuditRepository != null
                             && gateAuditRepository.existsByCommunityIdAndPassNonce(community.getId(), item.getPassNonce());
-                    boolean deviceActive = registeredDevice == null || "ACTIVE".equalsIgnoreCase(registeredDevice.getStatus());
+                    boolean sequenceUsed = item.getLocalSeq() != null && gateAuditRepository != null
+                            && gateAuditRepository.existsByCommunityIdAndDeviceIdAndLocalSeqAndSyncStatusNot(
+                                    community.getId(), request.getDeviceId(), item.getLocalSeq(), SyncStatus.REJECTED_REPLAY);
+                    // An unregistered tablet has no key, so it fails the signature check instead.
+                    boolean deviceActive = registeredDevice == null || registeredDevice.isActive();
                     boolean sigValid = gateSecurityService.verifyDeviceEnvelopeSignature(registeredDevice, item);
 
                     var gateDecision = deltaEngine.evaluateGateMutation(
-                            item, existing, highestSeq, nonceConsumed, sigValid, deviceActive);
+                            item, existing, sequenceUsed, nonceConsumed, sigValid, deviceActive);
 
                     if (gateDecision.idempotentRepeat()) {
                         acks.add(MutationSyncAck.builder()
@@ -95,7 +101,7 @@ public class OfflineSyncServiceImpl implements OfflineSyncService {
                         replayRejectedCount++;
                         anomalyCount++;
                         gateSecurityService.recordReplayRejectionAudit(
-                                community, user, request.getDeviceId(), item, gateDecision.conflictReason());
+                                community, user, registeredDevice, request.getDeviceId(), item, gateDecision.conflictReason());
                         SyncChangeLog rejectedLog = changeLogRepository.save(SyncChangeLog.builder()
                                 .entityType(item.getEntityType())
                                 .entityId(item.getEntityId())
@@ -240,7 +246,7 @@ public class OfflineSyncServiceImpl implements OfflineSyncService {
                 .build();
     }
 
-    private boolean isGateMutation(ClientMutationItem item) {
+    static boolean isGateMutation(ClientMutationItem item) {
         if (item.getEntityType() == SyncEntityType.SCHOOL_BUS_ENTRY
                 || item.getEntityType() == SyncEntityType.DIGITAL_PASS) {
             return true;
@@ -303,7 +309,13 @@ public class OfflineSyncServiceImpl implements OfflineSyncService {
     @Transactional(readOnly = true)
     public List<GateAnomalyDto> getUnresolvedGateAnomalies(Long communityId) {
         if (gateSecurityService == null) return List.of();
-        return gateSecurityService.getUnresolvedAnomalies(communityId);
+        List<GateAnomalyDto> anomalies = gateSecurityService.getUnresolvedAnomalies(communityId);
+        Map<Long, String> guardNames = userRepository.findAllById(anomalies.stream()
+                        .map(GateAnomalyDto::getGuardUserId).filter(Objects::nonNull).distinct().toList()).stream()
+                .filter(user -> user.getFullName() != null)
+                .collect(Collectors.toMap(AppUser::getId, AppUser::getFullName));
+        anomalies.forEach(a -> a.setGuardName(a.getGuardUserId() == null ? null : guardNames.get(a.getGuardUserId())));
+        return anomalies;
     }
 
     @Override

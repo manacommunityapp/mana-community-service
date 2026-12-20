@@ -233,6 +233,9 @@ class VisitorPassServiceTest {
 
         assertThat(resp).isNotNull();
         assertThat(resp.getPassCode()).isEqualTo("GRP-EVENT-99");
+        // The invite's ID must not be usable as a pass ID.
+        assertThat(resp.getId()).isNull();
+        assertThat(resp.isGroupInvite()).isTrue();
         assertThat(resp.getPassType()).isEqualTo("EVENT_GUEST");
         assertThat(resp.getPurpose()).isEqualTo("Holi Celebration");
     }

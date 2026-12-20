@@ -190,7 +190,9 @@ class GateOfflineResilienceTest {
                 tablet.getSigningSecret(), "tablet-gate-a|mut-replay-nonce|41|VISITOR_PASS|VP100|nonce-used");
         when(auditRepository.existsByCommunityIdAndPassNonce(1L, "nonce-used")).thenReturn(true);
 
-        // 2) Stale sequence replay (seq=12 <= 40)
+        // 2) Sequence number this tablet has already used
+        lenient().when(auditRepository.existsByCommunityIdAndDeviceIdAndLocalSeqAndSyncStatusNot(
+                1L, "tablet-gate-a", 12L, SyncStatus.REJECTED_REPLAY)).thenReturn(true);
         String sig12 = GateOfflineSecurityService.hmacSha256(
                 tablet.getSigningSecret(), "tablet-gate-a|mut-replay-seq|12|VISITOR_PASS|VP101|nonce-fresh-1");
         when(auditRepository.existsByCommunityIdAndPassNonce(1L, "nonce-fresh-1")).thenReturn(false);
@@ -248,5 +250,201 @@ class GateOfflineResilienceTest {
         assertEquals("PASS_REJECTED_WHILE_OFFLINE", res.getAcks().get(3).getConflictReason());
         // Ensures revoked pass stayed REJECTED and was not reverted to CHECKED_IN
         assertEquals(VisitorPass.PassStatus.REJECTED, revokedPass.getStatus());
+    }
+
+    @Test
+    @DisplayName("A tablet cannot rename the gate an admin assigned to it")
+    void registrationKeepsAssignedGate() {
+        tablet.setGateName("North Gate");
+        tablet.setGateAssignedAt(LocalDateTime.now());
+        when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "tablet-gate-a")).thenReturn(Optional.of(tablet));
+        when(deviceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        SignedGateRosterBundle bundle = securityService.registerDeviceAndBuildRoster(1L, "tablet-gate-a", "Main Gate");
+
+        assertEquals("North Gate", bundle.getGateName());
+        assertTrue(bundle.isGateAssigned());
+    }
+
+    @Test
+    @DisplayName("Offline entries are recorded at the tablet's assigned gate and under the syncing guard")
+    void offlineEntryUsesAssignedGate() {
+        tablet.setGateName("North Gate");
+        tablet.setGateAssignedAt(LocalDateTime.now());
+        VisitorPass pass = VisitorPass.builder().id(7L).passCode("VP-7").visitorName("Ravi").community(community)
+                .status(VisitorPass.PassStatus.APPROVED).build();
+        when(visitorPassRepository.findById(7L)).thenReturn(Optional.of(pass));
+        when(auditRepository.findByDeviceIdAndClientMutationId(anyString(), anyString())).thenReturn(Optional.empty());
+
+        securityService.reconcileGateMutation(community, guard, tablet, "tablet-gate-a", ClientMutationItem.builder()
+                .clientMutationId("m1").entityType(SyncEntityType.VISITOR_PASS).entityId(7L)
+                .operation(SyncOperation.UPDATE).payloadJson("{\"action\":\"CHECK_IN\"}")
+                .clientTimestamp(LocalDateTime.now()).passCode("VP-7").gateName("Main Gate").build());
+
+        assertEquals("North Gate", pass.getGateIn());
+        assertEquals("Gate Guard", pass.getGuardIn());
+        verify(auditRepository).save(argThat((GateEntryAudit a) -> "North Gate".equals(a.getGateName())));
+    }
+
+    /** Lets one check-in of pass 7 be pushed from the given tablet. */
+    private VisitorPass stubPush(GateOfflineDevice device) {
+        lenient().when(userRepository.findById(55L)).thenReturn(Optional.of(guard));
+        lenient().when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
+        lenient().when(deviceRepository.findByCommunityIdAndDeviceId(1L, "tablet-gate-a")).thenReturn(Optional.ofNullable(device));
+        lenient().when(checkpointRepository.findByUserIdAndDeviceId(any(), any())).thenReturn(Optional.empty());
+        lenient().when(changeLogRepository.findByClientMutationId(anyString())).thenReturn(Optional.empty());
+        lenient().when(auditRepository.findByDeviceIdAndClientMutationId(anyString(), anyString())).thenReturn(Optional.empty());
+        lenient().doAnswer(inv -> {
+            SyncChangeLog l = inv.getArgument(0);
+            l.setId(500L);
+            return l;
+        }).when(changeLogRepository).save(any());
+        VisitorPass pass = VisitorPass.builder().id(7L).passCode("VP-7").visitorName("Ravi").community(community)
+                .status(VisitorPass.PassStatus.APPROVED).build();
+        lenient().when(visitorPassRepository.findById(7L)).thenReturn(Optional.of(pass));
+        return pass;
+    }
+
+    private MutationSyncAck pushCheckIn(long seq, String secret) {
+        String signature = secret == null ? null : GateOfflineSecurityService.hmacSha256(
+                secret, "tablet-gate-a|m" + seq + "|" + seq + "|VISITOR_PASS|VP-7|n" + seq);
+        return syncService.processPushSync(PushSyncBatchRequest.builder()
+                .userId(55L).communityId(1L).deviceId("tablet-gate-a")
+                .mutations(List.of(ClientMutationItem.builder()
+                        .clientMutationId("m" + seq).entityType(SyncEntityType.VISITOR_PASS).entityId(7L)
+                        .operation(SyncOperation.UPDATE).payloadJson("{\"action\":\"CHECK_IN\"}")
+                        .clientTimestamp(LocalDateTime.now()).localSeq(seq).passCode("VP-7").passNonce("n" + seq)
+                        .deviceSignature(signature).build()))
+                .build()).getAcks().get(0);
+    }
+
+    @Test
+    @DisplayName("An earlier guard's entries are accepted after a later guard has already synced")
+    void acceptsLateEntriesAfterShiftChange() {
+        tablet.setLastSeq(40L);
+        VisitorPass pass = stubPush(tablet);
+
+        assertEquals(SyncStatus.APPLIED, pushCheckIn(12L, tablet.getSigningSecret()).getStatus());
+        assertEquals(VisitorPass.PassStatus.CHECKED_IN, pass.getStatus());
+        assertEquals(40L, tablet.getLastSeq());
+    }
+
+    @Test
+    @DisplayName("Unsigned entries are refused, and kept for review, whether or not the tablet is registered")
+    void refusesUnsignedEntries() {
+        for (GateOfflineDevice device : Arrays.asList(tablet, null)) {
+            VisitorPass pass = stubPush(device);
+            MutationSyncAck ack = pushCheckIn(1L, null);
+            assertEquals(SyncStatus.REJECTED_REPLAY, ack.getStatus());
+            assertEquals("INVALID_DEVICE_SIGNATURE", ack.getConflictReason());
+            assertEquals(VisitorPass.PassStatus.APPROVED, pass.getStatus());
+        }
+        verify(auditRepository, times(2)).save(argThat((GateEntryAudit a) -> !a.isResolved()));
+    }
+
+    @Test
+    @DisplayName("An unregistered tablet is refused even with a signature")
+    void refusesUnregisteredTablet() {
+        VisitorPass pass = stubPush(null);
+        assertEquals(SyncStatus.REJECTED_REPLAY, pushCheckIn(1L, "made-up-key").getStatus());
+        assertEquals(VisitorPass.PassStatus.APPROVED, pass.getStatus());
+    }
+
+    @Test
+    @DisplayName("A blocked tablet gets no pass list and its entries go to review")
+    void blockedTablet() {
+        tablet.setStatus(GateOfflineDevice.BLOCKED);
+        VisitorPass pass = stubPush(tablet);
+
+        assertThrows(GateTabletBlockedException.class,
+                () -> securityService.registerDeviceAndBuildRoster(1L, "tablet-gate-a", "Main Gate"));
+        assertThrows(GateTabletBlockedException.class, () -> securityService.getSignedRoster(1L, "tablet-gate-a"));
+        assertEquals("DEVICE_REVOKED_OR_SUSPENDED", pushCheckIn(1L, tablet.getSigningSecret()).getConflictReason());
+        assertEquals(VisitorPass.PassStatus.APPROVED, pass.getStatus());
+    }
+
+    @Test
+    @DisplayName("Roster pass times say which time zone they are in")
+    void rosterTimesCarryTheirZone() {
+        LocalDateTime created = LocalDateTime.of(2026, 12, 20, 9, 0);
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "tablet-gate-a")).thenReturn(Optional.of(tablet));
+        when(visitorPassRepository.findByCommunityIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(VisitorPass.builder()
+                .id(7L).passCode("VP-7").status(VisitorPass.PassStatus.APPROVED).createdAt(created).expectedAt(created).build()));
+        when(registeredChildRepository.findByCommunityIdAndStatus(1L, "ACTIVE")).thenReturn(List.of(
+                RegisteredChild.builder().id(1L).name("Aarav").community(community).status("ACTIVE").build()));
+
+        List<SignedPreAuthEntryDto> entries = securityService.getSignedRoster(1L, "tablet-gate-a").getEntries();
+
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        assertEquals(created.atZone(zone).toInstant(), java.time.OffsetDateTime.parse(entries.get(0).getValidFrom()).toInstant());
+        assertEquals(created.plusHours(12).atZone(zone).toInstant(), java.time.OffsetDateTime.parse(entries.get(0).getValidUntil()).toInstant());
+        assertDoesNotThrow(() -> java.time.OffsetDateTime.parse(entries.get(1).getValidUntil()));
+    }
+
+    @Test
+    @DisplayName("A tablet cannot record a child or digital pass from another community")
+    void refusesOtherCommunitysPasses() {
+        Community other = Community.builder().id(2L).build();
+        when(registeredChildRepository.findById(3L)).thenReturn(Optional.of(
+                RegisteredChild.builder().id(3L).community(other).status("ACTIVE").build()));
+        when(digitalPassRepository.findById(3L)).thenReturn(Optional.of(
+                com.manacommunity.api.communityops.pass.DigitalPass.builder().id(3L).communityId(2L).build()));
+
+        for (SyncEntityType type : List.of(SyncEntityType.SCHOOL_BUS_ENTRY, SyncEntityType.DIGITAL_PASS)) {
+            var outcome = securityService.reconcileGateMutation(community, guard, tablet, "tablet-gate-a",
+                    ClientMutationItem.builder().clientMutationId("x-" + type).entityType(type).entityId(3L)
+                            .operation(SyncOperation.UPDATE).payloadJson("{}").clientTimestamp(LocalDateTime.now()).build());
+            assertEquals("CROSS_COMMUNITY_PASS_REJECTED", outcome.conflictReason());
+        }
+        verify(busTripLogRepository, never()).save(any());
+        verify(digitalPassRepository, never()).save(any());
+    }
+
+    private GateEntryAudit refused(long id, long passId) {
+        return GateEntryAudit.builder().id(id).community(community).entityType(SyncEntityType.VISITOR_PASS).entityId(passId)
+                .guardUserId(55L).action("CHECK_OUT").syncStatus(SyncStatus.REJECTED_REPLAY).occurredAt(LocalDateTime.now()).build();
+    }
+
+    @Test
+    @DisplayName("The review list names the visitor and guard, but never another community's visitor")
+    void reviewListNamesPeople() {
+        when(auditRepository.findTop200ByCommunityIdAndResolvedFalseAndSyncStatusInOrderByReconciledAtDesc(eq(1L), any()))
+                .thenReturn(List.of(refused(1, 7), refused(2, 8)));
+        when(visitorPassRepository.findAllById(any())).thenReturn(List.of(
+                VisitorPass.builder().id(7L).visitorName("Ravi").community(community).build(),
+                VisitorPass.builder().id(8L).visitorName("Secret").community(Community.builder().id(2L).build()).build()));
+        when(userRepository.findAllById(any())).thenReturn(List.of(guard));
+
+        List<GateAnomalyDto> list = syncService.getUnresolvedGateAnomalies(1L);
+
+        assertEquals("Ravi", list.get(0).getSubjectName());
+        assertEquals("Gate Guard", list.get(0).getGuardName());
+        assertEquals("CHECK_OUT", list.get(0).getAction());
+        assertNull(list.get(1).getSubjectName());
+    }
+
+    @Test
+    @DisplayName("Reviewing records who and why once, only within the community")
+    void reviewsOnce() {
+        GateEntryAudit audit = refused(1, 7);
+        when(auditRepository.findById(1L)).thenReturn(Optional.of(audit));
+        when(auditRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThrows(IllegalArgumentException.class, () -> securityService.resolveAnomaly(2L, 1L, 9L, "x"));
+        assertTrue(securityService.resolveAnomaly(1L, 1L, 9L, "  " + "n".repeat(600)).isResolved());
+        assertEquals(500, audit.getResolutionNote().length());
+        securityService.resolveAnomaly(1L, 1L, 10L, "again");
+        assertEquals(9L, audit.getResolvedBy());
+    }
+
+    @Test
+    @DisplayName("A refused exit is kept as an exit")
+    void keepsWhetherTheVisitorWasLeaving() {
+        when(auditRepository.findByDeviceIdAndClientMutationId(anyString(), anyString())).thenReturn(Optional.empty());
+        securityService.recordReplayRejectionAudit(community, guard, tablet, "tablet-gate-a", ClientMutationItem.builder()
+                .clientMutationId("m1").entityType(SyncEntityType.VISITOR_PASS).entityId(7L)
+                .payloadJson("{\"action\":\"CHECK_OUT\"}").build(), "INVALID_DEVICE_SIGNATURE");
+        verify(auditRepository).save(argThat((GateEntryAudit a) -> "CHECK_OUT".equals(a.getAction())));
     }
 }

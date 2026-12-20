@@ -46,6 +46,9 @@ class VisitorControllerSliceTest extends BaseWebMvcTest {
     private LoggedInUserService loggedInUserService;
 
     @MockitoBean
+    private com.manacommunity.api.sync.GateTabletService gateTabletService;
+
+    @MockitoBean
     private com.manacommunity.api.privacy.PiiMaskingService piiMaskingService;
 
     private AppUser mockUser;
@@ -123,6 +126,20 @@ class VisitorControllerSliceTest extends BaseWebMvcTest {
 
     @Test
     @WithMockUserPrincipal(role = "MEMBER")
+    @DisplayName("Check-in records the tablet's assigned gate and the signed-in guard, not the names sent")
+    void checkIn_usesAssignedGateAndSignedInGuard() throws Exception {
+        when(visitorPassService.getById(1L)).thenReturn(samplePass);
+        when(gateTabletService.resolveGate(any(), eq("tablet-b"), eq("Main Gate"))).thenReturn("North Gate");
+
+        mockMvc.perform(put("/api/visitors/1/check-in?gate=Main Gate&guard=Someone Else")
+                        .header("X-Gate-Device", "tablet-b"))
+                .andExpect(status().isOk());
+
+        org.mockito.Mockito.verify(visitorPassService).checkIn(1L, "North Gate", "Alice Resident", null);
+    }
+
+    @Test
+    @WithMockUserPrincipal(role = "MEMBER")
     @DisplayName("PUT /api/visitors/{id}/check-out records departure and returns 200")
     void checkOut_returns200() throws Exception {
         samplePass.setStatus("CHECKED_OUT");
@@ -146,5 +163,29 @@ class VisitorControllerSliceTest extends BaseWebMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].passCode").value("MANA-7821"))
                 .andExpect(jsonPath("$[0].residentId").value(10L));
+    }
+
+    @Test
+    @WithMockUserPrincipal(role = "MEMBER")
+    @DisplayName("A blocked tablet cannot check anyone in")
+    void checkIn_blockedTablet() throws Exception {
+        when(visitorPassService.getById(1L)).thenReturn(samplePass);
+        when(gateTabletService.resolveGate(any(), eq("lost"), any()))
+                .thenThrow(new com.manacommunity.api.sync.GateTabletBlockedException());
+
+        mockMvc.perform(put("/api/visitors/1/check-in").header("X-Gate-Device", "lost"))
+                .andExpect(status().isLocked());
+
+        org.mockito.Mockito.verify(visitorPassService, org.mockito.Mockito.never()).checkIn(any(), any(), any(), any());
+    }
+
+    @Test
+    @WithMockUserPrincipal(role = "MEMBER")
+    @DisplayName("Looking up another community's pass is refused")
+    void verify_otherCommunity() throws Exception {
+        samplePass.setCommunityId(2L);
+        when(visitorPassService.verifyPassCodeOrOtpOrPhone("MANA-7821", 1L)).thenReturn(samplePass);
+
+        mockMvc.perform(get("/api/visitors/verify?query=MANA-7821")).andExpect(status().isForbidden());
     }
 }
