@@ -37,6 +37,7 @@ public class SportsMatchInnings {
     @Builder.Default private BigDecimal totalOvers = BigDecimal.ZERO;
     @Builder.Default private Integer extras       = 0;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
     @Column(columnDefinition = "JSON")
     private String extrasDetail;
 
@@ -45,6 +46,7 @@ public class SportsMatchInnings {
     @Builder.Default
     private BigDecimal runRate = BigDecimal.ZERO;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
     @Column(columnDefinition = "JSON")
     private String fallOfWickets;
 

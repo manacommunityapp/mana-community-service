@@ -15,6 +15,7 @@ import com.manacommunity.api.sports.model.MatchStatus;
 import com.manacommunity.api.sports.model.ResultType;
 import com.manacommunity.api.sports.model.SportsMeta;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
+import com.manacommunity.api.sports.model.TournamentType;
 import com.manacommunity.api.sports.repository.*;
 import com.manacommunity.api.sports.scheduler.*;
 import com.manacommunity.api.sports.service.SportsMatchEventOutboxRelay;
@@ -251,5 +252,101 @@ class SportsGenericScoringConfigAndEditTest {
         SportsScoringConfigResponse effective = svc.getEffectiveMatchConfig(493L);
         assertThat(effective.sportType()).isEqualTo("CRICKET_TENNIS_BALL");
         assertThat(effective.oversPerInnings()).isEqualTo(8);
+    }
+
+    @Test
+    @DisplayName("Allows advancing winner into LIVE next-round match when target slot is still a placeholder")
+    void allowsAdvancingWinnerIntoLiveNextMatchWhenSlotIsStillPlaceholder() {
+        SportsBracketGenerator gen = new SportsBracketGenerator(
+                configRepo, groupRepo, matchRepo, standingRepo, teamRepo,
+                seedingService, timeSlotAllocator, courtAllocator, auditService, tournamentRepo
+        );
+
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder()
+                .id(58L)
+                .tournamentType(TournamentType.KNOCKOUT_SINGLE)
+                .build();
+
+        SportsAuctionTeam teamA = SportsAuctionTeam.builder().id(937L).teamName("Player A").build();
+        SportsAuctionTeam teamB = SportsAuctionTeam.builder().id(938L).teamName("Satyanarayana Y").build();
+        SportsAuctionTeam qf3Placeholder = SportsAuctionTeam.builder().id(961L).teamName("Quarter Final 3 (Winner)").build();
+        SportsAuctionTeam qf4Placeholder = SportsAuctionTeam.builder().id(962L).teamName("Quarter Final 4 (Winner)").build();
+
+        SportsTournamentMatch nextSfMatch = SportsTournamentMatch.builder()
+                .id(1203L)
+                .config(cfg)
+                .round(MatchRound.SEMI_FINAL)
+                .matchNumber(14)
+                .status(MatchStatus.LIVE)
+                .teamA(qf3Placeholder)
+                .teamB(qf4Placeholder)
+                .winnerFeedFromMatchA(1200L)
+                .placeholderTeamA("Quarter Final 3 (Winner)")
+                .build();
+
+        SportsTournamentMatch qfMatch = SportsTournamentMatch.builder()
+                .id(1200L)
+                .config(cfg)
+                .round(MatchRound.QUARTER_FINAL)
+                .matchNumber(11)
+                .status(MatchStatus.SCHEDULED)
+                .teamA(teamA)
+                .teamB(teamB)
+                .winnerAdvancesToMatchId(1203L)
+                .build();
+
+        when(matchRepo.findById(1200L)).thenReturn(Optional.of(qfMatch));
+        when(matchRepo.findById(1203L)).thenReturn(Optional.of(nextSfMatch));
+        when(teamRepo.findById(938L)).thenReturn(Optional.of(teamB));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(matchRepo.findByConfigId(58L)).thenReturn(List.of(qfMatch, nextSfMatch));
+
+        SportsTournamentConfig result = gen.applyResult(new SportsMatchResultRequest(
+                1200L, 938L, "0", "0", "Manual score override: WALK_OVER (Satyanarayana Y)",
+                null, null, null, null, "Satyanarayana Y", "B", null, null, null, null
+        ));
+
+        assertThat(result).isSameAs(cfg);
+        assertThat(qfMatch.getStatus()).isEqualTo(MatchStatus.COMPLETED);
+        assertThat(qfMatch.getWinner()).isEqualTo(teamB);
+        assertThat(nextSfMatch.getTeamA()).isEqualTo(teamB);
+        assertThat(nextSfMatch.getPlaceholderTeamA()).isEqualTo("Satyanarayana Y");
+    }
+
+    @Test
+    @DisplayName("undoLastEvent steps back cleanly from empty 0-0 trailing set into Set 1")
+    void undoLastEventStepsBackFromEmptyTrailingPeriod() {
+        SportsGenericScoringService svc = buildScoringService();
+
+        SportsMeta badminton = SportsMeta.builder().id(3L).name("Badminton").build();
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder().id(58L).sport(badminton).build();
+        SportsAuctionTeam teamA = SportsAuctionTeam.builder().id(937L).teamName("Player A").build();
+        SportsAuctionTeam teamB = SportsAuctionTeam.builder().id(938L).teamName("Player B").build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1198L)
+                .config(cfg)
+                .status(MatchStatus.LIVE)
+                .teamA(teamA)
+                .teamB(teamB)
+                .version(4L)
+                .build();
+
+        SportsMatchPeriodScore set1 = SportsMatchPeriodScore.builder()
+                .id(1L).match(match).periodNumber(1).periodLabel("Set 1").scoreTeamA(21).scoreTeamB(15).build();
+        SportsMatchPeriodScore set2Empty = SportsMatchPeriodScore.builder()
+                .id(2L).match(match).periodNumber(2).periodLabel("Set 2").scoreTeamA(0).scoreTeamB(0).build();
+
+        when(matchRepo.findById(1198L)).thenReturn(Optional.of(match));
+        when(eventRepo.findByMatchIdAndIsUndoneFalseOrderByCreatedAt(1198L)).thenReturn(List.of());
+        when(periodScoreRepo.findByMatchIdOrderByPeriodNumber(1198L))
+                .thenReturn(List.of(set1, set2Empty))
+                .thenReturn(List.of(set1));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var resp = svc.undoLastEvent(1198L);
+
+        verify(periodScoreRepo).delete(set2Empty);
+        assertThat(resp.eventType()).isEqualTo("UNDO_PERIOD");
+        assertThat(resp.periodNumber()).isEqualTo(1);
     }
 }

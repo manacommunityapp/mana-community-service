@@ -381,6 +381,33 @@ public class SportsFeedService {
         return loadLiveFeedFromDb(targetCommunityId);
     }
 
+    private static final java.util.Comparator<SportsTournamentMatch> STAGE_ASC_COMPARATOR =
+            java.util.Comparator
+                    .comparingInt((SportsTournamentMatch m) -> stageOrder(m.getRound()))
+                    .thenComparing(SportsTournamentMatch::getScheduledAt,
+                            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                    .thenComparing(SportsTournamentMatch::getMatchNumber,
+                            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                    .thenComparing(SportsTournamentMatch::getId,
+                            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()));
+
+    private static int stageOrder(com.manacommunity.api.sports.model.MatchRound round) {
+        if (round == null) return 0;
+        return switch (round) {
+            case GROUP_STAGE, LEAGUE_MATCH -> 1;
+            case SWISS_ROUND -> 2;
+            case WINNERS_BRACKET, LOSERS_BRACKET -> 3;
+            case ROUND_OF_64 -> 4;
+            case ROUND_OF_32 -> 5;
+            case ROUND_OF_16 -> 6;
+            case ELIMINATOR, QUALIFIER_1, QUALIFIER_2 -> 7;
+            case QUARTER_FINAL -> 8;
+            case SEMI_FINAL -> 9;
+            case THIRD_PLACE -> 10;
+            case FINAL, GRAND_FINAL, SUPER_FINAL -> 11;
+        };
+    }
+
     private List<SportsFeedMatchResponse> loadLiveFeedFromDb(Long targetCommunityId) {
         LocalDateTime since = LocalDateTime.now().minus(COMPLETED_GRACE);
 
@@ -393,6 +420,7 @@ public class SportsFeedService {
 
         return candidates.stream()
                 .filter(this::isShownInFeed)
+                .sorted(STAGE_ASC_COMPARATOR)
                 .map(this::toFeedResponse)
                 .toList();
     }
@@ -425,6 +453,7 @@ public class SportsFeedService {
 
         return matches.stream()
                 .filter(this::isShownInFeed)
+                .sorted(STAGE_ASC_COMPARATOR)
                 .map(this::toFeedResponse)
                 .toList();
     }
@@ -449,6 +478,7 @@ public class SportsFeedService {
 
         return matches.stream()
                 .filter(this::isShownInFeed)
+                .sorted(STAGE_ASC_COMPARATOR)
                 .map(this::toFeedResponse)
                 .toList();
     }
@@ -465,9 +495,11 @@ public class SportsFeedService {
 
         if ("STRIP".equals(view)) {
             int stripLimit = Math.min(limit, 3);
-            List<SportsFeedMatchResponse> live = loadLiveMatches(communityId, stripLimit).stream()
+            List<SportsFeedMatchResponse> live = loadLiveMatches(communityId, 50).stream()
                     .filter(this::isShownInFeed)
+                    .sorted(STAGE_ASC_COMPARATOR)
                     .map(this::toFeedResponse)
+                    .limit(stripLimit)
                     .toList();
             if (live.size() >= stripLimit) return live;
 
@@ -475,6 +507,7 @@ public class SportsFeedService {
             List<SportsFeedMatchResponse> result = new java.util.ArrayList<>(live);
             upcoming.stream()
                     .filter(this::isShownInFeed)
+                    .sorted(STAGE_ASC_COMPARATOR)
                     .map(this::toFeedResponse)
                     .limit(stripLimit - live.size())
                     .forEach(result::add);
@@ -486,6 +519,7 @@ public class SportsFeedService {
                 loadRecentCompleted(communityId, 50).stream()
                         .filter(this::isShownInFeed)
                         .filter(m -> !includedIds.contains(m.getId()))
+                        .sorted(STAGE_ASC_COMPARATOR)
                         .map(this::toFeedResponse)
                         .limit(stripLimit - result.size())
                         .forEach(result::add);
@@ -503,12 +537,15 @@ public class SportsFeedService {
         Map<Long, SportsTournamentMatch> matches = new LinkedHashMap<>();
         loadLiveMatches(communityId, limit).stream()
                 .filter(this::isShownInFeed)
+                .sorted(STAGE_ASC_COMPARATOR)
                 .forEach(m -> matches.putIfAbsent(m.getId(), m));
         loadUpcomingCandidates(communityId, limit).stream()
                 .filter(this::isShownInFeed)
+                .sorted(STAGE_ASC_COMPARATOR)
                 .forEach(m -> matches.putIfAbsent(m.getId(), m));
         loadRecentCompleted(communityId, limit).stream()
                 .filter(this::isShownInFeed)
+                .sorted(STAGE_ASC_COMPARATOR)
                 .forEach(m -> matches.putIfAbsent(m.getId(), m));
         return matches.values().stream().limit(limit).map(this::toFeedResponse).toList();
     }

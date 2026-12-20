@@ -281,4 +281,68 @@ class SportsFeedServiceTest {
 
         assertThat(feedService.shouldPublishResultPost(suppressedFinal)).isFalse();
     }
+
+    @Test
+    void testGetDashboardMatches_ordersFromGroupStageToFinal() {
+        SportsEvent event = SportsEvent.builder()
+                .id(41L)
+                .name("Badminton — Mens")
+                .community(testCommunity)
+                .showInFeed(true)
+                .build();
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder()
+                .id(55L)
+                .event(event)
+                .sport(SportsMeta.builder().id(3L).name("Badminton").build())
+                .status(SportsTournamentConfig.TournamentStatus.ACTIVE)
+                .build();
+
+        LocalDateTime base = LocalDateTime.of(2026, 12, 20, 10, 0);
+        SportsTournamentMatch finalMatch = SportsTournamentMatch.builder()
+                .id(4L).config(cfg).round(MatchRound.FINAL).matchNumber(15)
+                .status(MatchStatus.LIVE).scheduledAt(base.plusHours(3)).build();
+        SportsTournamentMatch qfMatch = SportsTournamentMatch.builder()
+                .id(2L).config(cfg).round(MatchRound.QUARTER_FINAL).matchNumber(9)
+                .status(MatchStatus.LIVE).scheduledAt(base.plusHours(1)).build();
+        SportsTournamentMatch groupMatch = SportsTournamentMatch.builder()
+                .id(1L).config(cfg).round(MatchRound.GROUP_STAGE).matchNumber(1)
+                .status(MatchStatus.LIVE).scheduledAt(base).build();
+        SportsTournamentMatch sfMatch = SportsTournamentMatch.builder()
+                .id(3L).config(cfg).round(MatchRound.SEMI_FINAL).matchNumber(13)
+                .status(MatchStatus.LIVE).scheduledAt(base.plusHours(2)).build();
+
+        when(matchRepo.findLiveFeedMatchesByCommunityId(eq(10L), any()))
+                .thenReturn(List.of(finalMatch, qfMatch, groupMatch, sfMatch));
+        when(matchRepo.findUpcomingCandidatesByCommunityId(eq(10L), any(), any()))
+                .thenReturn(List.of());
+        when(matchRepo.findRecentCompletedByCommunityId(eq(10L), any()))
+                .thenReturn(List.of());
+        when(schedulerService.toMatchResponse(any())).thenAnswer(inv -> {
+            SportsTournamentMatch m = inv.getArgument(0);
+            return new SportsMatchResponse(
+                    m.getId(),
+                    m.getRound().name(),
+                    m.getMatchNumber(),
+                    0,
+                    1L, "Team A",
+                    2L, "Team B",
+                    null, null,
+                    m.getScheduledAt().toString(),
+                    null, null, null, null,
+                    m.getStatus().name(),
+                    null, null, null, null,
+                    false, null, null, null, null, null, null
+            );
+        });
+
+        List<SportsFeedMatchResponse> stripMatches = feedService.getDashboardMatches("STRIP", 10, 10L);
+        assertThat(stripMatches)
+                .extracting(SportsFeedMatchResponse::roundName)
+                .containsExactly("GROUP_STAGE", "QUARTER_FINAL", "SEMI_FINAL");
+
+        List<SportsFeedMatchResponse> fullMatches = feedService.getDashboardMatches("MATCHES", 10, 10L);
+        assertThat(fullMatches)
+                .extracting(SportsFeedMatchResponse::roundName)
+                .containsExactly("GROUP_STAGE", "QUARTER_FINAL", "SEMI_FINAL", "FINAL");
+    }
 }

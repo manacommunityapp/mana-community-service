@@ -136,4 +136,83 @@ class SportsMatchResultServiceTest {
         assertThat(match.getTossWinner()).isEqualTo(teamA);
         assertThat(match.getTossDecision()).isEqualTo("BAT");
     }
+
+    @Test
+    @DisplayName("completeFromLiveScoring serializes valid JSON for extrasDetail and fallOfWickets on the final ball")
+    void completeFromLiveScoringProducesValidJsonForInningsColumns() throws Exception {
+        SportsTournamentConfig config = SportsTournamentConfig.builder()
+                .id(60L)
+                .tournamentName("Cricket U18")
+                .build();
+        var teamA = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(965L).teamName("Vijay Team").build();
+        var teamB = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(968L).teamName("Team  Shreyas").build();
+        var batterA = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(54L).playerName("CH. Sriyansh").assignedTeam(teamA).build();
+        var batterB = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(43L).playerName("Vibhas Lochan").assignedTeam(teamB).build();
+        var nonStrikerB = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(71L).playerName("Lalith").assignedTeam(teamB).build();
+        var fielderA = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(75L).playerName("Vijay L").assignedTeam(teamA).build();
+
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1214L)
+                .config(config)
+                .teamA(teamA)
+                .teamB(teamB)
+                .round(MatchRound.FINAL)
+                .matchNumber(3)
+                .status(MatchStatus.LIVE)
+                .tossWinner(teamB)
+                .tossDecision("BOWL")
+                .scoreTeamA("59/4 (7.6 ov)")
+                .scoreTeamB("58/6 (8.0 ov)")
+                .build();
+
+        var ballInn1 = com.manacommunity.api.sports.scheduler.SportsMatchBallEvent.builder()
+                .id(1L).match(match).inningsNumber(1).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(4).extrasType("WIDE").extrasRuns(1).isBoundary(true)
+                .batsman(batterA).bowler(batterB).totalRuns(59).totalWickets(4).totalOvers("7.6")
+                .build();
+        var ballInn2 = com.manacommunity.api.sports.scheduler.SportsMatchBallEvent.builder()
+                .id(2L).match(match).inningsNumber(2).deliveryNumber(1).overNumber(7).ballNumber(6)
+                .runsScored(0).extrasRuns(0).isWicket(true)
+                .dismissalType(com.manacommunity.api.sports.model.DismissalType.RUN_OUT)
+                .dismissedPlayer(batterB).fielder(fielderA)
+                .batsman(batterB).nonStriker(nonStrikerB).bowler(batterA)
+                .totalRuns(58).totalWickets(6).totalOvers("8.0")
+                .build();
+
+        when(matchRepo.findById(1214L)).thenReturn(Optional.of(match));
+        when(ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(1214L))
+                .thenReturn(List.of(ballInn1, ballInn2));
+        when(teamRepo.findById(965L)).thenReturn(Optional.of(teamA));
+        when(teamRepo.findById(968L)).thenReturn(Optional.of(teamB));
+        when(playerRepo.findById(54L)).thenReturn(Optional.of(batterA));
+        when(playerRepo.findById(43L)).thenReturn(Optional.of(batterB));
+        when(playerRepo.findById(71L)).thenReturn(Optional.of(nonStrikerB));
+        when(playerRepo.findById(75L)).thenReturn(Optional.of(fielderA));
+        when(resultRepo.findByMatchId(1214L)).thenReturn(Optional.empty());
+        when(resultRepo.save(any())).thenAnswer(inv -> {
+            com.manacommunity.api.sports.scheduler.SportsMatchResult r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(420L);
+            return r;
+        });
+        when(inningsRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.completeFromLiveScoring(1214L, 6);
+
+        ArgumentCaptor<com.manacommunity.api.sports.scheduler.SportsMatchInnings> innCaptor =
+                ArgumentCaptor.forClass(com.manacommunity.api.sports.scheduler.SportsMatchInnings.class);
+        verify(inningsRepo, times(2)).save(innCaptor.capture());
+
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        for (var savedInn : innCaptor.getAllValues()) {
+            assertThat(mapper.readTree(savedInn.getExtrasDetail()).isObject()).isTrue();
+            assertThat(mapper.readTree(savedInn.getFallOfWickets()).isArray()).isTrue();
+        }
+    }
 }

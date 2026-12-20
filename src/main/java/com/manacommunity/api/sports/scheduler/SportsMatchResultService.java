@@ -44,6 +44,7 @@ public class SportsMatchResultService {
     private final SportsTournamentConfigRepository configRepo;
     private final SportsMatchBallEventRepository ballRepo;
     private final SportsScoringConfigRepository scoringConfigRepo;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
     /** Results that nobody wins. */
     private static final Set<ResultType> DRAWN_RESULTS = EnumSet.of(
@@ -409,10 +410,10 @@ public class SportsMatchResultService {
                 .totalWickets(inReq.totalWickets())
                 .totalOvers(overs)
                 .extras(inReq.extras())
-                .extrasDetail(inReq.extrasDetail())
+                .extrasDetail(normalizeJsonString(inReq.extrasDetail()))
                 .target(inReq.target())
                 .runRate(runRate)
-                .fallOfWickets(inReq.fallOfWickets())
+                .fallOfWickets(normalizeJsonString(inReq.fallOfWickets()))
                 .build();
             inningsRepo.save(innings);
 
@@ -700,6 +701,21 @@ public class SportsMatchResultService {
             s.getBattingAverage().toPlainString(), s.getBattingStrikeRate().toPlainString(),
             s.getEconomyRate().toPlainString(), s.getManOfMatchCount()
         );
+    }
+
+    private String normalizeJsonString(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String trimmed = raw.trim();
+        try {
+            objectMapper.readTree(trimmed);
+            return trimmed;
+        } catch (Exception ignored) {
+            try {
+                return objectMapper.writeValueAsString(trimmed);
+            } catch (Exception e) {
+                return null;
+            }
+        }
     }
 
     private BigDecimal parsOvers(String overs) {

@@ -205,12 +205,39 @@ public class SportsGenericScoringService {
         if (concurrencySupport != null && lockedMatch != null) {
             concurrencySupport.validateVersionAndLease(lockedMatch, userId, expectedVersion, fencingToken);
         }
+        SportsTournamentMatch match = lockedMatch != null ? lockedMatch
+                : matchRepo.findById(matchId)
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        String sportType = resolveSportType(match);
+
+        List<SportsMatchPeriodScore> periods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(matchId);
         List<SportsMatchEvent> events = eventRepo.findByMatchIdAndIsUndoneFalseOrderByCreatedAt(matchId);
+
+        // If the scorer stepped into an empty next set/period (0-0 with no events recorded in it),
+        // undo removes that empty period so they cleanly return to the previous set.
+        if (periods.size() > 1) {
+            SportsMatchPeriodScore trailing = periods.get(periods.size() - 1);
+            boolean trailingHasEvents = events.stream()
+                    .anyMatch(e -> Objects.equals(e.getPeriodNumber(), trailing.getPeriodNumber()));
+            if (trailing.getScoreTeamA() == 0 && trailing.getScoreTeamB() == 0 && !trailingHasEvents) {
+                periodScoreRepo.delete(trailing);
+                periodScoreRepo.flush();
+                if (match.getStatus() == MatchStatus.COMPLETED) {
+                    bracketGenerator.revertResult(match);
+                }
+                updateMatchScore(match, sportType);
+                return new SportsGenericScoreResponse(
+                        null, matchId, null, null, null, null,
+                        "UNDO_PERIOD", trailing.getPeriodNumber() - 1, null, 0,
+                        "Returned to Set " + (trailing.getPeriodNumber() - 1),
+                        null, null, LocalDateTime.now().toString(),
+                        match.getVersion(), match.getScorerFencingToken());
+            }
+        }
+
         if (events.isEmpty()) throw new InvalidInputException("No events to undo for this match.");
 
         SportsMatchEvent last = events.get(events.size() - 1);
-        SportsTournamentMatch match = lockedMatch != null ? lockedMatch : last.getMatch();
-        String sportType = resolveSportType(match);
         boolean wonOnPoints = match.getStatus() == MatchStatus.COMPLETED && isWonOnSets(match, sportType);
 
         last.setIsUndone(true);
