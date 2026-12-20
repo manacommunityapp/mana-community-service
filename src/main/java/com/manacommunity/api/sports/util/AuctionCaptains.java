@@ -163,4 +163,21 @@ public final class AuctionCaptains {
     private static String normalize(String name) {
         return name.trim().replaceAll("\\s+", " ").toLowerCase();
     }
+
+    /** Display name of a team's captain (prefers family-member {@code ownerName}, then captain/owner user). */
+    public static String resolveCaptainName(SportsAuctionTeam team) {
+        if (team == null) return null;
+        if (team.getOwnerName() != null && !team.getOwnerName().isBlank()) {
+            return team.getOwnerName().trim();
+        }
+        if (team.getCaptainUser() != null && team.getCaptainUser().getFullName() != null
+                && !team.getCaptainUser().getFullName().isBlank()) {
+            return team.getCaptainUser().getFullName().trim();
+        }
+        if (team.getOwnerUser() != null && team.getOwnerUser().getFullName() != null
+                && !team.getOwnerUser().getFullName().isBlank()) {
+            return team.getOwnerUser().getFullName().trim();
+        }
+        return null;
+    }
 }

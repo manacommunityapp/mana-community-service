@@ -175,6 +175,19 @@ public class SportsLiveScoringController {
         return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
     }
 
+    /** Edits any active ball in an innings (runs, extras, players, wicket) and recalculates running totals. */
+    @PostMapping("/api/tournament/match/{matchId}/balls/{ballId}/edit")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public BallEventResponse editBall(@PathVariable Long matchId,
+                                      @PathVariable Long ballId,
+                                      @Valid @RequestBody com.manacommunity.api.sports.dto.EditBallRequest req,
+                                      @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        BallEventResponse response = liveScoringService.editBall(matchId, ballId, req, userId);
+        SportsLiveMatchStateResponse state = publishState(matchId, "BALL_EDITED", response);
+        return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
+    }
+
     @PostMapping("/api/tournament/match/{matchId}/start-innings")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public SportsLiveMatchStateResponse startInnings(@PathVariable Long matchId,

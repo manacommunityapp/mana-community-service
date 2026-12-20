@@ -189,7 +189,7 @@ public class SportsTournamentSchedulerController {
      * Returns all participating teams for a tournament config.
      */
     @GetMapping("/{configId}/teams")
-    @Transactional(readOnly = true)
+    @Transactional
     public ResponseEntity<List<Map<String, Object>>> getConfigTeams(@PathVariable Long configId) {
         log.info("Fetching teams for tournament configId={}", configId);
         return ResponseEntity.ok(schedulerService.getConfigTeams(configId));
