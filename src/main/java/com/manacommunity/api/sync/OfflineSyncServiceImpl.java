@@ -327,6 +327,16 @@ public class OfflineSyncServiceImpl implements OfflineSyncService {
         return gateSecurityService.resolveAnomaly(communityId, auditId, resolverUserId, note);
     }
 
+    @Override
+    @Transactional
+    public GateAnomalyDto recordGateAnomaly(Long communityId, Long auditId, Long adminUserId, String note) {
+        if (gateSecurityService == null) {
+            throw new IllegalStateException("GateOfflineSecurityService not configured");
+        }
+        String name = adminUserId == null ? null : userRepository.findById(adminUserId).map(AppUser::getFullName).orElse(null);
+        return gateSecurityService.recordFromAnomaly(communityId, auditId, adminUserId, name, note);
+    }
+
     private void updateCheckpoint(AppUser user, String deviceId, Long changeId, Long seqId, String appVersion) {
         SyncCheckpoint ckpt = checkpointRepository.findByUserIdAndDeviceId(user.getId(), deviceId)
                 .orElseGet(() -> SyncCheckpoint.builder()

@@ -71,6 +71,10 @@ public class GateOfflineDevice {
     @Column(name = "status_changed_by")
     private Long statusChangedBy;
 
+    /** The guard who last used the tablet; signed out everywhere when the tablet is blocked. */
+    @Column(name = "last_user_id")
+    private Long lastUserId;
+
     public boolean isActive() {
         return ACTIVE.equalsIgnoreCase(status);
     }

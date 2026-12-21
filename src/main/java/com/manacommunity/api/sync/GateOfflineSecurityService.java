@@ -78,10 +78,18 @@ public class GateOfflineSecurityService {
         // Once an admin has assigned a gate, the tablet can no longer rename it.
         if (!device.isGateAssigned()) device.setGateName(gateName);
         device.setLastSeenAt(LocalDateTime.now());
+        Long guardId = signedInUserId();
+        if (guardId != null) device.setLastUserId(guardId);
         device.setRosterVersion(device.getRosterVersion() + 1);
         device = deviceRepository.save(device);
 
         return buildSignedRosterBundle(communityId, device);
+    }
+
+    /** The signed-in user, if any; null for calls without one (tests, jobs). */
+    private static Long signedInUserId() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getPrincipal() instanceof com.manacommunity.api.user.security.UserPrincipal p ? p.getId() : null;
     }
 
     @Transactional(readOnly = true)
@@ -107,6 +115,7 @@ public class GateOfflineSecurityService {
         Instant now = Instant.now();
         List<SignedPreAuthEntryDto> entries = new ArrayList<>();
         List<String> revokedCodes = new ArrayList<>();
+        List<OfflineOtpDto> otpCodes = new ArrayList<>();
 
         // 1. Pre-authorized / currently inside visitors
         List<VisitorPass> passes = visitorPassRepository.findByCommunityIdOrderByCreatedAtDesc(communityId);
@@ -124,6 +133,11 @@ public class GateOfflineSecurityService {
                         .validUntil(vp.getExpectedAt() != null ? withZone(vp.getExpectedAt().plusHours(12)) : null)
                         .singleUse(true)
                         .build());
+                // An approved visitor's OTP, so the tablet can check it offline.
+                if (vp.getStatus() == VisitorPass.PassStatus.APPROVED && vp.getOtpHash() != null
+                        && (vp.getOtpExpiresAt() == null || vp.getOtpExpiresAt().isAfter(LocalDateTime.now()))) {
+                    otpCodes.add(OfflineOtpDto.builder().entityId(vp.getId()).otpHash(vp.getOtpHash()).build());
+                }
             } else if (vp.getStatus() == VisitorPass.PassStatus.REJECTED || vp.getStatus() == VisitorPass.PassStatus.CANCELLED) {
                 if (vp.getPassCode() != null) revokedCodes.add(vp.getPassCode());
             }
@@ -167,6 +181,8 @@ public class GateOfflineSecurityService {
         String canonical = buildRosterCanonicalV2(
                 communityId, device.getDeviceId(), device.getRosterVersion(), serverEpochMs, entries, revokedCodes);
         String sig = hmacSha256(device.getSigningSecret(), canonical);
+        String otpSig = hmacSha256(device.getSigningSecret(),
+                buildOtpCanonical(communityId, device.getDeviceId(), device.getRosterVersion(), serverEpochMs, otpCodes));
 
         return SignedGateRosterBundle.builder()
                 .communityId(communityId)
@@ -181,7 +197,19 @@ public class GateOfflineSecurityService {
                 .bundleSignature(sig)
                 .entries(entries)
                 .revokedPassCodes(revokedCodes)
+                .otpCodes(otpCodes)
+                .otpSignature(otpSig)
                 .build();
+    }
+
+    /** What {@code otpSignature} signs: the roster's identity and each pass's OTP hash, in pass order. */
+    public static String buildOtpCanonical(Long communityId, String deviceId, Long rosterVersion, long serverEpochMs,
+                                           List<OfflineOtpDto> otpCodes) {
+        String base = communityId + "|" + Objects.toString(deviceId, "") + "|" + rosterVersion + "|" + serverEpochMs;
+        return base + "|otp|" + (otpCodes == null ? List.<OfflineOtpDto>of() : otpCodes).stream()
+                .sorted(java.util.Comparator.comparing(OfflineOtpDto::getEntityId))
+                .map(o -> o.getEntityId() + "~" + o.getOtpHash())
+                .collect(Collectors.joining(";"));
     }
 
     /**
@@ -439,6 +467,7 @@ public class GateOfflineSecurityService {
         if (device != null && item.getLocalSeq() != null && item.getLocalSeq() > device.getLastSeq()) {
             device.setLastSeq(item.getLocalSeq());
             device.setLastSeenAt(LocalDateTime.now());
+            if (guardUser != null) device.setLastUserId(guardUser.getId());
             deviceRepository.save(device);
         }
 
@@ -543,6 +572,69 @@ public class GateOfflineSecurityService {
         audit.setResolvedAt(LocalDateTime.now());
         audit.setResolutionNote(note == null || note.isBlank() ? null : note.strip().substring(0, Math.min(note.strip().length(), 500)));
         return toAnomalyDto(auditRepository.save(audit));
+    }
+
+    /**
+     * Records the entry or exit that really happened, for an offline visitor entry the server
+     * refused because the pass's status did not fit, then marks it reviewed. Only those
+     * refusals can be corrected this way: a suspect tablet, a replay or another society's pass
+     * stays refused. The visitor log says the office recorded it.
+     */
+    @Transactional
+    public GateAnomalyDto recordFromAnomaly(Long communityId, Long auditId, Long adminUserId, String adminName, String note) {
+        GateEntryAudit audit = auditRepository.findById(auditId)
+                .orElseThrow(() -> new ResourceNotFoundException("GateEntryAudit", auditId));
+        if (!Objects.equals(audit.getCommunity().getId(), communityId)) {
+            throw new IllegalArgumentException("Anomaly does not belong to community " + communityId);
+        }
+        if (audit.isResolved()) throw new IllegalStateException("This entry has already been reviewed.");
+        String reason = audit.getConflictReason() == null ? "" : audit.getConflictReason();
+        boolean exitNotEntered = reason.startsWith("CHECKOUT_CONFLICT_STATUS_");
+        boolean letInOffline = reason.matches("PASS_[A-Z]+_WHILE_OFFLINE");
+        boolean entryAfterExit = reason.equals("ENTRY_OUT_OF_ORDER_EXIT_ALREADY_RECORDED");
+        if (audit.getEntityType() != SyncEntityType.VISITOR_PASS || !(exitNotEntered || letInOffline || entryAfterExit)) {
+            throw new IllegalStateException("This entry cannot be recorded; mark it reviewed instead.");
+        }
+        VisitorPass pass = resolveVisitorPass(audit.getEntityId(), audit.getPassCode())
+                .filter(p -> p.getCommunity() != null && Objects.equals(p.getCommunity().getId(), communityId))
+                .orElseThrow(() -> new IllegalStateException("The visitor pass is no longer there."));
+        LocalDateTime when = audit.getOccurredAt();
+        String by = (adminName == null || adminName.isBlank() ? "Office" : adminName.strip()) + " (recorded later)";
+        String recorded;
+        if (exitNotEntered) {
+            if (pass.getStatus() == VisitorPass.PassStatus.CHECKED_OUT) throw new IllegalStateException("The visitor is already recorded as having left.");
+            pass.setStatus(VisitorPass.PassStatus.CHECKED_OUT);
+            pass.setCheckedOutAt(when);
+            pass.setGateOut(audit.getGateName());
+            pass.setGuardOut(by);
+            recorded = "OFFICE_RECORDED_EXIT";
+        } else if (letInOffline) {
+            if (pass.getStatus() == VisitorPass.PassStatus.CHECKED_IN || pass.getStatus() == VisitorPass.PassStatus.CHECKED_OUT) {
+                throw new IllegalStateException("The visitor's entry is already recorded.");
+            }
+            pass.setStatus(VisitorPass.PassStatus.CHECKED_IN);
+            pass.setCheckedInAt(when);
+            pass.setGateIn(audit.getGateName());
+            pass.setGuardIn(by);
+            recorded = "OFFICE_RECORDED_ENTRY";
+        } else {
+            if (pass.getCheckedInAt() != null) throw new IllegalStateException("The visitor's entry is already recorded.");
+            pass.setCheckedInAt(when);
+            pass.setGateIn(audit.getGateName());
+            pass.setGuardIn(by);
+            recorded = "OFFICE_RECORDED_ENTRY";
+        }
+        visitorPassRepository.save(pass);
+        visitorAuditLogRepository.save(VisitorAuditLog.builder()
+                .visitorPassId(pass.getId())
+                .visitorName(pass.getVisitorName())
+                .action(recorded)
+                .performedBy(by)
+                .details("From refused offline entry " + auditId + " (" + reason + ")")
+                .timestamp(LocalDateTime.now())
+                .build());
+        String why = note == null || note.isBlank() ? "Recorded the " + (exitNotEntered ? "exit" : "entry") : note;
+        return resolveAnomaly(communityId, auditId, adminUserId, why);
     }
 
     private GateAnomalyDto toAnomalyDto(GateEntryAudit a) {

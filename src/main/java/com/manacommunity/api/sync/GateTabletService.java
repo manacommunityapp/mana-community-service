@@ -23,6 +23,7 @@ public class GateTabletService {
     public static final String UNASSIGNED = "Unassigned tablet";
 
     private final GateOfflineDeviceRepository deviceRepository;
+    private final com.manacommunity.api.user.repository.AppUserRepository users;
 
     /**
      * The gate to record for an action. Apps released before tablets had gates send no
@@ -58,6 +59,21 @@ public class GateTabletService {
         return toDto(deviceRepository.save(device));
     }
 
+    /**
+     * A blocked tablet may be lost or stolen while its guard is still signed in on it, so the
+     * guard who last used it is signed out everywhere; they sign in again on a working device.
+     */
+    private void signOutGuard(GateOfflineDevice device, Long communityId) {
+        if (device.getLastUserId() == null || users == null) return;
+        users.findById(device.getLastUserId())
+                .filter(u -> u.getCommunity() != null && communityId.equals(u.getCommunity().getId()))
+                .ifPresent(u -> {
+                    u.setTokenInvalidatedBefore(LocalDateTime.now());
+                    users.save(u);
+                    log.info("Signed out guard {} because tablet {} was blocked", u.getId(), device.getDeviceId());
+                });
+    }
+
     /** Blocking also replaces the signing key, so a key copied off a lost tablet stays useless after it is unblocked. */
     @Transactional
     public GateTabletDto setBlocked(Long communityId, String deviceId, boolean blocked, Long changedBy) {
@@ -67,6 +83,7 @@ public class GateTabletService {
             device.setStatusChangedAt(LocalDateTime.now());
             device.setStatusChangedBy(changedBy);
             if (blocked) device.setSigningSecret(GateOfflineSecurityService.newSigningSecret());
+            if (blocked) signOutGuard(device, communityId);
             log.info("Gate tablet {} in community {} {} by user {}",
                     deviceId, communityId, blocked ? "blocked" : "unblocked", changedBy);
             device = deviceRepository.save(device);

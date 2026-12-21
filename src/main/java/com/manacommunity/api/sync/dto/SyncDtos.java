@@ -218,6 +218,16 @@ public class SyncDtos {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class OfflineOtpDto {
+        private Long entityId;
+        private String otpHash;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class SignedGateRosterBundle {
         private Long communityId;
         private String deviceId;
@@ -232,6 +242,13 @@ public class SyncDtos {
         private String bundleSignature;
         private List<SignedPreAuthEntryDto> entries;
         private List<String> revokedPassCodes;
+        /**
+         * SHA-256 of each approved visitor's OTP, by pass, so a tablet can check an OTP offline.
+         * Signed separately with {@link #otpSignature}, so tablets on older apps, which do not know
+         * this list, still verify the rest.
+         */
+        private List<OfflineOtpDto> otpCodes;
+        private String otpSignature;
     }
 
     @Getter

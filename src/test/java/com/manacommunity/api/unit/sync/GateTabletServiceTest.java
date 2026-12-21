@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 class GateTabletServiceTest {
 
     @Mock private GateOfflineDeviceRepository deviceRepository;
+    @Mock private com.manacommunity.api.user.repository.AppUserRepository users;
     @InjectMocks private GateTabletService service;
 
     private static GateOfflineDevice tablet(String id, String gate, boolean assigned) {
@@ -99,5 +100,35 @@ class GateTabletServiceTest {
         assertThat(service.setBlocked(1L, "a", false, 9L).getStatus()).isEqualTo("ACTIVE");
         assertThat(device.getSigningSecret()).isNotEqualTo("s").hasSize(64);
         assertThat(service.resolveGate(1L, "a", null)).isEqualTo("North Gate");
+    }
+
+    @Test
+    @DisplayName("Blocking a tablet signs out the guard who last used it, only in that society, and only once")
+    void blockingSignsOutItsGuard() {
+        GateOfflineDevice device = tablet("a", "North Gate", true);
+        device.setLastUserId(42L);
+        com.manacommunity.api.user.model.AppUser guard = new com.manacommunity.api.user.model.AppUser();
+        guard.setId(42L);
+        guard.setCommunity(Community.builder().id(1L).build());
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "a")).thenReturn(Optional.of(device));
+        when(deviceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(users.findById(42L)).thenReturn(Optional.of(guard));
+
+        service.setBlocked(1L, "a", true, 9L);
+        assertThat(guard.getTokenInvalidatedBefore()).isNotNull().isBeforeOrEqualTo(LocalDateTime.now());
+        org.mockito.Mockito.verify(users).save(guard);
+
+        service.setBlocked(1L, "a", true, 9L); // already blocked: nothing more happens
+        org.mockito.Mockito.verify(users, org.mockito.Mockito.times(1)).save(any());
+
+        GateOfflineDevice other = tablet("b", "South Gate", true);
+        other.setLastUserId(43L);
+        com.manacommunity.api.user.model.AppUser elsewhere = new com.manacommunity.api.user.model.AppUser();
+        elsewhere.setId(43L);
+        elsewhere.setCommunity(Community.builder().id(2L).build());
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "b")).thenReturn(Optional.of(other));
+        when(users.findById(43L)).thenReturn(Optional.of(elsewhere));
+        service.setBlocked(1L, "b", true, 9L);
+        assertThat(elsewhere.getTokenInvalidatedBefore()).isNull();
     }
 }

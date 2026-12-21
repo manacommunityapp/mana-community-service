@@ -369,7 +369,7 @@ public class HealthDomainService {
                 .packageName(req.getPackageId()).collectionDate(req.getCollectionDate())
                 .collectionSlot(req.getCollectionSlot()).address(req.getAddress())
                 .specialInstructions(req.getSpecialInstructions())
-                .phlebotomistName("Ravi Kumar (Community Lab)").build();
+                .build(); // no phlebotomist until a lab partner assigns one
         return mapToLabCollectionDto(labHomeCollectionRepository.save(booking));
     }
 

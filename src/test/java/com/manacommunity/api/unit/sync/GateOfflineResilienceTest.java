@@ -447,4 +447,56 @@ class GateOfflineResilienceTest {
                 .payloadJson("{\"action\":\"CHECK_OUT\"}").build(), "INVALID_DEVICE_SIGNATURE");
         verify(auditRepository).save(argThat((GateEntryAudit a) -> "CHECK_OUT".equals(a.getAction())));
     }
+
+    @Test
+    @DisplayName("The office can record what really happened for a refused visitor entry, but never for a replay")
+    void officeRecordsTheRealEntryOrExit() {
+        when(auditRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        LocalDateTime when = LocalDateTime.now().minusHours(2);
+
+        // Let in offline although the pass had expired: the entry is recorded at the time and gate it happened.
+        VisitorPass expired = VisitorPass.builder().id(7L).visitorName("Ravi").community(community).status(VisitorPass.PassStatus.EXPIRED).build();
+        GateEntryAudit letIn = GateEntryAudit.builder().id(1L).community(community).entityType(SyncEntityType.VISITOR_PASS).entityId(7L)
+                .action("CHECK_IN").gateName("North Gate").syncStatus(SyncStatus.CONFLICT_ANOMALY_LOGGED)
+                .conflictReason("PASS_EXPIRED_WHILE_OFFLINE").occurredAt(when).build();
+        when(auditRepository.findById(1L)).thenReturn(Optional.of(letIn));
+        when(visitorPassRepository.findById(7L)).thenReturn(Optional.of(expired));
+        assertTrue(securityService.recordFromAnomaly(1L, 1L, 9L, "Asha", null).isResolved());
+        assertEquals(VisitorPass.PassStatus.CHECKED_IN, expired.getStatus());
+        assertEquals(when, expired.getCheckedInAt());
+        assertEquals("North Gate", expired.getGateIn());
+        assertEquals("Asha (recorded later)", expired.getGuardIn());
+        verify(visitorAuditLogRepository).save(argThat(log -> "OFFICE_RECORDED_ENTRY".equals(log.getAction())));
+        assertThrows(IllegalStateException.class, () -> securityService.recordFromAnomaly(1L, 1L, 9L, "Asha", null)); // once only
+
+        // Left, but was never recorded inside.
+        VisitorPass approved = VisitorPass.builder().id(8L).visitorName("Meera").community(community).status(VisitorPass.PassStatus.APPROVED).build();
+        GateEntryAudit leftUnseen = GateEntryAudit.builder().id(2L).community(community).entityType(SyncEntityType.VISITOR_PASS).entityId(8L)
+                .action("CHECK_OUT").gateName("South Gate").syncStatus(SyncStatus.CONFLICT_ANOMALY_LOGGED)
+                .conflictReason("CHECKOUT_CONFLICT_STATUS_APPROVED").occurredAt(when).build();
+        when(auditRepository.findById(2L)).thenReturn(Optional.of(leftUnseen));
+        when(visitorPassRepository.findById(8L)).thenReturn(Optional.of(approved));
+        securityService.recordFromAnomaly(1L, 2L, 9L, null, "Seen on CCTV");
+        assertEquals(VisitorPass.PassStatus.CHECKED_OUT, approved.getStatus());
+        assertEquals("South Gate", approved.getGateOut());
+        assertEquals("Seen on CCTV", leftUnseen.getResolutionNote());
+
+        // A replay, or another society's audit, cannot be turned into an entry.
+        GateEntryAudit replay = GateEntryAudit.builder().id(3L).community(community).entityType(SyncEntityType.VISITOR_PASS).entityId(7L)
+                .action("CHECK_IN").syncStatus(SyncStatus.REJECTED_REPLAY).conflictReason("DUPLICATE_PASS_NONCE_REPLAY").occurredAt(when).build();
+        when(auditRepository.findById(3L)).thenReturn(Optional.of(replay));
+        assertThrows(IllegalStateException.class, () -> securityService.recordFromAnomaly(1L, 3L, 9L, null, null));
+        assertThrows(IllegalArgumentException.class, () -> securityService.recordFromAnomaly(2L, 2L, 9L, null, null));
+    }
+
+    @Test
+    @DisplayName("The offline OTP list is signed as the tablet checks it: by pass, in pass order")
+    void otpListCanonicalMatchesTheTablet() {
+        String canonical = GateOfflineSecurityService.buildOtpCanonical(1L, "tab", 3L, 1000L, List.of(
+                com.manacommunity.api.sync.dto.SyncDtos.OfflineOtpDto.builder().entityId(7L).otpHash("h7").build(),
+                com.manacommunity.api.sync.dto.SyncDtos.OfflineOtpDto.builder().entityId(5L).otpHash("h5").build()));
+        // packages/shared/__tests__/services/offlineOtp.test.ts signs the same text.
+        assertEquals("1|tab|3|1000|otp|5~h5;7~h7", canonical);
+        assertEquals("1|tab|3|1000|otp|", GateOfflineSecurityService.buildOtpCanonical(1L, "tab", 3L, 1000L, List.of()));
+    }
 }

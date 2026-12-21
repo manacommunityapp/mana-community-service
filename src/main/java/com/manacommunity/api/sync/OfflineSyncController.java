@@ -90,6 +90,18 @@ public class OfflineSyncController {
         return ResponseEntity.ok(syncService.getUnresolvedGateAnomalies(ErpTenantGuard.requireCommunityId(principal)));
     }
 
+    /** Records what really happened at the gate for a refused offline visitor entry, then marks it reviewed. */
+    @PostMapping("/gate/anomalies/{auditId}/record")
+    @PreAuthorize(CAN_MANAGE_TABLETS)
+    public ResponseEntity<GateAnomalyDto> recordAnomaly(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long auditId,
+            @RequestBody(required = false) Map<String, String> body) {
+        String note = body != null ? body.get("note") : null;
+        return ResponseEntity.ok(syncService.recordGateAnomaly(
+                ErpTenantGuard.requireCommunityId(principal), auditId, principal.getUserId(), note));
+    }
+
     @PostMapping("/gate/anomalies/{auditId}/resolve")
     @PreAuthorize(CAN_MANAGE_TABLETS)
     public ResponseEntity<GateAnomalyDto> resolveAnomaly(
