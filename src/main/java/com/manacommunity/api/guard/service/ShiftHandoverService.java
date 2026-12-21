@@ -34,6 +34,9 @@ public class ShiftHandoverService {
     }
 
     public ShiftHandover create(CreateHandoverRequest req, AppUser user) {
+        if (user == null || user.getCommunity() == null || user.getCommunity().getId() == null) {
+            throw new UnauthorizedActionException("create a handover without a community");
+        }
         ShiftHandover h = ShiftHandover.builder()
                 .createdByUser(user).community(user.getCommunity())
                 .shiftDate(LocalDate.now())
