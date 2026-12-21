@@ -147,13 +147,20 @@ class FreshDeliveryOwnershipTest {
     }
 
     @Test
-    @DisplayName("Five wrong codes lock the handover")
+    @DisplayName("Five wrong codes lock the handover for 15 minutes, then the driver can try again")
     void locksAfterFive() {
         for (int i = 0; i < 4; i++) {
             assertThatThrownBy(() -> service.verifyHandover(7L, code("000000"), dairyStaff)).isInstanceOf(InvalidInputException.class);
         }
         assertThatThrownBy(() -> service.verifyHandover(7L, code("000000"), dairyStaff)).isInstanceOf(HandoverLockoutException.class);
         assertThatThrownBy(() -> service.verifyHandover(7L, code("111222"), dairyStaff)).isInstanceOf(HandoverLockoutException.class);
+        assertThat(group.getHandoverLockedUntil()).isBetween(java.time.Instant.now().plusSeconds(14 * 60), java.time.Instant.now().plusSeconds(15 * 60));
+
+        group.setHandoverLockedUntil(java.time.Instant.now().minusSeconds(1));
+        group.setStatus(FulfilmentGroupStatus.DISPATCHED);
+        assertThat(service.verifyHandover(7L, code("333444"), dairyStaff).getStatus()).isEqualTo(FulfilmentGroupStatus.DELIVERED);
+        assertThat(group.getIsHandoverLocked()).isFalse();
+        assertThat(group.getHandoverLockedUntil()).isNull();
     }
 
     @Test

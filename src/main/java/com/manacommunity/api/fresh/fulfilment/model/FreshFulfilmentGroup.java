@@ -103,6 +103,10 @@ public class FreshFulfilmentGroup {
     @Builder.Default
     private Boolean isHandoverLocked = false;
 
+    /** When a lock from wrong codes ends; null when not locked (or locked before this was recorded). */
+    @Column(name = "handover_locked_until")
+    private Instant handoverLockedUntil;
+
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON) // else Postgres refuses the text
     @Column(name = "metadata_json", columnDefinition = "JSONB")
     private String metadataJson;

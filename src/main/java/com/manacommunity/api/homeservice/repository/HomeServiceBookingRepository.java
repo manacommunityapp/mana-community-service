@@ -11,6 +11,10 @@ import java.util.List;
 
 @Repository("homeServiceBookingRepository")
 public interface HomeServiceBookingRepository extends JpaRepository<HomeServiceBookingEntity, String> {
+    /** True when {@code residentUserId} booked a job whose before or after photo is stored at an address ending in {@code /ref}. */
+    @Query("select count(b) > 0 from HomeServiceBookingEntity b where b.residentUserId = :resident and (b.beforePhotoUrl like concat('%/', :ref) or b.afterPhotoUrl like concat('%/', :ref))")
+    boolean residentHasPhoto(@Param("resident") String residentUserId, @Param("ref") String ref);
+
     List<HomeServiceBookingEntity> findByResidentUserIdOrderByCreatedAtDesc(String residentUserId);
     List<HomeServiceBookingEntity> findByResidentUserIdAndCommunityIdOrderByCreatedAtDesc(String residentUserId, String communityId);
     List<HomeServiceBookingEntity> findByWorkerIdOrderByCreatedAtDesc(String workerId);

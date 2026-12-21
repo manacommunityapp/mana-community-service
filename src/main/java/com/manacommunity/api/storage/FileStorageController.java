@@ -38,6 +38,17 @@ public class FileStorageController {
     private final PresignedUrlRefreshService refreshService;
     private final MediaRepository mediaRepository;
 
+    // Optional so the controller can be built without it in narrow tests.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.homeservice.repository.HomeServiceBookingRepository homeServiceBookings;
+
+    /** The resident of the job a home service photo belongs to may see it, besides its technician and the office. */
+    private boolean isResidentOfPhoto(String ref, UserPrincipal principal) {
+        if (homeServiceBookings == null || ref == null || ref.isBlank() || principal.getId() == null) return false;
+        String trimmed = ref.startsWith("/") ? ref.substring(1) : ref;
+        return homeServiceBookings.residentHasPhoto(String.valueOf(principal.getId()), trimmed);
+    }
+
     /** Upload a file; returns metadata including the URL to persist. */
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<StoredFileDto> upload(
@@ -144,8 +155,9 @@ public class FileStorageController {
             return false;
         }
 
-        // Photos taken inside homes are for the technician who took them and the office.
+        // Photos taken inside homes are for the technician who took them, the resident whose job it was, and the office.
         if (file.getOriginalName() != null && file.getOriginalName().startsWith(HomeServiceBookingService.PHOTO_PREFIX)
+                && !isResidentOfPhoto(String.valueOf(file.getId()), principal)
                 && !appUserRepository.findById(principal.getId()).map(AccessRules::isOffice).orElse(false)) {
             return false;
         }
@@ -281,6 +293,8 @@ public class FileStorageController {
     private boolean canAccessKey(String key, UserPrincipal principal) {
         LoggedInUserService.ResolvedUser ctx = loggedInUserService.resolveContext(principal);
         if (ctx.superAdmin()) return true;
+
+        if (key != null && key.contains(HomeServiceBookingService.PHOTO_PREFIX) && isResidentOfPhoto(key, principal)) return true;
 
         Long ownerId = userIdFromKey(key);
         if (ownerId != null) {

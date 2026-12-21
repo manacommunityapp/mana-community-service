@@ -40,6 +40,10 @@ import java.util.stream.Collectors;
 @Slf4j
 public class FreshFulfilmentGroupService {
 
+    /** Wrong codes allowed before the handover locks, and how long the lock lasts. */
+    static final int MAX_CODE_ATTEMPTS = 5;
+    static final java.time.Duration CODE_LOCK = java.time.Duration.ofMinutes(15);
+
     private final FreshFulfilmentGroupRepository groupRepository;
     private final FreshFulfilmentItemRepository itemRepository;
     private final CommerceOrderRepository orderRepository;
@@ -347,10 +351,20 @@ public class FreshFulfilmentGroupService {
         FreshFulfilmentGroup group = groupRepository.findById(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("FreshFulfilmentGroup", groupId));
 
-        if (Boolean.TRUE.equals(group.getIsHandoverLocked()) ||
-                (group.getFailedOtpAttempts() != null && group.getFailedOtpAttempts() >= 5)) {
-            throw new HandoverLockoutException(group.getGroupReference(),
-                    group.getFailedOtpAttempts() != null ? group.getFailedOtpAttempts() : 5, 5);
+        boolean locked = Boolean.TRUE.equals(group.getIsHandoverLocked())
+                || (group.getFailedOtpAttempts() != null && group.getFailedOtpAttempts() >= MAX_CODE_ATTEMPTS);
+        if (locked) {
+            Instant until = group.getHandoverLockedUntil();
+            Instant now = Instant.now();
+            if (until != null && now.isBefore(until)) {
+                long minutesLeft = Math.max(1, (java.time.Duration.between(now, until).toSeconds() + 59) / 60);
+                throw new HandoverLockoutException(group.getGroupReference(),
+                        group.getFailedOtpAttempts() != null ? group.getFailedOtpAttempts() : MAX_CODE_ATTEMPTS, MAX_CODE_ATTEMPTS, minutesLeft);
+            }
+            // The lock has run out (or is an old one with no end recorded): fresh tries, so the driver needs no admin.
+            group.setIsHandoverLocked(false);
+            group.setFailedOtpAttempts(0);
+            group.setHandoverLockedUntil(null);
         }
 
         if (group.getStatus() == FulfilmentGroupStatus.CANCELLED) {
@@ -372,16 +386,18 @@ public class FreshFulfilmentGroupService {
         if (!otpMatches && !qrMatches) {
             int attempts = (group.getFailedOtpAttempts() != null ? group.getFailedOtpAttempts() : 0) + 1;
             group.setFailedOtpAttempts(attempts);
-            if (attempts >= 5) {
+            if (attempts >= MAX_CODE_ATTEMPTS) {
                 group.setIsHandoverLocked(true);
+                group.setHandoverLockedUntil(Instant.now().plus(CODE_LOCK));
                 groupRepository.save(group);
                 log.warn("Handover locked out for group {} after {} failed attempts", group.getGroupReference(), attempts);
-                throw new HandoverLockoutException(group.getGroupReference(), attempts, 5);
+                throw new HandoverLockoutException(group.getGroupReference(), attempts, MAX_CODE_ATTEMPTS, CODE_LOCK.toMinutes());
             }
             groupRepository.save(group);
-            throw new InvalidInputException("Invalid OTP or QR token for handover verification (attempt " + attempts + "/5)");
+            throw new InvalidInputException("Invalid OTP or QR token for handover verification (attempt " + attempts + "/" + MAX_CODE_ATTEMPTS + ")");
         }
 
+        group.setHandoverLockedUntil(null);
         group.setFailedOtpAttempts(0);
         group.setStatus(FulfilmentGroupStatus.DELIVERED);
         group.setDeliveredAt(Instant.now());

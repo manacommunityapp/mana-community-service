@@ -157,7 +157,7 @@ class FreshSecurityAndExceptionTest {
 
         assertThatThrownBy(() -> fulfilmentGroupService.verifyHandover(1L, req))
                 .isInstanceOf(HandoverLockoutException.class)
-                .hasMessageContaining("Handover verification locked out for group GRP-ORD-SEC-001-1 after 5 failed attempts");
+                .hasMessageContaining("Try again in 15 minutes");
 
         assertThat(mockGroup.getIsHandoverLocked()).isTrue();
         assertThat(mockGroup.getFailedOtpAttempts()).isEqualTo(5);
@@ -169,13 +169,14 @@ class FreshSecurityAndExceptionTest {
     void testHandoverRejectionWhenAlreadyLocked() {
         mockGroup.setIsHandoverLocked(true);
         mockGroup.setFailedOtpAttempts(5);
+        mockGroup.setHandoverLockedUntil(java.time.Instant.now().plusSeconds(600));
         when(groupRepository.findById(1L)).thenReturn(Optional.of(mockGroup));
 
         VerifyHandoverRequest req = VerifyHandoverRequest.builder().otp("654321").build(); // Even with correct OTP
 
         assertThatThrownBy(() -> fulfilmentGroupService.verifyHandover(1L, req))
                 .isInstanceOf(HandoverLockoutException.class)
-                .hasMessageContaining("Supervisor override required");
+                .hasMessageContaining("Try again in 10 minutes");
 
         verify(groupRepository, never()).save(any());
     }
