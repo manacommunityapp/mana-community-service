@@ -365,7 +365,8 @@ public class ServiceRequestService {
         PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by("createdAt").descending());
         List<ServiceRequestStatus> activeStatuses = List.of(ServiceRequestStatus.ASSIGNED, ServiceRequestStatus.IN_PROGRESS);
         if (communityId != null) {
-            ServiceProvider provider = resolveProviderForUser(userId, communityId);
+            ServiceProvider provider = providerRepository.findByUserIdAndCommunityId(userId, communityId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
             return requestRepository.findByAssignedProviderIdAndStatusIn(provider.getId(), activeStatuses, pageable)
                     .map(this::toResponse);
         }

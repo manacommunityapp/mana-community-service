@@ -46,6 +46,16 @@ class WorkOrderServiceTest {
 
     @InjectMocks private WorkOrderService workOrderService;
 
+    @Test
+    void explicitlyScopedWorkOrdersDoNotFallBackToAnotherProfile() {
+        when(providerRepository.findByUserIdAndCommunityId(1L, 200L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> workOrderService.listProviderWorkOrders(1L, 200L, 0, 20))
+                .isInstanceOf(com.manacommunity.api.exception.ResourceNotFoundException.class);
+        verify(providerRepository, never()).findAllByUserId(1L);
+        verify(providerRepository, never()).findByUserId(1L);
+        verifyNoInteractions(workOrderRepository);
+    }
     @Nested
     @DisplayName("updateStatus")
     class UpdateStatus {

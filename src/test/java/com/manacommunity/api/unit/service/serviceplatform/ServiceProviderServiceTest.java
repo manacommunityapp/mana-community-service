@@ -62,6 +62,20 @@ class ServiceProviderServiceTest {
         return u;
     }
 
+    @Test
+    void explicitMissingCommunityDoesNotFallBackToAnotherProfile() {
+        when(providerRepository.findByUserIdAndCommunityId(1L, 200L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> providerService.getProfile(1L, 200L))
+                .isInstanceOf(com.manacommunity.api.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> providerService.listMyOfferings(1L, 200L))
+                .isInstanceOf(com.manacommunity.api.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> providerService.updateProfile(1L, 200L, new RegisterProviderRequest()))
+                .isInstanceOf(com.manacommunity.api.exception.ResourceNotFoundException.class);
+        verify(providerRepository, never()).findAllByUserId(1L);
+        verify(providerRepository, never()).findByUserId(1L);
+        verifyNoInteractions(offeringRepository);
+    }
     @Nested
     @DisplayName("register")
     class Register {
