@@ -19,7 +19,10 @@ import lombok.Data;
 @Builder
 public class VisitorPassResponse {
 
+    /** Null for a group invite, which has its own check-in and must not be mistaken for a pass. */
     private Long id;
+    /** True when a looked-up code belongs to a group invite. */
+    private boolean groupInvite;
     private String passCode;
     private String idempotencyKey;
     private String visitorName;

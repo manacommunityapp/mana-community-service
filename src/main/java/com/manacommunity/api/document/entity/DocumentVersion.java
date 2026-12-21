@@ -41,6 +41,7 @@ public class DocumentVersion {
     private String checksumSha256;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(name = "scan_status", nullable = false, columnDefinition = "doc_scan_status")
     private DocScanStatus scanStatus = DocScanStatus.PENDING;
 

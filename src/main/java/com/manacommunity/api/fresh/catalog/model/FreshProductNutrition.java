@@ -47,6 +47,7 @@ public class FreshProductNutrition {
     @Column(name = "sugar_g", precision = 8, scale = 2)
     private BigDecimal sugarG;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON) // else Postgres refuses the text
     @Column(name = "micronutrients", columnDefinition = "JSONB")
     private String micronutrients;
 

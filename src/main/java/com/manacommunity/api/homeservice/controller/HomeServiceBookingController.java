@@ -1,6 +1,7 @@
 package com.manacommunity.api.homeservice.controller;
 
 import com.manacommunity.api.homeservice.dto.HomeServiceBookingRequest;
+import com.manacommunity.api.homeservice.dto.HomeServiceBookingView;
 import com.manacommunity.api.homeservice.model.entity.HomeServiceBookingEntity;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceBookingStatus;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceBookingType;
@@ -30,7 +31,7 @@ public class HomeServiceBookingController {
     private final LoggedInUserService loggedInUserService;
 
     @PostMapping
-    public ResponseEntity<HomeServiceBookingEntity> createBooking(
+    public ResponseEntity<HomeServiceBookingView> createBooking(
             @RequestBody HomeServiceBookingRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
 
@@ -79,34 +80,42 @@ public class HomeServiceBookingController {
             req.setCategoryId("PLUMBING");
         }
 
-        return ResponseEntity.ok(bookingService.createBooking(req));
+        return ok(bookingService.createBooking(req), resident);
     }
 
     @PostMapping("/{id}/complete-otp")
-    public ResponseEntity<HomeServiceBookingEntity> completeWithOtp(
+    public ResponseEntity<HomeServiceBookingView> completeWithOtp(
             @PathVariable String id,
             @RequestParam(required = false) String otp,
             @RequestBody(required = false) java.util.Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
         String resolvedOtp = (body != null && body.get("otp") != null) ? body.get("otp") : otp;
-        return ResponseEntity.ok(bookingService.completeWithOtp(
-                id, resolvedOtp, String.valueOf(actor.getId()), activeCommunityId()));
+        return ok(bookingService.completeWithOtp(
+                id, resolvedOtp, String.valueOf(actor.getId()), activeCommunityId()), actor);
     }
 
     @PostMapping("/{id}/complete-photo")
-    public ResponseEntity<HomeServiceBookingEntity> completeWithPhoto(
+    public ResponseEntity<HomeServiceBookingView> completeWithPhoto(
             @PathVariable String id,
             @RequestBody(required = false) java.util.Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
-        String photoUrl = body != null ? body.get("photoUrl") : null;
-        return ResponseEntity.ok(bookingService.completeWithPhoto(
-                id, photoUrl, String.valueOf(actor.getId()), activeCommunityId()));
+        java.util.Map<String, String> proof = body != null ? body : java.util.Map.of();
+        return ok(bookingService.completeWithPhoto(id, proof.get("otp"), proof.get("beforePhoto"), proof.get("afterPhoto"),
+                String.valueOf(actor.getId()), activeCommunityId()), actor);
+    }
+
+    @PostMapping("/{id}/new-pin")
+    public ResponseEntity<HomeServiceBookingView> issueNewPin(
+            @PathVariable String id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser actor = requireUser(principal);
+        return ok(bookingService.issueNewPin(id, String.valueOf(actor.getId()), activeCommunityId()), actor);
     }
 
     @PostMapping("/{id}/pay")
-    public ResponseEntity<HomeServiceBookingEntity> processPayment(
+    public ResponseEntity<HomeServiceBookingView> processPayment(
             @PathVariable String id,
             @RequestBody(required = false) java.util.Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -117,31 +126,38 @@ public class HomeServiceBookingController {
             if (body.get("amount") instanceof Number n) amount = BigDecimal.valueOf(n.doubleValue());
             if (body.get("paymentMethod") instanceof String pm) paymentMethod = pm;
         }
-        return ResponseEntity.ok(bookingService.processPayment(
-                id, amount, paymentMethod, String.valueOf(actor.getId()), activeCommunityId()));
+        return ok(bookingService.processPayment(
+                id, amount, paymentMethod, String.valueOf(actor.getId()), activeCommunityId()), actor);
     }
 
     @GetMapping({"/mine", "/my"})
-    public ResponseEntity<List<HomeServiceBookingEntity>> getMyBookings(
+    public ResponseEntity<List<HomeServiceBookingView>> getMyBookings(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
         String communityId = activeCommunityId();
-        return ResponseEntity.ok(bookingService.getBookingsByResident(String.valueOf(actor.getId()), communityId));
+        return ok(bookingService.getBookingsByResident(String.valueOf(actor.getId()), communityId), actor);
+    }
+
+    /** Jobs for the signed-in technician. */
+    @GetMapping("/assigned")
+    public ResponseEntity<List<HomeServiceBookingView>> getAssignedJobs(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser actor = requireUser(principal);
+        return ok(bookingService.getAssignedJobs(String.valueOf(actor.getId()), activeCommunityId()), actor);
     }
 
     @PatchMapping("/{id}/status")
-    public ResponseEntity<HomeServiceBookingEntity> updateStatus(
+    public ResponseEntity<HomeServiceBookingView> updateStatus(
             @PathVariable String id,
             @RequestParam HomeServiceBookingStatus status,
             @RequestParam(required = false) String reason,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
-        return ResponseEntity.ok(bookingService.updateBookingStatus(
-                id, status, reason, activeCommunityId(), String.valueOf(actor.getId()), isAdministrator(actor)));
+        return ok(bookingService.updateBookingStatus(
+                id, status, reason, activeCommunityId(), String.valueOf(actor.getId()), isAdministrator(actor)), actor);
     }
 
     @GetMapping("/resident/{residentId}")
-    public ResponseEntity<List<HomeServiceBookingEntity>> getByResident(
+    public ResponseEntity<List<HomeServiceBookingView>> getByResident(
             @PathVariable String residentId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
@@ -149,16 +165,24 @@ public class HomeServiceBookingController {
         if (!self && !isAdministrator(actor)) {
             throw new org.springframework.security.access.AccessDeniedException("Residents can only view their own bookings.");
         }
-        return ResponseEntity.ok(bookingService.getBookingsByResident(residentId, activeCommunityId()));
+        return ok(bookingService.getBookingsByResident(residentId, activeCommunityId()), actor);
     }
 
     @GetMapping("/worker/{workerId}")
-    public ResponseEntity<List<HomeServiceBookingEntity>> getByWorker(
+    public ResponseEntity<List<HomeServiceBookingView>> getByWorker(
             @PathVariable String workerId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
-        return ResponseEntity.ok(bookingService.getBookingsByWorker(
-                workerId, activeCommunityId(), String.valueOf(actor.getId()), isAdministrator(actor)));
+        return ok(bookingService.getBookingsByWorker(
+                workerId, activeCommunityId(), String.valueOf(actor.getId()), isAdministrator(actor)), actor);
+    }
+
+    private ResponseEntity<HomeServiceBookingView> ok(HomeServiceBookingEntity booking, AppUser viewer) {
+        return ResponseEntity.ok(bookingService.view(booking, String.valueOf(viewer.getId())));
+    }
+
+    private ResponseEntity<List<HomeServiceBookingView>> ok(List<HomeServiceBookingEntity> bookings, AppUser viewer) {
+        return ResponseEntity.ok(bookingService.views(bookings, String.valueOf(viewer.getId())));
     }
 
     private AppUser requireUser(UserPrincipal principal) {

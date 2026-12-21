@@ -1,5 +1,12 @@
 package com.manacommunity.api.homeservice.service;
 
+import com.manacommunity.api.homeservice.dto.HomeServiceTechnicianRequest;
+import com.manacommunity.api.homeservice.dto.HomeServiceTechnicianView;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
 import com.manacommunity.api.homeservice.model.entity.*;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceVerificationStatus;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceWorkerType;
@@ -25,6 +32,7 @@ public class HomeServiceWorkerService {
     private final WorkerAvailabilitySlotRepository slotRepository;
     private final WorkerFlatAssignmentRepository assignmentRepository;
     private final HomeServiceCategoryRepository categoryRepository;
+    private final AppUserRepository userRepository;
 
     @PostConstruct
     @Transactional
@@ -153,21 +161,57 @@ public class HomeServiceWorkerService {
         if (activeCommunityId == null || !String.valueOf(activeCommunityId).equals(communityId)) throw new AccessDeniedException("Requested community does not match the active tenant.");
     }
 
+    /** Adds a technician, unverified and without a login. */
     @Transactional
-    public HomeServiceWorkerEntity registerWorker(HomeServiceWorkerEntity worker, String communityId) {
+    public HomeServiceTechnicianView registerWorker(HomeServiceTechnicianRequest request, String communityId) {
         requireCommunity(communityId);
-        if (worker == null) throw new IllegalArgumentException("Worker details are required.");
-        worker.setCommunityId(communityId);
-        // Registration must never turn into an update of an existing worker by choosing its ID.
-        worker.setId(UUID.randomUUID().toString());
-        worker.setUserId(null);
-        worker.setVerificationStatus(HomeServiceVerificationStatus.PENDING);
-        worker.setPoliceVerified(false);
-        worker.setCommunityVerified(false);
-        worker.setSecurityVerified(false);
-        worker.setCreatedAt(LocalDateTime.now());
+        HomeServiceWorkerEntity worker = workerRepository.save(HomeServiceWorkerEntity.builder()
+                .id(UUID.randomUUID().toString())
+                .communityId(communityId)
+                .displayName(request.displayName().trim())
+                .primaryPhone(request.phone())
+                .rating(null)
+                .build());
+        skillRepository.save(WorkerServiceSkillEntity.builder()
+                .id(UUID.randomUUID().toString())
+                .workerId(worker.getId())
+                .categoryId(request.categoryId().trim().toUpperCase())
+                .isPrimary(true)
+                .build());
+        return technicianViews(List.of(worker)).get(0);
+    }
+
+    /** Every technician in the society, verified or not. */
+    public List<HomeServiceTechnicianView> getTechnicians(String communityId) {
+        requireCommunity(communityId);
+        return technicianViews(workerRepository.searchWorkers(communityId, null, null));
+    }
+
+    /** Sends this technician's jobs to the login with the given phone number, or to nobody if it is blank. */
+    @Transactional
+    public HomeServiceTechnicianView linkAccount(String workerId, String accountPhone, String communityId) {
+        HomeServiceWorkerEntity worker = getWorkerById(workerId, communityId);
+        if (accountPhone == null || accountPhone.isBlank()) {
+            worker.setUserId(null);
+        } else {
+            AppUser user = userRepository.findByPhone(accountPhone.trim())
+                    .filter(u -> u.getCommunity() != null && communityId.equals(String.valueOf(u.getCommunity().getId())))
+                    .orElseThrow(() -> new HomeServiceNotFoundException("Nobody in this society has an account with that phone number."));
+            worker.setUserId(String.valueOf(user.getId()));
+        }
         worker.setUpdatedAt(LocalDateTime.now());
-        return workerRepository.save(worker);
+        return technicianViews(List.of(workerRepository.save(worker))).get(0);
+    }
+
+    private List<HomeServiceTechnicianView> technicianViews(List<HomeServiceWorkerEntity> workers) {
+        Map<String, String> accountNames = userRepository.findAllById(workers.stream()
+                        .map(HomeServiceWorkerEntity::getUserId).filter(Objects::nonNull).distinct().map(Long::valueOf).toList()).stream()
+                .collect(Collectors.toMap(user -> String.valueOf(user.getId()), user -> Objects.toString(user.getFullName(), "")));
+        return workers.stream().map(worker -> new HomeServiceTechnicianView(
+                worker.getId(), worker.getDisplayName(), worker.getPrimaryPhone(),
+                skillRepository.findByWorkerId(worker.getId()).stream().findFirst().map(WorkerServiceSkillEntity::getCategoryId).orElse(null),
+                worker.getVerificationStatus(), Boolean.TRUE.equals(worker.getActive()),
+                worker.getUserId() == null ? null : accountNames.get(worker.getUserId()))).toList();
     }
 
     @Transactional

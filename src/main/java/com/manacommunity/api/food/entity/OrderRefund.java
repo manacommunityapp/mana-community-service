@@ -19,11 +19,13 @@ public class OrderRefund {
     private String orderType;
     private Long userId;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(columnDefinition = "refund_trigger", name = "trigger_type")
     private RefundTrigger triggerType;
     private BigDecimal amount;
     private String itemDetails;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(columnDefinition = "refund_status")
     private RefundStatus status;
     private boolean autoApproved;

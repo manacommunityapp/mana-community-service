@@ -175,7 +175,7 @@ class VisitorPassServiceTest {
                 .community(community)
                 .build();
 
-        when(repo.findByOtpHash(hashed)).thenReturn(Optional.of(deliveryPass));
+        when(repo.findFirstByCommunityIdAndOtpHashAndStatusInOrderByCreatedAtDesc(eq(1L), eq(hashed), any())).thenReturn(Optional.of(deliveryPass));
 
         VisitorPassResponse resp = service.verifyDeliveryOtp("A-402", otp, guard, community);
 
@@ -233,6 +233,9 @@ class VisitorPassServiceTest {
 
         assertThat(resp).isNotNull();
         assertThat(resp.getPassCode()).isEqualTo("GRP-EVENT-99");
+        // The invite's ID must not be usable as a pass ID.
+        assertThat(resp.getId()).isNull();
+        assertThat(resp.isGroupInvite()).isTrue();
         assertThat(resp.getPassType()).isEqualTo("EVENT_GUEST");
         assertThat(resp.getPurpose()).isEqualTo("Holi Celebration");
     }
@@ -537,5 +540,41 @@ class VisitorPassServiceTest {
         when(repo.findById(803L)).thenReturn(Optional.of(approved));
         assertThatThrownBy(() -> service.markTowerArrival(803L, "Guard Bahadur"))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("not inside");
+    }
+
+    @Test
+    @DisplayName("Lookups stay inside the guard's society: another society's pass with the same code or OTP is neither found nor in the way")
+    void lookupsStayInTheSociety() {
+        Community elsewhere = new Community();
+        elsewhere.setId(2L);
+        VisitorPass theirs = VisitorPass.builder().id(201L).passCode("MANA-1111").status(PassStatus.APPROVED)
+                .passType(PassType.GUEST).community(elsewhere).resident(resident).build();
+        VisitorPass ours = VisitorPass.builder().id(202L).passCode("MANA-2222").status(PassStatus.APPROVED)
+                .passType(PassType.GUEST).community(community).resident(resident).visitorName("Ravi").build();
+
+        // A pass code from another society is not found here.
+        when(repo.findByPassCode("MANA-1111")).thenReturn(Optional.of(theirs));
+        when(groupInviteRepo.findByPassCode("MANA-1111")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.verifyPassCodeOrOtpOrPhone("MANA-1111", 1L)).isInstanceOf(IllegalArgumentException.class);
+
+        // The same OTP in two societies: only this society's pass is searched for.
+        String otp = "482913";
+        when(repo.findByPassCode(otp)).thenReturn(Optional.empty());
+        when(repo.findFirstByCommunityIdAndOtpHashAndStatusInOrderByCreatedAtDesc(eq(1L), eq(hash(otp)), any())).thenReturn(Optional.of(ours));
+        assertThat(service.verifyPassCodeOrOtpOrPhone(otp, 1L).getPassCode()).isEqualTo("MANA-2222");
+        verify(repo, never()).findByOtpHash(any());
+    }
+
+    @Test
+    @DisplayName("A guard can turn away an approved visitor at the gate (DENIED), unlike a resident's late rejection")
+    void denyPass_fromApproved_isAllowed() {
+        VisitorPass approved = VisitorPass.builder().id(310L).visitorName("Invited Guest")
+                .status(PassStatus.APPROVED).resident(resident).community(community).build();
+        when(repo.findById(310L)).thenReturn(Optional.of(approved));
+        when(repo.compareAndSwapStatus(eq(310L), eq(PassStatus.APPROVED), eq(PassStatus.DENIED), any())).thenReturn(1);
+
+        assertThat(service.denyPass(310L, "Guard A").getStatus()).isEqualTo("DENIED");
+        assertThatThrownBy(() -> service.rejectPass(310L, "Co-Resident"))
+                .isInstanceOf(com.manacommunity.api.exception.InvalidStateTransitionException.class);
     }
 }

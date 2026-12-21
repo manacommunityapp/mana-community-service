@@ -314,6 +314,40 @@ public class PrivacyController {
         return ResponseEntity.ok(updated);
     }
 
+    // Optional so narrow tests can build the controller without them.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.platform.privacy.HealthDataAccessLogRepository healthAccessLog;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.user.repository.AppUserRepository users;
+
+    /**
+     * Who has read the caller's health records: doctors and staff whose reads were logged
+     * under {@code @HealthDataAccess}. Newest first, at most 200.
+     */
+    @GetMapping("/health-access-log")
+    public ResponseEntity<List<Map<String, Object>>> getMyHealthAccessLog(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        if (healthAccessLog == null) return ResponseEntity.ok(List.of());
+        var entries = healthAccessLog.findBySubjectUserIdOrderByAccessedAtDesc(user.getId()).stream().limit(200).toList();
+        Map<Long, String> names = new HashMap<>();
+        if (users != null) {
+            users.findAllById(entries.stream().map(e -> e.getAccessorId()).filter(Objects::nonNull).distinct().toList())
+                    .forEach(u -> names.put(u.getId(), u.getFullName()));
+        }
+        List<Map<String, Object>> out = entries.stream().map(e -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", e.getId());
+            row.put("accessorType", user.getId().equals(e.getAccessorId()) ? "YOU" : e.getAccessorType());
+            row.put("accessorName", names.get(e.getAccessorId()));
+            row.put("accessType", "VIEW");
+            row.put("recordType", e.getRecordType());
+            row.put("purpose", e.getAccessPurpose());
+            row.put("accessedAt", e.getAccessedAt() != null ? e.getAccessedAt().toString() : null);
+            return row;
+        }).toList();
+        return ResponseEntity.ok(out);
+    }
+
     // ── Data Deletion Requests ─────────────────────────────────────────────
 
     @PostMapping("/deletion-request")

@@ -50,6 +50,13 @@ public interface VisitorPassRepository extends JpaRepository<VisitorPass, Long> 
     Optional<VisitorPass> findFirstByVisitorPhoneAndStatusInOrderByCreatedAtDesc(
             String phone, List<VisitorPass.PassStatus> statuses);
 
+    /** OTPs are 6 digits, so two societies can hold the same one: always look within the guard's society. */
+    Optional<VisitorPass> findFirstByCommunityIdAndOtpHashAndStatusInOrderByCreatedAtDesc(
+            Long communityId, String otpHash, List<VisitorPass.PassStatus> statuses);
+
+    Optional<VisitorPass> findFirstByCommunityIdAndVisitorPhoneAndStatusInOrderByCreatedAtDesc(
+            Long communityId, String phone, List<VisitorPass.PassStatus> statuses);
+
     @EntityGraph(attributePaths = {"resident", "community"})
     List<VisitorPass> findByResidentIdAndStatusOrderByCreatedAtDesc(
             Long residentId, VisitorPass.PassStatus status);

@@ -16,6 +16,7 @@ public class ProductColdChain {
     private Long productId;
     private String productType;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(columnDefinition = "cold_chain_type")
     private DeliveryBatchOrder.ColdChainType coldChainType;
 }

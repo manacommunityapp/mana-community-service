@@ -2,6 +2,7 @@ package com.manacommunity.api.fresh.fulfilment.service;
 
 import com.manacommunity.api.commerce.core.model.CommerceOrder;
 import com.manacommunity.api.commerce.core.model.CommerceOrderItem;
+import com.manacommunity.api.commerce.core.model.CommerceOrderStatus;
 import com.manacommunity.api.commerce.core.repository.CommerceOrderItemRepository;
 import com.manacommunity.api.commerce.core.repository.CommerceOrderRepository;
 import com.manacommunity.api.exception.HandoverLockoutException;
@@ -15,6 +16,7 @@ import com.manacommunity.api.fresh.catalog.repository.FreshProductCatalogProfile
 import com.manacommunity.api.fresh.fulfilment.dto.*;
 import com.manacommunity.api.fresh.fulfilment.model.*;
 import com.manacommunity.api.fresh.fulfilment.repository.*;
+import com.manacommunity.api.fresh.security.FreshFulfilmentAccess;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.vendor.commerce.model.VendorProduct;
 import com.manacommunity.api.vendor.commerce.repository.VendorProductRepository;
@@ -28,6 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -36,14 +40,30 @@ import java.util.stream.Collectors;
 @Slf4j
 public class FreshFulfilmentGroupService {
 
+    /** Wrong codes allowed before the handover locks, and how long the lock lasts. */
+    static final int MAX_CODE_ATTEMPTS = 5;
+    static final java.time.Duration CODE_LOCK = java.time.Duration.ofMinutes(15);
+
     private final FreshFulfilmentGroupRepository groupRepository;
     private final FreshFulfilmentItemRepository itemRepository;
     private final CommerceOrderRepository orderRepository;
     private final CommerceOrderItemRepository orderItemRepository;
     private final VendorProductRepository vendorProductRepository;
     private final FreshProductCatalogProfileRepository catalogProfileRepository;
+    private final FreshFulfilmentAccess access;
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    private static final Set<CommerceOrderStatus> CLOSED_ORDERS =
+            EnumSet.of(CommerceOrderStatus.CANCELLED, CommerceOrderStatus.REFUNDED);
+
+    /** Splits an order for a signed-in person, who must be an admin of its society or work for one of its vendors. */
+    @Transactional
+    public List<FulfilmentGroupDto> splitOrderIntoFulfilmentGroups(Long orderId, UserPrincipal principal) {
+        splitOrderIntoFulfilmentGroups(orderId);
+        // Nothing is kept if they turn out not to be allowed.
+        return getFulfilmentGroupsByOrder(orderId, principal);
+    }
 
     @Transactional
     public List<FulfilmentGroupDto> splitOrderIntoFulfilmentGroups(Long orderId) {
@@ -182,18 +202,16 @@ public class FreshFulfilmentGroupService {
     @Transactional(readOnly = true)
     public List<FulfilmentGroupDto> getFulfilmentGroupsByOrder(Long orderId, UserPrincipal principal) {
         if (principal != null) {
-            boolean isAdmin = principal.getAuthorities() != null && principal.getAuthorities().stream().anyMatch(a ->
-                    "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
-            if (!isAdmin) {
-                CommerceOrder order = orderRepository.findById(orderId)
-                        .orElseThrow(() -> new ResourceNotFoundException("CommerceOrder", orderId));
-                boolean isBuyer = order.getBuyer() != null && principal.getId() != null
-                        && principal.getId().equals(order.getBuyer().getId());
-                boolean isVendor = principal.getAuthorities() != null && principal.getAuthorities().stream().anyMatch(a ->
-                        "ROLE_VENDOR".equals(a.getAuthority()));
-                if (!isBuyer && !isVendor) {
-                    throw new AccessDeniedException("Access denied to order " + orderId);
-                }
+            CommerceOrder order = orderRepository.findById(orderId)
+                    .orElseThrow(() -> new ResourceNotFoundException("CommerceOrder", orderId));
+            if (!access.isAdminFor(principal, order) && !access.isBuyer(principal, order)) {
+                // A vendor sees only their own part of the order.
+                List<FulfilmentGroupDto> own = groupRepository.findByOrderId(orderId).stream()
+                        .filter(g -> access.isStaffOf(principal, g))
+                        .map(g -> toGroupDto(g, principal))
+                        .collect(Collectors.toList());
+                if (own.isEmpty()) throw new AccessDeniedException("Access denied to order " + orderId);
+                return own;
             }
         }
         return groupRepository.findByOrderId(orderId).stream()
@@ -202,10 +220,43 @@ public class FreshFulfilmentGroupService {
     }
 
     @Transactional(readOnly = true)
-    public List<FulfilmentGroupDto> getFulfilmentGroupsByVendor(Long vendorId) {
+    public List<FulfilmentGroupDto> getFulfilmentGroupsByVendor(Long vendorId, UserPrincipal principal) {
         return groupRepository.findByVendorId(vendorId).stream()
-                .map(this::toGroupDto)
+                .map(g -> toGroupDto(g, principal))
                 .collect(Collectors.toList());
+    }
+
+    /** Deliveries due by today for the vendors this person works for, and those finished today. */
+    @Transactional(readOnly = true)
+    public List<VendorDeliveryDto> getMyDeliveries(UserPrincipal principal) {
+        Set<Long> vendorIds = access.vendorIds(principal);
+        if (vendorIds.isEmpty()) return List.of();
+        LocalDate today = LocalDate.now(IST);
+        return groupRepository.findByVendorIdInAndStatusNot(vendorIds, FulfilmentGroupStatus.CANCELLED).stream()
+                .filter(g -> g.getOrder() != null && !CLOSED_ORDERS.contains(g.getOrder().getStatus()))
+                .filter(g -> g.getStatus() == FulfilmentGroupStatus.DELIVERED
+                        ? g.getDeliveredAt() != null && today.equals(LocalDate.ofInstant(g.getDeliveredAt(), IST))
+                        : g.getOrder().getEstimatedDeliveryDate() == null || !g.getOrder().getEstimatedDeliveryDate().isAfter(today))
+                .sorted(Comparator.comparing((FreshFulfilmentGroup g) -> Objects.toString(g.getOrder().getPickupSlot(), ""))
+                        .thenComparing(g -> Objects.toString(g.getOrder().getDeliveryAddress(), "")))
+                .map(this::toDelivery)
+                .toList();
+    }
+
+    private VendorDeliveryDto toDelivery(FreshFulfilmentGroup group) {
+        CommerceOrder order = group.getOrder();
+        String items = group.getItems() == null ? "" : group.getItems().stream()
+                .map(item -> item.getRequestedQuantity().stripTrailingZeros().toPlainString() + " x "
+                        + (item.getVendorProduct() != null ? item.getVendorProduct().getName() : item.getOrderItem().getTitle()))
+                .collect(Collectors.joining(", "));
+        boolean cash = "COD".equalsIgnoreCase(order.getPaymentMethod());
+        return new VendorDeliveryDto(
+                group.getId(), order.getId(), order.getOrderNumber(),
+                group.getVendor() != null ? group.getVendor().getBusinessName() : null,
+                order.getBuyer() != null ? order.getBuyer().getFullName() : null,
+                order.getDeliveryAddress(), order.getPickupSlot(), order.getEstimatedDeliveryDate(),
+                order.getNotes(), items, cash ? group.getSubtotalAmount() : null,
+                group.getStatus(), Boolean.TRUE.equals(group.getIsHandoverLocked()));
     }
 
     @Transactional(readOnly = true)
@@ -218,18 +269,33 @@ public class FreshFulfilmentGroupService {
         FreshFulfilmentGroup group = groupRepository.findById(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("FreshFulfilmentGroup", groupId));
         if (principal != null) {
-            boolean isAdmin = principal.getAuthorities() != null && principal.getAuthorities().stream().anyMatch(a ->
-                    "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
-            boolean isBuyer = group.getOrder() != null && group.getOrder().getBuyer() != null
-                    && principal.getId() != null && principal.getId().equals(group.getOrder().getBuyer().getId());
-            boolean isVendor = principal.getAuthorities() != null && principal.getAuthorities().stream().anyMatch(a ->
-                    "ROLE_VENDOR".equals(a.getAuthority()));
-            boolean isRunner = principal.getAuthorities() != null && principal.getAuthorities().stream().anyMatch(a ->
-                    "ROLE_DELIVERY_PARTNER".equals(a.getAuthority()));
-            if (!isAdmin && !isBuyer && !isVendor && !isRunner) {
+            if (!canView(principal, group)) {
                 throw new AccessDeniedException("Access denied to fulfilment group " + groupId);
             }
         }
+        return toGroupDto(group, principal);
+    }
+
+    private boolean canView(UserPrincipal principal, FreshFulfilmentGroup group) {
+        return access.isAdminFor(principal, group.getOrder()) || access.isBuyer(principal, group.getOrder())
+                || access.isStaffOf(principal, group) || isRunner(principal);
+    }
+
+    private static boolean isRunner(UserPrincipal principal) {
+        return principal.getAuthorities() != null && principal.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_DELIVERY_PARTNER".equals(a.getAuthority()));
+    }
+
+    /** Vendors move their own deliveries along, but only the customer's code, or an admin, can mark one delivered. */
+    @Transactional
+    public FulfilmentGroupDto updateStatus(Long groupId, UpdateFulfilmentGroupStatusRequest req, UserPrincipal principal) {
+        FreshFulfilmentGroup group = groupRepository.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("FreshFulfilmentGroup", groupId));
+        access.requireCanManage(principal, group);
+        if (req.getStatus() == FulfilmentGroupStatus.DELIVERED && !access.isAdminFor(principal, group.getOrder())) {
+            throw new InvalidInputException("Enter the customer's handover code to mark this delivered.");
+        }
+        updateStatus(groupId, req);
         return toGroupDto(group, principal);
     }
 
@@ -261,19 +327,44 @@ public class FreshFulfilmentGroupService {
         }
 
         groupRepository.save(group);
+        if (req.getStatus() == FulfilmentGroupStatus.DELIVERED) {
+            settleOrder(group);
+        }
         log.info("Fulfilment group {} updated to status {}", group.getGroupReference(), req.getStatus());
         return toGroupDto(group);
     }
 
-    @Transactional
+    // Wrong codes must be counted even though the call fails.
+    @Transactional(noRollbackFor = {InvalidInputException.class, HandoverLockoutException.class})
+    public FulfilmentGroupDto verifyHandover(Long groupId, VerifyHandoverRequest req, UserPrincipal principal) {
+        FreshFulfilmentGroup group = groupRepository.findById(groupId)
+                .orElseThrow(() -> new ResourceNotFoundException("FreshFulfilmentGroup", groupId));
+        if (!canView(principal, group)) {
+            throw new AccessDeniedException("Access denied to fulfilment group " + groupId);
+        }
+        verifyHandover(groupId, req);
+        return toGroupDto(group, principal);
+    }
+
+    @Transactional(noRollbackFor = {InvalidInputException.class, HandoverLockoutException.class})
     public FulfilmentGroupDto verifyHandover(Long groupId, VerifyHandoverRequest req) {
         FreshFulfilmentGroup group = groupRepository.findById(groupId)
                 .orElseThrow(() -> new ResourceNotFoundException("FreshFulfilmentGroup", groupId));
 
-        if (Boolean.TRUE.equals(group.getIsHandoverLocked()) ||
-                (group.getFailedOtpAttempts() != null && group.getFailedOtpAttempts() >= 5)) {
-            throw new HandoverLockoutException(group.getGroupReference(),
-                    group.getFailedOtpAttempts() != null ? group.getFailedOtpAttempts() : 5, 5);
+        boolean locked = Boolean.TRUE.equals(group.getIsHandoverLocked())
+                || (group.getFailedOtpAttempts() != null && group.getFailedOtpAttempts() >= MAX_CODE_ATTEMPTS);
+        if (locked) {
+            Instant until = group.getHandoverLockedUntil();
+            Instant now = Instant.now();
+            if (until != null && now.isBefore(until)) {
+                long minutesLeft = Math.max(1, (java.time.Duration.between(now, until).toSeconds() + 59) / 60);
+                throw new HandoverLockoutException(group.getGroupReference(),
+                        group.getFailedOtpAttempts() != null ? group.getFailedOtpAttempts() : MAX_CODE_ATTEMPTS, MAX_CODE_ATTEMPTS, minutesLeft);
+            }
+            // The lock has run out (or is an old one with no end recorded): fresh tries, so the driver needs no admin.
+            group.setIsHandoverLocked(false);
+            group.setFailedOtpAttempts(0);
+            group.setHandoverLockedUntil(null);
         }
 
         if (group.getStatus() == FulfilmentGroupStatus.CANCELLED) {
@@ -285,24 +376,28 @@ public class FreshFulfilmentGroupService {
             return toGroupDto(group);
         }
 
+        // Customers are shown the order's code, which is not the same as the group's own.
         boolean otpMatches = req.getOtp() != null && !req.getOtp().isBlank()
-                && group.getHandoverOtp() != null && group.getHandoverOtp().trim().equals(req.getOtp().trim());
+                && (matches(group.getHandoverOtp(), req.getOtp())
+                || (group.getOrder() != null && matches(group.getOrder().getHandoverOtp(), req.getOtp())));
         boolean qrMatches = req.getQrCodeToken() != null && !req.getQrCodeToken().isBlank()
                 && group.getQrCodeToken() != null && group.getQrCodeToken().trim().equals(req.getQrCodeToken().trim());
 
         if (!otpMatches && !qrMatches) {
             int attempts = (group.getFailedOtpAttempts() != null ? group.getFailedOtpAttempts() : 0) + 1;
             group.setFailedOtpAttempts(attempts);
-            if (attempts >= 5) {
+            if (attempts >= MAX_CODE_ATTEMPTS) {
                 group.setIsHandoverLocked(true);
+                group.setHandoverLockedUntil(Instant.now().plus(CODE_LOCK));
                 groupRepository.save(group);
                 log.warn("Handover locked out for group {} after {} failed attempts", group.getGroupReference(), attempts);
-                throw new HandoverLockoutException(group.getGroupReference(), attempts, 5);
+                throw new HandoverLockoutException(group.getGroupReference(), attempts, MAX_CODE_ATTEMPTS, CODE_LOCK.toMinutes());
             }
             groupRepository.save(group);
-            throw new InvalidInputException("Invalid OTP or QR token for handover verification (attempt " + attempts + "/5)");
+            throw new InvalidInputException("Invalid OTP or QR token for handover verification (attempt " + attempts + "/" + MAX_CODE_ATTEMPTS + ")");
         }
 
+        group.setHandoverLockedUntil(null);
         group.setFailedOtpAttempts(0);
         group.setStatus(FulfilmentGroupStatus.DELIVERED);
         group.setDeliveredAt(Instant.now());
@@ -311,8 +406,22 @@ public class FreshFulfilmentGroupService {
         }
 
         groupRepository.save(group);
+        settleOrder(group);
         log.info("Fulfilment group {} successfully verified and DELIVERED via handover", group.getGroupReference());
         return toGroupDto(group);
+    }
+
+    /** The order is delivered (or partly) once its last delivery is. */
+    private void settleOrder(FreshFulfilmentGroup group) {
+        CommerceOrder order = group.getOrder();
+        if (order != null && order.getId() != null
+                && FreshOrderOutcome.settle(order, groupRepository.findByOrderId(order.getId()), CommerceOrderStatus.CANCELLED)) {
+            orderRepository.save(order);
+        }
+    }
+
+    private static boolean matches(String expected, String given) {
+        return expected != null && !expected.isBlank() && expected.trim().equals(given.trim());
     }
 
     private VendorProduct resolveVendorProduct(CommerceOrderItem item) {
@@ -338,11 +447,7 @@ public class FreshFulfilmentGroupService {
         if (principal == null) {
             canSeeOtp = true; // Fallback for unit tests and internal calls
         } else {
-            boolean isAdmin = principal.getAuthorities() != null && principal.getAuthorities().stream().anyMatch(a ->
-                    "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
-            boolean isBuyer = group.getOrder() != null && group.getOrder().getBuyer() != null
-                    && principal.getId() != null && principal.getId().equals(group.getOrder().getBuyer().getId());
-            canSeeOtp = isAdmin || isBuyer;
+            canSeeOtp = access.isAdminFor(principal, group.getOrder()) || access.isBuyer(principal, group.getOrder());
         }
 
         Long communityId = (group.getOrder() != null && group.getOrder().getCommunity() != null)

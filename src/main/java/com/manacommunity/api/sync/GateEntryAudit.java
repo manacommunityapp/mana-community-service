@@ -39,6 +39,10 @@ public class GateEntryAudit {
     @Column(name = "entity_id")
     private Long entityId;
 
+    /** CHECK_IN or CHECK_OUT. Null for school buses, and for entries recorded before this was kept. */
+    @Column(length = 20)
+    private String action;
+
     @Column(name = "pass_code", length = 100)
     private String passCode;
 
