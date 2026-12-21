@@ -217,12 +217,14 @@ class FreshArchitectureCompletionTest {
     @Test
     void failedDeliveryEnforcesCallsWaitAndPerishableImmediateRefund() {
         FreshDeliveryLifecycleService lifecycle = new FreshDeliveryLifecycleService(
-                orderRepository, groupRepository, fulfilmentItemRepository, attemptLogRepository, refundService);
+                orderRepository, groupRepository, fulfilmentItemRepository, attemptLogRepository, refundService,
+                new com.manacommunity.api.fresh.security.FreshFulfilmentAccess(
+                        mock(com.manacommunity.api.fresh.vendor.repository.FreshVendorStaffRepository.class)));
 
         Community comm = Community.builder().id(1L).build();
         AppUser buyer = AppUser.builder().id(9L).build();
         CommerceOrder order = CommerceOrder.builder().id(77L).buyer(buyer).community(comm)
-                .totalAmount(new BigDecimal("180.00")).status(CommerceOrderStatus.OUT_FOR_DELIVERY).build();
+                .totalAmount(new BigDecimal("180.00")).paymentStatus("PAID").status(CommerceOrderStatus.OUT_FOR_DELIVERY).build();
 
         assertThrows(IllegalStateException.class,
                 () -> lifecycle.markDeliveryFailed(77L, null, false, 1, 5, "No answer"));

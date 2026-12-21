@@ -8,7 +8,7 @@ import java.time.Instant;
 public class HsBookingPhoto {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(name = "booking_id", nullable = false) private Long bookingId;
-    @Column(nullable = false, columnDefinition = "hs_photo_stage") private String stage;
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) @Column(nullable = false, columnDefinition = "hs_photo_stage") private String stage;
     @Column(name = "photo_url", nullable = false, length = 1024) private String photoUrl;
     @Column(name = "uploaded_by", nullable = false) private Long uploadedBy;
     @Column(length = 500) private String caption;

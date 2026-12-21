@@ -2,6 +2,7 @@ package com.manacommunity.api.safety.controller;
 
 import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.safety.repository.SecurityIncidentRepository;
+import com.manacommunity.api.sync.GateTabletService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -31,6 +32,7 @@ public class GuardStatsController {
     private final VisitorPassRepository visitorRepo;
     private final SecurityIncidentRepository incidentRepo;
     private final LoggedInUserService loggedInUserService;
+    private final GateTabletService gateTabletService;
 
     @Autowired(required = false)
     private VisitorPassService visitorPassService;
@@ -96,12 +98,13 @@ public class GuardStatsController {
     public ResponseEntity<Map<String, Object>> checkInVisitor(
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, Object> body,
+            @RequestHeader(value = GateTabletService.DEVICE_HEADER, required = false) String gateDevice,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         verifyVisitorCommunity(principal, id);
         if (visitorPassService != null) {
             String gate = body != null && body.get("gate") != null ? body.get("gate").toString() : null;
-            visitorPassService.checkIn(id, gate, user.getFullName(), null);
+            visitorPassService.checkIn(id, gateTabletService.resolveGate(principal.getCommunityId(), gateDevice, gate), user.getFullName(), null);
         }
         return ResponseEntity.ok(Map.of("id", id, "status", "CHECKED_IN",
                 "checkedInAt", LocalDateTime.now().toString()));
@@ -111,12 +114,13 @@ public class GuardStatsController {
     public ResponseEntity<Map<String, Object>> checkOutVisitor(
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, Object> body,
+            @RequestHeader(value = GateTabletService.DEVICE_HEADER, required = false) String gateDevice,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         verifyVisitorCommunity(principal, id);
         if (visitorPassService != null) {
             String gate = body != null && body.get("gate") != null ? body.get("gate").toString() : null;
-            visitorPassService.checkOut(id, gate, user.getFullName());
+            visitorPassService.checkOut(id, gateTabletService.resolveGate(principal.getCommunityId(), gateDevice, gate), user.getFullName());
         }
         return ResponseEntity.ok(Map.of("id", id, "status", "CHECKED_OUT",
                 "checkedOutAt", LocalDateTime.now().toString()));

@@ -77,6 +77,9 @@ public class FreshPrecautionaryHardeningTest {
     @Mock private FreshFulfilmentItemRepository fulfilmentItemRepository;
     @Mock private VendorProductRepository vendorProductRepository;
     @Mock private FreshProductCatalogProfileRepository catalogProfileRepository;
+    @org.mockito.Spy private com.manacommunity.api.fresh.security.FreshFulfilmentAccess access =
+            new com.manacommunity.api.fresh.security.FreshFulfilmentAccess(
+                    org.mockito.Mockito.mock(com.manacommunity.api.fresh.vendor.repository.FreshVendorStaffRepository.class));
     @InjectMocks private FreshFulfilmentGroupService fulfilmentGroupService;
 
     // ── Recall Mocks ──

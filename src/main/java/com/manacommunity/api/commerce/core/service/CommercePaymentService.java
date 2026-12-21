@@ -193,7 +193,7 @@ public class CommercePaymentService {
             CommerceHandoverPass pass = CommerceHandoverPass.builder()
                     .order(order)
                     .passCode("PASS-" + orderNumber)
-                    .qrPayload("QR-MANA-" + orderNumber)
+                    .qrPayload(order.getQrToken() != null ? order.getQrToken() : HandoverQr.newToken())
                     .otp(order.getHandoverOtp())
                     .fulfillmentType(order.getFulfillmentType())
                     .pickupPoint(order.getDeliveryAddress() != null ? order.getDeliveryAddress() : "Clubhouse Main Desk")

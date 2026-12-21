@@ -67,6 +67,9 @@ public class PushTokenController {
         pushToken.setActive(true);
         pushToken.setUser(user);             // re-associate if token transferred (device swap)
         pushToken.setPlatform(request.getPlatform());
+        if (request.getApp() != null) {
+            pushToken.setApp(request.getApp());
+        }
 
         tokenRepo.save(pushToken);
         log.info("Push token registered: userId={} platform={}", user.getId(), request.getPlatform());

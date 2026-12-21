@@ -18,6 +18,11 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 public class GateOfflineDevice {
 
+    public static final String ACTIVE = "ACTIVE";
+    public static final String BLOCKED = "BLOCKED";
+    /** A new tablet waiting for an admin to approve it. */
+    public static final String PENDING = "PENDING";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -37,7 +42,7 @@ public class GateOfflineDevice {
 
     @Builder.Default
     @Column(nullable = false, length = 20)
-    private String status = "ACTIVE";
+    private String status = ACTIVE;
 
     @Builder.Default
     @Column(name = "last_seq", nullable = false)
@@ -53,4 +58,39 @@ public class GateOfflineDevice {
     @Builder.Default
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
+
+    /** Null until an admin assigns a gate; before that, gateName is only what the tablet reported. */
+    @Column(name = "gate_assigned_at")
+    private LocalDateTime gateAssignedAt;
+
+    @Column(name = "gate_assigned_by")
+    private Long gateAssignedBy;
+
+    /** When an admin last blocked or unblocked the tablet, and who did. */
+    @Column(name = "status_changed_at")
+    private LocalDateTime statusChangedAt;
+
+    @Column(name = "status_changed_by")
+    private Long statusChangedBy;
+
+    /** The guard who last used the tablet; signed out everywhere when the tablet is blocked. */
+    @Column(name = "last_user_id")
+    private Long lastUserId;
+
+    public boolean isActive() {
+        return ACTIVE.equalsIgnoreCase(status);
+    }
+
+    public boolean isPending() {
+        return PENDING.equalsIgnoreCase(status);
+    }
+
+    public void requireActive() {
+        if (isPending()) throw new GateTabletPendingException(deviceId);
+        if (!isActive()) throw new GateTabletBlockedException();
+    }
+
+    public boolean isGateAssigned() {
+        return gateAssignedAt != null;
+    }
 }

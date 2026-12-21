@@ -41,6 +41,11 @@ public class GatePhotoStore {
      * itself is returned, so a guest is never turned away because storage is down.
      */
     public String keep(String photo, Long guardUserId) {
+        return keepAs(photo, guardUserId, NAME_PREFIX, FOLDER);
+    }
+
+    /** As {@link #keep}, for photos from other modules. The prefix decides who may open the file later. */
+    public String keepAs(String photo, Long uploaderId, String namePrefix, String folder) {
         if (photo == null || !photo.startsWith("data:")) {
             return photo;
         }
@@ -65,10 +70,10 @@ public class GatePhotoStore {
         try {
             String id = UUID.randomUUID().toString();
             // A folder per photo, because external storage names files by the time to the millisecond.
-            return files.store(new Photo(NAME_PREFIX + id + "." + type, "image/" + type, bytes),
-                    guardUserId, FOLDER + "/" + id).url();
+            return files.store(new Photo(namePrefix + id + "." + type, "image/" + type, bytes),
+                    uploaderId, folder + "/" + id).url();
         } catch (RuntimeException e) {
-            log.warn("Could not store a gate photo; keeping it with the guest record: {}", e.getMessage());
+            log.warn("Could not store a photo; keeping it with its record: {}", e.getMessage());
             return photo;
         }
     }

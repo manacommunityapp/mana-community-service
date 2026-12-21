@@ -53,6 +53,9 @@ public class ModulePaymentConfirmationListener {
     private final com.manacommunity.api.payments.service.PayablePricing pricing;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.health.service.HealthAppointmentRefund healthRefunds;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.marketplace.repository.MarketOrderRepository marketOrderRepo;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -98,6 +101,11 @@ public class ModulePaymentConfirmationListener {
                         appt.setPaymentReferenceId(event.getGatewayPaymentId());
                         appt.setPaymentOrderId(order.getId());
                         appt.setPaymentStatus(PaymentStatus.PAID);
+                        if (appt.getStatus() == com.manacommunity.api.health.enums.HealthEnums.AppointmentStatus.CANCELLED) {
+                            // paid after it was cancelled: give the money straight back
+                            if (healthRefunds != null) healthRefunds.startIfPaid(appt);
+                            else log.warn("[ModuleConfirm] Health appointment {} was paid after cancelling; refund it by hand", appt.getId());
+                        }
                         healthAppointmentRepo.save(appt);
                         log.info("[ModuleConfirm] Health appointment {} marked PAID", order.getReferenceId());
                     });

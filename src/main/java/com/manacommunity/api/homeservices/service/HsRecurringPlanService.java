@@ -33,8 +33,9 @@ public class HsRecurringPlanService {
 
     @Transactional
     public HsRecurringPlan pause(Long planId) {
-        HsRecurringPlan p = planRepo.findById(planId).orElseThrow();
+        HsRecurringPlan p = planRepo.findById(planId).orElseThrow(() -> new IllegalArgumentException("Plan not found"));
         AccessRules.requireOwnerOrOffice(p.getUserId(), p.getCommunityId(), "Plan");
+        if (!"ACTIVE".equals(p.getStatus())) throw new IllegalStateException("Only an active plan can be paused.");
         p.setStatus("PAUSED");
         p.setUpdatedAt(Instant.now());
         return planRepo.save(p);
@@ -42,8 +43,9 @@ public class HsRecurringPlanService {
 
     @Transactional
     public HsRecurringPlan cancel(Long planId) {
-        HsRecurringPlan p = planRepo.findById(planId).orElseThrow();
+        HsRecurringPlan p = planRepo.findById(planId).orElseThrow(() -> new IllegalArgumentException("Plan not found"));
         AccessRules.requireOwnerOrOffice(p.getUserId(), p.getCommunityId(), "Plan");
+        if ("CANCELLED".equals(p.getStatus())) throw new IllegalStateException("This plan is already cancelled.");
         p.setStatus("CANCELLED");
         p.setUpdatedAt(Instant.now());
         return planRepo.save(p);

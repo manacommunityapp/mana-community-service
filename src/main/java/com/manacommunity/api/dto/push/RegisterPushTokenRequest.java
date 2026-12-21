@@ -18,4 +18,8 @@ public class RegisterPushTokenRequest {
     @NotBlank
     @Pattern(regexp = "ios|android", message = "platform must be 'ios' or 'android'")
     private String platform;
+
+    /** Which Mana app this is. Optional, for app versions that do not send it. */
+    @Pattern(regexp = "community|gate|partner|field|sports|education|healthpro", message = "Unknown app")
+    private String app;
 }

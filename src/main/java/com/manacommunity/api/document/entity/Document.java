@@ -26,6 +26,7 @@ public class Document {
     private String description;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(nullable = false, columnDefinition = "document_category")
     private DocumentCategory category;
 
@@ -39,10 +40,12 @@ public class Document {
     private Long ownerUserId;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(nullable = false, columnDefinition = "document_status")
     private DocumentStatus status = DocumentStatus.PENDING_SCAN;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(name = "access_level", nullable = false, columnDefinition = "doc_access_level")
     private DocAccessLevel accessLevel = DocAccessLevel.OWNER_ONLY;
 

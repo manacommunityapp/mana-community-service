@@ -3,6 +3,7 @@ package com.manacommunity.api.homeservice.model.entity;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceBookingType;
 import com.manacommunity.api.homeservice.model.enums.HomeServicePricingModel;
 import com.manacommunity.api.homeservice.model.enums.HomeServiceBookingStatus;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 import java.math.BigDecimal;
@@ -82,8 +83,25 @@ public class HomeServiceBookingEntity {
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 
+    /** The resident gives this to the technician when the work is done. Only ever shown to the resident. */
+    @JsonIgnore
     @Column(name = "completion_otp", length = 6)
     private String completionOtp;
+
+    /** Wrong PINs entered since the current one was issued. */
+    @JsonIgnore
+    @Column(name = "completion_attempts", nullable = false)
+    @Builder.Default
+    private int completionAttempts = 0;
+
+    @Column(name = "before_photo_url", columnDefinition = "TEXT")
+    private String beforePhotoUrl;
+
+    @Column(name = "after_photo_url", columnDefinition = "TEXT")
+    private String afterPhotoUrl;
+
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
 
     @Column(name = "created_at")
     @Builder.Default

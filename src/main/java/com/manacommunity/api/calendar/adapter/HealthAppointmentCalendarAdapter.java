@@ -14,6 +14,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class HealthAppointmentCalendarAdapter implements CalendarAdapter {
 
+    private static final ZoneOffset INDIA = ZoneOffset.ofHoursMinutes(5, 30);
+
     private final HealthAppointmentRepository appointmentRepository;
 
     @Override public EventSource getSource() { return EventSource.HEALTH_APPOINTMENT; }
@@ -25,12 +27,12 @@ public class HealthAppointmentCalendarAdapter implements CalendarAdapter {
                 .findByTenantIdAndBookedByUserIdOrderBySlotDateDescSlotStartTimeDesc(communityId, userId)
                 .stream()
                 .filter(a -> {
-                    Instant start = a.getSlotDate().atTime(a.getSlotStartTime()).toInstant(ZoneOffset.UTC);
+                    Instant start = a.getSlotDate().atTime(a.getSlotStartTime()).toInstant(INDIA);
                     return !start.isBefore(from) && start.isBefore(to);
                 })
                 .map(a -> {
-                    Instant start = a.getSlotDate().atTime(a.getSlotStartTime()).toInstant(ZoneOffset.UTC);
-                    Instant end = a.getSlotDate().atTime(a.getSlotEndTime()).toInstant(ZoneOffset.UTC);
+                    Instant start = a.getSlotDate().atTime(a.getSlotStartTime()).toInstant(INDIA);
+                    Instant end = a.getSlotDate().atTime(a.getSlotEndTime()).toInstant(INDIA);
                     String doctorLabel = a.getDoctor() != null ? "Dr. " + a.getDoctor().getProviderId() : "Doctor";
                     boolean cancelled = "CANCELLED".equalsIgnoreCase(a.getStatus() != null ? a.getStatus().name() : "");
                     return new CalendarEventDto(
