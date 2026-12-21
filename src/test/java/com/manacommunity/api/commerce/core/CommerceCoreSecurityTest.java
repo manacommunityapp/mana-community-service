@@ -199,4 +199,26 @@ class CommerceCoreSecurityTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Buyer cannot verify their own order handover");
     }
+
+    @Test
+    @DisplayName("The handover QR is random, only the buyer sees it, and the old order-number code no longer works")
+    void handoverQrCannotBeWorkedOut() {
+        String qr = com.manacommunity.api.commerce.core.service.HandoverQr.newToken();
+        assertThat(qr).startsWith("QR-").hasSize(35).doesNotContain("ORD-ABC12345")
+                .isNotEqualTo(com.manacommunity.api.commerce.core.service.HandoverQr.newToken());
+
+        CommerceOrder order = CommerceOrder.builder().id(999L).orderNumber("ORD-ABC12345").buyer(buyer).seller(seller)
+                .status(com.manacommunity.api.commerce.core.model.CommerceOrderStatus.READY_FOR_PICKUP)
+                .handoverOtp("654321").qrToken(qr).build();
+        when(orderRepository.findByOrderNumber("ORD-ABC12345")).thenReturn(Optional.of(order));
+        when(orderRepository.findByVendorIdOrderByCreatedAtDesc(String.valueOf(seller.getId()))).thenReturn(java.util.List.of(order));
+
+        assertThat(commerceCoreService.getOrderByNumber(buyer, "ORD-ABC12345").getQrToken()).isEqualTo(qr);
+        assertThat(commerceCoreService.getOrderByNumber(seller, "ORD-ABC12345").getQrToken()).isNull();
+        assertThat(commerceCoreService.getVendorOrders(seller, null).get(0).getQrToken()).isNull();
+
+        var guess = commerceCoreService.verifyHandover(seller, HandoverVerificationRequest.builder()
+                .orderNumber("ORD-ABC12345").tokenOrOtp("QR-MANA-ORD-ABC12345").build());
+        assertThat(guess.getVerified()).isFalse();
+    }
 }

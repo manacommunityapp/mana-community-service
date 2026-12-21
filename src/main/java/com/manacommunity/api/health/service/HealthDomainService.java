@@ -41,6 +41,9 @@ public class HealthDomainService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.notification.AppPush push;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HealthAppointmentRefund refunds;
+
     public HealthDomainService(
             HealthProviderRepository providerRepository,
             HealthDoctorRepository doctorRepository,
@@ -169,6 +172,11 @@ public class HealthDomainService {
         }
         if (appt.getStatus() != AppointmentStatus.REQUESTED && appt.getStatus() != AppointmentStatus.CONFIRMED) {
             throw new IllegalStateException("This appointment is already finished or cancelled.");
+        }
+        if (refunds != null) {
+            refunds.startIfPaid(appt); // before cancelling: a paid appointment is never cancelled without its refund
+        } else if (appt.getPaymentStatus() == com.manacommunity.api.booking.entity.enums.PaymentStatus.PAID) {
+            throw new IllegalStateException("Refunds are not available right now, so this paid appointment cannot be cancelled yet.");
         }
         appt.setStatus(AppointmentStatus.CANCELLED);
         appt.setCancellationReason(reason);

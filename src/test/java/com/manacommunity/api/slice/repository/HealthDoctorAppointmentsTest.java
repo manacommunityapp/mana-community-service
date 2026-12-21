@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("Doctors and their appointments")
-@Import({HealthDoctorService.class, HealthDomainService.class})
+@Import({HealthDoctorService.class, HealthDomainService.class, com.manacommunity.api.health.service.HealthAppointmentRefund.class})
 class HealthDoctorAppointmentsTest extends BaseRepositoryTest {
 
     @Autowired private HealthDoctorService service;
@@ -45,6 +45,7 @@ class HealthDoctorAppointmentsTest extends BaseRepositoryTest {
     @Autowired private HealthAppointmentRepository appointments;
     @Autowired private TestEntityManager em;
     @org.springframework.test.context.bean.override.mockito.MockitoBean private com.manacommunity.api.notification.AppPush push;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean private com.manacommunity.api.payments.service.UnifiedPaymentOrderService payments;
 
     private Long society;
     private Long otherSociety;
@@ -198,5 +199,51 @@ class HealthDoctorAppointmentsTest extends BaseRepositoryTest {
         assertThatThrownBy(() -> service.linkAccount(society, second, "9000000013")).isInstanceOf(IllegalStateException.class);
         assertThat(service.getDoctorsForAdmin(society)).hasSize(2);
         assertThat(service.getDoctorsForAdmin(otherSociety)).isEmpty();
+    }
+
+    private void paid(UUID appointment, long paymentOrderId) {
+        HealthAppointment row = appointments.findByAppointmentUuid(appointment).orElseThrow();
+        row.setPaymentStatus(com.manacommunity.api.booking.entity.enums.PaymentStatus.PAID);
+        row.setPaymentOrderId(paymentOrderId);
+        appointments.saveAndFlush(row);
+    }
+
+    private com.manacommunity.api.booking.entity.enums.PaymentStatus paymentOf(UUID appointment) {
+        return appointments.findByAppointmentUuid(appointment).orElseThrow().getPaymentStatus();
+    }
+
+    private static BigDecimal fee() {
+        return org.mockito.ArgumentMatchers.argThat(amount -> amount != null && amount.compareTo(new BigDecimal("500")) == 0);
+    }
+
+    @Test
+    @DisplayName("Cancelling a paid appointment starts its refund; an unpaid one refunds nothing; a refund that cannot start stops the cancel")
+    void refundsPaidCancellations() {
+        ready();
+        AppointmentDto byDoctor = service.book(society, resident, at(doctorId, nextSlot()));
+        paid(byDoctor.getAppointmentUuid(), 71L);
+        service.updateStatus(society, doctorLogin.getId(), byDoctor.getAppointmentUuid(), AppointmentStatus.CANCELLED, null);
+        org.mockito.Mockito.verify(payments).initiateRefund(org.mockito.ArgumentMatchers.eq(71L), fee());
+        assertThat(paymentOf(byDoctor.getAppointmentUuid())).isEqualTo(com.manacommunity.api.booking.entity.enums.PaymentStatus.REFUND_PENDING);
+
+        AppointmentDto byResident = service.book(society, resident, at(doctorId, nextSlot()));
+        paid(byResident.getAppointmentUuid(), 72L);
+        health.cancelAppointment(society, resident.getId(), false, byResident.getAppointmentUuid(), "Feeling better");
+        org.mockito.Mockito.verify(payments).initiateRefund(org.mockito.ArgumentMatchers.eq(72L), fee());
+        assertThat(paymentOf(byResident.getAppointmentUuid())).isEqualTo(com.manacommunity.api.booking.entity.enums.PaymentStatus.REFUND_PENDING);
+
+        AppointmentDto unpaid = service.book(society, resident, at(doctorId, nextSlot()));
+        health.cancelAppointment(society, resident.getId(), false, unpaid.getAppointmentUuid(), "Changed plans");
+        org.mockito.Mockito.verifyNoMoreInteractions(payments);
+
+        AppointmentDto stuck = service.book(society, resident, at(doctorId, nextSlot()));
+        paid(stuck.getAppointmentUuid(), 74L);
+        org.mockito.Mockito.when(payments.initiateRefund(org.mockito.ArgumentMatchers.eq(74L), org.mockito.ArgumentMatchers.any()))
+                .thenThrow(new IllegalStateException("Illegal payment transition"));
+        assertThatThrownBy(() -> health.cancelAppointment(society, resident.getId(), false, stuck.getAppointmentUuid(), "Changed plans"))
+                .isInstanceOf(IllegalStateException.class);
+        HealthAppointment kept = appointments.findByAppointmentUuid(stuck.getAppointmentUuid()).orElseThrow();
+        assertThat(kept.getStatus()).isEqualTo(AppointmentStatus.REQUESTED);
+        assertThat(kept.getPaymentStatus()).isEqualTo(com.manacommunity.api.booking.entity.enums.PaymentStatus.PAID);
     }
 }

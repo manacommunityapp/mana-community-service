@@ -63,6 +63,7 @@ public class HsBookingController {
                 p.getCommunityId(), p.getUserId(), category, date, start, end, flat, quoted));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')") // any booking, so admins only
     @PatchMapping("/{id}/status")
     public ResponseEntity<HsBooking> statusPatch(@PathVariable Long id,
             @RequestBody Map<String, String> body,
@@ -70,6 +71,7 @@ public class HsBookingController {
         return ResponseEntity.ok(bookingService.updateStatus(id, body.get("status")));
     }
 
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN')") // any booking, so admins only
     @PutMapping(value = "/{id}/status", params = "type=hs")
     public ResponseEntity<HsBooking> status(@PathVariable Long id,
             @RequestBody Map<String, String> body,
@@ -111,7 +113,7 @@ public class HsBookingController {
         if (slotPricingService == null) return ResponseEntity.notFound().build();
         String holdToken = body.get("holdToken").toString();
         String flat = body.getOrDefault("flatNumber", "A-101").toString();
-        String cat = body.getOrDefault("category", "APPLIANCE").toString();
+        String cat = body.getOrDefault("category", "APPLIANCE_REPAIR").toString();
         java.math.BigDecimal quoted = new java.math.BigDecimal(body.getOrDefault("quotedPrice", "499.00").toString());
         return ResponseEntity.ok(slotPricingService.confirmHeldSlotBooking(
                 slotId, holdToken, p.getCommunityId(), p.getUserId(), flat, cat, quoted, java.time.Instant.now()));

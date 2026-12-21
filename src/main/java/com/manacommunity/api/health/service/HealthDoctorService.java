@@ -51,6 +51,7 @@ public class HealthDoctorService {
     private final HealthPatientRepository patients;
     private final AppUserRepository users;
     private final com.manacommunity.api.notification.AppPush push;
+    private final HealthAppointmentRefund refunds;
 
     // ── Residents ─────────────────────────────────────────────────────────────
 
@@ -217,6 +218,7 @@ public class HealthDoctorService {
         appointment.setStatus(next);
         if (next == AppointmentStatus.CANCELLED) {
             appointment.setCancellationReason(reason == null || reason.isBlank() ? "Cancelled by the doctor" : reason.trim());
+            refunds.startIfPaid(appointment); // the resident paid for a visit that will not happen
         }
         if (next == AppointmentStatus.COMPLETED) {
             HealthProvider provider = appointment.getDoctor().getProvider();

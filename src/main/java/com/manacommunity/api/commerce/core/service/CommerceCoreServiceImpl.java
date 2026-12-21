@@ -179,7 +179,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                 .discountAmount(discount)
                 .totalAmount(totalAmount)
                 .handoverOtp(handoverOtp)
-                .qrToken("QR-MANA-" + orderNumber)
+                .qrToken(HandoverQr.newToken())
                 .items(orderItems)
                 .community(buyer.getCommunity())
                 .build();
@@ -223,6 +223,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         // Only buyer is entitled to see the handover OTP in clear text; sellers must scan QR or enter code at handover
         if (!isBuyer) {
             dto.setHandoverOtp(null);
+            dto.setQrToken(null); // the QR completes the handover too, so only the buyer holds it
         }
         return dto;
     }
@@ -234,6 +235,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderNumber));
         CommerceOrderDto dto = toDto(order);
         dto.setHandoverOtp(null); // Never leak OTP anonymously
+        dto.setQrToken(null);
         return dto;
     }
 
@@ -640,6 +642,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
     private CommerceOrderDto toDtoWithoutOtp(CommerceOrder order) {
         CommerceOrderDto dto = toDto(order);
         dto.setHandoverOtp(null);
+        dto.setQrToken(null);
         return dto;
     }
 

@@ -18,6 +18,7 @@ public class DeliveryBatchOrder {
     private String orderType;
     private String flatNumber;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(columnDefinition = "cold_chain_type")
     private ColdChainType coldChainType;
     private Instant deliveredAt;

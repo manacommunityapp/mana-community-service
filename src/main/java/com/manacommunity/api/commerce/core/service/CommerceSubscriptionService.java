@@ -221,7 +221,7 @@ public class CommerceSubscriptionService {
                 .deliveryAddress(sub.getDeliveryAddress())
                 .notes("Auto-generated from subscription " + sub.getSubscriptionCode())
                 .handoverOtp(otp)
-                .qrToken("QR-MANA-" + orderNumber)
+                .qrToken(com.manacommunity.api.commerce.core.service.HandoverQr.newToken())
                 .build();
 
         CommerceOrder savedOrder = orderRepository.save(order);

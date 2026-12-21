@@ -19,11 +19,13 @@ public class RecurringBasket {
     private Long vendorId;
     private String name;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(columnDefinition = "basket_frequency")
     private BasketFrequency frequency;
     private LocalDate nextOrderDate;
     private Long slotTemplateId;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) // stored as a Postgres enum
     @Column(columnDefinition = "basket_status")
     private BasketStatus status;
     private Instant createdAt;
