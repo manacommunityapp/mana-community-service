@@ -2,6 +2,7 @@ package com.manacommunity.api.guard.service;
 
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.guard.dto.CreateHandoverRequest;
 import com.manacommunity.api.guard.entity.HandoverItem;
 import com.manacommunity.api.guard.entity.ShiftHandover;
@@ -60,6 +61,12 @@ public class ShiftHandoverService {
     public ShiftHandover acknowledge(Long id, AppUser user, Set<Long> acknowledgedOpenItemIds) {
         ShiftHandover h = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("ShiftHandover", id));
+
+        Long callerCommunityId = user != null && user.getCommunity() != null ? user.getCommunity().getId() : null;
+        Long handoverCommunityId = h.getCommunity() != null ? h.getCommunity().getId() : null;
+        if (callerCommunityId == null || handoverCommunityId == null || !callerCommunityId.equals(handoverCommunityId)) {
+            throw new UnauthorizedActionException("acknowledge a handover outside your community");
+        }
 
         Set<Long> ackIds = acknowledgedOpenItemIds != null ? acknowledgedOpenItemIds : Set.of();
         List<HandoverItem> unresolved = h.getItems() == null ? List.of() : h.getItems().stream()
