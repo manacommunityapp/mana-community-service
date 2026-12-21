@@ -1,9 +1,9 @@
 package com.manacommunity.api.guard.controller;
 
 import com.manacommunity.api.guard.dto.CreateHandoverRequest;
+import com.manacommunity.api.guard.entity.HandoverItem;
 import com.manacommunity.api.guard.entity.ShiftHandover;
 import com.manacommunity.api.guard.service.ShiftHandoverService;
-import java.util.Set;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/guard/handovers")
@@ -23,30 +24,41 @@ public class ShiftHandoverController {
     private final LoggedInUserService loggedInUserService;
 
     @GetMapping("/today")
-    public ResponseEntity<List<ShiftHandover>> today(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getTodayHandovers(loggedInUserService.resolve(principal)));
+    public ResponseEntity<List<ShiftHandoverResponse>> today(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(service.getTodayHandovers(loggedInUserService.resolve(principal)).stream().map(this::toResponse).toList());
     }
 
     @GetMapping({"", "/history"})
-    public ResponseEntity<List<ShiftHandover>> history(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getHistory(loggedInUserService.resolve(principal)));
+    public ResponseEntity<List<ShiftHandoverResponse>> history(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(service.getHistory(loggedInUserService.resolve(principal)).stream().map(this::toResponse).toList());
     }
 
     @PostMapping
-    public ResponseEntity<ShiftHandover> create(@RequestBody CreateHandoverRequest req,
-                                                 @AuthenticationPrincipal UserPrincipal principal) {
+    public ResponseEntity<ShiftHandoverResponse> create(@RequestBody CreateHandoverRequest req,
+                                                         @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.status(HttpStatus.CREATED).body(service.create(req, user));
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(service.create(req, user)));
     }
 
     @RequestMapping(value = "/{id}/acknowledge", method = {RequestMethod.PATCH, RequestMethod.POST})
-    public ResponseEntity<ShiftHandover> acknowledge(@PathVariable Long id,
+    public ResponseEntity<ShiftHandoverResponse> acknowledge(@PathVariable Long id,
                                                       @RequestBody(required = false) AcknowledgeRequest request,
                                                       @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Set<Long> acknowledgedIds = request != null ? request.acknowledgedOpenItemIds() : Set.of();
-        return ResponseEntity.ok(service.acknowledge(id, user, acknowledgedIds));
+        return ResponseEntity.ok(toResponse(service.acknowledge(id, user, acknowledgedIds)));
     }
 
+    private ShiftHandoverResponse toResponse(ShiftHandover handover) {
+        List<HandoverItemResponse> items = handover.getItems() == null ? List.of() : handover.getItems().stream()
+                .map(item -> new HandoverItemResponse(item.getId(), item.getCategory(), item.getDescription(),
+                        item.getPriority(), Boolean.TRUE.equals(item.getResolvedBefore())))
+                .toList();
+        return new ShiftHandoverResponse(handover.getId(), handover.getShiftDate(), handover.getShiftDate(),
+                handover.getShiftType(), handover.getStatus(), handover.getNotes(), items);
+    }
+
+    public record HandoverItemResponse(Long id, String category, String description, String priority, boolean resolvedBefore) {}
+    public record ShiftHandoverResponse(Long id, java.time.LocalDate shiftDate, java.time.LocalDate date, String shiftType, String status, String notes, List<HandoverItemResponse> items) {}
     public record AcknowledgeRequest(Set<Long> acknowledgedOpenItemIds) {}
 }
