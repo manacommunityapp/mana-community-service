@@ -37,7 +37,8 @@ public class UserDataExportService {
     private final UserPrivacySettingsService privacySettingsService;
     private final PrivacyAuditService privacyAuditService;
 
-    @Transactional(readOnly = true)
+    /** Not read-only: the export itself is written to the privacy audit log. */
+    @Transactional
     public UserDataExportDto exportUserData(Long userId) {
         AppUser user = userRepo.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", userId));

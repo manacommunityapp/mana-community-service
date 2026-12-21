@@ -52,7 +52,7 @@ public class PrescriptionFollowupController {
         return ResponseEntity.ok(followupService.getPendingForCommunity(cid));
     }
 
-    @PreAuthorize(HealthRecordAccess.PATIENT_OR_OFFICE)
+    @PreAuthorize(HealthRecordAccess.PATIENT_CAREGIVER_OR_OFFICE)
     @GetMapping("/patient/{patientUserId}")
     public ResponseEntity<List<PrescriptionFollowup>> forPatient(
             @PathVariable Long patientUserId,

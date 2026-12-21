@@ -12,6 +12,11 @@ import com.manacommunity.platform.privacy.HealthDataAccessAspect;
 import com.manacommunity.platform.privacy.HealthDataAccessLogRepository;
 import com.manacommunity.platform.privacy.HealthDataAccessLogger;
 import com.manacommunity.platform.privacy.HealthDataAccessLogger.HealthDataAccessLog;
+import com.manacommunity.api.user.repository.AppUserRepository;
+import com.manacommunity.api.security.CommunityMembershipService;
+import com.manacommunity.api.healthcare.security.CaregiverAccess;
+import com.manacommunity.api.privacy.ConsentRecordRepository;
+import com.manacommunity.api.privacy.PrivacyNoticeMetadata;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,8 +38,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -51,7 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({HealthRecordAccessTest.Config.class, ReferralService.class, PrescriptionFollowupService.class,
         NoShowService.class, ProviderCredentialService.class, DiagnosticsSlaService.class,
         DoctorUtilizationService.class, CaregiverConsentService.class,
-        LoggedInUserService.class, HealthDataAccessAspect.class, HealthDataAccessLogger.class})
+        CaregiverAccess.class, LoggedInUserService.class, HealthDataAccessAspect.class, HealthDataAccessLogger.class})
 @AutoConfigureMockMvc(addFilters = false)
 class HealthRecordAccessTest extends BaseWebMvcTest {
 
@@ -74,6 +81,8 @@ class HealthRecordAccessTest extends BaseWebMvcTest {
     @MockitoBean private DoctorSlotUtilizationRepository utilization;
     @MockitoBean private CaregiverConsentRepository consents;
     @MockitoBean private HealthDataAccessLogRepository accessLog;
+    @MockitoBean private ConsentRecordRepository consentRecords;
+    @MockitoBean private PrivacyNoticeMetadata notice;
 
     private final AppointmentNoShow noShow = new AppointmentNoShow();
     private final ProviderCredential credential = new ProviderCredential();
@@ -93,6 +102,11 @@ class HealthRecordAccessTest extends BaseWebMvcTest {
         when(credentials.findById(1L)).thenReturn(Optional.of(credential));
         when(followups.findById(1L)).thenReturn(Optional.of(followup));
         when(consents.findById(1L)).thenReturn(Optional.of(consent));
+        AppUser caregiver = new AppUser();
+        caregiver.setId(CAREGIVER);
+        caregiver.setFullName("Asha Rao");
+        when(userRepository.findById(CAREGIVER)).thenReturn(Optional.of(caregiver));
+        when(communityMembershipService.getAuthorizedCommunityIds(caregiver)).thenReturn(Set.of(HERE));
         when(noShows.save(any())).thenAnswer(i -> i.getArgument(0));
         when(credentials.save(any())).thenAnswer(i -> i.getArgument(0));
         when(followups.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -180,7 +194,7 @@ class HealthRecordAccessTest extends BaseWebMvcTest {
         verify(consents, never()).save(any());
 
         // The mobile app leaves the patient out; and an id must not overwrite somebody's consent.
-        call("POST", "/api/healthcare/caregiver-consents", "{\"id\":1,\"caregiverUserId\":43}", as(PATIENT, "RESIDENT", HERE))
+        call("POST", "/api/healthcare/caregiver-consents", "{\"id\":1,\"caregiverUserId\":43,\"caregiverName\":\"asha rao \",\"relationship\":\"Sister\",\"consentScope\":\"VIEW_RECORDS\"}", as(PATIENT, "RESIDENT", HERE))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.patientUserId").value(42))
                 .andExpect(jsonPath("$.id").isEmpty());
@@ -224,6 +238,65 @@ class HealthRecordAccessTest extends BaseWebMvcTest {
         when(referrals.findByCommunityIdAndPatientUserId(anyLong(), anyLong())).thenReturn(List.of(referral(7L, 42L)));
         when(accessLog.saveAll(any())).thenThrow(new IllegalStateException("down"));
         call("GET", "/api/healthcare/referrals/patient/42", "", as(PATIENT, "RESIDENT", HERE)).andExpect(status().isOk());
+    }
+
+    private void caregiverHolds(String scope, LocalDate from, LocalDate until) {
+        consent.setConsentScope(scope);
+        consent.setValidFrom(from);
+        consent.setValidUntil(until);
+        when(consents.findByCommunityIdAndPatientUserIdAndCaregiverUserIdAndRevokedFalse(HERE, PATIENT, CAREGIVER))
+                .thenReturn(List.of(consent));
+    }
+
+    private int caregiverReads(String records) throws Exception {
+        return call("GET", "/api/healthcare/" + records + "/patient/42", "", as(CAREGIVER, "RESIDENT", HERE))
+                .andReturn().getResponse().getStatus();
+    }
+
+    @Test
+    void aCaregiverSeesWhatTheConsentCovers() throws Exception {
+        assertThat(caregiverReads("referrals")).isEqualTo(403);
+
+        caregiverHolds("BOOK_APPOINTMENTS, VIEW_RECORDS", LocalDate.now(), LocalDate.now());
+        assertThat(List.of(caregiverReads("referrals"), caregiverReads("followups"), caregiverReads("diagnostics")))
+                .containsOnly(200);
+        // Nothing else: not another patient, not the community's list, and no changes.
+        call("GET", "/api/healthcare/referrals/patient/99", "", as(CAREGIVER, "RESIDENT", HERE)).andExpect(status().isForbidden());
+        call("GET", "/api/healthcare/referrals", "", as(CAREGIVER, "RESIDENT", HERE)).andExpect(status().isForbidden());
+        call("PUT", "/api/healthcare/followups/1/complete", "{}", as(CAREGIVER, "RESIDENT", HERE)).andExpect(status().isNotFound());
+
+        caregiverHolds("RECEIVE_REPORTS", LocalDate.now(), null);
+        assertThat(caregiverReads("diagnostics")).isEqualTo(200);
+        assertThat(caregiverReads("referrals")).isEqualTo(403);
+
+        caregiverHolds("BOOK_APPOINTMENTS", LocalDate.now(), null);
+        assertThat(caregiverReads("diagnostics")).isEqualTo(403);
+    }
+
+    @Test
+    void aConsentCountsOnlyBetweenItsDates() throws Exception {
+        caregiverHolds("VIEW_RECORDS", LocalDate.now().plusDays(1), null);
+        assertThat(caregiverReads("referrals")).isEqualTo(403);
+        caregiverHolds("VIEW_RECORDS", LocalDate.now().minusDays(9), LocalDate.now().minusDays(1));
+        assertThat(caregiverReads("referrals")).isEqualTo(403);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"43,Asha Roa", "99,Asha Rao", "42,Asha Rao", "43,"})
+    void aMistypedCaregiverIsRefused(long caregiverId, String name) throws Exception {
+        String body = "{\"caregiverUserId\":" + caregiverId + ",\"caregiverName\":" + (name == null ? "null" : "\"" + name + "\"")
+                + ",\"relationship\":\"Sister\",\"consentScope\":\"VIEW_RECORDS\"}";
+        call("POST", "/api/healthcare/caregiver-consents", body, as(PATIENT, "RESIDENT", HERE)).andExpect(status().isBadRequest());
+        verify(consents, never()).save(any());
+    }
+
+    @Test
+    void aNewConsentReplacesTheOldOne() throws Exception {
+        caregiverHolds("VIEW_RECORDS", LocalDate.now(), null);
+        call("POST", "/api/healthcare/caregiver-consents",
+                "{\"caregiverUserId\":43,\"caregiverName\":\"Asha Rao\",\"relationship\":\"Sister\",\"consentScope\":\"RECEIVE_REPORTS\"}",
+                as(PATIENT, "RESIDENT", HERE)).andExpect(status().isCreated());
+        assertThat(consent.getRevoked()).isTrue();
     }
 
     private static Referral referral(long id, long patient) {
