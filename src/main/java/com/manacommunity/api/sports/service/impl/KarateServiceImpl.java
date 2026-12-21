@@ -8,7 +8,7 @@ import com.manacommunity.api.sports.model.*;
 import com.manacommunity.api.sports.repository.*;
 import com.manacommunity.api.sports.service.KarateService;
 import com.manacommunity.api.user.model.AppUser;
-import com.manacommunity.api.user.repository.AppUserRepository;
+import org.springframework.security.access.AccessDeniedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class KarateServiceImpl implements KarateService {
 
     private final KarateBeltRepository beltRepo;
@@ -28,7 +29,6 @@ public class KarateServiceImpl implements KarateService {
     private final KarateEnrollmentRepository enrollmentRepo;
     private final KarateExamRepository examRepo;
     private final KarateExamResultRepository examResultRepo;
-    private final AppUserRepository userRepo;
 
     // ── Belts ────────────────────────────────────────────────────────────────
 
@@ -42,7 +42,7 @@ public class KarateServiceImpl implements KarateService {
     @Override
     @Transactional
     public KarateProgram createProgram(KarateProgramRequest req, AppUser admin) {
-        Community community = admin.getCommunity();
+        Community community = requireCommunity(admin);
 
         KarateProgram.KarateProgramBuilder builder = KarateProgram.builder()
                 .name(req.getName())
@@ -67,16 +67,14 @@ public class KarateServiceImpl implements KarateService {
 
     @Override
     public List<KarateProgram> listPrograms(AppUser user) {
-        return programRepo.findByCommunityIdOrderByCreatedAtDesc(user.getCommunity().getId());
+        return programRepo.findByCommunityIdOrderByCreatedAtDesc(requireCommunity(user).getId());
     }
 
     @Override
     public KarateProgram getProgram(Long id, AppUser user) {
         KarateProgram p = programRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Karate program not found: " + id));
-        if (!p.getCommunity().getId().equals(user.getCommunity().getId())) {
-            throw new ResourceNotFoundException("Karate program not found: " + id);
-        }
+        requireProgramCommunity(p, user);
         return p;
     }
 
@@ -85,8 +83,7 @@ public class KarateServiceImpl implements KarateService {
     @Override
     @Transactional
     public KarateBatch createBatch(Long programId, KarateBatchRequest req, AppUser admin) {
-        KarateProgram program = programRepo.findById(programId)
-                .orElseThrow(() -> new ResourceNotFoundException("Karate program not found: " + programId));
+        KarateProgram program = getProgram(programId, admin);
 
         KarateBatch batch = KarateBatch.builder()
                 .program(program)
@@ -105,14 +102,14 @@ public class KarateServiceImpl implements KarateService {
 
     @Override
     public List<KarateBatch> listBatches(Long programId, AppUser user) {
+        getProgram(programId, user);
         return batchRepo.findByProgramIdOrderByStartDateAsc(programId);
     }
 
     @Override
     @Transactional
     public KarateBatch updateBatchStatus(Long batchId, String status, AppUser admin) {
-        KarateBatch batch = batchRepo.findById(batchId)
-                .orElseThrow(() -> new ResourceNotFoundException("Karate batch not found: " + batchId));
+        KarateBatch batch = scopedBatch(batchId, admin);
         batch.setStatus(status);
         log.info("Updating karate batch id={} status={}", batchId, status);
         return batchRepo.save(batch);
@@ -123,8 +120,7 @@ public class KarateServiceImpl implements KarateService {
     @Override
     @Transactional
     public KarateEnrollment enroll(Long batchId, KarateEnrollRequest req, AppUser user) {
-        KarateBatch batch = batchRepo.findById(batchId)
-                .orElseThrow(() -> new ResourceNotFoundException("Karate batch not found: " + batchId));
+        KarateBatch batch = scopedBatch(batchId, user);
 
         if (!"ACTIVE".equals(batch.getStatus()) && !"UPCOMING".equals(batch.getStatus())) {
             throw new InvalidInputException("Enrollment is only open for ACTIVE or UPCOMING batches");
@@ -155,8 +151,7 @@ public class KarateServiceImpl implements KarateService {
 
     @Override
     public KarateAttendanceResponse getAttendance(Long batchId, AppUser admin) {
-        KarateBatch batch = batchRepo.findById(batchId)
-                .orElseThrow(() -> new ResourceNotFoundException("Karate batch not found: " + batchId));
+        KarateBatch batch = scopedBatch(batchId, admin);
 
         List<KarateEnrollment> enrollments = enrollmentRepo.findByBatchIdOrderByEnrolledAtAsc(batchId);
 
@@ -185,8 +180,7 @@ public class KarateServiceImpl implements KarateService {
     @Override
     @Transactional
     public KarateExam createExam(Long batchId, KarateExamRequest req, AppUser admin) {
-        KarateBatch batch = batchRepo.findById(batchId)
-                .orElseThrow(() -> new ResourceNotFoundException("Karate batch not found: " + batchId));
+        KarateBatch batch = scopedBatch(batchId, admin);
         KarateBelt targetBelt = beltRepo.findById(req.getTargetBeltId())
                 .orElseThrow(() -> new ResourceNotFoundException("Belt not found: " + req.getTargetBeltId()));
 
@@ -204,16 +198,17 @@ public class KarateServiceImpl implements KarateService {
 
     @Override
     public List<KarateExam> listExams(Long batchId, AppUser user) {
+        scopedBatch(batchId, user);
         return examRepo.findByBatchIdOrderByExamDateAsc(batchId);
     }
 
     @Override
     @Transactional
     public KarateExamResult recordResult(Long examId, KarateExamResultRequest req, AppUser admin) {
-        KarateExam exam = examRepo.findById(examId)
-                .orElseThrow(() -> new ResourceNotFoundException("Karate exam not found: " + examId));
-        AppUser student = userRepo.findById(req.getUserId())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + req.getUserId()));
+        KarateExam exam = scopedExam(examId, admin);
+        KarateEnrollment enrollment = enrollmentRepo.findByBatchIdAndUserId(exam.getBatch().getId(), req.getUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("Student is not enrolled in this batch"));
+        AppUser student = enrollment.getUser();
 
         // Idempotent: update if result already exists
         KarateExamResult result = examResultRepo.findByExamIdAndUserId(examId, req.getUserId())
@@ -228,11 +223,8 @@ public class KarateServiceImpl implements KarateService {
         if (award) {
             result.setAwardedBelt(exam.getTargetBelt());
             // Update the enrollment's current belt
-            enrollmentRepo.findByBatchIdAndUserId(exam.getBatch().getId(), student.getId())
-                    .ifPresent(enrollment -> {
-                        enrollment.setCurrentBelt(exam.getTargetBelt());
-                        enrollmentRepo.save(enrollment);
-                    });
+            enrollment.setCurrentBelt(exam.getTargetBelt());
+            enrollmentRepo.save(enrollment);
         }
 
         log.info("Recording karate exam result userId={} examId={} result={}", req.getUserId(), examId, req.getResult());
@@ -241,6 +233,36 @@ public class KarateServiceImpl implements KarateService {
 
     @Override
     public List<KarateExamResult> listResults(Long examId, AppUser admin) {
+        scopedExam(examId, admin);
         return examResultRepo.findByExamIdOrderByRecordedAtAsc(examId);
+    }
+
+    private Community requireCommunity(AppUser user) {
+        if (user == null || user.getCommunity() == null || user.getCommunity().getId() == null) {
+            throw new AccessDeniedException("Select a community to access karate programs");
+        }
+        return user.getCommunity();
+    }
+
+    private void requireProgramCommunity(KarateProgram program, AppUser user) {
+        Long communityId = requireCommunity(user).getId();
+        if (program == null || program.getCommunity() == null
+                || !communityId.equals(program.getCommunity().getId())) {
+            throw new ResourceNotFoundException("Karate program not found");
+        }
+    }
+
+    private KarateBatch scopedBatch(Long batchId, AppUser user) {
+        KarateBatch batch = batchRepo.findById(batchId)
+                .orElseThrow(() -> new ResourceNotFoundException("Karate batch not found: " + batchId));
+        requireProgramCommunity(batch.getProgram(), user);
+        return batch;
+    }
+
+    private KarateExam scopedExam(Long examId, AppUser user) {
+        KarateExam exam = examRepo.findById(examId)
+                .orElseThrow(() -> new ResourceNotFoundException("Karate exam not found: " + examId));
+        requireProgramCommunity(exam.getBatch().getProgram(), user);
+        return exam;
     }
 }
