@@ -31,7 +31,7 @@ public class FreshFulfilmentController {
     }
 
     @GetMapping("/orders/{orderId}/groups")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'RESIDENT')")
+    @PreAuthorize("isAuthenticated()") // the service checks it is the buyer's, their vendor's or their society's
     public ResponseEntity<List<FulfilmentGroupDto>> getGroupsByOrder(
             @PathVariable Long orderId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -39,7 +39,7 @@ public class FreshFulfilmentController {
     }
 
     @GetMapping("/groups/{groupId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'DELIVERY_PARTNER', 'RESIDENT')")
+    @PreAuthorize("isAuthenticated()") // the service checks it is the buyer's, their vendor's or their society's
     public ResponseEntity<FulfilmentGroupDto> getGroupById(
             @PathVariable Long groupId,
             @AuthenticationPrincipal UserPrincipal principal) {
