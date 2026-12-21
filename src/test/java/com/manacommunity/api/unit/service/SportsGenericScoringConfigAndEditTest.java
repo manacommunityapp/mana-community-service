@@ -349,4 +349,211 @@ class SportsGenericScoringConfigAndEditTest {
         assertThat(resp.eventType()).isEqualTo("UNDO_PERIOD");
         assertThat(resp.periodNumber()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("replacePeriodScores recalculates winner & advances bracket when editing a completed match")
+    void replacePeriodScoresRecalculatesCompletedMatchWinner() {
+        SportsGenericScoringService svc = buildScoringService();
+
+        SportsMeta badminton = SportsMeta.builder().id(3L).name("Badminton").build();
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder().id(58L).sport(badminton).build();
+        SportsAuctionTeam teamA = SportsAuctionTeam.builder().id(937L).teamName("Player A").build();
+        SportsAuctionTeam teamB = SportsAuctionTeam.builder().id(938L).teamName("Player B").build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1205L)
+                .config(cfg)
+                .status(MatchStatus.COMPLETED)
+                .teamA(teamA)
+                .teamB(teamB)
+                .winner(teamA)
+                .winnerName("Player A")
+                .winnerSide("A")
+                .version(7L)
+                .build();
+
+        SportsMatchPeriodScore oldSet1 = SportsMatchPeriodScore.builder()
+                .id(10L).match(match).periodNumber(1).periodLabel("Set 1").scoreTeamA(21).scoreTeamB(15).build();
+        SportsMatchPeriodScore oldSet2 = SportsMatchPeriodScore.builder()
+                .id(11L).match(match).periodNumber(2).periodLabel("Set 2").scoreTeamA(21).scoreTeamB(18).build();
+
+        SportsMatchPeriodScore newSet1 = SportsMatchPeriodScore.builder()
+                .id(10L).match(match).periodNumber(1).periodLabel("Set 1").scoreTeamA(15).scoreTeamB(21).build();
+        SportsMatchPeriodScore newSet2 = SportsMatchPeriodScore.builder()
+                .id(11L).match(match).periodNumber(2).periodLabel("Set 2").scoreTeamA(14).scoreTeamB(21).build();
+
+        when(matchRepo.findById(1205L)).thenReturn(Optional.of(match));
+        when(scoringConfigRepo.findByConfigId(58L)).thenReturn(Optional.empty());
+        when(periodScoreRepo.findByMatchIdOrderByPeriodNumber(1205L))
+                .thenReturn(List.of(oldSet1, oldSet2))
+                .thenReturn(List.of(newSet1, newSet2))
+                .thenReturn(List.of(newSet1, newSet2))
+                .thenReturn(List.of(newSet1, newSet2));
+        when(periodScoreRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        svc.replacePeriodScores(1205L, List.of(
+                Map.of("periodNumber", 1, "scoreA", 15, "scoreB", 21),
+                Map.of("periodNumber", 2, "scoreA", 14, "scoreB", 21)
+        ));
+
+        verify(bracketGenerator).applyResult(argThat(req ->
+                req.matchId().equals(1205L)
+                        && Long.valueOf(938L).equals(req.winnerTeamId())
+                        && "B".equals(req.winnerSide())
+        ));
+        assertThat(match.getWinner()).isEqualTo(teamB);
+        assertThat(match.getWinnerSide()).isEqualTo("B");
+    }
+
+    @Test
+    @DisplayName("replacePeriodScores reopens completed set match when edited sets no longer meet win condition")
+    void replacePeriodScoresReopensCompletedMatchWhenNoLongerWon() {
+        SportsGenericScoringService svc = buildScoringService();
+
+        SportsMeta badminton = SportsMeta.builder().id(3L).name("Badminton").build();
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder().id(58L).sport(badminton).build();
+        SportsAuctionTeam teamA = SportsAuctionTeam.builder().id(937L).teamName("Player A").build();
+        SportsAuctionTeam teamB = SportsAuctionTeam.builder().id(938L).teamName("Player B").build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1206L)
+                .config(cfg)
+                .status(MatchStatus.COMPLETED)
+                .teamA(teamA)
+                .teamB(teamB)
+                .winner(teamA)
+                .winnerSide("A")
+                .build();
+
+        SportsMatchPeriodScore oldSet1 = SportsMatchPeriodScore.builder()
+                .id(12L).match(match).periodNumber(1).periodLabel("Set 1").scoreTeamA(21).scoreTeamB(15).build();
+        SportsMatchPeriodScore oldSet2 = SportsMatchPeriodScore.builder()
+                .id(13L).match(match).periodNumber(2).periodLabel("Set 2").scoreTeamA(21).scoreTeamB(18).build();
+
+        SportsMatchPeriodScore editedSet1 = SportsMatchPeriodScore.builder()
+                .id(12L).match(match).periodNumber(1).periodLabel("Set 1").scoreTeamA(21).scoreTeamB(15).build();
+        SportsMatchPeriodScore editedSet2 = SportsMatchPeriodScore.builder()
+                .id(13L).match(match).periodNumber(2).periodLabel("Set 2").scoreTeamA(18).scoreTeamB(18).build();
+
+        when(matchRepo.findById(1206L)).thenReturn(Optional.of(match));
+        when(scoringConfigRepo.findByConfigId(58L)).thenReturn(Optional.empty());
+        when(periodScoreRepo.findByMatchIdOrderByPeriodNumber(1206L))
+                .thenReturn(List.of(oldSet1, oldSet2))
+                .thenReturn(List.of(editedSet1, editedSet2))
+                .thenReturn(List.of(editedSet1, editedSet2))
+                .thenReturn(List.of(editedSet1, editedSet2));
+        when(periodScoreRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        svc.replacePeriodScores(1206L, List.of(
+                Map.of("periodNumber", 1, "scoreA", 21, "scoreB", 15),
+                Map.of("periodNumber", 2, "scoreA", 18, "scoreB", 18)
+        ));
+
+        verify(bracketGenerator).revertResult(match);
+        verify(bracketGenerator, never()).applyResult(any());
+    }
+
+    @Test
+    @DisplayName("reopenMatch reverts completed generic match and records REOPEN_MATCH correction")
+    void reopenMatchRevertsCompletedGenericMatch() {
+        SportsGenericScoringService svc = buildScoringService();
+
+        SportsMeta badminton = SportsMeta.builder().id(3L).name("Badminton").build();
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder().id(58L).sport(badminton).build();
+        SportsAuctionTeam teamA = SportsAuctionTeam.builder().id(937L).teamName("Player A").build();
+        SportsAuctionTeam teamB = SportsAuctionTeam.builder().id(938L).teamName("Player B").build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1207L)
+                .config(cfg)
+                .status(MatchStatus.COMPLETED)
+                .teamA(teamA)
+                .teamB(teamB)
+                .winner(teamA)
+                .winnerSide("A")
+                .version(2L)
+                .build();
+
+        when(matchRepo.findById(1207L)).thenReturn(Optional.of(match));
+        when(scoringConfigRepo.findByConfigId(58L)).thenReturn(Optional.empty());
+        when(periodScoreRepo.findByMatchIdOrderByPeriodNumber(1207L)).thenReturn(List.of());
+        when(eventRepo.findByMatchIdAndIsUndoneFalseOrderByCreatedAt(1207L)).thenReturn(List.of());
+        doAnswer(inv -> {
+            match.setStatus(MatchStatus.LIVE);
+            match.setWinner(null);
+            return null;
+        }).when(bracketGenerator).revertResult(match);
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var state = svc.reopenMatch(1207L, null, null, null);
+
+        verify(bracketGenerator).revertResult(match);
+        verify(correctionRepo).save(argThat(c -> "REOPEN_MATCH".equals(c.getCorrectionType())));
+        assertThat(state.status()).isEqualTo("LIVE");
+    }
+
+    @Test
+    @DisplayName("revertResult allows reopening when downstream LIVE match still holds placeholder slot")
+    void revertResultAllowsReopenWhenLiveNextMatchStillHoldsPlaceholder() {
+        SportsBracketGenerator gen = new SportsBracketGenerator(
+                configRepo, groupRepo, matchRepo, standingRepo, teamRepo,
+                seedingService, timeSlotAllocator, courtAllocator, auditService, tournamentRepo
+        );
+
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder()
+                .id(58L)
+                .tournamentType(TournamentType.KNOCKOUT_SINGLE)
+                .build();
+        SportsAuctionTeam teamA = SportsAuctionTeam.builder().id(937L).teamName("Player A").build();
+        SportsAuctionTeam teamB = SportsAuctionTeam.builder().id(938L).teamName("Satyanarayana Y").build();
+        SportsAuctionTeam qf3Placeholder = SportsAuctionTeam.builder().id(961L).teamName("Quarter Final 3 (Winner)").build();
+
+        SportsTournamentMatch nextSfMatch = SportsTournamentMatch.builder()
+                .id(1203L)
+                .config(cfg)
+                .round(MatchRound.SEMI_FINAL)
+                .matchNumber(14)
+                .status(MatchStatus.LIVE)
+                .teamA(qf3Placeholder)
+                .winnerFeedFromMatchA(1200L)
+                .placeholderTeamA("Quarter Final 3 (Winner)")
+                .build();
+
+        SportsTournamentMatch qfMatch = SportsTournamentMatch.builder()
+                .id(1200L)
+                .config(cfg)
+                .round(MatchRound.QUARTER_FINAL)
+                .matchNumber(11)
+                .status(MatchStatus.COMPLETED)
+                .teamA(teamA)
+                .teamB(teamB)
+                .winner(teamB)
+                .winnerName("Satyanarayana Y")
+                .winnerSide("B")
+                .winnerAdvancesToMatchId(1203L)
+                .build();
+
+        when(matchRepo.findById(1203L)).thenReturn(Optional.of(nextSfMatch));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        gen.revertResult(qfMatch);
+
+        assertThat(qfMatch.getStatus()).isEqualTo(MatchStatus.LIVE);
+        assertThat(qfMatch.getWinner()).isNull();
+        assertThat(nextSfMatch.getTeamA()).isNull();
+    }
+
+    @Test
+    @DisplayName("validateVersionAndLease permits null token when requireActiveLease is false and previous lease expired")
+    void concurrencySupportAllowsNullTokenAfterHistoricalLeaseExpires() {
+        SportsScorerConcurrencySupport support = new SportsScorerConcurrencySupport(matchRepo, authService);
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1208L)
+                .version(5L)
+                .scorerUserId(99L)
+                .scorerFencingToken(3L)
+                .scorerLeaseExpiresAt(java.time.LocalDateTime.now().minusMinutes(10))
+                .build();
+
+        support.validateVersionAndLease(match, 99L, 5L, null, false);
+    }
 }

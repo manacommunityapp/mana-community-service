@@ -51,6 +51,8 @@ class SportsFeedServiceTest {
     private SportsEventRepository eventRepo;
     @Mock
     private SportsTournamentSchedulerService schedulerService;
+    @Mock
+    private com.manacommunity.api.repository.PostRepository postRepo;
 
     @InjectMocks
     private SportsFeedService feedService;
@@ -344,5 +346,46 @@ class SportsFeedServiceTest {
         assertThat(fullMatches)
                 .extracting(SportsFeedMatchResponse::roundName)
                 .containsExactly("GROUP_STAGE", "QUARTER_FINAL", "SEMI_FINAL", "FINAL");
+    }
+
+    @Test
+    void testPublishMatchResultPost_updatesExistingPostWhenAlreadyPublished() {
+        SportsTournamentConfig cfg = SportsTournamentConfig.builder()
+                .id(77L)
+                .createdBy(adminUser)
+                .community(testCommunity)
+                .build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(901L)
+                .config(cfg)
+                .status(MatchStatus.COMPLETED)
+                .feedResultPostId(555L)
+                .matchSummary("Royals chased 96 in 9.4 overs")
+                .build();
+        com.manacommunity.api.model.Post existingPost = com.manacommunity.api.model.Post.builder()
+                .id(555L)
+                .title("Old title")
+                .content("Old stale score")
+                .build();
+
+        SportsMatchResponse r = new SportsMatchResponse(
+                901L, "FINAL", 15, 0,
+                1L, "Titans", 2L, "Royals",
+                "#111", "#222", "2026-12-21T18:00:00",
+                null, null, null, null,
+                "COMPLETED", "95/4 (10.0 ov)", "96/3 (9.4 ov)", "Royals", null,
+                false, null, null, null, null, null, null
+        );
+        when(matchRepo.findById(901L)).thenReturn(Optional.of(match));
+        when(postRepo.findById(555L)).thenReturn(Optional.of(existingPost));
+        when(schedulerService.toMatchResponse(match)).thenReturn(r);
+        when(postRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        Long postId = feedService.publishMatchResultPost(901L, adminCtx);
+
+        assertThat(postId).isEqualTo(555L);
+        assertThat(existingPost.getContent()).contains("Titans 95/4 (10.0 ov)").contains("Royals 96/3 (9.4 ov)").contains("Winner: Royals");
+        verify(postRepo).save(existingPost);
     }
 }

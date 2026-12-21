@@ -63,7 +63,8 @@ public class SportsScorerConcurrencySupport {
         }
 
         long activeToken = match.getScorerFencingToken() != null ? match.getScorerFencingToken() : 0L;
-        if ((leaseActive || activeToken > 0L)
+        if ((requireActiveLease || leaseActive)
+                && (leaseActive || activeToken > 0L)
                 && (fencingToken == null || !Objects.equals(fencingToken, activeToken))) {
             throw new OptimisticLockingFailureException(
                     "Missing or stale scorer fencing token: submitted " + fencingToken + ", active " + activeToken);
