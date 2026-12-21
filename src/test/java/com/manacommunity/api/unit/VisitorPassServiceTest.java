@@ -564,4 +564,17 @@ class VisitorPassServiceTest {
         assertThat(service.verifyPassCodeOrOtpOrPhone(otp, 1L).getPassCode()).isEqualTo("MANA-2222");
         verify(repo, never()).findByOtpHash(any());
     }
+
+    @Test
+    @DisplayName("A guard can turn away an approved visitor at the gate (DENIED), unlike a resident's late rejection")
+    void denyPass_fromApproved_isAllowed() {
+        VisitorPass approved = VisitorPass.builder().id(310L).visitorName("Invited Guest")
+                .status(PassStatus.APPROVED).resident(resident).community(community).build();
+        when(repo.findById(310L)).thenReturn(Optional.of(approved));
+        when(repo.compareAndSwapStatus(eq(310L), eq(PassStatus.APPROVED), eq(PassStatus.DENIED), any())).thenReturn(1);
+
+        assertThat(service.denyPass(310L, "Guard A").getStatus()).isEqualTo("DENIED");
+        assertThatThrownBy(() -> service.rejectPass(310L, "Co-Resident"))
+                .isInstanceOf(com.manacommunity.api.exception.InvalidStateTransitionException.class);
+    }
 }

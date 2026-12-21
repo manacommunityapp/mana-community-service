@@ -148,7 +148,8 @@ public class GateOfflineSecurityService {
                         && (vp.getOtpExpiresAt() == null || vp.getOtpExpiresAt().isAfter(LocalDateTime.now()))) {
                     otpCodes.add(OfflineOtpDto.builder().entityId(vp.getId()).otpHash(vp.getOtpHash()).build());
                 }
-            } else if (vp.getStatus() == VisitorPass.PassStatus.REJECTED || vp.getStatus() == VisitorPass.PassStatus.CANCELLED) {
+            } else if (vp.getStatus() == VisitorPass.PassStatus.REJECTED || vp.getStatus() == VisitorPass.PassStatus.CANCELLED
+                    || vp.getStatus() == VisitorPass.PassStatus.DENIED) {
                 if (vp.getPassCode() != null) revokedCodes.add(vp.getPassCode());
             }
         }
@@ -348,6 +349,7 @@ public class GateOfflineSecurityService {
                             offlineOverride = true;
                             conflictReason = "CONCURRENT_DUPLICATE_GATE_CHECKIN";
                         } else if (pass.getStatus() == VisitorPass.PassStatus.REJECTED
+                                || pass.getStatus() == VisitorPass.PassStatus.DENIED
                                 || pass.getStatus() == VisitorPass.PassStatus.CANCELLED
                                 || pass.getStatus() == VisitorPass.PassStatus.EXPIRED) {
                             status = SyncStatus.CONFLICT_ANOMALY_LOGGED;

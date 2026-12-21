@@ -391,6 +391,14 @@ public class VisitorPassService {
     private static final Set<VisitorPass.PassStatus> REJECT_ALLOWED_SOURCES =
             Set.of(VisitorPass.PassStatus.PENDING, VisitorPass.PassStatus.EXPECTED);
 
+    /**
+     * Turning a visitor away at the gate also works once they are approved: the guard sees the
+     * person. Rejecting stays a resident's answer to a waiting visitor, so a late answer cannot
+     * overturn a co-resident's approval.
+     */
+    private static final Set<VisitorPass.PassStatus> DENY_ALLOWED_SOURCES =
+            Set.of(VisitorPass.PassStatus.PENDING, VisitorPass.PassStatus.EXPECTED, VisitorPass.PassStatus.APPROVED);
+
     @Transactional
     public VisitorPassResponse approvePass(Long id, AppUser resident) {
         String actor = "Resident (" + (resident != null ? resident.getFullName() : "User") + ")";
@@ -469,7 +477,7 @@ public class VisitorPassService {
         String actor = performer != null ? performer : "System";
         return transitionPassStatusAtomically(
                 id,
-                REJECT_ALLOWED_SOURCES,
+                DENY_ALLOWED_SOURCES,
                 VisitorPass.PassStatus.DENIED,
                 "DENIED",
                 actor,
@@ -507,7 +515,10 @@ public class VisitorPassService {
                     targetStatus.name());
         }
 
-        pass.setStatus(targetStatus);
+        // The status update clears the session, so read the pass again rather than use the detached one,
+        // whose resident and community could no longer be loaded for the reply.
+        pass = repo.findById(id).orElseThrow(() -> new IllegalArgumentException("Pass not found: " + id));
+        pass.setStatus(targetStatus); // already saved; keeps the reply right whatever was read
         writeAudit(pass.getId(), pass.getVisitorName(), auditAction, actor, auditNote);
         VisitorPassResponse response = toResponse(pass);
         broadcastPassDecision(pass, response, actor);
