@@ -146,6 +146,11 @@ public class ResourceBookingService {
             String recurringPattern,
             Long parentBookingId
     ) {
+        Long callerCommunityId = community != null ? community.getId() : null;
+        Long resourceCommunityId = resource.getCommunity() != null ? resource.getCommunity().getId() : null;
+        if (callerCommunityId == null || resourceCommunityId == null || !callerCommunityId.equals(resourceCommunityId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Resource is outside the caller community");
+        }
         if (resource.getStatus() != ResourceStatus.ACTIVE) {
             throw new IllegalStateException("Resource is not available for booking. Current status: " + resource.getStatus());
         }

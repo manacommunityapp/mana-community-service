@@ -625,6 +625,11 @@ public class EventService {
         EventCommunity event = eventRepo.findById(eventId)
                 .orElseThrow(() -> new ResourceNotFoundException("Event", eventId));
 
+        Long userCommunityId = user != null && user.getCommunity() != null ? user.getCommunity().getId() : null;
+        Long eventCommunityId = event.getCommunity() != null ? event.getCommunity().getId() : null;
+        if (userCommunityId == null || eventCommunityId == null || !userCommunityId.equals(eventCommunityId)) {
+            throw new UnauthorizedActionException("register for an event outside your community");
+        }
         if (event.getStatus() == EventCommunity.EventStatus.CANCELLED) {
             throw new ManaCommunityException("Cannot register for a cancelled event",
                     HttpStatus.CONFLICT, "EVENT_CANCELLED");
