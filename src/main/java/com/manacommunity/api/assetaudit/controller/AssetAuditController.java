@@ -151,8 +151,8 @@ public class AssetAuditController {
 
     @PostMapping("/housekeeping/escalate")
     public ResponseEntity<?> runEscalation(@AuthenticationPrincipal UserPrincipal principal) {
-        ErpTenantGuard.requireCommunityId(principal);
-        return ResponseEntity.ok(housekeepingService.checkAndEscalate());
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.ok(housekeepingService.checkAndEscalate(communityId));
     }
 
     @GetMapping("/housekeeping/checklist/{locationType}")

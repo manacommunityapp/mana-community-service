@@ -13,13 +13,17 @@ public interface HousekeepingTaskRepository extends JpaRepository<HousekeepingTa
 
     Optional<HousekeepingTask> findByQrCode(String qrCode);
 
+    Optional<HousekeepingTask> findByQrCodeAndCommunityId(String qrCode, Long communityId);
+
+    List<HousekeepingTask> findByCommunityId(Long communityId);
+
     List<HousekeepingTask> findByAssignedStaffId(String staffId);
 
-    @Query("SELECT t FROM HousekeepingTask t WHERE t.status IN ('REPORTED_DIRTY', 'ESCALATED') ORDER BY t.priority DESC, t.residentReportedAt ASC")
-    List<HousekeepingTask> findPendingUrgentTasks();
+    @Query("SELECT t FROM HousekeepingTask t WHERE t.communityId = :communityId AND t.status IN ('REPORTED_DIRTY', 'ESCALATED') ORDER BY t.priority DESC, t.residentReportedAt ASC")
+    List<HousekeepingTask> findPendingUrgentTasks(Long communityId);
 
-    @Query("SELECT t FROM HousekeepingTask t WHERE t.escalated = true AND t.status != 'COMPLETED' ORDER BY t.escalationLevel DESC")
-    List<HousekeepingTask> findActiveEscalations();
+    @Query("SELECT t FROM HousekeepingTask t WHERE t.communityId = :communityId AND t.escalated = true AND t.status != 'COMPLETED' ORDER BY t.escalationLevel DESC")
+    List<HousekeepingTask> findActiveEscalations(Long communityId);
 
     List<HousekeepingTask> findByTowerNameAndStatus(String towerName, HousekeepingTask.TaskStatus status);
 
