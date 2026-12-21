@@ -44,6 +44,7 @@ class HealthDoctorAppointmentsTest extends BaseRepositoryTest {
     @Autowired private HealthDomainService health;
     @Autowired private HealthAppointmentRepository appointments;
     @Autowired private TestEntityManager em;
+    @org.springframework.test.context.bean.override.mockito.MockitoBean private com.manacommunity.api.notification.AppPush push;
 
     private Long society;
     private Long otherSociety;
@@ -121,6 +122,8 @@ class HealthDoctorAppointmentsTest extends BaseRepositoryTest {
         assertThat(booked.getConsultationFee()).isEqualByComparingTo("500");
         assertThat(booked.getDoctorName()).isEqualTo("Dr. Rao");
         assertThat(booked.getPatientName()).isEqualTo("resident");
+        org.mockito.Mockito.verify(push).send(org.mockito.ArgumentMatchers.eq(doctorLogin.getId()), org.mockito.ArgumentMatchers.eq("healthpro"),
+                org.mockito.ArgumentMatchers.eq("New appointment request"), org.mockito.ArgumentMatchers.startsWith("resident, "), org.mockito.ArgumentMatchers.any());
         assertThat(nextSlot()).isNotEqualTo(slot);
         assertThatThrownBy(() -> service.book(society, neighbour, at(doctorId, slot))).isInstanceOf(IllegalStateException.class);
 
@@ -164,6 +167,9 @@ class HealthDoctorAppointmentsTest extends BaseRepositoryTest {
                 .isInstanceOf(IllegalStateException.class);
         assertThat(service.updateStatus(society, doctorLogin.getId(), id, AppointmentStatus.CONFIRMED, null).getStatus())
                 .isEqualTo(AppointmentStatus.CONFIRMED);
+        org.mockito.Mockito.verify(push).send(org.mockito.ArgumentMatchers.eq(resident.getId()), org.mockito.ArgumentMatchers.eq("community"),
+                org.mockito.ArgumentMatchers.eq("Appointment confirmed"), org.mockito.ArgumentMatchers.startsWith("Dr. Rao, "),
+                org.mockito.ArgumentMatchers.eq(java.util.Map.of("type", "HEALTH_APPOINTMENT", "appointmentId", id.toString())));
         assertThatThrownBy(() -> service.updateStatus(society, doctorLogin.getId(), id, AppointmentStatus.COMPLETED, null))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("not started");
 

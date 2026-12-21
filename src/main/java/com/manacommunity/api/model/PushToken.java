@@ -56,6 +56,10 @@ public class PushToken {
     @Builder.Default
     private boolean active = true;
 
+    /** Which Mana app registered it, such as "healthpro". Null for tokens from before apps were told apart. */
+    @Column(length = 20)
+    private String app;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

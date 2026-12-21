@@ -19,11 +19,13 @@ public class OrderRefund {
     private String orderType;
     private Long userId;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.NAMED_ENUM) // a Postgres enum, not text
     @Column(columnDefinition = "refund_trigger", name = "trigger_type")
     private RefundTrigger triggerType;
     private BigDecimal amount;
     private String itemDetails;
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.NAMED_ENUM)
     @Column(columnDefinition = "refund_status")
     private RefundStatus status;
     private boolean autoApproved;

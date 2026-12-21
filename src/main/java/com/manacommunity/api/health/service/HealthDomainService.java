@@ -37,6 +37,10 @@ public class HealthDomainService {
     private final HealthEmergencyCallbackRepository emergencyCallbackRepository;
     private final HealthIpdAdmissionRepository ipdAdmissionRepository;
 
+    /** Optional so the many hand-built test instances keep working. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.notification.AppPush push;
+
     public HealthDomainService(
             HealthProviderRepository providerRepository,
             HealthDoctorRepository doctorRepository,
@@ -169,6 +173,10 @@ public class HealthDomainService {
         appt.setStatus(AppointmentStatus.CANCELLED);
         appt.setCancellationReason(reason);
         appointmentRepository.save(appt);
+        if (push != null && appt.getDoctor() != null) {
+            push.send(appt.getDoctor().getAppUserId(), "healthpro", "Appointment cancelled",
+                    appt.getPatientName() + ", " + HealthDoctorService.when(appt), Map.of("type", "HEALTH_APPOINTMENT_REQUEST"));
+        }
     }
 
     static AppointmentDto mapToAppointmentDto(HealthAppointment a) {

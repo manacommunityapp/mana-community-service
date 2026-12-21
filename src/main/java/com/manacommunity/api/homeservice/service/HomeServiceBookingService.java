@@ -37,6 +37,7 @@ public class HomeServiceBookingService {
     private final WorkerFlatAssignmentRepository assignmentRepository;
     private final HomeServiceWorkerRepository workerRepository;
     private final GatePhotoStore photoStore;
+    private final com.manacommunity.api.notification.AppPush push;
 
     /** After this many wrong PINs the resident has to issue a new one, so a PIN cannot be guessed. */
     static final int MAX_PIN_ATTEMPTS = 5;
@@ -114,7 +115,37 @@ public class HomeServiceBookingService {
                 .updatedAt(LocalDateTime.now())
                 .build();
 
-        return bookingRepository.save(booking);
+        HomeServiceBookingEntity saved = bookingRepository.save(booking);
+        if (worker.getUserId() != null) {
+            push.send(Long.valueOf(worker.getUserId()), "field", "New home service job",
+                    describe(saved), Map.of("type", "HOME_SERVICE_JOB", "bookingId", saved.getId()));
+        }
+        return saved;
+    }
+
+    private static String describe(HomeServiceBookingEntity booking) {
+        String what = booking.getCategoryId() == null ? "Visit" : booking.getCategoryId().charAt(0) + booking.getCategoryId().substring(1).toLowerCase().replace('_', ' ');
+        return what + " on " + booking.getStartDate() + " at " + booking.getStartTime() + (booking.getFlatNumber() == null ? "" : ", flat " + booking.getFlatNumber());
+    }
+
+    /** Tells the other side what changed. */
+    private void announce(HomeServiceBookingEntity booking) {
+        String change = switch (booking.getStatus()) {
+            case CONFIRMED -> "accepted";
+            case IN_PROGRESS -> "started";
+            case COMPLETED -> "completed";
+            case CANCELLED_BY_WORKER, REJECTED -> "cancelled by the technician";
+            default -> null;
+        };
+        if (change != null && booking.getResidentUserId() != null) {
+            push.send(Long.valueOf(booking.getResidentUserId()), "community", "Home service " + change, describe(booking),
+                    Map.of("type", "HOME_SERVICE_BOOKING", "bookingId", booking.getId()));
+        }
+        if (booking.getStatus() == HomeServiceBookingStatus.CANCELLED_BY_RESIDENT) {
+            workerRepository.findById(booking.getWorkerId()).map(HomeServiceWorkerEntity::getUserId).ifPresent(user ->
+                    push.send(Long.valueOf(user), "field", "Job cancelled by the resident", describe(booking),
+                            Map.of("type", "HOME_SERVICE_JOB", "bookingId", booking.getId())));
+        }
     }
 
     @Transactional
@@ -149,7 +180,9 @@ public class HomeServiceBookingService {
             assignmentRepository.save(assignment);
         }
 
-        return bookingRepository.save(booking);
+        HomeServiceBookingEntity saved = bookingRepository.save(booking);
+        announce(saved);
+        return saved;
     }
 
     // The wrong attempt must be saved even though the call fails.
@@ -213,7 +246,9 @@ public class HomeServiceBookingService {
         booking.setStatus(HomeServiceBookingStatus.COMPLETED);
         booking.setUpdatedAt(LocalDateTime.now());
         booking.setCompletedAt(booking.getUpdatedAt());
-        return bookingRepository.save(booking);
+        HomeServiceBookingEntity saved = bookingRepository.save(booking);
+        announce(saved);
+        return saved;
     }
 
     /** Only pictures sent with the request count as proof; a link could point to anything. */

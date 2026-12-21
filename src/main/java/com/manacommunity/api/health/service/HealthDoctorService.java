@@ -50,6 +50,7 @@ public class HealthDoctorService {
     private final HealthAppointmentRepository appointments;
     private final HealthPatientRepository patients;
     private final AppUserRepository users;
+    private final com.manacommunity.api.notification.AppPush push;
 
     // ── Residents ─────────────────────────────────────────────────────────────
 
@@ -76,7 +77,7 @@ public class HealthDoctorService {
                 .findFirst().orElseThrow(() -> new IllegalStateException("That time is no longer free. Choose another."));
         HealthPatient patient = patientFor(communityId, user, request.getPatientId());
 
-        return HealthDomainService.mapToAppointmentDto(appointments.save(HealthAppointment.builder()
+        HealthAppointment saved = appointments.save(HealthAppointment.builder()
                 .tenantId(communityId).bookedByUserId(user.getId())
                 .doctorId(doctor.getId()).doctor(doctor)
                 .patientId(patient.getPatientUuid()).patientName(patient.getFullName())
@@ -84,7 +85,14 @@ public class HealthDoctorService {
                 .mode(mode).consultationFee(doctor.getConsultationFee())
                 .status(AppointmentStatus.REQUESTED)
                 .symptomsSummary(request.getSymptomsSummary())
-                .build()));
+                .build());
+        push.send(doctor.getAppUserId(), "healthpro", "New appointment request",
+                patient.getFullName() + ", " + when(saved), Map.of("type", "HEALTH_APPOINTMENT_REQUEST"));
+        return HealthDomainService.mapToAppointmentDto(saved);
+    }
+
+    static String when(HealthAppointment appointment) {
+        return appointment.getSlotDate() + " at " + appointment.getSlotStartTime();
     }
 
     private HealthPatient patientFor(Long communityId, AppUser user, UUID patientId) {
@@ -214,7 +222,18 @@ public class HealthDoctorService {
             HealthProvider provider = appointment.getDoctor().getProvider();
             provider.setCommunityConsultationsCount(provider.getCommunityConsultationsCount() + 1);
         }
-        return HealthDomainService.mapToAppointmentDto(appointments.save(appointment));
+        HealthAppointment saved = appointments.save(appointment);
+        String change = switch (next) {
+            case CONFIRMED -> "confirmed";
+            case CANCELLED -> "cancelled";
+            default -> null; // the patient was there
+        };
+        if (change != null) {
+            push.send(saved.getBookedByUserId(), "community", "Appointment " + change,
+                    appointment.getDoctor().getProvider().getName() + ", " + when(saved),
+                    Map.of("type", "HEALTH_APPOINTMENT", "appointmentId", saved.getAppointmentUuid().toString()));
+        }
+        return HealthDomainService.mapToAppointmentDto(saved);
     }
 
     // ── Society admins ────────────────────────────────────────────────────────

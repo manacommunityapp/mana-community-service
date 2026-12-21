@@ -1,5 +1,7 @@
 package com.manacommunity.api.homeservice;
 
+import java.util.Map;
+import com.manacommunity.api.notification.AppPush;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -52,7 +54,8 @@ class HomeServiceJobsTest {
     private final HomeServiceWorkerRepository workers = mock(HomeServiceWorkerRepository.class);
     private final WorkerFlatAssignmentRepository assignments = mock(WorkerFlatAssignmentRepository.class);
     private final GatePhotoStore photos = mock(GatePhotoStore.class);
-    private final HomeServiceBookingService service = new HomeServiceBookingService(bookings, assignments, workers, photos);
+    private final AppPush push = mock(AppPush.class);
+    private final HomeServiceBookingService service = new HomeServiceBookingService(bookings, assignments, workers, photos, push);
 
     private final HomeServiceWorkerEntity worker = HomeServiceWorkerEntity.builder().id("w1").communityId(SOCIETY)
             .userId(TECHNICIAN).displayName("Raju").primaryPhone("9000000020")
@@ -119,6 +122,7 @@ class HomeServiceJobsTest {
         assertThat(booking.getStatus()).isEqualTo(COMPLETED);
         assertThat(booking.getAfterPhotoUrl()).isEqualTo("/api/files/1");
         assertThat(booking.getCompletedAt()).isNotNull();
+        verify(push).send(eq(10L), eq("community"), eq("Home service completed"), argThat(text -> !text.contains(PIN)), any());
         verify(photos, times(2)).keepAs(PHOTO, 20L, HomeServiceBookingService.PHOTO_PREFIX, "home-service-photos");
     }
 
@@ -173,6 +177,8 @@ class HomeServiceJobsTest {
         assertThatThrownBy(() -> service.updateBookingStatus("b1", CANCELLED_BY_RESIDENT, null, SOCIETY, RESIDENT, false)).isInstanceOf(IllegalStateException.class);
         booking.setStatus(CONFIRMED);
         assertThat(service.updateBookingStatus("b1", CANCELLED_BY_RESIDENT, null, SOCIETY, RESIDENT, false).getStatus()).isEqualTo(CANCELLED_BY_RESIDENT);
+        verify(push).send(eq(20L), eq("field"), eq("Job cancelled by the resident"), contains("Plumbing on"), eq(Map.of("type", "HOME_SERVICE_JOB", "bookingId", "b1")));
+        verify(push, never()).send(eq(10L), any(), any(), any(), any());
     }
 
     @Test
@@ -193,6 +199,7 @@ class HomeServiceJobsTest {
         HomeServiceBookingEntity saved = service.createBooking(request);
         assertThat(saved.getStartDate()).isEqualTo(day);
         assertThat(saved.getStatus()).isEqualTo(REQUESTED);
+        verify(push).send(eq(20L), eq("field"), eq("New home service job"), eq("Plumbing on " + day + " at 15:00, flat A-101"), any());
         verify(bookings).findConflictingBookings("w1", day, day, LocalTime.of(15, 0), LocalTime.of(19, 0));
 
         request.setStartDate(LocalDate.now().minusDays(1));
