@@ -1,5 +1,6 @@
 package com.manacommunity.api.fresh.dispatch.service;
 
+import com.manacommunity.api.fresh.fulfilment.service.FreshOrderOutcome;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.fresh.security.FreshFulfilmentAccess;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -154,9 +155,17 @@ public class FreshDeliveryLifecycleService {
         if (FINISHED.contains(order.getStatus()) || (group != null && group.getStatus() == FulfilmentGroupStatus.DELIVERED)) {
             throw new IllegalStateException("This order is already " + order.getStatus().name().toLowerCase().replace('_', ' ') + ".");
         }
-
-        order.setStatus(CommerceOrderStatus.DELIVERY_FAILED);
-        orderRepository.save(order);
+        if (group != null && (group.getStatus() == FulfilmentGroupStatus.CANCELLED
+                || attemptLogRepository.findByOrderIdOrderByCreatedAtDesc(orderId).stream().anyMatch(a -> isOpenFailure(a, group)))) {
+            throw new IllegalStateException("This delivery has already been reported as failed.");
+        }
+        List<FreshFulfilmentGroup> groups = groupRepository.findByOrderId(orderId);
+        // Other vendors may still deliver their part of the order.
+        boolean onlyDelivery = group == null || groups.stream().allMatch(g -> g.getId().equals(group.getId()));
+        if (onlyDelivery) {
+            order.setStatus(CommerceOrderStatus.DELIVERY_FAILED);
+            orderRepository.save(order);
+        }
 
         Instant now = Instant.now();
         boolean immediateRefund = isPerishable;
@@ -167,7 +176,7 @@ public class FreshDeliveryLifecycleService {
                 .callAttempts(callAttempts)
                 .doorWaitMinutes(doorWaitMinutes)
                 .status(immediateRefund
-                        ? FreshDeliveryAttemptLog.AttemptStatus.REFUNDED
+                        ? (FreshOrderOutcome.isPaid(order) ? FreshDeliveryAttemptLog.AttemptStatus.REFUNDED : FreshDeliveryAttemptLog.AttemptStatus.DELIVERY_FAILED)
                         : FreshDeliveryAttemptLog.AttemptStatus.RETRY_SCHEDULED)
                 .failureReason(reason)
                 .failedAt(now)
@@ -176,14 +185,42 @@ public class FreshDeliveryLifecycleService {
                 .build();
 
         if (immediateRefund) {
-            refundService.initiateRefund(
-                    order.getCommunity().getId(), order.getId(), "FRESH",
-                    order.getBuyer().getId(), OrderRefund.RefundTrigger.CANCELLED_BY_VENDOR,
-                    order.getTotalAmount(), "Perishable single-attempt failed delivery immediate refund: " + reason);
-            order.setStatus(CommerceOrderStatus.REFUNDED);
-            orderRepository.save(order);
+            payBack(order, group, groups, OrderRefund.RefundTrigger.CANCELLED_BY_VENDOR,
+                    "Perishable single-attempt failed delivery immediate refund: " + reason);
         }
         return attemptLogRepository.save(logEntry);
+    }
+
+    private static boolean isOpenFailure(FreshDeliveryAttemptLog attempt, FreshFulfilmentGroup group) {
+        return attempt.getFulfilmentGroup() != null && group.getId().equals(attempt.getFulfilmentGroup().getId())
+                && (attempt.getStatus() == FreshDeliveryAttemptLog.AttemptStatus.RETRY_SCHEDULED
+                || attempt.getStatus() == FreshDeliveryAttemptLog.AttemptStatus.REFUNDED);
+    }
+
+    /**
+     * Gives up on a failed delivery: cancels it, pays back what was paid for it, and settles the order
+     * once its other deliveries are done. Cash on delivery has nothing to pay back.
+     */
+    private void payBack(CommerceOrder order, FreshFulfilmentGroup group, List<FreshFulfilmentGroup> groups,
+                         OrderRefund.RefundTrigger trigger, String why) {
+        BigDecimal amount = FreshOrderOutcome.refundFor(order, group, groups);
+        if (amount.signum() > 0) {
+            refundService.initiateRefund(order.getCommunity().getId(), order.getId(), "FRESH",
+                    order.getBuyer().getId(), trigger, amount, why);
+        }
+        if (group == null) {
+            groups.forEach(g -> { if (g.getStatus() != FulfilmentGroupStatus.DELIVERED) g.setStatus(FulfilmentGroupStatus.CANCELLED); });
+        } else {
+            group.setStatus(FulfilmentGroupStatus.CANCELLED);
+        }
+        groupRepository.saveAll(groups.isEmpty() || group == null ? groups : List.of(group));
+        CommerceOrderStatus nothingArrived = FreshOrderOutcome.isPaid(order) ? CommerceOrderStatus.REFUNDED : CommerceOrderStatus.CANCELLED;
+        if (groups.isEmpty()) {
+            order.setStatus(nothingArrived);
+        } else {
+            FreshOrderOutcome.settle(order, groups, nothingArrived);
+        }
+        orderRepository.save(order);
     }
 
     /**
@@ -199,15 +236,17 @@ public class FreshDeliveryLifecycleService {
         for (FreshDeliveryAttemptLog entry : overdue) {
             if (Boolean.TRUE.equals(entry.getAutoRefundTriggered())) continue;
             CommerceOrder order = entry.getOrder();
-            refundService.initiateRefund(
-                    order.getCommunity().getId(), order.getId(), "FRESH",
-                    order.getBuyer().getId(), OrderRefund.RefundTrigger.LATE_DELIVERY,
-                    order.getTotalAmount(), "Auto-refund after 24h unresolved failed delivery");
-            entry.setStatus(FreshDeliveryAttemptLog.AttemptStatus.REFUNDED);
+            FreshFulfilmentGroup group = entry.getFulfilmentGroup();
             entry.setAutoRefundTriggered(true);
+            if (group != null && group.getStatus() == FulfilmentGroupStatus.DELIVERED) {
+                entry.setStatus(FreshDeliveryAttemptLog.AttemptStatus.DELIVERED); // the retry worked
+                attemptLogRepository.save(entry);
+                continue;
+            }
+            payBack(order, group, groupRepository.findByOrderId(order.getId()), OrderRefund.RefundTrigger.LATE_DELIVERY,
+                    "Auto-refund after 24h unresolved failed delivery");
+            entry.setStatus(FreshDeliveryAttemptLog.AttemptStatus.REFUNDED);
             attemptLogRepository.save(entry);
-            order.setStatus(CommerceOrderStatus.REFUNDED);
-            orderRepository.save(order);
             count++;
         }
         return count;

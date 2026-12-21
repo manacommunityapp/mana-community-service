@@ -46,6 +46,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @DisplayName("Who may see and finish a Fresh delivery")
@@ -83,9 +84,9 @@ class FreshDeliveryOwnershipTest {
     void setUp() {
         order = CommerceOrder.builder().id(50L).orderNumber("ORD-1").buyer(AppUser.builder().id(3L).fullName("Asha").build())
                 .community(Community.builder().id(1L).build()).handoverOtp("111222").deliveryAddress("Tower B - 204")
-                .estimatedDeliveryDate(TODAY).totalAmount(BigDecimal.TEN).status(CommerceOrderStatus.CONFIRMED).build();
+                .estimatedDeliveryDate(TODAY).totalAmount(BigDecimal.TEN).paymentStatus("PAID").status(CommerceOrderStatus.CONFIRMED).build();
         group = FreshFulfilmentGroup.builder().id(7L).groupReference("G1").order(order).vendor(dairy).handoverOtp("333444")
-                .qrCodeToken("QR-1").status(FulfilmentGroupStatus.PACKED).items(new ArrayList<>()).build();
+                .qrCodeToken("QR-1").status(FulfilmentGroupStatus.PACKED).subtotalAmount(new BigDecimal("4")).items(new ArrayList<>()).build();
         group.getItems().add(FreshFulfilmentItem.builder().fulfilmentGroup(group).requestedQuantity(new BigDecimal("2.000"))
                 .orderItem(CommerceOrderItem.builder().id(1L).title("Milk").build()).build());
         when(groups.findById(7L)).thenReturn(Optional.of(group));
@@ -191,7 +192,58 @@ class FreshDeliveryOwnershipTest {
         var withLog = new FreshDeliveryLifecycleService(orders, groups, mock(FreshFulfilmentItemRepository.class), log, refunds, access);
         withLog.markDeliveryFailed(dairyStaff, 50L, 7L, true, 1, 5, "Door locked");
         assertThat(order.getStatus()).isEqualTo(CommerceOrderStatus.REFUNDED);
+        assertThat(group.getStatus()).isEqualTo(FulfilmentGroupStatus.CANCELLED);
         assertThatThrownBy(() -> withLog.markDeliveryFailed(dairyStaff, 50L, 7L, true, 1, 5, "again")).isInstanceOf(IllegalStateException.class);
-        verify(refunds, times(1)).initiateRefund(any(), any(), any(), any(), any(), any(), any());
+        verify(refunds, times(1)).initiateRefund(any(), any(), any(), any(), any(), eq(BigDecimal.TEN), any());
+    }
+
+    private FreshDeliveryLifecycleService lifecycleWithLog() {
+        FreshDeliveryAttemptLogRepository log = mock(FreshDeliveryAttemptLogRepository.class);
+        when(log.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        return new FreshDeliveryLifecycleService(orders, groups, mock(FreshFulfilmentItemRepository.class), log, refunds, access);
+    }
+
+    private FreshFulfilmentGroup secondVendorsDelivery() {
+        FreshFulfilmentGroup other = FreshFulfilmentGroup.builder().id(8L).groupReference("G2").order(order)
+                .vendor(VmsVendor.builder().id(11L).build()).status(FulfilmentGroupStatus.DISPATCHED).subtotalAmount(new BigDecimal("6")).build();
+        when(groups.findByOrderId(50L)).thenReturn(List.of(group, other));
+        return other;
+    }
+
+    @Test
+    @DisplayName("When one of two vendors fails, only that vendor's part is refunded and the order waits for the other")
+    void sharedOrderRefundsOnlyItsPart() {
+        FreshFulfilmentGroup other = secondVendorsDelivery();
+        lifecycleWithLog().markDeliveryFailed(dairyStaff, 50L, 7L, true, 1, 5, "Door locked");
+
+        verify(refunds).initiateRefund(any(), any(), any(), any(), any(), eq(new BigDecimal("4")), any());
+        assertThat(order.getStatus()).isEqualTo(CommerceOrderStatus.CONFIRMED);
+
+        other.setStatus(FulfilmentGroupStatus.DELIVERED);
+        when(groups.findById(8L)).thenReturn(Optional.of(other));
+        service.updateStatus(8L, to(FulfilmentGroupStatus.DELIVERED), admin);
+        assertThat(order.getStatus()).isEqualTo(CommerceOrderStatus.PARTIAL);
+    }
+
+    @Test
+    @DisplayName("Nothing is refunded for cash on delivery, which was never paid")
+    void cashOnDeliveryIsNotRefunded() {
+        order.setPaymentStatus("PENDING");
+        lifecycleWithLog().markDeliveryFailed(dairyStaff, 50L, 7L, true, 1, 5, "Door locked");
+        verifyNoInteractions(refunds);
+        assertThat(order.getStatus()).isEqualTo(CommerceOrderStatus.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("The order is delivered once its last delivery is")
+    void orderDeliveredWithItsLastDelivery() {
+        FreshFulfilmentGroup other = secondVendorsDelivery();
+        service.verifyHandover(7L, code("111222"), dairyStaff);
+        assertThat(order.getStatus()).isEqualTo(CommerceOrderStatus.CONFIRMED);
+        other.setStatus(FulfilmentGroupStatus.DELIVERED);
+        group.setStatus(FulfilmentGroupStatus.PACKED);
+        service.verifyHandover(7L, code("111222"), dairyStaff);
+        assertThat(order.getStatus()).isEqualTo(CommerceOrderStatus.DELIVERED);
+        assertThat(order.getActualDeliveryAt()).isNotNull();
     }
 }

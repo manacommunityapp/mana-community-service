@@ -323,6 +323,9 @@ public class FreshFulfilmentGroupService {
         }
 
         groupRepository.save(group);
+        if (req.getStatus() == FulfilmentGroupStatus.DELIVERED) {
+            settleOrder(group);
+        }
         log.info("Fulfilment group {} updated to status {}", group.getGroupReference(), req.getStatus());
         return toGroupDto(group);
     }
@@ -387,8 +390,18 @@ public class FreshFulfilmentGroupService {
         }
 
         groupRepository.save(group);
+        settleOrder(group);
         log.info("Fulfilment group {} successfully verified and DELIVERED via handover", group.getGroupReference());
         return toGroupDto(group);
+    }
+
+    /** The order is delivered (or partly) once its last delivery is. */
+    private void settleOrder(FreshFulfilmentGroup group) {
+        CommerceOrder order = group.getOrder();
+        if (order != null && order.getId() != null
+                && FreshOrderOutcome.settle(order, groupRepository.findByOrderId(order.getId()), CommerceOrderStatus.CANCELLED)) {
+            orderRepository.save(order);
+        }
     }
 
     private static boolean matches(String expected, String given) {
