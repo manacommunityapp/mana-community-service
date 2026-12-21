@@ -339,6 +339,7 @@ public class PrivacyController {
             row.put("id", e.getId());
             row.put("accessorType", user.getId().equals(e.getAccessorId()) ? "YOU" : e.getAccessorType());
             row.put("accessorName", names.get(e.getAccessorId()));
+            row.put("byPatient", user.getId().equals(e.getAccessorId())); // the app shows "You" for these
             row.put("accessType", "VIEW");
             row.put("recordType", e.getRecordType());
             row.put("purpose", e.getAccessPurpose());
