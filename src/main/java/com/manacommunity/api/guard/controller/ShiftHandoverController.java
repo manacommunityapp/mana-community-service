@@ -3,6 +3,7 @@ package com.manacommunity.api.guard.controller;
 import com.manacommunity.api.guard.dto.CreateHandoverRequest;
 import com.manacommunity.api.guard.entity.ShiftHandover;
 import com.manacommunity.api.guard.service.ShiftHandoverService;
+import java.util.Set;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -40,8 +41,12 @@ public class ShiftHandoverController {
 
     @RequestMapping(value = "/{id}/acknowledge", method = {RequestMethod.PATCH, RequestMethod.POST})
     public ResponseEntity<ShiftHandover> acknowledge(@PathVariable Long id,
+                                                      @RequestBody(required = false) AcknowledgeRequest request,
                                                       @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(service.acknowledge(id, user));
+        Set<Long> acknowledgedIds = request != null ? request.acknowledgedOpenItemIds() : Set.of();
+        return ResponseEntity.ok(service.acknowledge(id, user, acknowledgedIds));
     }
+
+    public record AcknowledgeRequest(Set<Long> acknowledgedOpenItemIds) {}
 }
