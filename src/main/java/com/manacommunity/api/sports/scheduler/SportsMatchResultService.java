@@ -107,14 +107,15 @@ public class SportsMatchResultService {
         }
 
         // A result sent without a scorecard takes it from scored balls or explicit overridden score strings.
-        ParsedCricketScore parsedA = parseCricketScoreSummary(req.scoreTeamA());
-        ParsedCricketScore parsedB = parseCricketScoreSummary(req.scoreTeamB());
+        int bpo = ballsPerOver(match);
+        ParsedCricketScore parsedA = parseCricketScoreSummary(req.scoreTeamA(), bpo);
+        ParsedCricketScore parsedB = parseCricketScoreSummary(req.scoreTeamB(), bpo);
         List<SportsMatchResultDetailRequest.InningsRequest> innings = req.innings();
         if (innings == null || innings.isEmpty()) {
             List<SportsMatchBallEvent> balls = ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(match.getId());
             if (!balls.isEmpty()) {
                 innings = reconcileOverriddenInnings(
-                        match, SportsScorecardBuilder.build(match, balls, ballsPerOver(match)), parsedA, parsedB);
+                        match, SportsScorecardBuilder.build(match, balls, bpo), parsedA, parsedB, bpo);
             } else if (parsedA != null && parsedB != null
                     && match.getTeamA() != null && match.getTeamB() != null
                     && parsedA.wickets() <= 10 && parsedB.wickets() <= 10) {
@@ -125,19 +126,21 @@ public class SportsMatchResultService {
 
         Integer runsTeamA = req.runsTeamA();
         Integer runsTeamB = req.runsTeamB();
-        String oversTeamAStr = parsedA != null ? parsedA.overs() : null;
-        String oversTeamBStr = parsedB != null ? parsedB.overs() : null;
+        String oversTeamAStr = null;
+        String oversTeamBStr = null;
         if (innings != null) {
             for (var inn : innings) {
                 if (match.getTeamA() != null && match.getTeamA().getId().equals(inn.battingTeamId())) {
-                    if (oversTeamAStr == null) oversTeamAStr = inn.totalOvers();
+                    if (oversTeamAStr == null) oversTeamAStr = normalizeCricketOvers(inn.totalOvers(), bpo);
                     if (runsTeamA == null) runsTeamA = inn.totalRuns();
                 } else if (match.getTeamB() != null && match.getTeamB().getId().equals(inn.battingTeamId())) {
-                    if (oversTeamBStr == null) oversTeamBStr = inn.totalOvers();
+                    if (oversTeamBStr == null) oversTeamBStr = normalizeCricketOvers(inn.totalOvers(), bpo);
                     if (runsTeamB == null) runsTeamB = inn.totalRuns();
                 }
             }
         }
+        if (oversTeamAStr == null && parsedA != null) oversTeamAStr = parsedA.overs();
+        if (oversTeamBStr == null && parsedB != null) oversTeamBStr = parsedB.overs();
         if (runsTeamA == null && parsedA != null) runsTeamA = parsedA.runs();
         if (runsTeamB == null && parsedB != null) runsTeamB = parsedB.runs();
 
@@ -406,13 +409,30 @@ public class SportsMatchResultService {
 
     private record ParsedCricketScore(int runs, int wickets, String overs) {}
 
-    private static ParsedCricketScore parseCricketScoreSummary(String scoreText) {
+    private static String normalizeCricketOvers(String rawOvers, int ballsPerOver) {
+        if (rawOvers == null || rawOvers.isBlank()) return "0.0";
+        String trimmed = rawOvers.trim();
+        int bpo = ballsPerOver > 0 ? ballsPerOver : 6;
+        String[] parts = trimmed.split("\\.");
+        if (parts.length > 2) return trimmed;
+        try {
+            int completed = Integer.parseInt(parts[0]);
+            int balls = parts.length == 2 && !parts[1].isEmpty() ? Integer.parseInt(parts[1]) : 0;
+            if (completed < 0 || balls < 0) return trimmed;
+            int totalBalls = completed * bpo + balls;
+            return (totalBalls / 6) + "." + (totalBalls % 6);
+        } catch (NumberFormatException ignored) {
+            return trimmed;
+        }
+    }
+
+    private static ParsedCricketScore parseCricketScoreSummary(String scoreText, int ballsPerOver) {
         if (scoreText == null || scoreText.isBlank()) return null;
         Matcher m = CRICKET_SCORE_SUMMARY.matcher(scoreText);
         if (!m.matches()) return null;
         int runs = Integer.parseInt(m.group(1));
         int wickets = Integer.parseInt(m.group(2));
-        String overs = m.group(3) != null ? m.group(3) : "0.0";
+        String overs = m.group(3) != null ? normalizeCricketOvers(m.group(3), ballsPerOver) : "0.0";
         return new ParsedCricketScore(runs, wickets, overs);
     }
 
@@ -420,7 +440,8 @@ public class SportsMatchResultService {
             SportsTournamentMatch match,
             List<SportsMatchResultDetailRequest.InningsRequest> built,
             ParsedCricketScore parsedA,
-            ParsedCricketScore parsedB) {
+            ParsedCricketScore parsedB,
+            int ballsPerOver) {
         if (built == null || built.isEmpty()) return built;
         List<SportsMatchResultDetailRequest.InningsRequest> result = new ArrayList<>(built.size());
         Long teamAId = match.getTeamA() != null ? match.getTeamA().getId() : null;
@@ -428,10 +449,11 @@ public class SportsMatchResultService {
         for (var inn : built) {
             ParsedCricketScore override = Objects.equals(inn.battingTeamId(), teamAId) ? parsedA
                     : Objects.equals(inn.battingTeamId(), teamBId) ? parsedB : null;
+            String normalizedBuiltOvers = normalizeCricketOvers(inn.totalOvers(), ballsPerOver);
             if (override != null && override.wickets() <= 10 && (
                     override.runs() != inn.totalRuns()
                             || override.wickets() != inn.totalWickets()
-                            || !Objects.equals(override.overs(), inn.totalOvers()))) {
+                            || !Objects.equals(override.overs(), normalizedBuiltOvers))) {
                 result.add(new SportsMatchResultDetailRequest.InningsRequest(
                         inn.inningsNumber(), inn.battingTeamId(), inn.bowlingTeamId(),
                         override.runs(), override.wickets(), override.overs(),
