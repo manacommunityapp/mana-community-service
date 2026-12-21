@@ -499,4 +499,21 @@ class GateOfflineResilienceTest {
         assertEquals("1|tab|3|1000|otp|5~h5;7~h7", canonical);
         assertEquals("1|tab|3|1000|otp|", GateOfflineSecurityService.buildOtpCanonical(1L, "tab", 3L, 1000L, List.of()));
     }
+
+    @Test
+    @DisplayName("A new tablet is kept waiting for approval and gets no key or pass list until then")
+    void newTabletWaitsForApproval() {
+        when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "tablet-new")).thenReturn(Optional.empty());
+        when(deviceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThrows(GateTabletPendingException.class,
+                () -> securityService.registerDeviceAndBuildRoster(1L, "tablet-new", "Main Gate"));
+        verify(deviceRepository).save(argThat(d -> "tablet-new".equals(d.getDeviceId()) && d.isPending()));
+
+        GateOfflineDevice waiting = GateOfflineDevice.builder().community(community).deviceId("tablet-new")
+                .gateName("Main Gate").signingSecret("s").status(GateOfflineDevice.PENDING).build();
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "tablet-new")).thenReturn(Optional.of(waiting));
+        assertThrows(GateTabletPendingException.class, () -> securityService.getSignedRoster(1L, "tablet-new"));
+    }
 }

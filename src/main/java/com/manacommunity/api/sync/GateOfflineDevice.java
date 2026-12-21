@@ -20,6 +20,8 @@ public class GateOfflineDevice {
 
     public static final String ACTIVE = "ACTIVE";
     public static final String BLOCKED = "BLOCKED";
+    /** A new tablet waiting for an admin to approve it. */
+    public static final String PENDING = "PENDING";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -79,7 +81,12 @@ public class GateOfflineDevice {
         return ACTIVE.equalsIgnoreCase(status);
     }
 
+    public boolean isPending() {
+        return PENDING.equalsIgnoreCase(status);
+    }
+
     public void requireActive() {
+        if (isPending()) throw new GateTabletPendingException(deviceId);
         if (!isActive()) throw new GateTabletBlockedException();
     }
 

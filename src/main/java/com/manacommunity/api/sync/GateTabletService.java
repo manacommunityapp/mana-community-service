@@ -78,12 +78,15 @@ public class GateTabletService {
     @Transactional
     public GateTabletDto setBlocked(Long communityId, String deviceId, boolean blocked, Long changedBy) {
         GateOfflineDevice device = find(communityId, deviceId);
-        if (blocked == device.isActive()) {
+        // Unblocking a waiting tablet approves it; blocking one refuses it.
+        boolean change = blocked ? !GateOfflineDevice.BLOCKED.equalsIgnoreCase(device.getStatus()) : !device.isActive();
+        if (change) {
+            boolean wasActive = device.isActive();
             device.setStatus(blocked ? GateOfflineDevice.BLOCKED : GateOfflineDevice.ACTIVE);
             device.setStatusChangedAt(LocalDateTime.now());
             device.setStatusChangedBy(changedBy);
             if (blocked) device.setSigningSecret(GateOfflineSecurityService.newSigningSecret());
-            if (blocked) signOutGuard(device, communityId);
+            if (blocked && wasActive) signOutGuard(device, communityId);
             log.info("Gate tablet {} in community {} {} by user {}",
                     deviceId, communityId, blocked ? "blocked" : "unblocked", changedBy);
             device = deviceRepository.save(device);

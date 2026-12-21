@@ -288,7 +288,7 @@ public class OfflineSyncServiceImpl implements OfflineSyncService {
     }
 
     @Override
-    @Transactional
+    @Transactional(noRollbackFor = GateTabletPendingException.class)
     public SignedGateRosterBundle registerGateDeviceAndRoster(Long communityId, GateDeviceRegisterRequest request) {
         if (gateSecurityService == null) {
             throw new IllegalStateException("GateOfflineSecurityService not configured");

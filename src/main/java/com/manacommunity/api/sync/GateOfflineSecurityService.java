@@ -60,7 +60,8 @@ public class GateOfflineSecurityService {
     private final BusTripLogRepository busTripLogRepository;
     private final ObjectMapper objectMapper;
 
-    @Transactional
+    // The new tablet is kept, waiting for approval, even though registering it then refuses.
+    @Transactional(noRollbackFor = GateTabletPendingException.class)
     public SignedGateRosterBundle registerDeviceAndBuildRoster(
             Long communityId, String deviceId, String gateName) {
         Community community = communityRepository.findById(communityId)
@@ -72,7 +73,16 @@ public class GateOfflineSecurityService {
                         .deviceId(deviceId)
                         .gateName(gateName)
                         .signingSecret(newSigningSecret())
+                        // A guard login alone must not be enough to get a key and the pass list.
+                        .status(GateOfflineDevice.PENDING)
                         .build());
+        if (device.isPending()) {
+            if (!device.isGateAssigned()) device.setGateName(gateName);
+            Long waitingGuard = signedInUserId();
+            if (waitingGuard != null) device.setLastUserId(waitingGuard);
+            device.setLastSeenAt(LocalDateTime.now());
+            deviceRepository.save(device);
+        }
         device.requireActive();
 
         // Once an admin has assigned a gate, the tablet can no longer rename it.

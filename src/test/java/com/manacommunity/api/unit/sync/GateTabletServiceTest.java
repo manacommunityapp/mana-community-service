@@ -131,4 +131,26 @@ class GateTabletServiceTest {
         service.setBlocked(1L, "b", true, 9L);
         assertThat(elsewhere.getTokenInvalidatedBefore()).isNull();
     }
+
+    @Test
+    @DisplayName("Approving a waiting tablet makes it work; refusing one blocks it without signing anyone out")
+    void approvesOrRefusesWaitingTablets() {
+        GateOfflineDevice waiting = tablet("w", "Main Gate", false);
+        waiting.setStatus(GateOfflineDevice.PENDING);
+        waiting.setLastUserId(42L);
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "w")).thenReturn(Optional.of(waiting));
+        when(deviceRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThatThrownBy(() -> service.resolveGate(1L, "w", "Main Gate")).isInstanceOf(com.manacommunity.api.sync.GateTabletPendingException.class);
+        service.setBlocked(1L, "w", false, 9L);
+        assertThat(waiting.isActive()).isTrue();
+
+        GateOfflineDevice refused = tablet("r", "Main Gate", false);
+        refused.setStatus(GateOfflineDevice.PENDING);
+        refused.setLastUserId(43L);
+        when(deviceRepository.findByCommunityIdAndDeviceId(1L, "r")).thenReturn(Optional.of(refused));
+        service.setBlocked(1L, "r", true, 9L);
+        assertThat(refused.getStatus()).isEqualTo(GateOfflineDevice.BLOCKED);
+        org.mockito.Mockito.verifyNoInteractions(users);
+    }
 }
