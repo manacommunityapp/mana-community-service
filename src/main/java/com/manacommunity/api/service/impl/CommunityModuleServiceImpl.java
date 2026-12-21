@@ -10,6 +10,9 @@ import com.manacommunity.api.model.CommunityModule;
 import com.manacommunity.api.repository.CommunityModuleRepository;
 import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.service.CommunityModuleService;
+import com.manacommunity.api.security.AuditAction;
+import com.manacommunity.api.security.AuditModule;
+import com.manacommunity.api.security.AuditService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,6 +32,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
 
     private final CommunityModuleRepository communityModuleRepo;
     private final CommunityRepository communityRepo;
+    private final AuditService auditService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
@@ -72,8 +76,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                 .orElseThrow(() -> new ResourceNotFoundException("Community", communityId));
 
         CommunityModule cm = findOrCreateModuleRow(community, communityId, moduleKey);
-        cm.setIsEnabled(enabled);
-        CommunityModuleResponse response = toResponse(communityModuleRepo.save(cm));
+        CommunityModuleResponse response = saveModuleState(communityId, cm, enabled);
         syncAliasRows(communityId, moduleKey, enabled);
         evictRedisCacheAfterCommit(communityId);
         return response;
@@ -87,8 +90,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
 
         List<CommunityModuleResponse> results = request.modules().stream().map(toggle -> {
             CommunityModule cm = findOrCreateModuleRow(community, request.communityId(), toggle.moduleKey());
-            cm.setIsEnabled(toggle.isEnabled());
-            CommunityModuleResponse saved = toResponse(communityModuleRepo.save(cm));
+            CommunityModuleResponse saved = saveModuleState(request.communityId(), cm, toggle.isEnabled());
             syncAliasRows(request.communityId(), toggle.moduleKey(), toggle.isEnabled());
             return saved;
         }).toList();
@@ -119,6 +121,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                     .toList();
 
             communityModuleRepo.saveAll(modules);
+            recordInitializedModules(communityId, modules);
             log.info("Initialized {} modules for community '{}'", modules.size(), community.getName());
             return;
         }
@@ -160,6 +163,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
         }
 
         communityModuleRepo.saveAll(missing);
+        recordInitializedModules(communityId, missing);
         evictRedisCacheAfterCommit(communityId);
         log.info("Backfilled {} missing canonical modules for community '{}'", missing.size(), community.getName());
     }
@@ -222,8 +226,7 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
             communityModuleRepo.findByCommunityIdAndModuleKey(communityId, canonicalKey)
                     .filter(row -> Boolean.TRUE.equals(row.getIsEnabled()))
                     .ifPresent(row -> {
-                        row.setIsEnabled(false);
-                        communityModuleRepo.save(row);
+                        saveModuleState(communityId, row, false);
                     });
         }
         ModuleConstants.ModuleCatalogDef def = ModuleConstants.CATALOG_BY_KEY.get(canonicalKey);
@@ -233,12 +236,28 @@ public class CommunityModuleServiceImpl implements CommunityModuleService {
                     communityModuleRepo.findByCommunityIdAndModuleKey(communityId, alias)
                             .filter(row -> Boolean.TRUE.equals(row.getIsEnabled()))
                             .ifPresent(row -> {
-                                row.setIsEnabled(false);
-                                communityModuleRepo.save(row);
+                                saveModuleState(communityId, row, false);
                             });
                 }
             }
         }
+    }
+
+    private CommunityModuleResponse saveModuleState(Long communityId, CommunityModule module, boolean enabled) {
+        String before = module.getId() == null ? null : module.getModuleKey() + "=" + module.getIsEnabled();
+        module.setIsEnabled(enabled);
+        CommunityModule saved = communityModuleRepo.save(module);
+        auditService.recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModule", String.valueOf(communityId), before, saved.getModuleKey() + "=" + enabled);
+        return toResponse(saved);
+    }
+
+    private void recordInitializedModules(Long communityId, List<CommunityModule> modules) {
+        String added = modules.stream()
+                .map(module -> module.getModuleKey() + "=" + module.getIsEnabled())
+                .collect(java.util.stream.Collectors.joining(","));
+        auditService.recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModuleInitialization", String.valueOf(communityId), null, added);
     }
 
     private ModuleConstants.ModuleDef resolveModuleDef(String moduleKey) {

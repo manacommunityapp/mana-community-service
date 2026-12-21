@@ -4,6 +4,9 @@ import com.manacommunity.api.dto.CommunityModuleBulkRequest;
 import com.manacommunity.api.dto.CommunityModuleResponse;
 import com.manacommunity.api.dto.ModuleCatalogResponse;
 import com.manacommunity.api.service.CommunityModuleService;
+import com.manacommunity.api.user.security.UserPrincipal;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -28,12 +31,17 @@ public class CommunityModuleController {
 
     @GetMapping("/{communityId}")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
-    public ResponseEntity<List<CommunityModuleResponse>> getModules(@PathVariable Long communityId) {
+    public ResponseEntity<List<CommunityModuleResponse>> getModules(@PathVariable Long communityId,
+                                                                         @AuthenticationPrincipal UserPrincipal principal) {
+        requireCommunityScope(communityId, principal);
         return ResponseEntity.ok(communityModuleService.getModulesForCommunity(communityId));
     }
 
     @GetMapping("/{communityId}/keys")
-    public ResponseEntity<List<String>> getEnabledKeys(@PathVariable Long communityId) {
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<String>> getEnabledKeys(@PathVariable Long communityId,
+                                                       @AuthenticationPrincipal UserPrincipal principal) {
+        requireCommunityScope(communityId, principal);
         return ResponseEntity.ok(communityModuleService.getEnabledModuleKeys(communityId));
     }
 
@@ -59,5 +67,16 @@ public class CommunityModuleController {
     public ResponseEntity<Void> initializeModules(@PathVariable Long communityId) {
         communityModuleService.initializeModulesForCommunity(communityId);
         return ResponseEntity.ok().build();
+    }
+
+    private void requireCommunityScope(Long communityId, UserPrincipal principal) {
+        if (principal == null) {
+            throw new AccessDeniedException("Authentication required");
+        }
+        boolean superAdmin = principal.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_SUPER_ADMIN".equals(authority.getAuthority()));
+        if (!superAdmin && !communityId.equals(principal.getCommunityId())) {
+            throw new AccessDeniedException("Community module access denied");
+        }
     }
 }
