@@ -73,7 +73,8 @@ public class PrivacyController {
         Map.of("id", "MARKETING",          "type", "MARKETING",          "title", "Community Offers & Promotions",     "required", false, "description", "Deals and group-buying discounts tailored for society members."),
         Map.of("id", "ANALYTICS",          "type", "ANALYTICS",          "title", "Usage Analytics & Performance",     "required", false, "description", "Anonymous in-app telemetry to improve speed and stability. No data leaves our servers."),
         Map.of("id", "THIRD_PARTY_SHARING","type", "THIRD_PARTY_SHARING","title", "Partner Home Services",             "required", false, "description", "Share your contact with verified plumbing/electrical vendors when you raise a booking."),
-        Map.of("id", "BIOMETRIC",          "type", "BIOMETRIC",          "title", "Biometric Gate Access",             "required", false, "description", "Enrol fingerprint/face for touchless turnstile access. Biometric template is hashed; raw image is not retained.")
+        Map.of("id", "BIOMETRIC",          "type", "BIOMETRIC",          "title", "Biometric Gate Access",             "required", false, "description", "Enrol fingerprint/face for touchless turnstile access. Biometric template is hashed; raw image is not retained."),
+        Map.of("id", "HEALTH_RECORDS",     "type", "HEALTH_RECORDS",     "title", "Health Records",                    "required", false, "description", "Store and process your prescriptions, lab results, appointments and medical history.")
     );
 
     @GetMapping("/consents")
