@@ -8,6 +8,8 @@ import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 
+import java.time.Duration;
+
 @Slf4j
 @Configuration
 public class SportsWebSocketRedisConfig {
@@ -68,7 +70,8 @@ public class SportsWebSocketRedisConfig {
             return null;
         }
 
-        RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+        RedisMessageListenerContainer container =
+                new PatientRedisListenerContainer(Duration.ofSeconds(60), Duration.ofSeconds(2));
         container.setConnectionFactory(connectionFactory);
 
         container.addMessageListener(matchSubscriber,           sportsMatchEventsTopic);
