@@ -268,4 +268,65 @@ class SportsMatchResultServiceTest {
                 .containsExactly(95, 96);
         assertThat(match.getWinMargin()).isEqualTo("Royals won by 7 wickets");
     }
+
+    @Test
+    @DisplayName("completeFromLiveScoring normalizes end-of-over 0.6 notation without failing NRR conversion")
+    void completeFromLiveScoringNormalizesPointSixOvers() {
+        SportsTournamentConfig config = SportsTournamentConfig.builder()
+                .id(61L)
+                .tournamentName("Cricket Flow")
+                .build();
+        var teamA = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(301L).teamName("Alpha").build();
+        var teamB = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(302L).teamName("Beta").build();
+        var batA = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(11L).playerName("P1").assignedTeam(teamA).build();
+        var batB = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(12L).playerName("P2").assignedTeam(teamB).build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1300L)
+                .config(config)
+                .teamA(teamA)
+                .teamB(teamB)
+                .round(MatchRound.LEAGUE_MATCH)
+                .matchNumber(1)
+                .status(MatchStatus.LIVE)
+                .scoreTeamA("12/0 (0.6 ov)")
+                .scoreTeamB("13/0 (0.4 ov)")
+                .build();
+        List<com.manacommunity.api.sports.scheduler.SportsMatchBallEvent> allBalls = new java.util.ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            allBalls.add(com.manacommunity.api.sports.scheduler.SportsMatchBallEvent.builder()
+                    .id((long) i).match(match).inningsNumber(1).deliveryNumber(i).overNumber(0).ballNumber(i)
+                    .runsScored(2).extrasRuns(0).batsman(batA).bowler(batB)
+                    .totalRuns(i * 2).totalWickets(0).totalOvers("0." + i).build());
+        }
+        for (int i = 1; i <= 4; i++) {
+            allBalls.add(com.manacommunity.api.sports.scheduler.SportsMatchBallEvent.builder()
+                    .id((long) (10 + i)).match(match).inningsNumber(2).deliveryNumber(i).overNumber(0).ballNumber(i)
+                    .runsScored(i == 4 ? 4 : 3).extrasRuns(0).batsman(batB).bowler(batA)
+                    .totalRuns(i == 4 ? 13 : i * 3).totalWickets(0).totalOvers("0." + i).build());
+        }
+
+        when(matchRepo.findById(1300L)).thenReturn(Optional.of(match));
+        when(ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(1300L)).thenReturn(allBalls);
+        when(playerRepo.findById(11L)).thenReturn(Optional.of(batA));
+        when(playerRepo.findById(12L)).thenReturn(Optional.of(batB));
+        when(resultRepo.findByMatchId(1300L)).thenReturn(Optional.empty());
+        when(resultRepo.save(any())).thenAnswer(inv -> {
+            com.manacommunity.api.sports.scheduler.SportsMatchResult r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(901L);
+            return r;
+        });
+        when(inningsRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.completeFromLiveScoring(1300L, 6);
+
+        ArgumentCaptor<SportsMatchResultRequest> reqCaptor = ArgumentCaptor.forClass(SportsMatchResultRequest.class);
+        verify(bracketGenerator).applyResult(reqCaptor.capture());
+        assertThat(reqCaptor.getValue().oversTeamAStr()).isEqualTo("1.0");
+        assertThat(reqCaptor.getValue().oversTeamBStr()).isEqualTo("0.4");
+    }
 }
