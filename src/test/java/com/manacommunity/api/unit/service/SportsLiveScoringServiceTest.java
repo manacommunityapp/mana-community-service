@@ -63,6 +63,9 @@ class SportsLiveScoringServiceTest {
     @Mock
     private SportsScoringConfigRepository scoringConfigRepo;
 
+    @Mock
+    private com.manacommunity.api.sports.scheduler.SportsMatchResultService matchResultService;
+
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
@@ -280,5 +283,147 @@ class SportsLiveScoringServiceTest {
         verify(correctionRepo).save(corrCaptor.capture());
         assertThat(corrCaptor.getValue().getCorrectionType()).isEqualTo("EDIT_BALL");
         assertThat(corrCaptor.getValue().getOriginalEventId()).isEqualTo(101L);
+    }
+
+    @Test
+    @DisplayName("editBall in innings 1 of COMPLETED match recomputes totals and re-completes when innings 2 is decided")
+    void editBallInInnings1OfCompletedMatchRecomputesOutcome() {
+        batsman.setAssignedTeam(teamA);
+        bowler.setAssignedTeam(teamB);
+        match.setStatus(MatchStatus.COMPLETED);
+
+        SportsMatchBallEvent inn1Ball = SportsMatchBallEvent.builder()
+                .id(201L).match(match).inningsNumber(1).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(4).extrasRuns(0).totalRuns(4).totalWickets(0).totalOvers("0.1")
+                .batsman(batsman).bowler(bowler).isUndone(false).build();
+        SportsMatchBallEvent inn2Ball = SportsMatchBallEvent.builder()
+                .id(202L).match(match).inningsNumber(2).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(6).extrasRuns(0).totalRuns(6).totalWickets(0).totalOvers("0.1")
+                .batsman(bowler).bowler(batsman).isUndone(false).build();
+
+        when(matchRepo.findById(100L)).thenReturn(Optional.of(match));
+        when(ballRepo.findById(201L)).thenReturn(Optional.of(inn1Ball));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 1))
+                .thenReturn(new ArrayList<>(List.of(inn1Ball)));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 2))
+                .thenReturn(new ArrayList<>(List.of(inn2Ball)));
+
+        EditBallRequest editReq = new EditBallRequest(
+                1, null, null, null, 2, false, false, null, 0, false, null, null, null,
+                null, "Downgrade 4 to 2", null, null);
+
+        liveScoringService.editBall(100L, 201L, editReq, 501L);
+
+        verify(matchResultService).reopenForScoreAdjustment(match);
+        verify(matchResultService).completeFromLiveScoring(eq(100L), eq(6));
+        verify(matchResultService, never()).clearDownstreamAdvancement(any());
+        assertThat(match.getScoreTeamA()).isEqualTo("2/0 (0.1 ov)");
+    }
+
+    @Test
+    @DisplayName("editBall in completed match reopens and clears downstream when chasing target is no longer reached")
+    void editBallInCompletedMatchReopensWhenTargetNoLongerReached() {
+        batsman.setAssignedTeam(teamA);
+        bowler.setAssignedTeam(teamB);
+        match.setStatus(MatchStatus.COMPLETED);
+
+        SportsMatchBallEvent inn1Ball = SportsMatchBallEvent.builder()
+                .id(301L).match(match).inningsNumber(1).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(6).extrasRuns(0).totalRuns(6).totalWickets(0).totalOvers("0.1")
+                .batsman(batsman).bowler(bowler).isUndone(false).build();
+        SportsMatchBallEvent inn2Ball = SportsMatchBallEvent.builder()
+                .id(302L).match(match).inningsNumber(2).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(6).extrasRuns(0).totalRuns(6).totalWickets(0).totalOvers("0.1")
+                .batsman(bowler).bowler(batsman).isUndone(false).build();
+
+        when(matchRepo.findById(100L)).thenReturn(Optional.of(match));
+        when(ballRepo.findById(302L)).thenReturn(Optional.of(inn2Ball));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 2))
+                .thenReturn(new ArrayList<>(List.of(inn2Ball)));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 1))
+                .thenReturn(new ArrayList<>(List.of(inn1Ball)));
+
+        EditBallRequest editReq = new EditBallRequest(
+                2, null, null, null, 2, false, false, null, 0, false, null, null, null,
+                null, "Chasing boundary reduced to 2", null, null);
+
+        liveScoringService.editBall(100L, 302L, editReq, 501L);
+
+        verify(matchResultService).reopenForScoreAdjustment(match);
+        verify(matchResultService, never()).completeFromLiveScoring(any(), anyInt());
+        verify(matchResultService).clearDownstreamAdvancement(match);
+    }
+
+    @Test
+    @DisplayName("Opening wide of over 2 after 0.6 is tagged to over 2 and isolated from over 1 in thisOver")
+    void wideAfterCompletedOverStartsOver2Cleanly() {
+        List<SportsMatchBallEvent> existing = new ArrayList<>();
+        for (int i = 1; i <= 6; i++) {
+            existing.add(SportsMatchBallEvent.builder()
+                    .id((long) i).match(match).inningsNumber(1).overNumber(0).ballNumber(i).deliveryNumber(i)
+                    .runsScored(1).extrasRuns(0).totalRuns(i).totalWickets(0).totalOvers("0." + i)
+                    .batsman(batsman).bowler(bowler).isUndone(false).build());
+        }
+
+        when(matchRepo.findById(100L)).thenReturn(Optional.of(match));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 1))
+                .thenReturn(existing);
+        when(playerRepo.findById(10L)).thenReturn(Optional.of(batsman));
+        when(playerRepo.findById(20L)).thenReturn(Optional.of(bowler));
+        when(ballRepo.save(any())).thenAnswer(inv -> {
+            SportsMatchBallEvent e = inv.getArgument(0);
+            if (e.getId() == null) e.setId(7L);
+            return e;
+        });
+
+        BallEventRequest wideReq = new BallEventRequest(
+                100L, 1, 10L, null, 20L,
+                0, false, false, "WIDE", 1,
+                false, null, null, null, null, UUID.randomUUID()
+        );
+        BallEventResponse resp = liveScoringService.recordBall(wideReq, 501L);
+
+        assertThat(resp.overNumber()).isEqualTo(1);
+        assertThat(resp.totalOvers()).isEqualTo("0.6");
+        assertThat(resp.totalRuns()).isEqualTo(7);
+
+        SportsMatchBallEvent wideSaved = SportsMatchBallEvent.builder()
+                .id(7L).match(match).inningsNumber(1).overNumber(1).ballNumber(6).deliveryNumber(7)
+                .runsScored(0).extrasType("WIDE").extrasRuns(1).totalRuns(7).totalWickets(0).totalOvers("0.6")
+                .batsman(batsman).bowler(bowler).isUndone(false).build();
+        List<SportsMatchBallEvent> allBalls = new ArrayList<>(existing);
+        allBalls.add(wideSaved);
+        when(ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(100L)).thenReturn(allBalls);
+
+        var state = liveScoringService.getMatchState(100L);
+        assertThat(state.innings1().thisOver()).containsExactly("1wd");
+    }
+
+    @Test
+    @DisplayName("reopenMatch transitions COMPLETED match back to LIVE while keeping existing deliveries")
+    void reopenMatchPreservesDeliveriesAndSetsLive() {
+        match.setStatus(MatchStatus.COMPLETED);
+        match.setWinner(teamA);
+        match.setWinnerName("Alpha XI");
+        match.setWinMargin("Alpha XI won by 10 runs");
+        match.setResultType(com.manacommunity.api.sports.model.ResultType.WIN);
+
+        SportsMatchBallEvent ball1 = SportsMatchBallEvent.builder()
+                .id(11L).match(match).inningsNumber(1).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(4).extrasRuns(0).totalRuns(4).totalWickets(0).totalOvers("0.1")
+                .batsman(batsman).bowler(bowler).isUndone(false).build();
+        when(matchRepo.findById(100L)).thenReturn(Optional.of(match));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 1))
+                .thenReturn(List.of(ball1));
+        when(ballRepo.findByMatchIdAndInningsNumberAndIsUndoneFalseOrderByDeliveryNumber(100L, 2))
+                .thenReturn(List.of());
+
+        liveScoringService.reopenMatch(100L, 501L, null, null);
+
+        verify(matchResultService).reopenForCorrection(match);
+        verify(ballRepo, never()).delete(any());
+        assertThat(match.getStatus()).isEqualTo(MatchStatus.LIVE);
+        assertThat(match.getWinner()).isNull();
+        assertThat(match.getScoreTeamA()).isEqualTo("4/0 (0.1 ov)");
     }
 }

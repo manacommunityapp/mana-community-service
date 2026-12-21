@@ -45,6 +45,15 @@ public class SportsGenericScoringController {
     private final com.manacommunity.platform.websocket.SportsMatchRedisPublisher redisPublisher;
     private final com.manacommunity.api.sports.service.SportsLiveScoreCacheService liveScoreCacheService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsFeedService feedService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsDashboardCacheService dashboardCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsAnalyticsCacheService analyticsCacheService;
+
     @PostMapping("/score")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<SportsGenericScoreResponse> recordEvent(
@@ -91,6 +100,21 @@ public class SportsGenericScoringController {
         return ResponseEntity.ok().build();
     }
 
+    @PostMapping("/{matchId}/reopen")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public ResponseEntity<SportsGenericMatchStateResponse> reopenMatch(
+            @PathVariable Long matchId,
+            @RequestParam(required = false) Long expectedVersion,
+            @RequestParam(required = false) Long fencingToken,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        log.info("Reopening generic match matchId={} userId={}", matchId, userId);
+        SportsGenericMatchStateResponse response = scoringService.reopenMatch(
+                matchId, userId, expectedVersion, fencingToken);
+        broadcastAndRefreshFeeds(matchId);
+        return ResponseEntity.ok(response);
+    }
+
     @PostMapping("/{matchId}/period/{periodNumber}/score")
     @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
     public ResponseEntity<SportsPeriodScoreResponse> recordPeriodResult(
@@ -106,7 +130,7 @@ public class SportsGenericScoringController {
         Long fencingToken = toLong(body.get("fencingToken"));
         SportsPeriodScoreResponse response = scoringService.recordPeriodResult(
                 matchId, periodNumber, scoreA, scoreB, userId, expectedVersion, fencingToken);
-        broadcastState(matchId);
+        broadcastAndRefreshFeeds(matchId);
         return ResponseEntity.ok(response);
     }
 
@@ -123,7 +147,7 @@ public class SportsGenericScoringController {
                 matchId, periods != null ? periods.size() : 0, userId);
         List<SportsPeriodScoreResponse> response = scoringService.replacePeriodScores(
                 matchId, periods, userId, expectedVersion, fencingToken);
-        broadcastState(matchId);
+        broadcastAndRefreshFeeds(matchId);
         return ResponseEntity.ok(response);
     }
 
@@ -241,5 +265,18 @@ public class SportsGenericScoringController {
         SportsGenericMatchStateResponse state = scoringService.getMatchState(matchId);
         liveScoreCacheService.setGenericLiveSnapshot(matchId, state);
         redisPublisher.publishEvent(state, matchId);
+    }
+
+    private void broadcastAndRefreshFeeds(Long matchId) {
+        broadcastState(matchId);
+        if (dashboardCacheService != null) {
+            dashboardCacheService.invalidateAll();
+        }
+        if (analyticsCacheService != null) {
+            analyticsCacheService.invalidateAll();
+        }
+        if (feedService != null) {
+            feedService.broadcastLiveFeedUpdate();
+        }
     }
 }

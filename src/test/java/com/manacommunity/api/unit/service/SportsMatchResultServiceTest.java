@@ -188,8 +188,6 @@ class SportsMatchResultServiceTest {
         when(matchRepo.findById(1214L)).thenReturn(Optional.of(match));
         when(ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(1214L))
                 .thenReturn(List.of(ballInn1, ballInn2));
-        when(teamRepo.findById(965L)).thenReturn(Optional.of(teamA));
-        when(teamRepo.findById(968L)).thenReturn(Optional.of(teamB));
         when(playerRepo.findById(54L)).thenReturn(Optional.of(batterA));
         when(playerRepo.findById(43L)).thenReturn(Optional.of(batterB));
         when(playerRepo.findById(71L)).thenReturn(Optional.of(nonStrikerB));
@@ -214,5 +212,60 @@ class SportsMatchResultServiceTest {
             assertThat(mapper.readTree(savedInn.getExtrasDetail()).isObject()).isTrue();
             assertThat(mapper.readTree(savedInn.getFallOfWickets()).isArray()).isTrue();
         }
+    }
+
+    @Test
+    @DisplayName("recordDetailedResult synthesizes innings totals from overridden cricket score strings when balls are absent")
+    void recordDetailedResultSynthesizesInningsOnOverride() {
+        SportsTournamentConfig config = SportsTournamentConfig.builder()
+                .id(15L)
+                .tournamentName("Summer Cricket")
+                .build();
+        var teamA = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(201L).teamName("Titans").build();
+        var teamB = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(202L).teamName("Royals").build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(888L)
+                .config(config)
+                .teamA(teamA)
+                .teamB(teamB)
+                .round(MatchRound.LEAGUE_MATCH)
+                .matchNumber(2)
+                .status(MatchStatus.LIVE)
+                .build();
+
+        when(matchRepo.findById(888L)).thenReturn(Optional.of(match));
+        when(ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(888L)).thenReturn(List.of());
+        when(resultRepo.findByMatchId(888L)).thenReturn(Optional.empty());
+        when(resultRepo.save(any())).thenAnswer(inv -> {
+            com.manacommunity.api.sports.scheduler.SportsMatchResult r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(900L);
+            return r;
+        });
+        when(inningsRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(matchRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        SportsMatchResultDetailRequest req = new SportsMatchResultDetailRequest(
+                888L, 202L, "WIN", "95/4 (10.0 ov)", "96/3 (9.4 ov)", null,
+                "Override after last ball issue", null, null, null,
+                null, null, null, null, null, null, null, null, null,
+                "Royals", "B"
+        );
+
+        service.recordDetailedResult(req);
+
+        ArgumentCaptor<SportsMatchResultRequest> reqCaptor = ArgumentCaptor.forClass(SportsMatchResultRequest.class);
+        verify(bracketGenerator).applyResult(reqCaptor.capture());
+        assertThat(reqCaptor.getValue().runsTeamA()).isEqualTo(95);
+        assertThat(reqCaptor.getValue().runsTeamB()).isEqualTo(96);
+
+        ArgumentCaptor<com.manacommunity.api.sports.scheduler.SportsMatchInnings> innCaptor =
+                ArgumentCaptor.forClass(com.manacommunity.api.sports.scheduler.SportsMatchInnings.class);
+        verify(inningsRepo, times(2)).save(innCaptor.capture());
+        assertThat(innCaptor.getAllValues())
+                .extracting(com.manacommunity.api.sports.scheduler.SportsMatchInnings::getTotalRuns)
+                .containsExactly(95, 96);
+        assertThat(match.getWinMargin()).isEqualTo("Royals won by 7 wickets");
     }
 }

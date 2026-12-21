@@ -725,8 +725,8 @@ public class SportsFeedService {
     }
 
     /**
-     * Allows tournament organizers and admins to manually publish a completed match result
-     * to the community feed on-demand (e.g. for exciting group matches or special highlights).
+     * Allows tournament organizers and admins to manually publish or refresh a completed match
+     * result on the community feed (updating any previously published post when scores change).
      */
     @Transactional
     public Long publishMatchResultPost(Long matchId, ResolvedUser ctx) {
@@ -736,7 +736,19 @@ public class SportsFeedService {
             throw new IllegalStateException("Match #" + matchId + " is not completed yet");
         }
         if (m.getFeedResultPostId() != null) {
-            return m.getFeedResultPostId();
+            Post existing = postRepo.findById(m.getFeedResultPostId()).orElse(null);
+            if (existing != null) {
+                ResultPostContent content = buildResultPostContent(m);
+                existing.setTitle(content.title());
+                existing.setContent(content.body());
+                existing.setOfficial(true);
+                postRepo.save(existing);
+                m.setPostToFeed(true);
+                matchRepo.save(m);
+                log.info("Updated existing feed result post {} for match {} by user {}",
+                        existing.getId(), matchId, ctx != null && ctx.user() != null ? ctx.user().getId() : null);
+                return existing.getId();
+            }
         }
         Long postId = createResultPost(m);
         if (postId != null) {
@@ -762,6 +774,20 @@ public class SportsFeedService {
             return null;
         }
 
+        ResultPostContent content = buildResultPostContent(m);
+        Post post = Post.builder()
+                .user(author)
+                .community(community)
+                .postType(PostType.SPORTS)
+                .official(true)
+                .title(content.title())
+                .content(content.body())
+                .build();
+        return postRepo.save(post).getId();
+    }
+
+    private ResultPostContent buildResultPostContent(SportsTournamentMatch m) {
+        SportsTournamentConfig cfg = m.getConfig();
         SportsMatchResponse r = schedulerService.toMatchResponse(m);
         String scoreA = r.scoreTeamA() != null ? r.scoreTeamA() : "-";
         String scoreB = r.scoreTeamB() != null ? r.scoreTeamB() : "-";
@@ -782,16 +808,13 @@ public class SportsFeedService {
         }
         if (!context.isBlank()) body.append(context);
 
-        Post post = Post.builder()
-                .user(author)
-                .community(community)
-                .postType(PostType.SPORTS)
-                .official(true)
-                .title("Match result: " + r.teamAName() + " vs " + r.teamBName())
-                .content(body.toString().trim())
-                .build();
-        return postRepo.save(post).getId();
+        return new ResultPostContent(
+                "Match result: " + r.teamAName() + " vs " + r.teamBName(),
+                body.toString().trim()
+        );
     }
+
+    private record ResultPostContent(String title, String body) {}
 
     private static String joinNonBlank(String sep, String... parts) {
         StringBuilder sb = new StringBuilder();

@@ -396,8 +396,7 @@ public class SportsGenericScoringService {
         period.setScoreTeamB(scoreB);
         periodScoreRepo.save(period);
 
-        updateMatchScore(match, sportType);
-        finishIfWonBy(match, periodNumber, sportType);
+        syncAfterPeriodEdit(match, periodNumber, sportType);
 
         SportsPeriodScoreResponse response = new SportsPeriodScoreResponse(periodNumber, label, scoreA, scoreB);
         if (outboxRelay != null) {
@@ -472,7 +471,7 @@ public class SportsGenericScoringService {
             periodScoreRepo.flush();
         }
 
-        updateMatchScore(match, sportType);
+        syncAfterPeriodEdit(match, null, sportType);
         return savedPeriods.stream()
                 .sorted(Comparator.comparing(SportsMatchPeriodScore::getPeriodNumber))
                 .map(p -> new SportsPeriodScoreResponse(p.getPeriodNumber(), p.getPeriodLabel(), p.getScoreTeamA(), p.getScoreTeamB()))
@@ -554,6 +553,69 @@ public class SportsGenericScoringService {
                 .checkMatchWon(match, periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId()), config);
     }
 
+    /** Reopens a completed generic match so admins or scorers can adjust points/sets cleanly. */
+    @Transactional
+    public SportsGenericMatchStateResponse reopenMatch(Long matchId,
+                                                       Long userId,
+                                                       Long expectedVersion,
+                                                       Long fencingToken) {
+        log.info("Reopening generic match matchId={} userId={}", matchId, userId);
+        SportsTournamentMatch match = concurrencySupport != null
+                ? concurrencySupport.lockOrFindMatch(matchId)
+                : matchRepo.findById(matchId)
+                        .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken, false);
+        }
+        String sportType = resolveSportType(match);
+        if (match.getStatus() == MatchStatus.COMPLETED) {
+            bracketGenerator.revertResult(match);
+            updateMatchScore(match, sportType);
+            correctionRepo.save(SportsScoringCorrection.builder()
+                    .match(match)
+                    .originalEventId(matchId)
+                    .correctionType("REOPEN_MATCH")
+                    .reason("Reopened completed match for score adjustment")
+                    .correctedBy(userId)
+                    .createdAt(LocalDateTime.now())
+                    .build());
+        } else if (match.getStatus() == MatchStatus.SCHEDULED || match.getStatus() == MatchStatus.PUBLISHED) {
+            match.setStatus(MatchStatus.LIVE);
+            if (match.getStartedAt() == null) {
+                match.setStartedAt(LocalDateTime.now());
+            }
+            matchRepo.save(match);
+        }
+        return getMatchState(matchId);
+    }
+
+    /**
+     * Synchronizes match outcome after period scores are directly edited. On an already completed
+     * match this recalculates winner, group standings, and next-round slots (or reopens if unwon).
+     */
+    private void syncAfterPeriodEdit(SportsTournamentMatch match, Integer editedPeriodNumber, String sportType) {
+        updateMatchScore(match, sportType);
+        if (match.getStatus() == MatchStatus.COMPLETED) {
+            SportsScoringConfig config = resolveConfig(match, sportType);
+            ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
+            List<SportsMatchPeriodScore> periods = periodScoreRepo.findByMatchIdOrderByPeriodNumber(match.getId());
+            boolean decided = config.getPeriodsToWin() == null || engine.checkMatchWon(match, periods, config);
+            if (decided) {
+                finishMatch(match, sportType, config, periods, true);
+            } else {
+                bracketGenerator.revertResult(match);
+                updateMatchScore(match, sportType);
+            }
+            return;
+        }
+        if (editedPeriodNumber != null) {
+            finishIfWonBy(match, editedPeriodNumber, sportType);
+        }
+    }
+
     /** Finishes the match if the set just scored is won and it was the deciding one. */
     private void finishIfWonBy(SportsTournamentMatch match, Integer periodNumber, String sportType) {
         if (match.getStatus() == MatchStatus.COMPLETED) return;
@@ -564,13 +626,18 @@ public class SportsGenericScoringService {
                 .filter(p -> p.getPeriodNumber().equals(periodNumber))
                 .anyMatch(p -> engine.checkPeriodWon(match, p, config));
         if (setWon && engine.checkMatchWon(match, periods, config)) {
-            finishMatch(match, sportType, config, periods);
+            finishMatch(match, sportType, config, periods, false);
         }
     }
 
     /** Declares the result, moves the winner on in the bracket and sends the result notification. */
     private void finishMatch(SportsTournamentMatch match, String sportType, SportsScoringConfig config,
                              List<SportsMatchPeriodScore> periods) {
+        finishMatch(match, sportType, config, periods, false);
+    }
+
+    private void finishMatch(SportsTournamentMatch match, String sportType, SportsScoringConfig config,
+                             List<SportsMatchPeriodScore> periods, boolean strictWinnerCheck) {
         ScoringEngine engine = engineRegistry.getRequiredEngine(sportType);
         int totalA = 0;
         int totalB = 0;
@@ -603,6 +670,11 @@ public class SportsGenericScoringService {
                     winnerName,
                     side
             ));
+        } catch (InvalidInputException ex) {
+            if (strictWinnerCheck) {
+                throw ex;
+            }
+            log.warn("Failed to advance bracket on generic match completion: {}", ex.getMessage());
         } catch (Exception ex) {
             log.warn("Failed to advance bracket on generic match completion: {}", ex.getMessage());
         }

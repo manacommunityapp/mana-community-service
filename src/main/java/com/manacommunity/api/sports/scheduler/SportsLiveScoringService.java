@@ -111,9 +111,9 @@ public class SportsLiveScoringService {
         int bpo = rules.ballsPerOver();
         boolean isLegalDelivery = CricketScoringRules.isLegalDelivery(req.extrasType());
         int legalBalls = countLegalBalls(existing) + (isLegalDelivery ? 1 : 0);
-        int overNumber = legalBalls > 0 ? (legalBalls - 1) / bpo : 0;
+        int overNumber = isLegalDelivery ? (legalBalls - 1) / bpo : legalBalls / bpo;
         int ballInOver = legalBalls > 0 ? ((legalBalls - 1) % bpo) + 1 : 0;
-        String totalOvers = overNumber + "." + ballInOver;
+        String totalOvers = legalBalls > 0 ? ((legalBalls - 1) / bpo) + "." + ballInOver : "0.0";
 
         boolean teamABats = isTeamABatting(match, req.inningsNumber());
         SportsAuctionTeam batTeam = teamABats ? match.getTeamA() : match.getTeamB();
@@ -304,8 +304,9 @@ public class SportsLiveScoringService {
         if (concurrencySupport != null) {
             concurrencySupport.validateVersionAndLease(match, userId, req.expectedVersion(), req.fencingToken());
         }
-        if (match.getStatus() == MatchStatus.COMPLETED) {
-            matchResultService.reopenForCorrection(match);
+        final boolean wasCompleted = match.getStatus() == MatchStatus.COMPLETED;
+        if (wasCompleted) {
+            matchResultService.reopenForScoreAdjustment(match);
         } else if (match.getStatus() != MatchStatus.SUSPENDED && CLOSED_STATUSES.contains(match.getStatus())) {
             throw new InvalidInputException("This match is " + match.getStatus().name() + " and cannot be rescored.");
         }
@@ -401,16 +402,21 @@ public class SportsLiveScoringService {
             match = saved;
         }
 
-        if (inningsNumber == 2 && !innBalls.isEmpty()) {
-            SportsMatchBallEvent latest = innBalls.get(innBalls.size() - 1);
-            List<SportsMatchBallEvent> first = activeBalls(match.getId(), 1);
-            boolean reached = !first.isEmpty()
-                    && latest.getTotalRuns() > first.get(first.size() - 1).getTotalRuns();
-            int legalBalls = countLegalBalls(innBalls);
-            if (reached || isAllBowled(legalBalls, latest.getTotalWickets(), rules)) {
+        List<SportsMatchBallEvent> secondInnBalls = inningsNumber == 2 ? innBalls : activeBalls(match.getId(), 2);
+        if (!secondInnBalls.isEmpty()) {
+            SportsMatchBallEvent latest2 = secondInnBalls.get(secondInnBalls.size() - 1);
+            List<SportsMatchBallEvent> firstInnBalls = inningsNumber == 1 ? innBalls : activeBalls(match.getId(), 1);
+            boolean reached = !firstInnBalls.isEmpty()
+                    && latest2.getTotalRuns() > firstInnBalls.get(firstInnBalls.size() - 1).getTotalRuns();
+            int legalBalls2 = countLegalBalls(secondInnBalls);
+            if (reached || isAllBowled(legalBalls2, latest2.getTotalWickets(), rules)) {
                 matchResultService.completeFromLiveScoring(match.getId(), rules.ballsPerOver());
                 notifyResult(match.getId());
+            } else if (wasCompleted) {
+                matchResultService.clearDownstreamAdvancement(match);
             }
+        } else if (wasCompleted) {
+            matchResultService.clearDownstreamAdvancement(match);
         }
 
         correctionRepo.save(SportsScoringCorrection.builder()
@@ -445,12 +451,13 @@ public class SportsLiveScoringService {
             if (Boolean.TRUE.equals(b.getIsWicket())) {
                 runningWickets += 1;
             }
-            if (CricketScoringRules.isLegalDelivery(b.getExtrasType())) {
+            boolean legal = CricketScoringRules.isLegalDelivery(b.getExtrasType());
+            if (legal) {
                 legalBalls += 1;
             }
-            int overNumber = legalBalls > 0 ? (legalBalls - 1) / bpo : 0;
+            int overNumber = legal ? (legalBalls - 1) / bpo : legalBalls / bpo;
             int ballInOver = legalBalls > 0 ? ((legalBalls - 1) % bpo) + 1 : 0;
-            finalOvers = overNumber + "." + ballInOver;
+            finalOvers = legalBalls > 0 ? ((legalBalls - 1) / bpo) + "." + ballInOver : "0.0";
             b.setOverNumber(overNumber);
             b.setBallNumber(ballInOver);
             b.setTotalRuns(runningRuns);
@@ -539,6 +546,57 @@ public class SportsLiveScoringService {
             outboxRelay.enqueueAndSchedulePublish(match.getId(), "UNDO_BALL", response);
         }
         return response;
+    }
+
+    /**
+     * Reopens a completed cricket match back to LIVE without deleting deliveries so scorers
+     * can resume feeding balls or correct earlier overs and re-complete cleanly.
+     */
+    @Transactional
+    public void reopenMatch(Long matchId, Long userId, Long expectedVersion, Long fencingToken) {
+        log.info("Reopening cricket match matchId={} userId={}", matchId, userId);
+        SportsTournamentMatch match = lockMatch(matchId);
+        if (userId != null) {
+            authService.validateScorerForMatch(matchId, userId);
+        }
+        if (concurrencySupport != null) {
+            concurrencySupport.validateVersionAndLease(match, userId, expectedVersion, fencingToken);
+        }
+        if (match.getStatus() == MatchStatus.CANCELLED || match.getStatus() == MatchStatus.ABANDONED) {
+            throw new InvalidInputException("This match is " + match.getStatus().name() + " and cannot be reopened.");
+        }
+        if (match.getStatus() == MatchStatus.COMPLETED) {
+            matchResultService.reopenForCorrection(match);
+        }
+        match.setStatus(MatchStatus.LIVE);
+        match.setScoringPaused(false);
+        match.setWinner(null);
+        match.setWinnerName(null);
+        match.setWinMargin(null);
+        match.setResultType(null);
+        List<SportsMatchBallEvent> inn1 = activeBalls(matchId, 1);
+        List<SportsMatchBallEvent> inn2 = activeBalls(matchId, 2);
+        if (!inn1.isEmpty()) {
+            SportsMatchBallEvent last1 = inn1.get(inn1.size() - 1);
+            String s1 = last1.getTotalRuns() + "/" + last1.getTotalWickets() + " (" + last1.getTotalOvers() + " ov)";
+            if (isTeamABatting(match, 1)) match.setScoreTeamA(s1); else match.setScoreTeamB(s1);
+        }
+        if (!inn2.isEmpty()) {
+            SportsMatchBallEvent last2 = inn2.get(inn2.size() - 1);
+            String s2 = last2.getTotalRuns() + "/" + last2.getTotalWickets() + " (" + last2.getTotalOvers() + " ov)";
+            if (isTeamABatting(match, 2)) match.setScoreTeamA(s2); else match.setScoreTeamB(s2);
+        }
+        matchRepo.save(match);
+        correctionRepo.save(SportsScoringCorrection.builder()
+                .match(match)
+                .correctionType("REOPEN_MATCH")
+                .reason("Reopened completed match to continue live scoring")
+                .correctedBy(userId)
+                .createdAt(LocalDateTime.now())
+                .build());
+        if (outboxRelay != null) {
+            outboxRelay.enqueueAndSchedulePublish(matchId, "MATCH_REOPENED", Map.of("matchId", matchId));
+        }
     }
 
     @Transactional
@@ -787,10 +845,11 @@ public class SportsLiveScoringService {
             bowlerList.add(new BowlerState(pid, bowlerNames.get(pid), overs, s[0], s[1], 0, eco, s[3]));
         }
 
+        int activeOverZero = balls.get(balls.size() - 1).getOverNumber();
         List<String> currentOverBalls = new ArrayList<>();
         for (int i = balls.size() - 1; i >= 0; i--) {
             SportsMatchBallEvent b = balls.get(i);
-            if (CricketScoringRules.isLegalDelivery(b.getExtrasType()) && b.getOverNumber() < (legalBalls - 1) / ballsPerOver) break;
+            if (b.getOverNumber() != activeOverZero) break;
             currentOverBalls.add(0, formatBallShort(b));
         }
 

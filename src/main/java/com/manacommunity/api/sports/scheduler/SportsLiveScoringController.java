@@ -41,6 +41,12 @@ public class SportsLiveScoringController {
     private final SportsMatchScorecardExportService scorecardExportService;
     private final SportsFeedCacheService feedCacheService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsDashboardCacheService dashboardCacheService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.sports.service.SportsAnalyticsCacheService analyticsCacheService;
+
     @MessageMapping("/match/{matchId}/ball")
     public void handleBallEvent(@DestinationVariable Long matchId, BallEventRequest req, Principal principal) {
         if (principal == null) throw new org.springframework.security.access.AccessDeniedException("Authentication required");
@@ -185,6 +191,12 @@ public class SportsLiveScoringController {
         Long userId = principal != null ? principal.getId() : null;
         BallEventResponse response = liveScoringService.editBall(matchId, ballId, req, userId);
         SportsLiveMatchStateResponse state = publishState(matchId, "BALL_EDITED", response);
+        if (dashboardCacheService != null) {
+            dashboardCacheService.invalidateAll();
+        }
+        if (analyticsCacheService != null) {
+            analyticsCacheService.invalidateAll();
+        }
         return response.withConcurrency(state.matchVersion(), state.scorerFencingToken());
     }
 
@@ -198,6 +210,25 @@ public class SportsLiveScoringController {
         Long userId = principal != null ? principal.getId() : null;
         liveScoringService.startInnings(matchId, inningsNumber, userId, expectedVersion, fencingToken);
         return publishState(matchId, "START_INNINGS", null);
+    }
+
+    /** Reopens a completed cricket match back to LIVE without undoing deliveries so scoring can continue or be edited. */
+    @PostMapping("/api/tournament/match/{matchId}/reopen")
+    @PreAuthorize("hasAnyRole('ADMIN','SPORTS_ADMIN','SPORTS_REFEREE','SUPER_ADMIN')")
+    public SportsLiveMatchStateResponse reopenMatch(@PathVariable Long matchId,
+                                                    @RequestParam(required = false) Long expectedVersion,
+                                                    @RequestParam(required = false) Long fencingToken,
+                                                    @AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = principal != null ? principal.getId() : null;
+        liveScoringService.reopenMatch(matchId, userId, expectedVersion, fencingToken);
+        SportsLiveMatchStateResponse state = publishState(matchId, "MATCH_REOPENED", null);
+        if (dashboardCacheService != null) {
+            dashboardCacheService.invalidateAll();
+        }
+        if (analyticsCacheService != null) {
+            analyticsCacheService.invalidateAll();
+        }
+        return state;
     }
 
     @PostMapping("/api/tournament/match/{matchId}/pause")

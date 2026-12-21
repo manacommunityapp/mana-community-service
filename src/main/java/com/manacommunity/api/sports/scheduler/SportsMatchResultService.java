@@ -25,12 +25,19 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class SportsMatchResultService {
+
+    private static final Pattern CRICKET_SCORE_SUMMARY = Pattern.compile(
+            "^\\s*(\\d+)\\s*/\\s*(\\d+)(?:\\s*\\(\\s*(\\d+(?:\\.\\d+)?)\\s*(?:ov(?:ers?)?)?\\s*\\))?.*$",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final SportsTournamentMatchRepository matchRepo;
     private final SportsMatchResultRepository resultRepo;
@@ -99,31 +106,40 @@ public class SportsMatchResultService {
             throw new InvalidInputException("A cancelled match cannot be given a result.");
         }
 
-        // A result sent without a scorecard takes it from the balls that were scored.
+        // A result sent without a scorecard takes it from scored balls or explicit overridden score strings.
+        ParsedCricketScore parsedA = parseCricketScoreSummary(req.scoreTeamA());
+        ParsedCricketScore parsedB = parseCricketScoreSummary(req.scoreTeamB());
         List<SportsMatchResultDetailRequest.InningsRequest> innings = req.innings();
         if (innings == null || innings.isEmpty()) {
             List<SportsMatchBallEvent> balls = ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(match.getId());
             if (!balls.isEmpty()) {
-                innings = SportsScorecardBuilder.build(match, balls, ballsPerOver(match));
+                innings = reconcileOverriddenInnings(
+                        match, SportsScorecardBuilder.build(match, balls, ballsPerOver(match)), parsedA, parsedB);
+            } else if (parsedA != null && parsedB != null
+                    && match.getTeamA() != null && match.getTeamB() != null
+                    && parsedA.wickets() <= 10 && parsedB.wickets() <= 10) {
+                innings = buildSummaryInningsFromOverrides(match, parsedA, parsedB);
             }
         }
         ResultType resultType = validateResult(match, req, innings);
 
         Integer runsTeamA = req.runsTeamA();
         Integer runsTeamB = req.runsTeamB();
-        String oversTeamAStr = null;
-        String oversTeamBStr = null;
+        String oversTeamAStr = parsedA != null ? parsedA.overs() : null;
+        String oversTeamBStr = parsedB != null ? parsedB.overs() : null;
         if (innings != null) {
             for (var inn : innings) {
                 if (match.getTeamA() != null && match.getTeamA().getId().equals(inn.battingTeamId())) {
-                    oversTeamAStr = inn.totalOvers();
-                    if (req.runsTeamA() == null) runsTeamA = inn.totalRuns();
+                    if (oversTeamAStr == null) oversTeamAStr = inn.totalOvers();
+                    if (runsTeamA == null) runsTeamA = inn.totalRuns();
                 } else if (match.getTeamB() != null && match.getTeamB().getId().equals(inn.battingTeamId())) {
-                    oversTeamBStr = inn.totalOvers();
-                    if (req.runsTeamB() == null) runsTeamB = inn.totalRuns();
+                    if (oversTeamBStr == null) oversTeamBStr = inn.totalOvers();
+                    if (runsTeamB == null) runsTeamB = inn.totalRuns();
                 }
             }
         }
+        if (runsTeamA == null && parsedA != null) runsTeamA = parsedA.runs();
+        if (runsTeamB == null && parsedB != null) runsTeamB = parsedB.runs();
 
         // Re-recording a finished match: take its old figures out of the net run rate first.
         if (match.getStatus() == MatchStatus.COMPLETED) {
@@ -146,8 +162,11 @@ public class SportsMatchResultService {
                 .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", req.matchId()));
 
         String winMargin = req.winMargin();
-        if ((winMargin == null || winMargin.isBlank()) && innings != null) {
+        if ((winMargin == null || winMargin.isBlank()) && innings != null && !innings.isEmpty()) {
             winMargin = describeMargin(match, resultType, req.winnerTeamId(), innings);
+        }
+        if ((winMargin == null || winMargin.isBlank()) && resultType == ResultType.TIE) {
+            winMargin = "Match Tied";
         }
 
         // 2. Set structured result fields on SportsTournamentMatch
@@ -235,6 +254,30 @@ public class SportsMatchResultService {
             removeNetRunRate(match.getId(), result);
         }
         bracketGenerator.revertResult(match);
+        deleteResultAndRefreshPlayerStats(match, result);
+    }
+
+    /**
+     * Reverts statistics, NRR, and scorecard before editing a delivery on a completed match without
+     * immediately clearing downstream bracket slots so winner-preserving corrections stay permitted
+     * even after subsequent rounds start or finish.
+     */
+    @Transactional
+    public void reopenForScoreAdjustment(SportsTournamentMatch match) {
+        SportsMatchResult result = resultRepo.findByMatchId(match.getId()).orElse(null);
+        if (result != null) {
+            removeNetRunRate(match.getId(), result);
+        }
+        bracketGenerator.revertStandingAndResultOnly(match);
+        deleteResultAndRefreshPlayerStats(match, result);
+    }
+
+    @Transactional
+    public void clearDownstreamAdvancement(SportsTournamentMatch match) {
+        bracketGenerator.clearDownstreamAdvancement(match);
+    }
+
+    private void deleteResultAndRefreshPlayerStats(SportsTournamentMatch match, SportsMatchResult result) {
         if (result == null) return;
 
         Set<Long> players = playersIn(result);
@@ -361,6 +404,67 @@ public class SportsMatchResultService {
         return preferred != null && !preferred.isBlank() ? preferred : fallback;
     }
 
+    private record ParsedCricketScore(int runs, int wickets, String overs) {}
+
+    private static ParsedCricketScore parseCricketScoreSummary(String scoreText) {
+        if (scoreText == null || scoreText.isBlank()) return null;
+        Matcher m = CRICKET_SCORE_SUMMARY.matcher(scoreText);
+        if (!m.matches()) return null;
+        int runs = Integer.parseInt(m.group(1));
+        int wickets = Integer.parseInt(m.group(2));
+        String overs = m.group(3) != null ? m.group(3) : "0.0";
+        return new ParsedCricketScore(runs, wickets, overs);
+    }
+
+    private List<SportsMatchResultDetailRequest.InningsRequest> reconcileOverriddenInnings(
+            SportsTournamentMatch match,
+            List<SportsMatchResultDetailRequest.InningsRequest> built,
+            ParsedCricketScore parsedA,
+            ParsedCricketScore parsedB) {
+        if (built == null || built.isEmpty()) return built;
+        List<SportsMatchResultDetailRequest.InningsRequest> result = new ArrayList<>(built.size());
+        Long teamAId = match.getTeamA() != null ? match.getTeamA().getId() : null;
+        Long teamBId = match.getTeamB() != null ? match.getTeamB().getId() : null;
+        for (var inn : built) {
+            ParsedCricketScore override = Objects.equals(inn.battingTeamId(), teamAId) ? parsedA
+                    : Objects.equals(inn.battingTeamId(), teamBId) ? parsedB : null;
+            if (override != null && override.wickets() <= 10 && (
+                    override.runs() != inn.totalRuns()
+                            || override.wickets() != inn.totalWickets()
+                            || !Objects.equals(override.overs(), inn.totalOvers()))) {
+                result.add(new SportsMatchResultDetailRequest.InningsRequest(
+                        inn.inningsNumber(), inn.battingTeamId(), inn.bowlingTeamId(),
+                        override.runs(), override.wickets(), override.overs(),
+                        inn.extras(), inn.extrasDetail(), inn.target(),
+                        inn.batting(), inn.bowling(), inn.fallOfWickets()));
+            } else {
+                result.add(inn);
+            }
+        }
+        return result;
+    }
+
+    private List<SportsMatchResultDetailRequest.InningsRequest> buildSummaryInningsFromOverrides(
+            SportsTournamentMatch match,
+            ParsedCricketScore parsedA,
+            ParsedCricketScore parsedB) {
+        boolean teamABatsFirst = CricketMatchSides.isTeamABatting(match, 1);
+        Long team1BatId = teamABatsFirst ? match.getTeamA().getId() : match.getTeamB().getId();
+        Long team1BowlId = teamABatsFirst ? match.getTeamB().getId() : match.getTeamA().getId();
+        ParsedCricketScore firstScore = teamABatsFirst ? parsedA : parsedB;
+        ParsedCricketScore secondScore = teamABatsFirst ? parsedB : parsedA;
+        return List.of(
+                new SportsMatchResultDetailRequest.InningsRequest(
+                        1, team1BatId, team1BowlId,
+                        firstScore.runs(), firstScore.wickets(), firstScore.overs(),
+                        0, null, null, List.of(), List.of(), null),
+                new SportsMatchResultDetailRequest.InningsRequest(
+                        2, team1BowlId, team1BatId,
+                        secondScore.runs(), secondScore.wickets(), secondScore.overs(),
+                        0, null, firstScore.runs() + 1, List.of(), List.of(), null)
+        );
+    }
+
     /** Everyone with a batting or bowling line in the saved scorecard. */
     private Set<Long> playersIn(SportsMatchResult result) {
         Set<Long> playerIds = new HashSet<>();
@@ -386,13 +490,23 @@ public class SportsMatchResultService {
         inningsRepo.flush();
     }
 
+    private SportsAuctionTeam resolveMatchTeam(SportsTournamentMatch match, Long teamId) {
+        if (match != null && match.getTeamA() != null && Objects.equals(match.getTeamA().getId(), teamId)) {
+            return match.getTeamA();
+        }
+        if (match != null && match.getTeamB() != null && Objects.equals(match.getTeamB().getId(), teamId)) {
+            return match.getTeamB();
+        }
+        return teamRepo.findById(teamId)
+                .orElseThrow(() -> new ResourceNotFoundException("Team", teamId));
+    }
+
     private void saveInnings(SportsMatchResult result, List<SportsMatchResultDetailRequest.InningsRequest> inningsReqs) {
         deleteInnings(result);
+        SportsTournamentMatch match = result.getMatch();
         for (var inReq : inningsReqs) {
-            SportsAuctionTeam battingTeam = teamRepo.findById(inReq.battingTeamId())
-                .orElseThrow(() -> new ResourceNotFoundException("Team", inReq.battingTeamId()));
-            SportsAuctionTeam bowlingTeam = teamRepo.findById(inReq.bowlingTeamId())
-                .orElseThrow(() -> new ResourceNotFoundException("Team", inReq.bowlingTeamId()));
+            SportsAuctionTeam battingTeam = resolveMatchTeam(match, inReq.battingTeamId());
+            SportsAuctionTeam bowlingTeam = resolveMatchTeam(match, inReq.bowlingTeamId());
 
             BigDecimal overs = parsOvers(inReq.totalOvers());
             BigDecimal trueOvers = com.manacommunity.api.sports.util.CricketOversUtils

@@ -327,45 +327,12 @@ public class SportsBracketGenerator {
                 ? matchRepo.findById(match.getWinnerAdvancesToMatchId()).orElse(null) : null;
         SportsTournamentMatch losers = advanced && match.getLoserSentToMatchId() != null
                 ? matchRepo.findById(match.getLoserSentToMatchId()).orElse(null) : null;
-        requireNotStarted(next);
-        requireNotStarted(losers);
+        requireCanModifyDownstream(next, match, true);
+        requireCanModifyDownstream(losers, match, false);
 
-        if (match.getGroup() != null) {
-            revertPreviousGroupStanding(match, match.getWinner(), match.getWinnerSide(), match.getResultType());
-        }
+        revertStandingAndFinalState(match);
 
-        if (next != null) {
-            String slot = "Winner of Match #" + (match.getMatchNumber() != null ? match.getMatchNumber() : match.getId());
-            if (Objects.equals(next.getWinnerFeedFromMatchA(), match.getId())) {
-                next.setTeamA(null);
-                next.setPlaceholderTeamA(slot);
-            } else if (Objects.equals(next.getWinnerFeedFromMatchB(), match.getId())) {
-                next.setTeamB(null);
-                next.setPlaceholderTeamB(slot);
-            }
-            matchRepo.save(next);
-        }
-        if (losers != null && match.getWinner() != null) {
-            Long winnerId = match.getWinner().getId();
-            SportsAuctionTeam loser = match.getTeamA() != null && winnerId.equals(match.getTeamA().getId())
-                    ? match.getTeamB() : match.getTeamA();
-            if (loser != null) {
-                if (losers.getTeamA() != null && loser.getId().equals(losers.getTeamA().getId())) losers.setTeamA(null);
-                if (losers.getTeamB() != null && loser.getId().equals(losers.getTeamB().getId())) losers.setTeamB(null);
-                matchRepo.save(losers);
-            }
-        }
-
-        if (match.getRound() == MatchRound.FINAL && match.getConfig() != null) {
-            SportsTournamentConfig cfg = match.getConfig();
-            cfg.setStatus(SportsTournamentConfig.TournamentStatus.LIVE);
-            configRepo.save(cfg);
-            if (cfg.getEvent() != null && cfg.getEvent().getTournament() != null) {
-                SportsTournament t = cfg.getEvent().getTournament();
-                t.setRegistrationStatus(SportsEventStatus.IN_PROGRESS);
-                tournamentRepo.save(t);
-            }
-        }
+        clearDownstreamMatchSlots(match, next, losers);
 
         match.setStatus(MatchStatus.LIVE);
         match.setCompletedAt(null);
@@ -377,6 +344,87 @@ public class SportsBracketGenerator {
         match.setMatchSummary(null);
         match.setManOfMatch(null);
         matchRepo.save(match);
+    }
+
+    /**
+     * Reverts standings, final config status, and match outcome fields while leaving downstream
+     * bracket slots intact so score adjustments that preserve the winner succeed even if later rounds played.
+     */
+    @Transactional
+    public void revertStandingAndResultOnly(SportsTournamentMatch match) {
+        if (match == null) return;
+        revertStandingAndFinalState(match);
+        match.setStatus(MatchStatus.LIVE);
+        match.setCompletedAt(null);
+        match.setWinner(null);
+        match.setWinnerName(null);
+        match.setWinnerSide(null);
+        match.setResultType(null);
+        match.setWinMargin(null);
+        match.setMatchSummary(null);
+        match.setManOfMatch(null);
+        matchRepo.save(match);
+    }
+
+    /**
+     * Clears downstream advancement slots after verifying neither downstream match already started
+     * with a resolved competitor.
+     */
+    @Transactional
+    public void clearDownstreamAdvancement(SportsTournamentMatch match) {
+        if (match == null) return;
+        SportsTournamentMatch next = match.getWinnerAdvancesToMatchId() != null
+                ? matchRepo.findById(match.getWinnerAdvancesToMatchId()).orElse(null) : null;
+        SportsTournamentMatch losers = match.getLoserSentToMatchId() != null
+                ? matchRepo.findById(match.getLoserSentToMatchId()).orElse(null) : null;
+        requireCanModifyDownstream(next, match, true);
+        requireCanModifyDownstream(losers, match, false);
+        clearDownstreamMatchSlots(match, next, losers);
+    }
+
+    private void revertStandingAndFinalState(SportsTournamentMatch match) {
+        if (match.getGroup() != null) {
+            revertPreviousGroupStanding(match, match.getWinner(), match.getWinnerSide(), match.getResultType());
+        }
+        if (match.getRound() == MatchRound.FINAL && match.getConfig() != null) {
+            SportsTournamentConfig cfg = match.getConfig();
+            cfg.setStatus(SportsTournamentConfig.TournamentStatus.LIVE);
+            configRepo.save(cfg);
+            if (cfg.getEvent() != null && cfg.getEvent().getTournament() != null) {
+                SportsTournament t = cfg.getEvent().getTournament();
+                t.setRegistrationStatus(SportsEventStatus.IN_PROGRESS);
+                tournamentRepo.save(t);
+            }
+        }
+    }
+
+    private void clearDownstreamMatchSlots(SportsTournamentMatch match,
+                                           SportsTournamentMatch next,
+                                           SportsTournamentMatch losers) {
+        if (next != null) {
+            String slot = "Winner of Match #" + (match.getMatchNumber() != null ? match.getMatchNumber() : match.getId());
+            if (Objects.equals(next.getWinnerFeedFromMatchA(), match.getId())) {
+                next.setTeamA(null);
+                next.setPlaceholderTeamA(slot);
+            } else if (Objects.equals(next.getWinnerFeedFromMatchB(), match.getId())) {
+                next.setTeamB(null);
+                next.setPlaceholderTeamB(slot);
+            }
+            matchRepo.save(next);
+        }
+        if (losers != null) {
+            SportsAuctionTeam teamA = match.getTeamA();
+            SportsAuctionTeam teamB = match.getTeamB();
+            if (teamA != null) {
+                if (losers.getTeamA() != null && teamA.getId().equals(losers.getTeamA().getId())) losers.setTeamA(null);
+                if (losers.getTeamB() != null && teamA.getId().equals(losers.getTeamB().getId())) losers.setTeamB(null);
+            }
+            if (teamB != null) {
+                if (losers.getTeamA() != null && teamB.getId().equals(losers.getTeamA().getId())) losers.setTeamA(null);
+                if (losers.getTeamB() != null && teamB.getId().equals(losers.getTeamB().getId())) losers.setTeamB(null);
+            }
+            matchRepo.save(losers);
+        }
     }
 
     /** Removes one match's runs and balls from both teams' net run rate. */
@@ -410,14 +458,56 @@ public class SportsBracketGenerator {
         standingRepo.save(standing);
     }
 
-    private void requireNotStarted(SportsTournamentMatch next) {
-        if (next == null) return;
-        if (next.getStatus() == MatchStatus.LIVE || next.getStatus() == MatchStatus.IN_PROGRESS
-                || next.getStatus() == MatchStatus.COMPLETED) {
-            throw new com.manacommunity.api.exception.InvalidInputException(
-                    "Cannot reopen this match: match #" + (next.getMatchNumber() != null ? next.getMatchNumber() : next.getId())
-                            + ", which depends on its result, is already " + next.getStatus().name() + ".");
+    private void requireCanModifyDownstream(SportsTournamentMatch downstream, SportsTournamentMatch match, boolean winnerBracket) {
+        if (downstream == null) return;
+        boolean startedOrDone = downstream.getStatus() == MatchStatus.LIVE
+                || downstream.getStatus() == MatchStatus.IN_PROGRESS
+                || downstream.getStatus() == MatchStatus.COMPLETED;
+        if (!startedOrDone) return;
+
+        if (winnerBracket && downstream.getStatus() == MatchStatus.LIVE && match != null) {
+            boolean isSideA = resolveFeederSideA(downstream, match);
+            SportsAuctionTeam existingTeam = isSideA ? downstream.getTeamA() : downstream.getTeamB();
+            String existingName = isSideA
+                    ? (existingTeam != null ? existingTeam.getTeamName()
+                    : (downstream.getPlaceholderTeamA() != null ? downstream.getPlaceholderTeamA()
+                    : extractNote(downstream.getMatchNotes(), "homeName", "")))
+                    : (existingTeam != null ? existingTeam.getTeamName()
+                    : (downstream.getPlaceholderTeamB() != null ? downstream.getPlaceholderTeamB()
+                    : extractNote(downstream.getMatchNotes(), "awayName", "")));
+            if (existingName == null || existingName.isBlank() || isPlaceholder(existingName)) {
+                return;
+            }
         }
+
+        throw new com.manacommunity.api.exception.InvalidInputException(
+                "Cannot reopen this match: match #" + (downstream.getMatchNumber() != null ? downstream.getMatchNumber() : downstream.getId())
+                        + ", which depends on its result, is already " + downstream.getStatus().name() + ".");
+    }
+
+    private boolean resolveFeederSideA(SportsTournamentMatch next, SportsTournamentMatch match) {
+        if (next.getWinnerFeedFromMatchA() != null && next.getWinnerFeedFromMatchA().equals(match.getId())) {
+            return true;
+        }
+        if (next.getWinnerFeedFromMatchB() != null && next.getWinnerFeedFromMatchB().equals(match.getId())) {
+            return false;
+        }
+        if (isMatchParticipant(next.getTeamA(), match)) return true;
+        if (isMatchParticipant(next.getTeamB(), match)) return false;
+
+        String aPlace = next.getPlaceholderTeamA() != null ? next.getPlaceholderTeamA() : extractNote(next.getMatchNotes(), "homeName", "");
+        String bPlace = next.getPlaceholderTeamB() != null ? next.getPlaceholderTeamB() : extractNote(next.getMatchNotes(), "awayName", "");
+        if (matchesFeederText(aPlace, match)) return true;
+        if (matchesFeederText(bPlace, match)) return false;
+        if (isPlaceholder(aPlace) && !isPlaceholder(bPlace)) return true;
+        if (isPlaceholder(bPlace) && !isPlaceholder(aPlace)) return false;
+        return match.getMatchNumber() == null || (match.getMatchNumber() % 2 != 0);
+    }
+
+    private boolean isMatchParticipant(SportsAuctionTeam candidate, SportsTournamentMatch match) {
+        if (candidate == null || candidate.getId() == null || match == null) return false;
+        return (match.getTeamA() != null && Objects.equals(candidate.getId(), match.getTeamA().getId()))
+                || (match.getTeamB() != null && Objects.equals(candidate.getId(), match.getTeamB().getId()));
     }
 
     private void advanceWinnerToNextMatch(SportsTournamentMatch match, String winnerName) {
@@ -458,26 +548,7 @@ public class SportsBracketGenerator {
             matchRepo.save(match);
         }
 
-        boolean isSideA = true;
-        if (next.getWinnerFeedFromMatchA() != null && next.getWinnerFeedFromMatchA().equals(match.getId())) {
-            isSideA = true;
-        } else if (next.getWinnerFeedFromMatchB() != null && next.getWinnerFeedFromMatchB().equals(match.getId())) {
-            isSideA = false;
-        } else {
-            String aPlace = next.getPlaceholderTeamA() != null ? next.getPlaceholderTeamA() : extractNote(next.getMatchNotes(), "homeName", "");
-            String bPlace = next.getPlaceholderTeamB() != null ? next.getPlaceholderTeamB() : extractNote(next.getMatchNotes(), "awayName", "");
-            if (matchesFeederText(aPlace, match)) {
-                isSideA = true;
-            } else if (matchesFeederText(bPlace, match)) {
-                isSideA = false;
-            } else if (isPlaceholder(aPlace) && !isPlaceholder(bPlace)) {
-                isSideA = true;
-            } else if (isPlaceholder(bPlace) && !isPlaceholder(aPlace)) {
-                isSideA = false;
-            } else if (match.getMatchNumber() != null) {
-                isSideA = (match.getMatchNumber() % 2 != 0);
-            }
-        }
+        boolean isSideA = resolveFeederSideA(next, match);
 
         boolean nextAlreadyStarted = next.getStatus() == MatchStatus.LIVE || next.getStatus() == MatchStatus.COMPLETED;
         if (nextAlreadyStarted) {
