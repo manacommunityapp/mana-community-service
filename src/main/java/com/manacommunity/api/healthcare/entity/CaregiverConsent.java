@@ -26,4 +26,6 @@ public class CaregiverConsent implements PatientRecord {
     @Column(name = "document_url", length = 1000) private String documentUrl;
     @Column(name = "created_at") private Instant createdAt = Instant.now();
     @Column(name = "updated_at") private Instant updatedAt = Instant.now();
+    /** Filled in for the caregiver's own list, so that they can tell their patients apart. */
+    @Transient private String patientName;
 }
