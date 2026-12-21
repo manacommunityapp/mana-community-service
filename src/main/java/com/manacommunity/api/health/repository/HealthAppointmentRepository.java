@@ -14,4 +14,7 @@ public interface HealthAppointmentRepository extends JpaRepository<HealthAppoint
     List<HealthAppointment> findByTenantIdAndDoctorIdAndSlotDate(Long tenantId, Long doctorId, LocalDate slotDate);
     List<HealthAppointment> findByTenantIdAndBookedByUserIdOrderBySlotDateDescSlotStartTimeDesc(Long tenantId, Long userId);
     Optional<HealthAppointment> findByAppointmentUuid(UUID uuid);
+    List<HealthAppointment> findByDoctorIdAndSlotDateBetween(Long doctorId, LocalDate from, LocalDate to);
+    List<HealthAppointment> findByTenantIdAndDoctorIdAndSlotDateGreaterThanEqualOrderBySlotDateAscSlotStartTimeAsc(
+            Long tenantId, Long doctorId, LocalDate from);
 }

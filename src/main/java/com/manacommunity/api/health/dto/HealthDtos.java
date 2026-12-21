@@ -1,5 +1,9 @@
 package com.manacommunity.api.health.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PastOrPresent;
+import jakarta.validation.constraints.Size;
 import com.manacommunity.api.health.enums.HealthEnums.*;
 import lombok.*;
 
@@ -45,22 +49,36 @@ public class HealthDtos {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class BookAppointmentRequest {
+        @NotNull(message = "Choose a doctor.")
         private Long doctorId;
+        /** A family member, or null when the appointment is for the person booking. */
         private UUID patientId;
-        private String patientName;
+        @NotNull(message = "Choose a day.")
         private LocalDate slotDate;
+        @NotNull(message = "Choose a time.")
         private LocalTime slotStartTime;
-        private LocalTime slotEndTime;
         private ConsultationMode mode;
-        private BigDecimal consultationFee;
+        @Size(max = 1000, message = "Keep the note under 1,000 characters.")
         private String symptomsSummary;
     }
+
+    public record AddPatientRequest(
+            @NotBlank(message = "Enter their full name.") @Size(max = 150) String fullName,
+            @NotNull(message = "Choose how they are related to you.") FamilyRelationship relationship,
+            @PastOrPresent(message = "Date of birth cannot be in the future.") LocalDate dateOfBirth,
+            @Size(max = 20) String gender,
+            @Size(max = 10) String bloodGroup) {}
 
     @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class AppointmentDto {
+    public static class AppointmentDto implements com.manacommunity.platform.privacy.PatientRecord {
+        /** Whose record this is, for the health access log only. */
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private Long patientUserId;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private Long communityId;
         private Long id;
         private UUID appointmentUuid;
         private Long doctorId;
@@ -75,6 +93,8 @@ public class HealthDtos {
         private AppointmentStatus status;
         private BigDecimal consultationFee;
         private String symptomsSummary;
+        private String cancellationReason;
+        private String paymentStatus;
     }
 
     @Data
@@ -747,18 +767,21 @@ public class HealthDtos {
         private Long id;
         private String name;
         private String specialty;
+        private List<String> qualifications;
         private Integer experienceYears;
-        private BigDecimal rating;
-        private Long consultationFee;
-        private String qualifications;
+        private BigDecimal consultationFee;
         private Boolean verifiedBadge;
-        private Integer verifiedCommunityConsultations;
-        private Boolean isOpenNow;
-        private Boolean walkInAvailable;
-        private List<String> availableSlots;
+        private String registrationNumber;
+        private String medicalCouncil;
+        private String phone;
         private String clinicName;
-        private String location;
+        private String clinicAddress;
+        private Integer verifiedCommunityConsultations;
+        private List<ConsultationMode> consultationModes;
+        private List<SlotDto> slots;
     }
+
+    public record SlotDto(LocalDate date, LocalTime startTime, LocalTime endTime) {}
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class RadiologyCenterDto {

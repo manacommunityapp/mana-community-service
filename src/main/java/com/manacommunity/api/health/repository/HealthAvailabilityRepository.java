@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface HealthAvailabilityRepository extends JpaRepository<HealthAvailability, Long> {
     List<HealthAvailability> findByDoctorIdAndIsActiveTrue(Long doctorId);
+    void deleteByDoctorId(Long doctorId);
 }

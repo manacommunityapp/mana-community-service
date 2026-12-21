@@ -142,31 +142,11 @@ public class HealthDomainService {
         return dto;
     }
 
-    public AppointmentDto bookAppointment(Long tenantId, Long userId, BookAppointmentRequest req) {
-        HealthAppointment appt = HealthAppointment.builder()
-                .tenantId(tenantId)
-                .bookedByUserId(userId)
-                .doctorId(req.getDoctorId())
-                .patientId(req.getPatientId() != null ? req.getPatientId() : UUID.randomUUID())
-                .patientName(req.getPatientName())
-                .slotDate(req.getSlotDate())
-                .slotStartTime(req.getSlotStartTime())
-                .slotEndTime(req.getSlotEndTime())
-                .mode(req.getMode() != null ? req.getMode() : ConsultationMode.IN_PERSON)
-                .consultationFee(req.getConsultationFee() != null ? req.getConsultationFee() : BigDecimal.ZERO)
-                .status(AppointmentStatus.CONFIRMED)
-                .symptomsSummary(req.getSymptomsSummary())
-                .build();
-
-        HealthAppointment saved = appointmentRepository.save(appt);
-        return mapToAppointmentDto(saved);
-    }
-
     @Transactional(readOnly = true)
     public List<AppointmentDto> getMyAppointments(Long tenantId, Long userId) {
         return appointmentRepository.findByTenantIdAndBookedByUserIdOrderBySlotDateDescSlotStartTimeDesc(tenantId, userId)
                 .stream()
-                .map(this::mapToAppointmentDto)
+                .map(HealthDomainService::mapToAppointmentDto)
                 .collect(Collectors.toList());
     }
 
@@ -183,13 +163,22 @@ public class HealthDomainService {
         if (!isAdmin && (callerUserId == null || !callerUserId.equals(appt.getBookedByUserId()))) {
             throw new org.springframework.security.access.AccessDeniedException("Cannot cancel another resident's appointment");
         }
+        if (appt.getStatus() != AppointmentStatus.REQUESTED && appt.getStatus() != AppointmentStatus.CONFIRMED) {
+            throw new IllegalStateException("This appointment is already finished or cancelled.");
+        }
         appt.setStatus(AppointmentStatus.CANCELLED);
         appt.setCancellationReason(reason);
         appointmentRepository.save(appt);
     }
 
-    private AppointmentDto mapToAppointmentDto(HealthAppointment a) {
+    static AppointmentDto mapToAppointmentDto(HealthAppointment a) {
+        HealthDoctor doctor = a.getDoctor();
         return AppointmentDto.builder()
+                .patientUserId(a.getBookedByUserId()).communityId(a.getTenantId())
+                .doctorName(doctor == null || doctor.getProvider() == null ? null : doctor.getProvider().getName())
+                .specialty(doctor == null || doctor.getPrimarySpecialty() == null ? null : doctor.getPrimarySpecialty().getDisplayName())
+                .cancellationReason(a.getCancellationReason())
+                .paymentStatus(a.getPaymentStatus() == null ? null : a.getPaymentStatus().name())
                 .id(a.getId())
                 .appointmentUuid(a.getAppointmentUuid())
                 .doctorId(a.getDoctorId())
@@ -221,6 +210,20 @@ public class HealthDomainService {
                         .emergencyContactPhone(p.getEmergencyContactPhone())
                         .build())
                 .collect(Collectors.toList());
+    }
+
+    public PatientDto addFamilyMember(Long tenantId, Long residentUserId, AddPatientRequest req) {
+        if (req.relationship() == FamilyRelationship.SELF) {
+            throw new IllegalArgumentException("Choose how this person is related to you.");
+        }
+        HealthPatient saved = patientRepository.save(HealthPatient.builder()
+                .tenantId(tenantId).residentUserId(residentUserId)
+                .fullName(req.fullName().trim()).relationship(req.relationship())
+                .dateOfBirth(req.dateOfBirth()).gender(req.gender()).bloodGroup(req.bloodGroup())
+                .build());
+        return PatientDto.builder().id(saved.getId()).patientUuid(saved.getPatientUuid()).fullName(saved.getFullName())
+                .relationship(saved.getRelationship()).dateOfBirth(saved.getDateOfBirth())
+                .gender(saved.getGender()).bloodGroup(saved.getBloodGroup()).build();
     }
 
     @Transactional(readOnly = true)
@@ -1052,33 +1055,6 @@ public class HealthDomainService {
     }
 
     // ── Round 8 Methods ───────────────────────────────────────────────────────
-
-    public List<DoctorDto> getDoctors(Long tenantId, Long userId) {
-        return List.of(
-            DoctorDto.builder().id(1L).name("Dr. Ramesh Mehta").specialty("General Physician").experienceYears(18)
-                .rating(BigDecimal.valueOf(4.8)).consultationFee(499L).qualifications("MBBS, MD")
-                .verifiedBadge(true).verifiedCommunityConsultations(312).isOpenNow(true).walkInAvailable(true)
-                .availableSlots(List.of("10:00 AM", "11:30 AM", "3:00 PM")).clinicName("Mana Health Centre").location("Clubhouse, Ground Floor").build(),
-            DoctorDto.builder().id(2L).name("Dr. Shalini Verma").specialty("Paediatrician").experienceYears(12)
-                .rating(BigDecimal.valueOf(4.9)).consultationFee(699L).qualifications("MBBS, MD Paediatrics")
-                .verifiedBadge(true).verifiedCommunityConsultations(198).isOpenNow(true).walkInAvailable(false)
-                .availableSlots(List.of("9:00 AM", "10:30 AM", "4:00 PM")).clinicName("Mana Paediatric Clinic").location("Block A, Level 1").build(),
-            DoctorDto.builder().id(3L).name("Dr. Arvind Krishnan").specialty("Cardiologist").experienceYears(22)
-                .rating(BigDecimal.valueOf(4.7)).consultationFee(1200L).qualifications("MBBS, DM Cardiology")
-                .verifiedBadge(true).verifiedCommunityConsultations(87).isOpenNow(false).walkInAvailable(false)
-                .availableSlots(List.of("2:00 PM", "4:30 PM")).clinicName("Apollo Cardiac Care").location("HSR Layout, 3 km").build(),
-            DoctorDto.builder().id(4L).name("Dr. Meena Pillai").specialty("Gynaecologist").experienceYears(16)
-                .rating(BigDecimal.valueOf(4.8)).consultationFee(899L).qualifications("MBBS, MS Obstetrics & Gynaecology")
-                .verifiedBadge(true).verifiedCommunityConsultations(154).isOpenNow(true).walkInAvailable(true)
-                .availableSlots(List.of("11:00 AM", "2:00 PM")).clinicName("Motherhood Clinic").location("Outer Ring Road, 2.1 km").build()
-        );
-    }
-
-    public List<DoctorDto> getWalkInDoctors(Long tenantId, Long userId, String specialty) {
-        return getDoctors(tenantId, userId).stream()
-            .filter(d -> d.getIsOpenNow() != null && d.getIsOpenNow())
-            .toList();
-    }
 
     public List<RadiologyCenterDto> getRadiologyCenters(Long tenantId, String modality) {
         return List.of(
