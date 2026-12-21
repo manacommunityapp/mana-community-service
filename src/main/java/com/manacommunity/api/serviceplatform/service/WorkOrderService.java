@@ -173,7 +173,8 @@ public class WorkOrderService {
     public Page<WorkOrderResponse> listProviderWorkOrders(Long userId, Long communityId, int page, int size) {
         PageRequest pageable = PageRequest.of(page, Math.min(size, 50), Sort.by("createdAt").descending());
         if (communityId != null) {
-            ServiceProvider provider = resolveProviderForUser(userId, communityId);
+            ServiceProvider provider = providerRepository.findByUserIdAndCommunityId(userId, communityId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
             return workOrderRepository.findByProviderIdOrderByCreatedAtDesc(provider.getId(), pageable)
                     .map(this::toResponse);
         }

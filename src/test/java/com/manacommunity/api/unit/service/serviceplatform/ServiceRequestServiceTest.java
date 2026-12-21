@@ -65,6 +65,16 @@ class ServiceRequestServiceTest {
         return u;
     }
 
+    @Test
+    void explicitlyScopedRequestsDoNotFallBackToAnotherProfile() {
+        when(providerRepository.findByUserIdAndCommunityId(1L, 200L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> requestService.listRequestsForProvider(1L, 200L, 0, 20))
+                .isInstanceOf(com.manacommunity.api.exception.ResourceNotFoundException.class);
+        verify(providerRepository, never()).findAllByUserId(1L);
+        verify(providerRepository, never()).findByUserId(1L);
+        verifyNoInteractions(requestRepository);
+    }
     @Nested
     @DisplayName("createRequest")
     class CreateRequest {

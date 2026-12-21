@@ -34,7 +34,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -107,10 +106,8 @@ public class ServiceProviderService {
 
     private ServiceProvider resolveProvider(Long userId, Long communityId) {
         if (communityId != null) {
-            Optional<ServiceProvider> scoped = providerRepository.findByUserIdAndCommunityId(userId, communityId);
-            if (scoped.isPresent()) {
-                return scoped.get();
-            }
+            return providerRepository.findByUserIdAndCommunityId(userId, communityId)
+                    .orElseThrow(() -> new ResourceNotFoundException("ServiceProvider", userId));
         }
         List<ServiceProvider> profiles = providerRepository.findAllByUserId(userId);
         if (profiles != null && !profiles.isEmpty()) {
