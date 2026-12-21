@@ -31,7 +31,7 @@ public class HousekeepingWorkflowService {
 
     @Transactional
     public HousekeepingTask reportDirtyLocation(Long communityId, String qrCode, String residentRemarks) {
-        HousekeepingTask existing = taskRepo.findByQrCode(qrCode).orElse(null);
+        HousekeepingTask existing = taskRepo.findByQrCodeAndCommunityId(qrCode, communityId).orElse(null);
 
         if (existing != null && existing.getStatus() != TaskStatus.COMPLETED && existing.getStatus() != TaskStatus.VERIFIED) {
             existing.setResidentReported(true);
@@ -97,8 +97,8 @@ public class HousekeepingWorkflowService {
     }
 
     @Transactional
-    public List<HousekeepingTask> checkAndEscalate() {
-        List<HousekeepingTask> urgent = taskRepo.findPendingUrgentTasks();
+    public List<HousekeepingTask> checkAndEscalate(Long communityId) {
+        List<HousekeepingTask> urgent = taskRepo.findPendingUrgentTasks(communityId);
         List<HousekeepingTask> escalated = new ArrayList<>();
 
         for (HousekeepingTask task : urgent) {
@@ -127,9 +127,9 @@ public class HousekeepingWorkflowService {
     }
 
     public HousekeepingDashboard getDashboard(Long communityId) {
-        List<HousekeepingTask> all = taskRepo.findAll();
+        List<HousekeepingTask> all = taskRepo.findByCommunityId(communityId);
         List<HousekeepingTask> active = taskRepo.findActiveTasks(communityId);
-        List<HousekeepingTask> escalations = taskRepo.findActiveEscalations();
+        List<HousekeepingTask> escalations = taskRepo.findActiveEscalations(communityId);
 
         Map<String, Long> byStatus = all.stream()
                 .collect(Collectors.groupingBy(t -> t.getStatus().name(), Collectors.counting()));
