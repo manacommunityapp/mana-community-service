@@ -7,6 +7,7 @@ import com.manacommunity.api.guard.dto.CreateHandoverRequest;
 import com.manacommunity.api.guard.entity.HandoverItem;
 import com.manacommunity.api.guard.entity.ShiftHandover;
 import com.manacommunity.api.guard.repository.ShiftHandoverRepository;
+import com.manacommunity.api.security.CommunityStaff;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -22,18 +23,21 @@ public class ShiftHandoverService {
     private final ShiftHandoverRepository repo;
 
     public List<ShiftHandover> getTodayHandovers(AppUser user) {
+        CommunityStaff.require(user);
         Long cid = user.getCommunity() != null ? user.getCommunity().getId() : null;
         if (cid == null) return List.of();
         return repo.findByCommunityIdAndShiftDate(cid, LocalDate.now());
     }
 
     public List<ShiftHandover> getHistory(AppUser user) {
+        CommunityStaff.require(user);
         Long cid = user.getCommunity() != null ? user.getCommunity().getId() : null;
         if (cid == null) return List.of();
         return repo.findByCommunityIdOrderByCreatedAtDesc(cid);
     }
 
     public ShiftHandover create(CreateHandoverRequest req, AppUser user) {
+        CommunityStaff.require(user);
         if (user == null || user.getCommunity() == null || user.getCommunity().getId() == null) {
             throw new UnauthorizedActionException("create a handover without a community");
         }
@@ -62,6 +66,7 @@ public class ShiftHandoverService {
      * handover can transition to ACKNOWLEDGED.
      */
     public ShiftHandover acknowledge(Long id, AppUser user, Set<Long> acknowledgedOpenItemIds) {
+        CommunityStaff.require(user);
         ShiftHandover h = repo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("ShiftHandover", id));
 

@@ -31,6 +31,9 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -54,7 +57,7 @@ class GuardShiftAndHandoverTest {
         guardService = new GuardService(profileRepo, shiftRepo, userRepo);
 
         Community community = Community.builder().id(101L).name("Palm Meadows").type("APARTMENT").build();
-        nightGuard = AppUser.builder().id(55L).fullName("Suresh Yadav").community(community).build();
+        nightGuard = AppUser.builder().id(55L).fullName("Suresh Yadav").role("GUARD").community(community).build();
 
         HandoverItem visitorInside = HandoverItem.builder()
                 .id(1L).category("OPEN_VISITOR").description("Plumber Raju still inside B-402").resolvedBefore(false).build();
@@ -108,6 +111,35 @@ class GuardShiftAndHandoverTest {
         ShiftHandover completed = handoverService.acknowledge(700L, nightGuard, Set.of(1L, 2L, 3L));
         assertThat(completed.getStatus()).isEqualTo("ACKNOWLEDGED");
         assertThat(completed.getAcknowledgedBy()).isEqualTo(nightGuard);
+    }
+
+    @Test
+    void rejectsHandoverAcknowledgmentFromAnotherCommunity() {
+        when(handoverRepo.findById(700L)).thenReturn(Optional.of(handoverWithOpenItems));
+        nightGuard.setCommunity(Community.builder().id(202L).name("Other community").type("APARTMENT").build());
+
+        assertThatThrownBy(() -> handoverService.acknowledge(700L, nightGuard, Set.of(1L, 2L, 3L)))
+                .isInstanceOf(UnauthorizedActionException.class)
+                .hasMessageContaining("outside your community");
+
+        assertThat(handoverWithOpenItems.getStatus()).isEqualTo("PENDING");
+        assertThat(handoverWithOpenItems.getAcknowledgedBy()).isNull();
+        verify(handoverRepo, never()).save(any());
+    }
+
+    @Test
+    void deniesHandoverAccessToRegularCommunityMembers() {
+        AppUser resident = AppUser.builder().id(56L).fullName("Resident").role("MEMBER")
+                .community(nightGuard.getCommunity()).build();
+
+        assertThatThrownBy(() -> handoverService.getTodayHandovers(resident))
+                .isInstanceOf(UnauthorizedActionException.class);
+        assertThatThrownBy(() -> handoverService.getHistory(resident))
+                .isInstanceOf(UnauthorizedActionException.class);
+        assertThatThrownBy(() -> handoverService.acknowledge(700L, resident, Set.of(1L, 2L, 3L)))
+                .isInstanceOf(UnauthorizedActionException.class);
+
+        verifyNoInteractions(handoverRepo);
     }
 
     @Test
