@@ -61,6 +61,16 @@ public class FreshVendorStaffService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public List<VendorStaffDto> getMyMemberships(Long userId) {
+        if (userId == null) {
+            return List.of();
+        }
+        return staffRepository.findByUserIdAndIsActiveTrue(userId).stream()
+                .map(VendorStaffDto::fromEntity)
+                .toList();
+    }
+
     @Transactional
     public void deactivateStaff(Long vendorId, Long staffUserId) {
         FreshVendorStaff staff = staffRepository.findByVendorIdAndUserId(vendorId, staffUserId)
