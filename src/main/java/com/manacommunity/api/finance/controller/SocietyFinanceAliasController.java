@@ -46,7 +46,7 @@ public class SocietyFinanceAliasController {
     public ResponseEntity<?> createExpense(
             @RequestBody CreateSocietyExpenseDto dto,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireRecorder(principal);
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(service.createExpense(resolveCommunityId(principal, user), dto, user));
     }
@@ -56,7 +56,7 @@ public class SocietyFinanceAliasController {
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireRecorder(principal);
         AppUser user = loggedInUserService.resolve(principal);
         String notes = body != null ? body.get("notes") : null;
         return ResponseEntity.ok(service.verifyExpense(
@@ -68,7 +68,7 @@ public class SocietyFinanceAliasController {
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireApprover(principal);
         AppUser user = loggedInUserService.resolve(principal);
         String notes = body != null ? body.get("notes") : null;
         return ResponseEntity.ok(service.approveExpense(
@@ -80,7 +80,7 @@ public class SocietyFinanceAliasController {
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireApprover(principal);
         AppUser user = loggedInUserService.resolve(principal);
         String utr = body != null ? body.get("utr") : null;
         String method = body != null ? body.get("method") : null;
