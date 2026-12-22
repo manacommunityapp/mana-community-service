@@ -191,7 +191,8 @@ public class HealthGuardService {
 
         // Push notifications to contacts & nearby community responders (decoupled via SQS after commit)
         try {
-            String triggererName = appUserRepository.findById(userId)
+            Optional<com.manacommunity.api.user.model.AppUser> triggerer = appUserRepository.findById(userId);
+            String triggererName = triggerer
                     .map(u -> u.getFullName() != null ? u.getFullName() : "A community member")
                     .orElse("A community member");
 
@@ -201,10 +202,12 @@ public class HealthGuardService {
                     .map(opt -> opt.get().getId())
                     .collect(Collectors.toList());
 
-            List<Long> responderUserIds = responderRepository
-                    .findByIsActiveTrueAndAvailabilityStatus(ResponderAvailability.AVAILABLE)
+            // Only responders in the caller's own society get the alert (name and description).
+            // Someone with no society, such as a vendor, alerts their emergency contacts only.
+            Long communityId = triggerer.map(this::communityIdOf).orElse(null);
+            List<Long> responderUserIds = communityId == null ? List.of() : responderRepository
+                    .findActiveResponderUserIdsInCommunity(communityId, ResponderAvailability.AVAILABLE)
                     .stream()
-                    .map(r -> r.getUserId())
                     .filter(rid -> !rid.equals(userId))
                     .collect(Collectors.toList());
 
@@ -363,8 +366,15 @@ public class HealthGuardService {
         return toResponderDto(responderRepository.save(responder));
     }
 
-    public long countAvailableResponders() {
-        return responderRepository.countByIsActiveTrueAndAvailabilityStatus(ResponderAvailability.AVAILABLE);
+    /** Available responders in the caller's own society; 0 when the caller has none. */
+    public long countAvailableResponders(Long userId) {
+        Long communityId = appUserRepository.findById(userId).map(this::communityIdOf).orElse(null);
+        if (communityId == null) return 0;
+        return responderRepository.countActiveRespondersInCommunity(communityId, ResponderAvailability.AVAILABLE);
+    }
+
+    private Long communityIdOf(com.manacommunity.api.user.model.AppUser user) {
+        return user.getCommunity() != null ? user.getCommunity().getId() : null;
     }
 
     // ── Ambulance Booking ──

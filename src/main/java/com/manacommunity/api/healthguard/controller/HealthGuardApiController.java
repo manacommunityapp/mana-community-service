@@ -148,8 +148,9 @@ public class HealthGuardApiController {
     }
 
     @GetMapping("/responders/count")
-    public ResponseEntity<Map<String, Long>> getAvailableRespondersCount() {
-        return ResponseEntity.ok(Map.of("count", healthGuardService.countAvailableResponders()));
+    public ResponseEntity<Map<String, Long>> getAvailableRespondersCount(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(Map.of("count", healthGuardService.countAvailableResponders(principal.getId())));
     }
 
     // ── Ambulance Booking ──
