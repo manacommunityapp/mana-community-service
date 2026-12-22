@@ -46,7 +46,8 @@ public class FlatTabAccountEntity {
     @Column(name = "overdue_frozen", nullable = false)
     private boolean overdueFrozen = false;
 
-    @Column(name = "pin_hash", nullable = false, length = 128)
+    /** Null until a resident of the flat sets a PIN. */
+    @Column(name = "pin_hash", length = 128)
     private String pinHash;
 
     @Column(name = "pin_failed_attempts", nullable = false)
