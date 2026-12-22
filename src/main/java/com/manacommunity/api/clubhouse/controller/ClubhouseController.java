@@ -1,7 +1,9 @@
 package com.manacommunity.api.clubhouse.controller;
 
 import com.manacommunity.api.clubhouse.dto.ClubhouseDtos.*;
+import com.manacommunity.api.clubhouse.service.ClubhouseFlatAccess;
 import com.manacommunity.api.clubhouse.service.ClubhousePosService;
+import com.manacommunity.api.resident.repository.CommunityFlatRepository;
 import com.manacommunity.api.clubhouse.service.GuestPassTurnstileService;
 import com.manacommunity.api.rbac.service.CrossSocietyTenantGuard;
 import com.manacommunity.api.user.model.AppUser;
@@ -27,6 +29,8 @@ public class ClubhouseController {
     private final GuestPassTurnstileService passService;
     private final CrossSocietyTenantGuard tenantGuard;
     private final LoggedInUserService loggedInUserService;
+    private final ClubhouseFlatAccess flatAccess;
+    private final CommunityFlatRepository flatRepository;
 
     // ── Clubhouse Café POS & Flat-Tab Settlement ──────────────────────────────
 
@@ -37,6 +41,7 @@ public class ClubhouseController {
             @RequestParam(required = false) String unitCode,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSocietyAccess(principal, societyId);
+        flatAccess.assertCounterOrResident(principal, loggedInUserService.resolve(principal), societyId, flatId);
         return ResponseEntity.ok(posService.getOrProvisionAccount(societyId, flatId, unitCode));
     }
 
@@ -46,6 +51,7 @@ public class ClubhouseController {
             @RequestBody PosOrderRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSocietyAccess(principal, request.societyId());
+        flatAccess.assertFlatInSociety(request.societyId(), request.flatId());
         return ResponseEntity.ok(posService.authorizeOrder(request));
     }
 
@@ -55,6 +61,7 @@ public class ClubhouseController {
             @RequestParam long flatId,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSocietyAccess(principal, societyId);
+        flatAccess.assertResident(principal, loggedInUserService.resolve(principal), societyId, flatId);
         return ResponseEntity.ok(posService.listPendingChallenges(societyId, flatId));
     }
 
@@ -63,7 +70,10 @@ public class ClubhouseController {
             @PathVariable UUID challengeId,
             @RequestBody ApproveChallengeRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
+        AppUser caller = loggedInUserService.resolve(principal);
+        FlatScope scope = posService.challengeScope(challengeId);
+        assertSocietyAccess(principal, scope.societyId());
+        flatAccess.assertOwnFlat(caller, scope.societyId(), scope.flatId());
         return ResponseEntity.ok(posService.resolvePushChallenge(challengeId, request));
     }
 
@@ -119,6 +129,7 @@ public class ClubhouseController {
             @RequestBody GuestPassQuoteRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSocietyAccess(principal, request.societyId());
+        flatAccess.assertResident(principal, loggedInUserService.resolve(principal), request.societyId(), request.flatId());
         return ResponseEntity.ok(passService.quoteGuestPasses(request));
     }
 
@@ -127,6 +138,7 @@ public class ClubhouseController {
             @RequestBody IssueGuestPassesRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSocietyAccess(principal, request.societyId());
+        flatAccess.assertResident(principal, loggedInUserService.resolve(principal), request.societyId(), request.flatId());
         return ResponseEntity.ok(passService.issueGuestPasses(request));
     }
 
@@ -137,6 +149,7 @@ public class ClubhouseController {
             @RequestParam(required = false) String billingMonth,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSocietyAccess(principal, societyId);
+        flatAccess.assertResident(principal, loggedInUserService.resolve(principal), societyId, flatId);
         return ResponseEntity.ok(passService.listFlatPasses(societyId, flatId, billingMonth));
     }
 
@@ -144,8 +157,50 @@ public class ClubhouseController {
     public ResponseEntity<GuestAccessPassDto> cancelGuestPass(
             @PathVariable UUID passId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
+        AppUser caller = loggedInUserService.resolve(principal);
+        FlatScope scope = passService.passScope(passId);
+        assertSocietyAccess(principal, scope.societyId());
+        flatAccess.assertResident(principal, caller, scope.societyId(), scope.flatId());
         return ResponseEntity.ok(passService.cancelGuestPass(passId));
+    }
+
+    /** The counter that sent a charge to a resident's phone checks whether they answered. */
+    @GetMapping("/pos/challenges/{challengeId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','BOOKINGS_ADMIN')")
+    public ResponseEntity<PosTabChallengeDto> getChallenge(
+            @PathVariable UUID challengeId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        FlatScope scope = posService.challengeScope(challengeId);
+        assertSocietyAccess(principal, scope.societyId());
+        return ResponseEntity.ok(posService.getChallenge(challengeId));
+    }
+
+    /** Only the flat's residents set its tab PIN. */
+    @PutMapping("/pos/pin")
+    public ResponseEntity<FlatTabAccountDto> setTabPin(
+            @RequestBody SetTabPinRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSocietyAccess(principal, request.societyId());
+        flatAccess.assertOwnFlat(loggedInUserService.resolve(principal), request.societyId(), request.flatId());
+        return ResponseEntity.ok(posService.setTabPin(request.societyId(), request.flatId(), request.pin()));
+    }
+
+    /** The clubhouse counter finds a flat by tower and number, to charge its tab. */
+    @GetMapping("/pos/flat")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','MANAGER','STAFF','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','BOOKINGS_ADMIN')")
+    public ResponseEntity<CounterFlatDto> findFlat(
+            @RequestParam long societyId,
+            @RequestParam(required = false) String tower,
+            @RequestParam String flat,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assertSocietyAccess(principal, societyId);
+        String towerBlock = tower == null ? "" : tower.trim();
+        String flatNumber = flat.trim();
+        return flatRepository.findByCommunityIdAndTowerBlockIgnoreCaseAndFlatNumberIgnoreCase(societyId, towerBlock, flatNumber)
+                .map(f -> ResponseEntity.ok(new CounterFlatDto(f.getId(), f.getTowerBlock(), f.getFlatNumber(),
+                        (f.getTowerBlock() == null || f.getTowerBlock().isBlank() ? "" : f.getTowerBlock() + "-") + f.getFlatNumber())))
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException(
+                        "No flat " + (towerBlock.isEmpty() ? "" : towerBlock + "-") + flatNumber + " in this society"));
     }
 
     @PostMapping("/turnstile/validate")

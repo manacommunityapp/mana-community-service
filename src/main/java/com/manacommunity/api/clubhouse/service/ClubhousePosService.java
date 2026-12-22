@@ -28,7 +28,6 @@ public class ClubhousePosService {
     static final int MAX_PIN_ATTEMPTS = 5;
     static final int PIN_LOCK_MINUTES = 15;
     static final int CHALLENGE_TTL_SECONDS = 90;
-    static final String DEFAULT_DEMO_PIN = "4829";
     static final String GENESIS_HASH = "0".repeat(64);
 
     private final FlatTabAccountRepository accountRepository;
@@ -105,6 +104,13 @@ public class ClubhousePosService {
         challengeRepository.save(challenge);
 
         return new PosAuthorizationResponse("CHALLENGE_PENDING", toChallengeDto(challenge), null, toAccountDto(account));
+    }
+
+    @Transactional(readOnly = true)
+    public FlatScope challengeScope(UUID challengeId) {
+        PosTabChallengeEntity challenge = challengeRepository.findById(challengeId)
+                .orElseThrow(() -> new ResourceNotFoundException("POS tab challenge not found: " + challengeId));
+        return new FlatScope(challenge.getSocietyId(), challenge.getFlatId());
     }
 
     @Transactional
@@ -236,6 +242,38 @@ public class ClubhousePosService {
     public List<PosOrderDto> listOrders(long societyId) {
         return orderRepository.findBySocietyIdOrderByOrderedAtDesc(societyId)
                 .stream().map(this::toOrderDto).toList();
+    }
+
+    /** For the counter that sent it: has the resident answered yet? A lapsed request reads as EXPIRED. */
+    @Transactional(readOnly = true)
+    public PosTabChallengeDto getChallenge(UUID challengeId) {
+        PosTabChallengeEntity challenge = challengeRepository.findById(challengeId)
+                .orElseThrow(() -> new ResourceNotFoundException("POS tab challenge not found: " + challengeId));
+        PosTabChallengeDto dto = toChallengeDto(challenge);
+        if ("PENDING".equals(challenge.getStatus()) && challenge.getExpiresAt() != null
+                && challenge.getExpiresAt().isBefore(Instant.now())) {
+            return new PosTabChallengeDto(dto.challengeId(), dto.societyId(), dto.flatId(), dto.unitCode(),
+                    dto.terminalId(), dto.outletName(), dto.subtotalPaise(), dto.gstPaise(), dto.totalPaise(),
+                    dto.itemsSummary(), dto.authMethod(), "EXPIRED", dto.approvedBy(), dto.expiresAt(), dto.createdAt());
+        }
+        return dto;
+    }
+
+    /** A resident sets (or changes) their flat's 4-digit tab PIN; clears any lockout. */
+    @Transactional
+    public FlatTabAccountDto setTabPin(long societyId, long flatId, String pin) {
+        if (pin == null || !pin.matches("\\d{4}")) {
+            throw new InvalidInputException("The PIN must be exactly 4 digits");
+        }
+        if (pin.chars().distinct().count() == 1 || "1234".equals(pin) || "0123".equals(pin)) {
+            throw new InvalidInputException("Choose a PIN that is harder to guess");
+        }
+        FlatTabAccountEntity account = findOrCreateAccount(societyId, flatId, null);
+        account.setPinHash(ClubhouseCryptoUtil.hashPin(societyId, flatId, pin));
+        account.setPinFailedAttempts(0);
+        account.setPinLockedUntil(null);
+        account.setUpdatedAt(Instant.now());
+        return toAccountDto(accountRepository.save(account));
     }
 
     @Transactional(readOnly = true)
@@ -382,6 +420,10 @@ public class ClubhousePosService {
         if (account.getPinLockedUntil() != null && account.getPinLockedUntil().isAfter(now)) {
             throw new UnauthorizedActionException("Flat tab PIN is locked until " + account.getPinLockedUntil());
         }
+        if (account.getPinHash() == null) {
+            throw new InvalidInputException(
+                    "This flat has not set a clubhouse PIN. Send the charge to the resident's phone instead.");
+        }
         if (pin == null || !pin.matches("\\d{4}")) {
             throw new InvalidInputException("Resident PIN must be exactly 4 digits");
         }
@@ -441,7 +483,6 @@ public class ClubhousePosService {
                     acc.setUnitCode(unitCode != null && !unitCode.isBlank() ? unitCode : "Tower A - " + flatId);
                     acc.setCreditLimitPaise(1_000_000L);
                     acc.setOfflineFloorCapPaise(150_000L);
-                    acc.setPinHash(ClubhouseCryptoUtil.hashPin(societyId, flatId, DEFAULT_DEMO_PIN));
                     return accountRepository.save(acc);
                 });
     }
@@ -456,7 +497,8 @@ public class ClubhousePosService {
                 a.getAccountId(), a.getSocietyId(), a.getFlatId(), a.getUnitCode(),
                 a.getCreditLimitPaise(), a.getUnbilledTabPaise(), a.getActiveHoldsPaise(),
                 a.availableCreditPaise(), a.getOfflineFloorCapPaise(), a.getBillingPreference(),
-                a.isOverdueFrozen(), a.getPinFailedAttempts(), a.getPinLockedUntil()
+                a.isOverdueFrozen(), a.getPinFailedAttempts(), a.getPinLockedUntil(),
+                a.getPinHash() != null
         );
     }
 
