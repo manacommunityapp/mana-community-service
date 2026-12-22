@@ -34,6 +34,16 @@ public class CommunityServiceImpl implements CommunityService {
     private CommunityBlockConfigService blockConfigService;
 
     @Override
+    public List<CommunityResponse> getPlatformCommunities() {
+        return communityRepository.findAll().stream()
+                .sorted(java.util.Comparator.comparing(
+                        Community::getName,
+                        java.util.Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER)))
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Override
     public List<CommunityResponse> getAllCommunities() {
         return getAllCommunities(false);
     }

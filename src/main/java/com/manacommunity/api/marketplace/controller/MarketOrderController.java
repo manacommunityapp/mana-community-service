@@ -37,7 +37,7 @@ public class MarketOrderController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        return ResponseEntity.ok(orderService.getMyPurchases(user.getId(), pageable));
+        return ResponseEntity.ok(orderService.getMyPurchases(user.getId(), selectedCommunityId(user), pageable));
     }
 
     @GetMapping({"/sales", "/selling"})
@@ -48,7 +48,7 @@ public class MarketOrderController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         PageRequest pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        return ResponseEntity.ok(orderService.getMySales(user.getId(), pageable));
+        return ResponseEntity.ok(orderService.getMySales(user.getId(), selectedCommunityId(user), pageable));
     }
 
     @GetMapping("/{id}")
@@ -103,6 +103,13 @@ public class MarketOrderController {
         if (mutation ? (!isAdmin && !isSeller && !isBuyer) : (!isAdmin && !isSeller && !isBuyer)) {
             throw new org.springframework.security.access.AccessDeniedException("Only order participants or community admins may access this order");
         }
+    }
+
+    private Long selectedCommunityId(AppUser user) {
+        if (user.getCommunity() == null || user.getCommunity().getId() == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Select an authorised community before viewing marketplace orders");
+        }
+        return user.getCommunity().getId();
     }
 
     /** The buyer asks for a PIN to give the seller at handover (it replaces any earlier one). */

@@ -53,12 +53,12 @@ public class MarketOrderService {
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
 
-    public Page<MarketOrderResponse> getMyPurchases(Long buyerId, Pageable pageable) {
-        return orderRepository.findByBuyerId(buyerId, pageable).map(this::toResponse);
+    public Page<MarketOrderResponse> getMyPurchases(Long buyerId, Long communityId, Pageable pageable) {
+        return orderRepository.findByBuyerIdAndCommunityId(buyerId, communityId, pageable).map(this::toResponse);
     }
 
-    public Page<MarketOrderResponse> getMySales(Long sellerId, Pageable pageable) {
-        return orderRepository.findBySellerId(sellerId, pageable).map(this::toResponse);
+    public Page<MarketOrderResponse> getMySales(Long sellerId, Long communityId, Pageable pageable) {
+        return orderRepository.findBySellerIdAndCommunityId(sellerId, communityId, pageable).map(this::toResponse);
     }
 
     public MarketOrderResponse getById(Long id) {

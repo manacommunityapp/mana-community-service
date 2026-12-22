@@ -40,6 +40,17 @@ public class OrganizationController {
         return ResponseEntity.ok(organizationRepository.findAll());
     }
 
+    /** Scalar platform directory projection; avoids serialising the lazy communities relationship. */
+    public record OrganizationSummary(Long id, String name, String code, String tier, Boolean active) {}
+
+    @GetMapping("/platform-summary")
+    public ResponseEntity<List<OrganizationSummary>> listPlatformOrganizationSummaries() {
+        List<OrganizationSummary> result = organizationRepository.findAll().stream()
+                .map(org -> new OrganizationSummary(org.getId(), org.getName(), org.getCode(), org.getTier(), org.getActive()))
+                .toList();
+        return ResponseEntity.ok(result);
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<Organization> getOrganization(@PathVariable Long id) {
         return organizationRepository.findById(id)

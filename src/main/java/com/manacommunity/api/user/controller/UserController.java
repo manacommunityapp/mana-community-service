@@ -190,6 +190,21 @@ public class UserController {
         return ResponseEntity.ok(PagedResponse.from(userPage, this::toUserSummaryResponse));
     }
 
+    /** Minimal scalar platform directory projection; excludes phone, identity and flat details. */
+    public record PlatformUserSummary(Long id, String fullName, String email, String role, String kycStatus, Boolean active) {}
+
+    @GetMapping("/platform-summary")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<PagedResponse<PlatformUserSummary>> getPlatformUserSummary(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        PageRequest pageable = PageRequest.of(Math.max(page, 0), safeSize, Sort.by("fullName").ascending());
+        Page<AppUser> users = appUserRepo.findAll(pageable);
+        return ResponseEntity.ok(PagedResponse.from(users, user -> new PlatformUserSummary(
+                user.getId(), user.getFullName(), user.getEmail(), user.getRole(), user.getKycStatus(), user.getIsActive())));
+    }
+
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<PagedResponse<UserResponse>> getAllUsers(

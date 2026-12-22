@@ -58,8 +58,8 @@ public class MarketListingService {
         return listingRepository.searchActiveListings(communityId, query, pageable).map(this::toResponse);
     }
 
-    public List<MarketListingResponse> getMyListings(Long sellerId) {
-        return listingRepository.findBySellerIdOrderByCreatedAtDesc(sellerId).stream()
+    public List<MarketListingResponse> getMyListings(Long sellerId, Long communityId) {
+        return listingRepository.findBySellerIdAndCommunityIdOrderByCreatedAtDesc(sellerId, communityId).stream()
                 .map(this::toResponse)
                 .collect(Collectors.toList());
     }
@@ -119,13 +119,11 @@ public class MarketListingService {
     }
 
     @Transactional
-    public MarketListingResponse update(Long id, MarketListingRequest req, Long currentUserId) {
+    public MarketListingResponse update(Long id, MarketListingRequest req, Long currentUserId, Long communityId) {
         MarketListing listing = listingRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Listing not found with id: " + id));
 
-        if (!listing.getSeller().getId().equals(currentUserId)) {
-            throw new UnauthorizedActionException("You can only edit your own listings");
-        }
+        assertSellerCommunity(listing, currentUserId, communityId, "edit");
 
         listing.setTitle(req.getTitle());
         listing.setDescription(req.getDescription());
@@ -156,13 +154,11 @@ public class MarketListingService {
     }
 
     @Transactional
-    public void updateStatus(Long id, String statusStr, Long currentUserId) {
+    public void updateStatus(Long id, String statusStr, Long currentUserId, Long communityId) {
         MarketListing listing = listingRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Listing not found with id: " + id));
 
-        if (!listing.getSeller().getId().equals(currentUserId)) {
-            throw new UnauthorizedActionException("You can only change status of your own listings");
-        }
+        assertSellerCommunity(listing, currentUserId, communityId, "change status of");
 
         MarketListing.ListingStatus newStatus = MarketListing.ListingStatus.valueOf(statusStr.toUpperCase());
         listing.setStatus(newStatus);
@@ -175,6 +171,24 @@ public class MarketListingService {
                 .orElseThrow(() -> new ResourceNotFoundException("Listing not found with id: " + id));
         listing.setStatus(MarketListing.ListingStatus.DELETED);
         listingRepository.save(listing);
+    }
+
+    @Transactional
+    public void deleteOwned(Long id, Long currentUserId, Long communityId) {
+        MarketListing listing = listingRepository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("Listing not found with id: " + id));
+        assertSellerCommunity(listing, currentUserId, communityId, "delete");
+        listing.setStatus(MarketListing.ListingStatus.DELETED);
+        listingRepository.save(listing);
+    }
+
+    private void assertSellerCommunity(MarketListing listing, Long currentUserId, Long communityId, String action) {
+        if (listing.getSeller() == null || !listing.getSeller().getId().equals(currentUserId)) {
+            throw new UnauthorizedActionException("You can only " + action + " your own listings");
+        }
+        if (listing.getCommunity() == null || !listing.getCommunity().getId().equals(communityId)) {
+            throw new UnauthorizedActionException("Listing is not in your selected community");
+        }
     }
 
     public MarketListingResponse toResponse(MarketListing l) {

@@ -25,8 +25,9 @@ public class ServiceOfferingController {
     @GetMapping
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<ServiceOfferingResponse>> listMyOfferings(
+            @RequestParam(required = false) Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(providerService.listMyOfferings(principal.getId()));
+        return ResponseEntity.ok(providerService.listMyOfferings(principal.getId(), communityId));
     }
 
     @PostMapping

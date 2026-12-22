@@ -41,6 +41,8 @@ public interface MarketListingRepository extends JpaRepository<MarketListing, Lo
 
     List<MarketListing> findBySellerIdOrderByCreatedAtDesc(Long sellerId);
 
+    List<MarketListing> findBySellerIdAndCommunityIdOrderByCreatedAtDesc(Long sellerId, Long communityId);
+
     Page<MarketListing> findBySellerIdOrderByCreatedAtDesc(Long sellerId, Pageable pageable);
 
     long countBySellerId(Long sellerId);

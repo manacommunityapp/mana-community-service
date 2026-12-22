@@ -58,6 +58,7 @@ public class MarketSellerController {
     }
 
     @PutMapping("/status/open")
+    @PreAuthorize("hasAuthority('Create Listing')")
     public ResponseEntity<SellerProfileResponse> toggleStoreOpen(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam boolean isOpen) {
