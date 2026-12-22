@@ -100,6 +100,13 @@ public class SocietyVendorBill {
     @Column(name = "created_by_name", length = 100)
     private String createdByName;
 
+    /** Who recorded the bill; that person cannot also approve it. */
+    @Column(name = "created_by_user_id")
+    private Long createdByUserId;
+
+    @Column(name = "approved_by_user_id")
+    private Long approvedByUserId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

@@ -124,7 +124,7 @@ public class CanonicalLedgerPostingService {
             case AMENITY_BOOKING -> SourceModule.RESOURCE_BOOKING;
             case MARKETPLACE_ORDER, MARKET_LISTING_ORDER -> SourceModule.MARKETPLACE;
             case FOOD_ORDER, FOOD_GROCERY_ORDER -> SourceModule.MANA_FRESH;
-            case HOME_SERVICE, VENDOR_BOOKING -> SourceModule.HOME_SERVICES;
+            case HOME_SERVICE, VENDOR_BOOKING, VEHICLE_CARE_BOOKING, VEHICLE_CARE_PLAN -> SourceModule.HOME_SERVICES;
             case TRIP_SETTLEMENT -> SourceModule.TRIPS;
             case KITTY_VENDOR_BOOKING, KITTY_EXPENSE_SHARE -> SourceModule.SOCIAL_CIRCLES;
             case HEALTH_BOOKING, BBPS_BILL, MANUAL -> SourceModule.PAYMENT;

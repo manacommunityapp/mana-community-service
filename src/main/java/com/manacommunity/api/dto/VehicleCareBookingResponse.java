@@ -42,6 +42,10 @@ public class VehicleCareBookingResponse {
     private BigDecimal baseAmount;
     private BigDecimal addonAmount;
     private BigDecimal totalAmount;
+    /** What the resident still has to pay; 0 once paid or when a plan covered it all. */
+    private BigDecimal amountDue;
+    /** The plan whose wash covered the service, if any. */
+    private Long planId;
 
     // Addons
     private List<VehicleServiceAddonResponse> addons;

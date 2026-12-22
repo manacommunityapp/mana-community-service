@@ -1,5 +1,7 @@
 package com.manacommunity.api.finance.service;
 
+import com.manacommunity.api.exception.InvalidInputException;
+
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.finance.dto.*;
 import com.manacommunity.api.finance.entity.*;
@@ -126,6 +128,10 @@ public class SocietyFinanceService {
                                            Long callerCommunityId, boolean isSuperAdmin) {
         SocietyExpense exp = requireExpense(id);
         assertExpenseCommunityAccess(exp, callerCommunityId, isSuperAdmin);
+        requireExpenseStatus(exp, SocietyExpense.ApprovalStatus.PENDING_CHECKER, "verified");
+        if (checker.getId() != null && checker.getId().equals(exp.getMakerUserId())) {
+            throw new InvalidInputException("The person who recorded an expense cannot also verify it.");
+        }
         exp.setStatus(SocietyExpense.ApprovalStatus.PENDING_APPROVER);
         exp.setCheckerUserId(checker.getId());
         exp.setCheckerName(checker.getFullName());
@@ -144,6 +150,11 @@ public class SocietyFinanceService {
                                             Long callerCommunityId, boolean isSuperAdmin) {
         SocietyExpense exp = requireExpense(id);
         assertExpenseCommunityAccess(exp, callerCommunityId, isSuperAdmin);
+        requireExpenseStatus(exp, SocietyExpense.ApprovalStatus.PENDING_APPROVER, "approved");
+        if (approver.getId() != null && (approver.getId().equals(exp.getMakerUserId())
+                || approver.getId().equals(exp.getCheckerUserId()))) {
+            throw new InvalidInputException("An expense must be approved by someone other than whoever recorded or verified it.");
+        }
         if (budgetService != null && exp.getStatus() != SocietyExpense.ApprovalStatus.APPROVED
                 && exp.getStatus() != SocietyExpense.ApprovalStatus.PAID) {
             budgetService.assertWithinBudgetAndConsume(
@@ -170,10 +181,18 @@ public class SocietyFinanceService {
                                              Long callerCommunityId, boolean isSuperAdmin) {
         SocietyExpense exp = requireExpense(id);
         assertExpenseCommunityAccess(exp, callerCommunityId, isSuperAdmin);
+        requireExpenseStatus(exp, SocietyExpense.ApprovalStatus.APPROVED, "paid out");
         exp.setStatus(SocietyExpense.ApprovalStatus.PAID);
         exp.setUtrReference(utr);
         exp.setPaymentMethod(method);
         return toExpenseDto(expenseRepo.save(exp));
+    }
+
+    private static void requireExpenseStatus(SocietyExpense exp, SocietyExpense.ApprovalStatus expected, String action) {
+        if (exp.getStatus() != expected) {
+            throw new IllegalStateException("This expense is " + exp.getStatus().name().toLowerCase().replace('_', ' ')
+                    + " and cannot be " + action + " now.");
+        }
     }
 
     private void assertExpenseCommunityAccess(SocietyExpense exp, Long callerCommunityId, boolean isSuperAdmin) {
@@ -539,25 +558,49 @@ public class SocietyFinanceService {
                 .balanceDue(net)
                 .status(SocietyVendorBill.BillStatus.RECEIVED)
                 .createdByName(creator.getFullName())
+                .createdByUserId(creator.getId())
                 .build();
 
         return toBillDto(vendorBillRepo.save(bill));
     }
 
     @Transactional
-    public SocietyVendorBillDto approveVendorBill(Long id, String notes, AppUser approver) {
-        SocietyVendorBill bill = requireBill(id);
+    public SocietyVendorBillDto approveVendorBill(Long id, String notes, AppUser approver, Long communityId) {
+        SocietyVendorBill bill = requireBill(id, communityId);
+        if (bill.getStatus() != SocietyVendorBill.BillStatus.RECEIVED) {
+            throw new IllegalStateException("Only a newly received bill can be approved; this one is "
+                    + bill.getStatus().name().toLowerCase().replace('_', ' ') + ".");
+        }
+        boolean sameAsCreator = bill.getCreatedByUserId() != null
+                ? bill.getCreatedByUserId().equals(approver.getId())
+                : bill.getCreatedByName() != null && bill.getCreatedByName().equals(approver.getFullName());
+        if (sameAsCreator) {
+            throw new InvalidInputException("A bill must be approved by someone other than whoever recorded it.");
+        }
         bill.setStatus(SocietyVendorBill.BillStatus.APPROVED);
         bill.setApprovedByName(approver.getFullName());
+        bill.setApprovedByUserId(approver.getId());
         bill.setApprovedDate(LocalDate.now());
         bill.setApprovalNotes(notes);
         return toBillDto(vendorBillRepo.save(bill));
     }
 
     @Transactional
-    public SocietyVendorBillDto payVendorBill(Long id, PaySocietyVendorBillDto dto) {
-        SocietyVendorBill bill = requireBill(id);
-        BigDecimal newPaid = bill.getPaidAmount().add(dto.getAmount());
+    public SocietyVendorBillDto payVendorBill(Long id, PaySocietyVendorBillDto dto, Long communityId) {
+        SocietyVendorBill bill = requireBill(id, communityId);
+        if (bill.getStatus() != SocietyVendorBill.BillStatus.APPROVED
+                && bill.getStatus() != SocietyVendorBill.BillStatus.PARTIALLY_PAID) {
+            throw new IllegalStateException("Only an approved bill can be paid; this one is "
+                    + bill.getStatus().name().toLowerCase().replace('_', ' ') + ".");
+        }
+        BigDecimal alreadyPaid = bill.getPaidAmount() != null ? bill.getPaidAmount() : BigDecimal.ZERO;
+        BigDecimal due = bill.getBalanceDue() != null ? bill.getBalanceDue() : bill.getNetPayable().subtract(alreadyPaid);
+        requireAmountWithin(dto.getAmount(), due, "on this bill");
+        if (dto.getUtrReference() != null && !dto.getUtrReference().isBlank()
+                && dto.getUtrReference().trim().equalsIgnoreCase(bill.getUtrReference())) {
+            throw new IllegalStateException("A payment with this reference is already recorded on this bill.");
+        }
+        BigDecimal newPaid = alreadyPaid.add(dto.getAmount());
         bill.setPaidAmount(newPaid);
         BigDecimal newBalance = bill.getNetPayable().subtract(newPaid);
         bill.setBalanceDue(newBalance.compareTo(BigDecimal.ZERO) < 0 ? BigDecimal.ZERO : newBalance);
@@ -568,17 +611,19 @@ public class SocietyFinanceService {
         bill.setUtrReference(dto.getUtrReference());
         bill.setPaidDate(LocalDate.now());
 
-        String voucherNo = "VBP-" + id;
+        // One ledger posting per payment, so part payments all reach the books.
+        String paymentRef = id + ":" + newPaid.toPlainString();
+        String voucherNo = "VBP-" + paymentRef;
         bill.setGlVoucherNumber(voucherNo);
         bill = vendorBillRepo.save(bill);
 
         // GL: Dr Vendor Payables (2030) / Cr Operating Bank (1010)
         if (!ledgerRepo.existsByCommunityIdAndReferenceTypeAndReferenceId(
-                bill.getCommunityId(), "VENDOR_BILL", String.valueOf(id))) {
+                bill.getCommunityId(), "VENDOR_BILL", paymentRef)) {
             postGl(bill.getCommunityId(), voucherNo, "2030", "Vendor Payables",
-                    dto.getAmount(), BigDecimal.ZERO, "VENDOR_BILL", String.valueOf(id));
+                    dto.getAmount(), BigDecimal.ZERO, "VENDOR_BILL", paymentRef);
             postGl(bill.getCommunityId(), voucherNo, "1010", "Operating Bank",
-                    BigDecimal.ZERO, dto.getAmount(), "VENDOR_BILL", String.valueOf(id));
+                    BigDecimal.ZERO, dto.getAmount(), "VENDOR_BILL", paymentRef);
         }
         if (eventPublisher != null && bill.getCommunityId() != null && dto.getAmount() != null
                 && dto.getAmount().signum() > 0) {
@@ -606,19 +651,32 @@ public class SocietyFinanceService {
         // mark another community's invoice Paid and post against their ledger.
         FinanceInvoice invoice = invoiceRepo.findByIdAndCommunityId(dto.getInvoiceId(), communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("FinanceInvoice", dto.getInvoiceId()));
+        String status = invoice.getStatus() == null ? "" : invoice.getStatus().toUpperCase();
+        if (status.equals("PAID") || status.equals("CANCELLED") || status.equals("VOID")) {
+            throw new IllegalStateException("This invoice is " + invoice.getStatus().toLowerCase() + "; nothing can be recorded on it.");
+        }
+        BigDecimal total = invoice.getGrandTotal() != null ? invoice.getGrandTotal() : BigDecimal.ZERO;
+        BigDecimal received = invoice.getPaidAmount() != null ? invoice.getPaidAmount() : BigDecimal.ZERO;
+        requireAmountWithin(dto.getAmount(), total.subtract(received), "on this invoice");
 
-        invoice.setStatus("Paid");
+        // Paid only once the payments cover the total; a part payment leaves the status as it was.
+        BigDecimal newReceived = received.add(dto.getAmount());
+        invoice.setPaidAmount(newReceived);
+        if (newReceived.compareTo(total) >= 0) {
+            invoice.setStatus("Paid");
+        }
         invoiceRepo.save(invoice);
 
-        String voucherNo = "RCP-" + dto.getInvoiceId();
+        String paymentRef = dto.getInvoiceId() + ":" + newReceived.toPlainString();
+        String voucherNo = "RCP-" + paymentRef;
 
         // GL: Dr Operating Bank (1010) / Cr Maintenance Collections (3010)
         if (!ledgerRepo.existsByCommunityIdAndReferenceTypeAndReferenceId(
-                communityId, "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()))) {
+                communityId, "INVOICE_PAYMENT", paymentRef)) {
             postGl(communityId, voucherNo, "1010", "Operating Bank",
-                    dto.getAmount(), BigDecimal.ZERO, "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()));
+                    dto.getAmount(), BigDecimal.ZERO, "INVOICE_PAYMENT", paymentRef);
             postGl(communityId, voucherNo, "3010", "Maintenance Collections",
-                    BigDecimal.ZERO, dto.getAmount(), "INVOICE_PAYMENT", String.valueOf(dto.getInvoiceId()));
+                    BigDecimal.ZERO, dto.getAmount(), "INVOICE_PAYMENT", paymentRef);
         }
         if (eventPublisher != null && communityId != null && dto.getAmount() != null
                 && dto.getAmount().signum() > 0) {
@@ -646,9 +704,23 @@ public class SocietyFinanceService {
 
     // ── Helpers ─────────────────────────────────────────────────────
 
-    private SocietyVendorBill requireBill(Long id) {
+    /** A bill in the caller's own society; another society's bill reads as not found. */
+    private SocietyVendorBill requireBill(Long id, Long communityId) {
         return vendorBillRepo.findById(id)
+                .filter(b -> communityId != null && communityId.equals(b.getCommunityId()))
                 .orElseThrow(() -> new ResourceNotFoundException("SocietyVendorBill", id));
+    }
+
+    private static void requireAmountWithin(BigDecimal amount, BigDecimal due, String where) {
+        if (amount == null || amount.signum() <= 0 || amount.stripTrailingZeros().scale() > 2) {
+            throw new InvalidInputException("Enter a positive amount in rupees and paise.");
+        }
+        if (due == null || due.signum() <= 0) {
+            throw new IllegalStateException("Nothing is due " + where + ".");
+        }
+        if (amount.compareTo(due) > 0) {
+            throw new InvalidInputException("Only Rs " + due.toPlainString() + " is due " + where + ".");
+        }
     }
 
     private void postGl(Long communityId, String voucherNo, String accountCode, String accountName,

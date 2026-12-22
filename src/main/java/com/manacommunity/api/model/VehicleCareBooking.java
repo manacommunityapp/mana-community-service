@@ -50,6 +50,11 @@ public class VehicleCareBooking {
     @JoinColumn(name = "technician_id")
     private AppUser technician;
 
+    /** The wash plan that covered the service, if any; its wash is given back if this booking is cancelled. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_id")
+    private VehicleCarePlan plan;
+
     @Column(nullable = false, length = 30)
     @Builder.Default
     private String status = "PENDING_PAYMENT";
