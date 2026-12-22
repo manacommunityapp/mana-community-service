@@ -1,6 +1,7 @@
 package com.manacommunity.api.visitor.controller;
 
 import com.manacommunity.api.privacy.PiiMaskingService;
+import com.manacommunity.api.sync.GateTabletService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -31,6 +32,7 @@ public class VisitorPassController {
     private final com.manacommunity.api.visitor.service.VisitorCallService visitorCallService;
     private final LoggedInUserService loggedInUserService;
     private final PiiMaskingService piiMaskingService;
+    private final GateTabletService gateTabletService;
 
     /**
      * Masks the visitorPhone in all responses for security guard callers.
@@ -162,12 +164,14 @@ public class VisitorPassController {
     public ResponseEntity<VisitorPassResponse> createWalkIn(
             @Valid @RequestBody VisitorPassRequest req,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyHeader,
+            @RequestHeader(value = GateTabletService.DEVICE_HEADER, required = false) String gateDevice,
             @AuthenticationPrincipal UserPrincipal principal) {
         if ((req.getIdempotencyKey() == null || req.getIdempotencyKey().isBlank())
                 && idempotencyHeader != null && !idempotencyHeader.isBlank()) {
             req.setIdempotencyKey(idempotencyHeader.trim());
         }
         AppUser user = loggedInUserService.resolve(principal);
+        req.setGate(gateTabletService.resolveGate(principal.getCommunityId(), gateDevice, req.getGate()));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(visitorPassService.createWalkIn(req, user, user.getCommunity()));
     }
@@ -186,17 +190,23 @@ public class VisitorPassController {
         return ResponseEntity.ok(visitorPassService.approvePass(id, user));
     }
 
+    /** Records the signed-in guard; a name sent by the client is ignored. */
+    private String guardName(UserPrincipal principal) {
+        return loggedInUserService.resolve(principal).getFullName();
+    }
+
     @PutMapping("/{id}/check-in")
     @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<VisitorPassResponse> checkIn(
             @PathVariable Long id,
             @RequestParam(value = "gate", required = false) String gate,
-            @RequestParam(value = "guard", required = false) String guard,
+            @RequestHeader(value = GateTabletService.DEVICE_HEADER, required = false) String gateDevice,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSameCommunity(principal, visitorPassService.getById(id));
         String photo = body != null ? body.get("visitorPhoto") : null;
-        return ResponseEntity.ok(visitorPassService.checkIn(id, gate, guard, photo));
+        return ResponseEntity.ok(visitorPassService.checkIn(
+                id, gateTabletService.resolveGate(principal.getCommunityId(), gateDevice, gate), guardName(principal), photo));
     }
 
     /** Visitors who are inside but not yet confirmed at the second (tower) checkpoint. */
@@ -226,9 +236,11 @@ public class VisitorPassController {
     @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<VisitorPassResponse> checkInByCode(
             @PathVariable String passCode,
+            @RequestHeader(value = GateTabletService.DEVICE_HEADER, required = false) String gateDevice,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSameCommunity(principal, visitorPassService.getByPassCode(passCode));
-        return ResponseEntity.ok(visitorPassService.checkInByCode(passCode));
+        return ResponseEntity.ok(visitorPassService.checkInByCode(
+                passCode, gateTabletService.resolveGate(principal.getCommunityId(), gateDevice, null), guardName(principal), null));
     }
 
     @PutMapping("/{id}/check-out")
@@ -236,10 +248,11 @@ public class VisitorPassController {
     public ResponseEntity<VisitorPassResponse> checkOut(
             @PathVariable Long id,
             @RequestParam(value = "gate", required = false) String gate,
-            @RequestParam(value = "guard", required = false) String guard,
+            @RequestHeader(value = GateTabletService.DEVICE_HEADER, required = false) String gateDevice,
             @AuthenticationPrincipal UserPrincipal principal) {
         assertSameCommunity(principal, visitorPassService.getById(id));
-        return ResponseEntity.ok(visitorPassService.checkOut(id, gate, guard));
+        return ResponseEntity.ok(visitorPassService.checkOut(
+                id, gateTabletService.resolveGate(principal.getCommunityId(), gateDevice, gate), guardName(principal)));
     }
 
     @PutMapping("/{id}/leave-at-gate")
@@ -309,7 +322,9 @@ public class VisitorPassController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        return ResponseEntity.ok(visitorPassService.verifyPassCodeOrOtpOrPhone(query, communityId));
+        VisitorPassResponse pass = visitorPassService.verifyPassCodeOrOtpOrPhone(query, communityId);
+        assertSameCommunity(principal, pass);
+        return ResponseEntity.ok(pass);
     }
 
     @GetMapping("/analytics")
@@ -402,14 +417,13 @@ public class VisitorPassController {
     @PreAuthorize("hasAuthority('Manage Gate')")
     public ResponseEntity<QrScanResponse> scanQr(
             @Valid @RequestBody QrScanRequest req,
+            @RequestHeader(value = GateTabletService.DEVICE_HEADER, required = false) String gateDevice,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser guard = loggedInUserService.resolve(principal);
         Long communityId = guard.getCommunity() != null ? guard.getCommunity().getId() : null;
-        String guardName = req.getGuardName() != null && !req.getGuardName().isBlank()
-                ? req.getGuardName()
-                : guard.getFullName();
+        String gate = gateTabletService.resolveGate(principal.getCommunityId(), gateDevice, req.getGateId());
         QrScanResponse result = visitorPassService.scanQr(
-                req.getToken(), req.getGateId(), guardName, req.getVisitorPhoto(), communityId);
+                req.getToken(), gate, guard.getFullName(), req.getVisitorPhoto(), communityId);
         return ResponseEntity.ok(result);
     }
 

@@ -1,5 +1,6 @@
 package com.manacommunity.api.privacy;
 
+import com.manacommunity.api.healthcare.service.CaregiverConsentService;
 import com.manacommunity.api.email.EmailMessage;
 import com.manacommunity.api.email.EmailService;
 import com.manacommunity.api.privacy.dto.DataDeletionRequestDto;
@@ -38,6 +39,8 @@ public class PrivacyController {
     private final EmailService emailService;
     private final DataRightsRateLimiter rateLimiter;
     private final PrivacyNoticeMetadata noticeMetadata;
+    private final CaregiverConsentService caregiverConsentService;
+    private final HealthAccessLogService healthAccessLogService;
 
     /** Configured in production only after the grievance mailbox is monitored and verified. */
     @Value("${app.privacy.dpo-email:}")
@@ -73,7 +76,9 @@ public class PrivacyController {
         Map.of("id", "MARKETING",          "type", "MARKETING",          "title", "Community Offers & Promotions",     "required", false, "description", "Deals and group-buying discounts tailored for society members."),
         Map.of("id", "ANALYTICS",          "type", "ANALYTICS",          "title", "Usage Analytics & Performance",     "required", false, "description", "Anonymous in-app telemetry to improve speed and stability. No data leaves our servers."),
         Map.of("id", "THIRD_PARTY_SHARING","type", "THIRD_PARTY_SHARING","title", "Partner Home Services",             "required", false, "description", "Share your contact with verified plumbing/electrical vendors when you raise a booking."),
-        Map.of("id", "BIOMETRIC",          "type", "BIOMETRIC",          "title", "Biometric Gate Access",             "required", false, "description", "Enrol fingerprint/face for touchless turnstile access. Biometric template is hashed; raw image is not retained.")
+        Map.of("id", "BIOMETRIC",          "type", "BIOMETRIC",          "title", "Biometric Gate Access",             "required", false, "description", "Enrol fingerprint/face for touchless turnstile access. Biometric template is hashed; raw image is not retained."),
+        Map.of("id", "HEALTH_RECORDS",     "type", "HEALTH_RECORDS",     "title", "Health Records",                    "required", false, "description", "Store and process your prescriptions, lab results, appointments and medical history."),
+        Map.of("id", "CAREGIVER_ACCESS",   "type", "CAREGIVER_ACCESS",   "title", "Caregiver Access",                  "required", false, "description", "Let the caregivers you name see your health records. Withdrawing this removes every caregiver's access.")
     );
 
     @GetMapping("/consents")
@@ -120,6 +125,7 @@ public class PrivacyController {
         if ("ESSENTIAL".equals(purpose) && !granted) {
             return ResponseEntity.badRequest().body(Map.of("error", "Essential consent cannot be revoked"));
         }
+        if (!granted) endWhatTheConsentAllowed(user, purpose);
         Optional<ConsentRecord> current = consentRepo.findFirstByUserIdAndConsentPurposeOrderByCreatedAtDesc(user.getId(), purpose);
         if (current.isPresent() && Boolean.valueOf(granted).equals(current.get().getGranted())) {
             return ResponseEntity.ok(Map.of("status", "SUCCESS", "purpose", purpose, "granted", granted, "unchanged", true));
@@ -153,6 +159,7 @@ public class PrivacyController {
         if ("ESSENTIAL".equals(normalizedPurpose)) {
             return ResponseEntity.badRequest().body(Map.of("error", "Essential consent cannot be revoked"));
         }
+        endWhatTheConsentAllowed(user, normalizedPurpose);
         Optional<ConsentRecord> current = consentRepo.findFirstByUserIdAndConsentPurposeOrderByCreatedAtDesc(user.getId(), normalizedPurpose);
         if (current.isPresent() && Boolean.FALSE.equals(current.get().getGranted())) {
             return ResponseEntity.ok(Map.of("status", "SUCCESS", "purpose", normalizedPurpose, "granted", false, "alreadyRevoked", true));
@@ -210,6 +217,13 @@ public class PrivacyController {
     }
 
     // ── Data-Rights Requests (DPDP s.12–13) ──────────────────────────────
+
+    /** Who opened the caller's health records, newest first. */
+    @GetMapping("/health-access-log")
+    public ResponseEntity<List<HealthAccessLogService.Entry>> getHealthAccessLog(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(healthAccessLogService.forPatient(principal.getUserId()));
+    }
 
     /** Contact is published only after real officer and organization details are configured. */
     @GetMapping("/grievance-contact")
@@ -497,6 +511,12 @@ public class PrivacyController {
                 + "</div>";
         emailService.send(new EmailMessage(req.getUserEmail(), null,
                 "Privacy request status updated — Ref #" + req.getId(), html));
+    }
+
+    private void endWhatTheConsentAllowed(AppUser user, String purpose) {
+        if (CaregiverConsentService.CAREGIVER_ACCESS.equals(purpose)) {
+            caregiverConsentService.revokeAllForPatient(user.getId());
+        }
     }
 
     private static boolean isSupportedConsentPurpose(String purpose) {

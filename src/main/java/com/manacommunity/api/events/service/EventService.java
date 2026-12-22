@@ -75,10 +75,6 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.util.*;
 
-import com.manacommunity.api.payments.entity.PaymentOrder;
-import com.manacommunity.api.payments.model.PaymentOrderStatus;
-import com.manacommunity.api.payments.model.PaymentReferenceType;
-import com.manacommunity.api.payments.repository.PaymentOrderRepository;
 import com.manacommunity.api.sports.repository.SportsAuctionPlayerRepository;
 
 @Service
@@ -114,7 +110,6 @@ public class EventService {
     private final EventPoojaUserRegistrationRepository poojaUserRegRepo;
     private final com.manacommunity.api.user.repository.AppUserRepository appUserRepo;
     private final ObjectMapper objectMapper;
-    private final PaymentOrderRepository paymentOrderRepository;
 
     @Transactional(readOnly = true)
     public List<EventResponse> getUpcomingEvents(Long communityId, String typeFilter, Long currentUserId) {
@@ -671,24 +666,14 @@ public class EventService {
             }
         }
 
-        // For paid events: verify that a successful PaymentOrder exists before allowing registration
+        // EVENT_REGISTRATION payments reference a saved booking registration, not the event.
+        // The direct endpoint cannot accept a payment made for another registration.
         boolean isPaidEvent = event.getPriceType() == EventCommunity.PriceType.PAID
                 || (event.getPrice() != null && event.getPrice() > 0);
-        if (isPaidEvent && user != null && user.getId() != null) {
-            Long communityId = event.getCommunity() != null ? event.getCommunity().getId() : null;
-            if (communityId != null) {
-                boolean paymentConfirmed = paymentOrderRepository
-                        .findByReferenceTypeAndReferenceId(PaymentReferenceType.EVENT_REGISTRATION, eventId)
-                        .stream()
-                        .anyMatch(po -> PaymentOrderStatus.SUCCESS.equals(po.getStatus())
-                                && user.getId().equals(po.getPayerUserId())
-                                && communityId.equals(po.getCommunityId()));
-                if (!paymentConfirmed) {
-                    throw new org.springframework.web.server.ResponseStatusException(
-                            org.springframework.http.HttpStatus.PAYMENT_REQUIRED,
-                            "Payment required before registration");
-                }
-            }
+        if (isPaidEvent) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.PAYMENT_REQUIRED,
+                    "A paid event requires a registration reservation before payment");
         }
 
         // Use DB count for concurrent-safe capacity check

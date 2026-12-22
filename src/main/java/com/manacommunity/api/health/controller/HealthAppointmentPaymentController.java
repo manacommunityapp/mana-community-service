@@ -1,6 +1,7 @@
 package com.manacommunity.api.health.controller;
 
 import com.manacommunity.api.health.entity.HealthAppointment;
+import com.manacommunity.api.health.enums.HealthEnums.AppointmentStatus;
 import com.manacommunity.api.health.repository.HealthAppointmentRepository;
 import com.manacommunity.api.payments.dto.CreatePaymentOrderRequest;
 import com.manacommunity.api.payments.dto.UnifiedPaymentOrderResponse;
@@ -52,6 +53,10 @@ public class HealthAppointmentPaymentController {
 
         if (!principal.getUserId().equals(appointment.getBookedByUserId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+        }
+
+        if (appointment.getStatus() == AppointmentStatus.CANCELLED || appointment.getStatus() == AppointmentStatus.NO_SHOW) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This appointment is no longer active.");
         }
 
         BigDecimal fee = appointment.getConsultationFee();

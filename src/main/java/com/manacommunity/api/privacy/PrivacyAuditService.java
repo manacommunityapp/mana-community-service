@@ -41,6 +41,9 @@ public class PrivacyAuditService {
      * @param resourceType The resource type (e.g., "USER", "VISITOR_PASS", "FAMILY_MEMBER")
      * @param resourceId   The resource database ID — never the actual PII value
      */
+    // Its own transaction: callers may be read-only (Postgres then refuses the insert and aborts
+    // the caller's work), and the audit row should survive a caller that rolls back.
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void record(String action, String resourceType, String resourceId) {
         record(action, resourceType, resourceId, null, null);
     }
@@ -48,6 +51,9 @@ public class PrivacyAuditService {
     /**
      * Records a privacy audit event with community context and optional reason.
      */
+    // Its own transaction: callers may be read-only (Postgres then refuses the insert and aborts
+    // the caller's work), and the audit row should survive a caller that rolls back.
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void record(String action, String resourceType, String resourceId,
                        Long communityId, String reason) {
         try {

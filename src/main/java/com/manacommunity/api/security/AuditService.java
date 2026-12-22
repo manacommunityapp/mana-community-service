@@ -38,6 +38,17 @@ public class AuditService {
     /** Full record. {@code oldValue}/{@code newValue} should already be safe (no secrets). */
     public void record(AuditAction action, AuditModule module, String entityName, String entityId,
                        String oldValue, String newValue) {
+        persist(action, module, entityName, entityId, oldValue, newValue, false);
+    }
+
+    /** Required audit for privileged configuration changes, within the caller's transaction. */
+    public void recordRequired(AuditAction action, AuditModule module, String entityName, String entityId,
+                               String oldValue, String newValue) {
+        persist(action, module, entityName, entityId, oldValue, newValue, true);
+    }
+
+    private void persist(AuditAction action, AuditModule module, String entityName, String entityId,
+                         String oldValue, String newValue, boolean required) {
         Long userId = currentUserId();
         String ip = clientIp();
         String correlationId = MDC.get(CorrelationIdFilter.MDC_CORRELATION_ID);
@@ -57,7 +68,7 @@ public class AuditService {
             AUDIT.info("action={} module={} entity={} entityId={} userId={} ip={}",
                     action, module, entityName, entityId, userId, ip);
         } catch (Exception ex) {
-            if (isFinancialOrSecurity(module)) {
+            if (required || isFinancialOrSecurity(module)) {
                 // Financial and security audit failures must propagate — a payment approval,
                 // refund, settlement or security event must never complete without its record.
                 AUDIT.error("CRITICAL audit persist failure action={} module={} entityId={} correlationId={}: {}",

@@ -11,4 +11,7 @@ public interface OfflineSyncService {
     SignedGateRosterBundle getGateRoster(Long communityId, String deviceId);
     List<GateAnomalyDto> getUnresolvedGateAnomalies(Long communityId);
     GateAnomalyDto resolveGateAnomaly(Long communityId, Long auditId, Long resolverUserId, String note);
+
+    /** Records the entry or exit a refused offline visitor entry stood for, then marks it reviewed. */
+    GateAnomalyDto recordGateAnomaly(Long communityId, Long auditId, Long adminUserId, String note);
 }

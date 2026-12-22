@@ -179,7 +179,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                 .discountAmount(discount)
                 .totalAmount(totalAmount)
                 .handoverOtp(handoverOtp)
-                .qrToken("QR-MANA-" + orderNumber)
+                .qrToken(HandoverQr.newToken())
                 .items(orderItems)
                 .community(buyer.getCommunity())
                 .build();
@@ -223,6 +223,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         // Only buyer is entitled to see the handover OTP in clear text; sellers must scan QR or enter code at handover
         if (!isBuyer) {
             dto.setHandoverOtp(null);
+            dto.setQrToken(null); // the QR completes the handover too, so only the buyer holds it
         }
         return dto;
     }
@@ -234,6 +235,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                 .orElseThrow(() -> new IllegalArgumentException("Order not found: " + orderNumber));
         CommerceOrderDto dto = toDto(order);
         dto.setHandoverOtp(null); // Never leak OTP anonymously
+        dto.setQrToken(null);
         return dto;
     }
 
@@ -511,7 +513,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         if (vendorNote != null && !vendorNote.isBlank()) order.setVendorNotes(vendorNote);
         CommerceOrder saved = orderRepository.save(order);
         notificationService.notifyOrderProcessing(saved);
-        return toDto(saved);
+        return toDtoWithoutOtp(saved);
     }
 
     @Override
@@ -527,7 +529,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         order.setStatus(CommerceOrderStatus.READY_FOR_PICKUP);
         CommerceOrder saved = orderRepository.save(order);
         notificationService.notifyOrderReady(saved);
-        return toDto(saved);
+        return toDtoWithoutOtp(saved);
     }
 
     @Override
@@ -548,7 +550,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         }
         CommerceOrder saved = orderRepository.save(order);
         notificationService.notifyOrderOutForDelivery(saved);
-        return toDto(saved);
+        return toDtoWithoutOtp(saved);
     }
 
     @Override
@@ -556,6 +558,9 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
     public CommerceOrderDto markDelivered(AppUser user, String orderNumber) {
         CommerceOrder order = requireOrder(orderNumber);
         requireVendorOrAdmin(user, order);
+        if ("MANA_FRESH".equals(order.getChannelReferenceId()) && !isAdmin(user)) {
+            throw new IllegalStateException("Enter the customer's code to finish a Fresh delivery.");
+        }
 
         EnumSet<CommerceOrderStatus> deliverable = EnumSet.of(
                 CommerceOrderStatus.OUT_FOR_DELIVERY, CommerceOrderStatus.READY_FOR_PICKUP);
@@ -584,7 +589,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                     saved.getTotalAmount());
         }
         notificationService.notifyOrderDelivered(saved);
-        return toDto(saved);
+        return toDtoWithoutOtp(saved);
     }
 
     @Override
@@ -602,7 +607,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                     : orderRepository.findBySellerIdOrderByCreatedAtDesc(vendor.getId());
         }
 
-        return orders.stream().map(this::toDto).collect(Collectors.toList());
+        return orders.stream().map(this::toDtoWithoutOtp).collect(Collectors.toList());
     }
 
     @Override
@@ -615,7 +620,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         Page<CommerceOrder> page = status != null
                 ? orderRepository.findByCommunityIdAndStatusPaged(communityId, status, pageable)
                 : orderRepository.findByCommunityId(communityId, pageable);
-        return page.map(this::toDto);
+        return page.map(this::toDtoWithoutOtp);
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
@@ -631,6 +636,14 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         if (!isSeller && !isAdmin(user)) {
             throw new AccessDeniedException("Only the vendor or an admin can perform this action.");
         }
+    }
+
+    /** For vendors and admins: only the buyer may see the handover code. */
+    private CommerceOrderDto toDtoWithoutOtp(CommerceOrder order) {
+        CommerceOrderDto dto = toDto(order);
+        dto.setHandoverOtp(null);
+        dto.setQrToken(null);
+        return dto;
     }
 
     private CommerceOrderDto toDto(CommerceOrder order) {

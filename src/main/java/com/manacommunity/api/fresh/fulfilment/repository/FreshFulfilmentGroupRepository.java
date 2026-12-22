@@ -15,6 +15,8 @@ public interface FreshFulfilmentGroupRepository extends JpaRepository<FreshFulfi
 
     List<FreshFulfilmentGroup> findByVendorId(Long vendorId);
 
+    List<FreshFulfilmentGroup> findByVendorIdInAndStatusNot(java.util.Collection<Long> vendorIds, FulfilmentGroupStatus status);
+
     List<FreshFulfilmentGroup> findByStatus(FulfilmentGroupStatus status);
 
     Optional<FreshFulfilmentGroup> findByGroupReference(String groupReference);

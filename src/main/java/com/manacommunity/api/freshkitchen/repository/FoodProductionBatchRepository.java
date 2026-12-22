@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,8 @@ public interface FoodProductionBatchRepository extends JpaRepository<FoodProduct
     List<FoodProductionBatch> findByVendorId(String vendorId);
 
     List<FoodProductionBatch> findByVendorIdAndProductionDate(String vendorId, LocalDate productionDate);
+
+    List<FoodProductionBatch> findByVmsVendorIdInAndProductionDate(Collection<Long> vmsVendorIds, LocalDate productionDate);
 
     List<FoodProductionBatch> findByProductId(String productId);
 

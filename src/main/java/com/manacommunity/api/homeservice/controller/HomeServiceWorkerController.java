@@ -1,6 +1,8 @@
 package com.manacommunity.api.homeservice.controller;
 
 import com.manacommunity.api.config.tenant.TenantContext;
+import com.manacommunity.api.homeservice.dto.HomeServiceTechnicianRequest;
+import com.manacommunity.api.homeservice.dto.HomeServiceTechnicianView;
 import com.manacommunity.api.homeservice.model.entity.HomeServiceWorkerEntity;
 import com.manacommunity.api.homeservice.model.entity.WorkerAvailabilitySlotEntity;
 import com.manacommunity.api.homeservice.model.entity.WorkerFlatAssignmentEntity;
@@ -77,8 +79,8 @@ public class HomeServiceWorkerController {
     }
 
     @PostMapping
-    public ResponseEntity<HomeServiceWorkerEntity> registerWorker(
-            @RequestBody HomeServiceWorkerEntity worker,
+    public ResponseEntity<HomeServiceTechnicianView> registerWorker(
+            @jakarta.validation.Valid @RequestBody HomeServiceTechnicianRequest worker,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser actor = requireUser(principal);
         requireAdministrator(actor);

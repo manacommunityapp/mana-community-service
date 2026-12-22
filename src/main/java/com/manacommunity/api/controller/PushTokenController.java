@@ -67,6 +67,9 @@ public class PushTokenController {
         pushToken.setActive(true);
         pushToken.setUser(user);             // re-associate if token transferred (device swap)
         pushToken.setPlatform(request.getPlatform());
+        if (request.getApp() != null) {
+            pushToken.setApp(request.getApp());
+        }
 
         tokenRepo.save(pushToken);
         log.info("Push token registered: userId={} platform={}", user.getId(), request.getPlatform());
@@ -92,10 +95,20 @@ public class PushTokenController {
         if (token == null || token.isBlank()) {
             return ResponseEntity.badRequest().build();
         }
+        String app = body.get("app");
 
         AppUser user = loggedInUserService.resolve(principal);
-        tokenRepo.deactivateByToken(token.trim());
-        log.info("Push token deactivated: userId={}", user.getId());
+        tokenRepo.findByToken(token.trim()).ifPresent(existing -> {
+            if (existing.getUser() == null || !user.getId().equals(existing.getUser().getId())) {
+                return;
+            }
+            if (app != null && !app.isBlank() && existing.getApp() != null && !app.trim().equals(existing.getApp())) {
+                return;
+            }
+            existing.setActive(false);
+            tokenRepo.save(existing);
+            log.info("Push token deactivated: userId={} app={}", user.getId(), existing.getApp());
+        });
 
         return ResponseEntity.ok().build();
     }

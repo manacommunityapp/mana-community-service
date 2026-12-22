@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,6 +32,18 @@ public class VendorProductionCapacityService {
     public List<VendorCapacityDto> getCapacityForVendor(String vendorId, LocalDate date) {
         LocalDate queryDate = date != null ? date : LocalDate.now();
         return capacityRepository.findByVendorIdAndProductionDate(vendorId, queryDate)
+                .stream()
+                .map(VendorCapacityDto::fromEntity)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<VendorCapacityDto> getCapacityForVmsVendors(Collection<Long> vmsVendorIds, LocalDate date) {
+        if (vmsVendorIds == null || vmsVendorIds.isEmpty()) {
+            return List.of();
+        }
+        LocalDate queryDate = date != null ? date : LocalDate.now();
+        return capacityRepository.findByVmsVendorIdInAndProductionDate(vmsVendorIds, queryDate)
                 .stream()
                 .map(VendorCapacityDto::fromEntity)
                 .toList();
@@ -67,6 +80,7 @@ public class VendorProductionCapacityService {
 
             capacity = VendorProductionCapacity.builder()
                     .vendorId(request.getVendorId())
+                    .vmsVendorId(request.getVmsVendorId())
                     .vendorName(request.getVendorName())
                     .productId(request.getProductId())
                     .productName(request.getProductName())
@@ -86,6 +100,9 @@ public class VendorProductionCapacityService {
 
             if (request.getVendorName() != null) {
                 capacity.setVendorName(request.getVendorName());
+            }
+            if (request.getVmsVendorId() != null) {
+                capacity.setVmsVendorId(request.getVmsVendorId());
             }
             if (request.getProductName() != null) {
                 capacity.setProductName(request.getProductName());

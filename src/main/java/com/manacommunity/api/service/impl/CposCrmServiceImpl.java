@@ -114,8 +114,7 @@ public class CposCrmServiceImpl {
     @Transactional
     public CposCrmDocumentDto uploadDocument(AppUser user, Long leadId, MultipartFile file) {
         Long communityId = user.getCommunity().getId();
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, communityId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        CposCrmLead lead = leadFor(user, leadId);
         String customPath = String.format("crm/%d/%d", communityId, leadId);
         StoredFileDto stored = fileStorageService.store(file, user.getId(), customPath);
         String uploader = user.getFullName() != null ? user.getFullName() : user.getEmail();
@@ -133,6 +132,7 @@ public class CposCrmServiceImpl {
 
     @Transactional(readOnly = true)
     public List<CposCrmDocumentDto> getDocuments(AppUser user, Long leadId) {
+        leadFor(user, leadId);
         return documentRepo
                 .findByLeadIdAndCommunityIdOrderByCreatedAtDesc(leadId, user.getCommunity().getId())
                 .stream().map(this::toDocDto).collect(Collectors.toList());
@@ -140,6 +140,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public void deleteDocument(AppUser user, Long leadId, Long docId) {
+        leadFor(user, leadId);
         CposCrmDocument doc = documentRepo.findByIdAndCommunityId(docId, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Document not found: " + docId));
         if (!doc.getLead().getId().equals(leadId)) {
@@ -228,6 +229,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmEmailTemplateDto updateEmailTemplate(AppUser user, Long templateId, Map<String, String> req) {
+        requireCrmAdmin(user);
         CposCrmEmailTemplate tpl = emailTemplateRepo.findByIdAndCommunityId(templateId, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Template not found: " + templateId));
         if (req.containsKey("name")) tpl.setName(req.get("name"));
@@ -238,6 +240,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public void deleteEmailTemplate(AppUser user, Long templateId) {
+        requireCrmAdmin(user);
         CposCrmEmailTemplate tpl = emailTemplateRepo.findByIdAndCommunityId(templateId, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Template not found: " + templateId));
         emailTemplateRepo.delete(tpl);
@@ -246,8 +249,7 @@ public class CposCrmServiceImpl {
     @Transactional
     public CposCrmActivityDto sendLeadEmail(AppUser user, Long leadId, Map<String, String> req) {
         Long communityId = user.getCommunity().getId();
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, communityId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        CposCrmLead lead = leadFor(user, leadId);
 
         String to = req.get("to");
         if (to == null || to.isBlank()) {
@@ -304,8 +306,7 @@ public class CposCrmServiceImpl {
 
     @Transactional(readOnly = true)
     public CposCrmLeadDto getLeadById(AppUser user, Long id) {
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(id, user.getCommunity().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + id));
+        CposCrmLead lead = leadFor(user, id);
         CposCrmLeadDto dto = toLeadDto(lead);
         dto.setActivities(activityRepo.findByLeadIdOrderByCreatedAtDesc(id)
                 .stream().map(this::toActivityDto).collect(Collectors.toList()));
@@ -332,8 +333,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmLeadDto updateStage(AppUser user, Long id, String stage) {
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(id, user.getCommunity().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + id));
+        CposCrmLead lead = leadFor(user, id);
         if (stage == null || stage.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stage is required");
         String normalizedStage = stage.trim().toUpperCase(Locale.ROOT);
         int prevIdx = STAGE_ORDER.indexOf(lead.getStage());
@@ -361,8 +361,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmActivityDto addActivity(AppUser user, Long leadId, String type, String note) {
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, user.getCommunity().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        CposCrmLead lead = leadFor(user, leadId);
         CposCrmActivity activity = CposCrmActivity.builder()
                 .lead(lead)
                 .activityType(type.toUpperCase())
@@ -377,8 +376,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public void deleteLead(AppUser user, Long id) {
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(id, user.getCommunity().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + id));
+        CposCrmLead lead = leadFor(user, id);
         lead.setDeleted(true);
         leadRepo.save(lead);
     }
@@ -515,8 +513,7 @@ public class CposCrmServiceImpl {
         Long communityId = user.getCommunity().getId();
         CposBroker broker = brokerRepo.findByIdAndCommunityId(brokerId, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Broker not found: " + brokerId));
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, communityId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        CposCrmLead lead = leadFor(user, leadId);
         BigDecimal commLakhs = broker.getCommissionRate()
                 .multiply(BigDecimal.valueOf(lead.getBudgetLakhs()))
                 .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
@@ -531,6 +528,7 @@ public class CposCrmServiceImpl {
 
     @Transactional(readOnly = true)
     public List<CposBrokerCommissionDto> getCommissions(AppUser user) {
+        requireCrmAdmin(user);
         return commissionRepo.findByCommunityId(user.getCommunity().getId())
                 .stream().map(this::toCommissionDto).collect(Collectors.toList());
     }
@@ -569,6 +567,24 @@ public class CposCrmServiceImpl {
         if (!(user.hasRole("ADMIN") || user.hasRole("MANAGER"))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "CRM administrator privileges are required");
         }
+    }
+
+    private static String agentNameOf(AppUser user) {
+        return user.getFullName() != null ? user.getFullName() : user.getEmail();
+    }
+
+    /**
+     * A lead in the caller's society that the caller may work on: CRM admins see every lead,
+     * everyone else only leads assigned to them (the same rule as the lead list). Other leads
+     * are reported as missing so their existence is not revealed.
+     */
+    private CposCrmLead leadFor(AppUser user, Long leadId) {
+        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        if (!isCrmAdmin(user) && !Objects.equals(lead.getAssignedTo(), agentNameOf(user))) {
+            throw new ResourceNotFoundException("Lead not found: " + leadId);
+        }
+        return lead;
     }
 
     // ── Mappers ───────────────────────────────────────────────────────────
@@ -620,8 +636,7 @@ public class CposCrmServiceImpl {
     public CposCrmActivityDto logCall(AppUser user, Long leadId,
                                       String outcome, Integer durationMin,
                                       String notes, LocalDateTime followUpAt) {
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, user.getCommunity().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        CposCrmLead lead = leadFor(user, leadId);
 
         String noteText = buildCallNote(outcome, durationMin, notes);
         CposCrmActivity activity = CposCrmActivity.builder()
@@ -698,8 +713,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmLeadDto setFollowUp(AppUser user, Long id, LocalDateTime followUpAt, String note) {
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(id, user.getCommunity().getId())
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + id));
+        CposCrmLead lead = leadFor(user, id);
         lead.setFollowUpAt(followUpAt);
         lead.setFollowUpNote(note);
         return toLeadDto(leadRepo.save(lead));
@@ -733,6 +747,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmInboundConfigDto getOrCreateInboundConfig(AppUser user) {
+        requireCrmAdmin(user);
         Long communityId = user.getCommunity().getId();
         CposCrmInboundConfig cfg = inboundConfigRepo.findByCommunityId(communityId)
                 .orElseGet(() -> {
@@ -753,6 +768,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmInboundConfigDto updateInboundConfig(AppUser user, List<String> agentPool) {
+        requireCrmAdmin(user);
         CposCrmInboundConfig cfg = inboundConfigRepo.findByCommunityId(user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Integration config not found"));
         try {
@@ -847,6 +863,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmTagDto createTag(AppUser user, String name, String color) {
+        requireCrmAdmin(user);
         Long communityId = user.getCommunity().getId();
         if (tagRepo.existsByCommunityIdAndNameIgnoreCase(communityId, name)) {
             throw new IllegalArgumentException("Tag already exists: " + name);
@@ -864,6 +881,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public void deleteTag(AppUser user, Long tagId) {
+        requireCrmAdmin(user);
         CposCrmTag tag = tagRepo.findByCommunityIdAndId(user.getCommunity().getId(), tagId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tag not found: " + tagId));
         tagRepo.delete(tag);
@@ -872,8 +890,7 @@ public class CposCrmServiceImpl {
     @Transactional
     public CposCrmLeadDto addTagToLead(AppUser user, Long leadId, Long tagId) {
         Long communityId = user.getCommunity().getId();
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, communityId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        CposCrmLead lead = leadFor(user, leadId);
         CposCrmTag tag = tagRepo.findByCommunityIdAndId(communityId, tagId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tag not found: " + tagId));
         lead.getTags().add(tag);
@@ -883,8 +900,7 @@ public class CposCrmServiceImpl {
     @Transactional
     public CposCrmLeadDto removeTagFromLead(AppUser user, Long leadId, Long tagId) {
         Long communityId = user.getCommunity().getId();
-        CposCrmLead lead = leadRepo.findByIdAndCommunity(leadId, communityId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found: " + leadId));
+        CposCrmLead lead = leadFor(user, leadId);
         lead.getTags().removeIf(t -> t.getId().equals(tagId));
         return toLeadDto(leadRepo.save(lead));
     }
@@ -902,6 +918,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CrmImportResultDto importLeadsCsv(AppUser user, String csvContent) {
+        requireCrmAdmin(user);
         Long communityId = user.getCommunity().getId();
         Community community = communityRepo.findById(communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Community not found"));
@@ -1003,8 +1020,12 @@ public class CposCrmServiceImpl {
     @Transactional(readOnly = true)
     public List<CposCrmLeadDto> getStaleLeads(AppUser user, int staleDays) {
         LocalDateTime cutoff = LocalDateTime.now().minusDays(staleDays);
+        boolean admin = isCrmAdmin(user);
+        String agent = agentNameOf(user);
         return leadRepo.findStaleLeads(user.getCommunity().getId(), cutoff)
-                .stream().map(this::toLeadDto).collect(Collectors.toList());
+                .stream()
+                .filter(l -> admin || Objects.equals(l.getAssignedTo(), agent))
+                .map(this::toLeadDto).collect(Collectors.toList());
     }
 
     // ── Sales Targets + Leaderboard ───────────────────────────────────────
@@ -1135,8 +1156,7 @@ public class CposCrmServiceImpl {
     // ── SMS ───────────────────────────────────────────────────────────────
 
     public void sendLeadSms(AppUser user, Long leadId, String message) {
-        CposCrmLead lead = leadRepo.findByCommunityIdAndId(user.getCommunity().getId(), leadId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found"));
+        CposCrmLead lead = leadFor(user, leadId);
         if (lead.getPhone() == null || lead.getPhone().isBlank())
             throw new IllegalArgumentException("Lead has no phone number");
         smsProvider.send(SmsSendRequest.builder()
@@ -1153,6 +1173,7 @@ public class CposCrmServiceImpl {
 
     @Transactional(readOnly = true)
     public List<CposCrmLeadDto> getLeadsAwaitingApproval(AppUser user) {
+        requireCrmAdmin(user);
         Long communityId = user.getCommunity().getId();
         return leadRepo.findByCommunityIdAndDeletedFalseOrderByCreatedAtDesc(communityId)
                 .stream()
@@ -1163,8 +1184,7 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmLeadDto requestApproval(AppUser user, Long leadId, String reason) {
-        CposCrmLead lead = leadRepo.findByCommunityIdAndId(user.getCommunity().getId(), leadId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found"));
+        CposCrmLead lead = leadFor(user, leadId);
         if (STAGE_ORDER.indexOf(lead.getStage()) < STAGE_ORDER.indexOf("QUALIFIED")) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Lead must be qualified before requesting approval");
         }
@@ -1201,8 +1221,7 @@ public class CposCrmServiceImpl {
     @Transactional
     public CposCrmLeadDto approveOrRejectLead(AppUser user, Long leadId, boolean approve, String comment) {
         if (!isCrmAdmin(user)) throw new ResourceNotFoundException("Admin only");
-        CposCrmLead lead = leadRepo.findByCommunityIdAndId(user.getCommunity().getId(), leadId)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead not found"));
+        CposCrmLead lead = leadFor(user, leadId);
         if (!"PENDING_APPROVAL".equals(lead.getApprovalStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Lead has no pending approval request");
         }

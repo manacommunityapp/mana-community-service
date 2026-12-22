@@ -391,6 +391,14 @@ public class VisitorPassService {
     private static final Set<VisitorPass.PassStatus> REJECT_ALLOWED_SOURCES =
             Set.of(VisitorPass.PassStatus.PENDING, VisitorPass.PassStatus.EXPECTED);
 
+    /**
+     * Turning a visitor away at the gate also works once they are approved: the guard sees the
+     * person. Rejecting stays a resident's answer to a waiting visitor, so a late answer cannot
+     * overturn a co-resident's approval.
+     */
+    private static final Set<VisitorPass.PassStatus> DENY_ALLOWED_SOURCES =
+            Set.of(VisitorPass.PassStatus.PENDING, VisitorPass.PassStatus.EXPECTED, VisitorPass.PassStatus.APPROVED);
+
     @Transactional
     public VisitorPassResponse approvePass(Long id, AppUser resident) {
         String actor = "Resident (" + (resident != null ? resident.getFullName() : "User") + ")";
@@ -469,7 +477,7 @@ public class VisitorPassService {
         String actor = performer != null ? performer : "System";
         return transitionPassStatusAtomically(
                 id,
-                REJECT_ALLOWED_SOURCES,
+                DENY_ALLOWED_SOURCES,
                 VisitorPass.PassStatus.DENIED,
                 "DENIED",
                 actor,
@@ -507,7 +515,10 @@ public class VisitorPassService {
                     targetStatus.name());
         }
 
-        pass.setStatus(targetStatus);
+        // The status update clears the session, so read the pass again rather than use the detached one,
+        // whose resident and community could no longer be loaded for the reply.
+        pass = repo.findById(id).orElseThrow(() -> new IllegalArgumentException("Pass not found: " + id));
+        pass.setStatus(targetStatus); // already saved; keeps the reply right whatever was read
         writeAudit(pass.getId(), pass.getVisitorName(), auditAction, actor, auditNote);
         VisitorPassResponse response = toResponse(pass);
         broadcastPassDecision(pass, response, actor);
@@ -870,24 +881,29 @@ public class VisitorPassService {
         }
 
         String search = codeOrOtpOrPhone.trim();
-        Optional<VisitorPass> optPass = repo.findByPassCode(search);
+        List<VisitorPass.PassStatus> live = List.of(VisitorPass.PassStatus.APPROVED, VisitorPass.PassStatus.CHECKED_IN, VisitorPass.PassStatus.PENDING);
+        // Everything is looked up within the guard's own society: another society's pass with the
+        // same code, OTP or phone must neither be found here nor hide the right one.
+        Optional<VisitorPass> optPass = repo.findByPassCode(search).filter(p -> inSociety(p, communityId));
         if (optPass.isEmpty()) {
-            // OTP lookup: hash the input and compare against stored hash
-            optPass = repo.findByOtpHash(hashOtp(search));
+            optPass = communityId != null
+                    ? repo.findFirstByCommunityIdAndOtpHashAndStatusInOrderByCreatedAtDesc(communityId, hashOtp(search), live)
+                    : repo.findByOtpHash(hashOtp(search));
         }
         if (optPass.isEmpty()) {
-            // Find by phone
-            optPass = repo.findFirstByVisitorPhoneAndStatusInOrderByCreatedAtDesc(
-                    search, List.of(VisitorPass.PassStatus.APPROVED, VisitorPass.PassStatus.CHECKED_IN, VisitorPass.PassStatus.PENDING));
+            optPass = communityId != null
+                    ? repo.findFirstByCommunityIdAndVisitorPhoneAndStatusInOrderByCreatedAtDesc(communityId, search, live)
+                    : repo.findFirstByVisitorPhoneAndStatusInOrderByCreatedAtDesc(search, live);
         }
 
         if (optPass.isEmpty()) {
             // Check group invites
-            Optional<com.manacommunity.api.visitor.entity.GroupInvite> groupOpt = groupInviteRepo.findByPassCode(search);
+            Optional<com.manacommunity.api.visitor.entity.GroupInvite> groupOpt = groupInviteRepo.findByPassCode(search)
+                    .filter(gi -> communityId == null || (gi.getCommunity() != null && communityId.equals(gi.getCommunity().getId())));
             if (groupOpt.isPresent()) {
                 com.manacommunity.api.visitor.entity.GroupInvite gi = groupOpt.get();
                 return VisitorPassResponse.builder()
-                        .id(gi.getId())
+                        .groupInvite(true)
                         .passCode(gi.getPassCode())
                         .visitorName("Group: " + gi.getTitle() + " (" + gi.getCheckedInCount() + "/" + gi.getTotalGuests() + " arrived)")
                         .purpose(gi.getTitle())
@@ -913,6 +929,10 @@ public class VisitorPassService {
         }
 
         return toResponse(pass);
+    }
+
+    private static boolean inSociety(VisitorPass pass, Long communityId) {
+        return communityId == null || (pass.getCommunity() != null && communityId.equals(pass.getCommunity().getId()));
     }
 
     @Transactional(readOnly = true)
@@ -1096,7 +1116,10 @@ public class VisitorPassService {
                 : (guard != null && guard.getCommunity() != null ? guard.getCommunity().getId() : null);
         String hashed = hashOtp(cleanOtp);
 
-        Optional<VisitorPass> optPass = repo.findByOtpHash(hashed);
+        Optional<VisitorPass> optPass = commId != null
+                ? repo.findFirstByCommunityIdAndOtpHashAndStatusInOrderByCreatedAtDesc(commId, hashed,
+                        List.of(VisitorPass.PassStatus.PENDING, VisitorPass.PassStatus.APPROVED))
+                : repo.findByOtpHash(hashed);
         if (optPass.isEmpty()) {
             // Increment failed OTP attempt counters on active delivery passes for this flat
             if (commId != null) {

@@ -65,10 +65,23 @@ public class ParcelService {
 
     @Transactional
     public ParcelRecord generateCollectionOtp(Long parcelId, Long expectedCommunityId) {
+        return generateCollectionOtp(parcelId, expectedCommunityId, null, null);
+    }
+
+    /**
+     * Issues a pickup OTP. Staff pass a null {@code residentUserId}; a resident may only get the
+     * OTP for a parcel addressed to them, or to their flat when the gate did not name a person.
+     * Anyone else's parcel answers "not found", so a resident cannot collect a neighbour's parcel.
+     */
+    @Transactional
+    public ParcelRecord generateCollectionOtp(Long parcelId, Long expectedCommunityId, Long residentUserId, String residentFlatNo) {
         ParcelRecord parcel = repo.findById(parcelId)
                 .orElseThrow(() -> new ResourceNotFoundException("ParcelRecord", parcelId));
         if (expectedCommunityId != null && !expectedCommunityId.equals(parcel.getCommunityId())) {
             throw new org.springframework.security.access.AccessDeniedException("Cross-community parcel OTP access denied.");
+        }
+        if (residentUserId != null && !belongsTo(parcel, residentUserId, residentFlatNo)) {
+            throw new ResourceNotFoundException("ParcelRecord", parcelId);
         }
         String otp = String.format("%06d", random.nextInt(1_000_000));
         parcel.setCollectionOtp(otp);
@@ -97,6 +110,20 @@ public class ParcelService {
         parcel.setStatus("COLLECTED");
         parcel.setCollectedAt(LocalDateTime.now());
         return repo.save(parcel);
+    }
+
+    static boolean belongsTo(ParcelRecord parcel, Long userId, String flatNo) {
+        if (parcel.getResidentUserId() != null) return parcel.getResidentUserId().equals(userId);
+        return flatNo != null && !flatNo.isBlank() && parcel.getFlatNo() != null
+                && parcel.getFlatNo().trim().equalsIgnoreCase(flatNo.trim());
+    }
+
+    /** A resident's parcels waiting at the gate: addressed to them, or to their flat with no named person. */
+    @Transactional(readOnly = true)
+    public List<ParcelRecord> getResidentParcels(Long communityId, Long userId, String flatNo) {
+        if (flatNo == null || flatNo.isBlank()) return List.of();
+        return repo.findByCommunityIdAndFlatNoAndStatusOrderByCreatedAtDesc(communityId, flatNo.trim(), "AWAITING_PICKUP")
+                .stream().filter(p -> belongsTo(p, userId, flatNo)).toList();
     }
 
     @Transactional(readOnly = true)

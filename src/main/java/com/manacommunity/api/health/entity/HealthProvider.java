@@ -56,6 +56,21 @@ public class HealthProvider extends BaseAuditEntity {
     @Column(name = "bio_summary", columnDefinition = "TEXT")
     private String bioSummary;
 
+    @Column(name = "app_user_id")
+    private Long appUserId;
+
+    @Column(name = "address", length = 255)
+    private String address;
+
+    @Column(name = "service_role", length = 64)
+    private String serviceRole;
+
+    @Column(name = "hourly_rate")
+    private Integer hourlyRate;
+
+    @Column(name = "daily_rate")
+    private Integer dailyRate;
+
     @Column(name = "logo_file_url", length = 1000)
     private String logoFileUrl;
 

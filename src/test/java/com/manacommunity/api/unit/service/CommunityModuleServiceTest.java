@@ -7,6 +7,9 @@ import com.manacommunity.api.model.CommunityModule;
 import com.manacommunity.api.repository.CommunityModuleRepository;
 import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.service.impl.CommunityModuleServiceImpl;
+import com.manacommunity.api.security.AuditAction;
+import com.manacommunity.api.security.AuditModule;
+import com.manacommunity.api.security.AuditService;
 import com.manacommunity.api.support.TestDataBuilder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -28,6 +31,7 @@ class CommunityModuleServiceTest {
 
     @Mock CommunityModuleRepository communityModuleRepository;
     @Mock CommunityRepository communityRepository;
+    @Mock AuditService auditService;
 
     @InjectMocks CommunityModuleServiceImpl communityModuleService;
 
@@ -108,6 +112,12 @@ class CommunityModuleServiceTest {
         assertThat(responses.get(2).isEnabled()).isFalse();
 
         verify(communityModuleRepository, times(3)).save(any(CommunityModule.class));
+        verify(auditService).recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModule", "2", null, "SPORTS=true");
+        verify(auditService).recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModule", "2", null, "ENTERTAINMENT=true");
+        verify(auditService).recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModule", "2", null, "CUSTOM_UNKNOWN_MODULE=false");
     }
 
     @Test
@@ -187,9 +197,9 @@ class CommunityModuleServiceTest {
     @DisplayName("toggleModule disables legacy alias rows when canonical module is disabled")
     void toggleModuleDisablesLegacyAliasRows() {
         Community community = TestDataBuilder.community();
-        CommunityModule canonical = CommunityModule.builder()
+        CommunityModule canonical = CommunityModule.builder().id(7L)
                 .community(community).moduleKey("SOCIAL_CIRCLES").moduleLabel("Social Circles & Kitty Party").isEnabled(true).build();
-        CommunityModule legacyAlias = CommunityModule.builder()
+        CommunityModule legacyAlias = CommunityModule.builder().id(8L)
                 .community(community).moduleKey("KITTY_PARTY").moduleLabel("Kitty Party").isEnabled(true).build();
 
         when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
@@ -203,6 +213,10 @@ class CommunityModuleServiceTest {
         assertThat(response.isEnabled()).isFalse();
         assertThat(canonical.getIsEnabled()).isFalse();
         assertThat(legacyAlias.getIsEnabled()).isFalse();
+        verify(auditService).recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModule", "1", "SOCIAL_CIRCLES=true", "SOCIAL_CIRCLES=false");
+        verify(auditService).recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModule", "1", "KITTY_PARTY=true", "KITTY_PARTY=false");
     }
 
     @Test
@@ -218,5 +232,20 @@ class CommunityModuleServiceTest {
         List<String> keys = communityModuleService.getEnabledModuleKeys(1L);
 
         assertThat(keys).containsExactly("SOCIAL_CIRCLES", "COMMUNITY_FEED");
+    }
+
+    @Test
+    void requiredAuditIsRecordedWithPreviousState() {
+        Community community = TestDataBuilder.community();
+        CommunityModule module = CommunityModule.builder().id(9L).community(community)
+                .moduleKey("SPORTS").moduleLabel("Sports").isEnabled(false).build();
+        when(communityRepository.findById(1L)).thenReturn(Optional.of(community));
+        when(communityModuleRepository.findByCommunityIdAndModuleKey(1L, "SPORTS")).thenReturn(Optional.of(module));
+        when(communityModuleRepository.save(any(CommunityModule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        communityModuleService.toggleModule(1L, "SPORTS", true);
+
+        verify(auditService).recordRequired(AuditAction.CONFIG_UPDATED, AuditModule.ADMIN,
+                "CommunityModule", "1", "SPORTS=false", "SPORTS=true");
     }
 }

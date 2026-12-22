@@ -13,6 +13,8 @@ import org.springframework.web.bind.annotation.*;
 import com.manacommunity.api.user.security.UserPrincipal;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
+import com.manacommunity.api.homeservice.dto.HomeServiceTechnicianView;
+
 @RestController("homeServiceAdminController")
 @RequestMapping("/api/v1/home-services/admin")
 @RequiredArgsConstructor
@@ -25,6 +27,19 @@ public class HomeServiceAdminController {
     public ResponseEntity<AdminAnalyticsDto> getAnalytics(@AuthenticationPrincipal UserPrincipal principal) {
         String communityId = String.valueOf(TenantContext.requireCommunityId());
         return ResponseEntity.ok(adminService.getAnalytics(communityId));
+    }
+
+    @GetMapping("/workers")
+    public ResponseEntity<java.util.List<HomeServiceTechnicianView>> getTechnicians() {
+        return ResponseEntity.ok(workerService.getTechnicians(String.valueOf(TenantContext.requireCommunityId())));
+    }
+
+    @PutMapping("/workers/{workerId}/account")
+    public ResponseEntity<HomeServiceTechnicianView> linkAccount(
+            @PathVariable String workerId,
+            @RequestBody java.util.Map<String, String> body) {
+        return ResponseEntity.ok(workerService.linkAccount(
+                workerId, body.get("phone"), String.valueOf(TenantContext.requireCommunityId())));
     }
 
     @PatchMapping("/workers/{workerId}/verify")

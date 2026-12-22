@@ -331,7 +331,8 @@ class ErpP0SecurityLockdownTest {
         VisitorPassRepository visitorRepo = mock(VisitorPassRepository.class);
         SecurityIncidentRepository incidentRepo = mock(SecurityIncidentRepository.class);
         LoggedInUserService loggedIn = mock(LoggedInUserService.class);
-        GuardStatsController guardCtrl = new GuardStatsController(visitorRepo, incidentRepo, loggedIn);
+        GuardStatsController guardCtrl = new GuardStatsController(visitorRepo, incidentRepo, loggedIn,
+                mock(com.manacommunity.api.sync.GateTabletService.class));
 
         UserPrincipal guardSoc1 = principal(5L, 1L, "GUARD");
         Community soc2 = community(2L);
@@ -341,7 +342,7 @@ class ErpP0SecurityLockdownTest {
         when(loggedIn.resolve(guardSoc1)).thenReturn(appUser(5L, community(1L), "9999900005"));
         when(visitorRepo.findById(50L)).thenReturn(Optional.of(soc2Pass));
 
-        assertThrows(AccessDeniedException.class, () -> guardCtrl.checkInVisitor(50L, Map.of(), guardSoc1));
+        assertThrows(AccessDeniedException.class, () -> guardCtrl.checkInVisitor(50L, Map.of(), null, guardSoc1));
 
         TemporaryAccessTokenRepository tokenRepo = mock(TemporaryAccessTokenRepository.class);
         TemporaryAccessTokenService tokenService = new TemporaryAccessTokenService(tokenRepo);

@@ -126,7 +126,7 @@ class ListingServiceTest {
 
             when(listingRepo.findById(1L)).thenReturn(Optional.of(listing));
 
-            MarketListingResponse result = listingService.getById(1L);
+            MarketListingResponse result = listingService.getById(1L, community.getId());
 
             assertThat(result).isNotNull();
             assertThat(result.getId()).isEqualTo(1L);

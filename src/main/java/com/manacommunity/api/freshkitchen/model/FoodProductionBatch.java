@@ -33,6 +33,9 @@ public class FoodProductionBatch extends BaseAuditEntity {
     @Column(name = "vendor_id", nullable = false, length = 64)
     private String vendorId;
 
+    @Column(name = "vms_vendor_id")
+    private Long vmsVendorId;
+
     @Column(name = "production_date", nullable = false)
     private LocalDate productionDate;
 

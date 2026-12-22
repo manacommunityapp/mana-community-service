@@ -10,7 +10,7 @@ public class HsServicePackage {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY) private Long id;
     @Column(name = "community_id", nullable = false) private Long communityId;
     @Column(nullable = false) private String name;
-    @Column(nullable = false, columnDefinition = "hs_service_category") private String category;
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class) @Column(nullable = false, columnDefinition = "hs_service_category") private String category;
     private String description;
     @Column(name = "duration_minutes", nullable = false) private Integer durationMinutes = 60;
     @Column(name = "base_price", nullable = false, precision = 12, scale = 2) private BigDecimal basePrice;

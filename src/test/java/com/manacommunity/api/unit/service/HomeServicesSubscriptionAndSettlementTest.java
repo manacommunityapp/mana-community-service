@@ -168,7 +168,7 @@ class HomeServicesSubscriptionAndSettlementTest {
 
         HsBooking confirmed = slotPricingService.confirmHeldSlotBooking(
                 12L, "HOLD-RESIDENT-1", 1L, 200L, "A-402", "AC_REPAIR", quote.quotedPrice(), Instant.now());
-        assertThat(confirmed.getStatus()).isEqualTo("CONFIRMED");
+        assertThat(confirmed.getStatus()).isEqualTo("ASSIGNED");
         assertThat(cleanSlot.getIsBooked()).isTrue();
 
         // Simultaneous second commit rejected via 409 SLOT_CONFLICT

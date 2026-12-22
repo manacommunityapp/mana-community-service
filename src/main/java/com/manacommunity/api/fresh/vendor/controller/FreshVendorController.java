@@ -51,6 +51,16 @@ public class FreshVendorController {
         return ResponseEntity.status(HttpStatus.CREATED).body(staffService.assignOrUpdateStaff(request, invitingUserId));
     }
 
+    @GetMapping("/my-memberships")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<VendorStaffDto>> getMyMemberships(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        if (principal == null) {
+            return ResponseEntity.ok(List.of());
+        }
+        return ResponseEntity.ok(staffService.getMyMemberships(principal.getId()));
+    }
+
     @GetMapping("/staff")
     @PreAuthorize("hasRole('ADMIN') or @freshSecurity.isVendorStaff(#principal, #vendorId)")
     public ResponseEntity<List<VendorStaffDto>> getVendorStaff(

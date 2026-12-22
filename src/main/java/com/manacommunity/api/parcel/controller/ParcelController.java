@@ -3,6 +3,7 @@ package com.manacommunity.api.parcel.controller;
 import com.manacommunity.api.parcel.entity.ParcelRecord;
 import com.manacommunity.api.parcel.service.ParcelService;
 import com.manacommunity.api.rbac.service.ErpTenantGuard;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.Data;
@@ -43,7 +44,13 @@ public class ParcelController {
     public ResponseEntity<List<ParcelRecord>> getParcels(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String flatNo) {
-        return ResponseEntity.ok(parcelService.getPendingParcels(ErpTenantGuard.requireCommunityId(principal), flatNo));
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        if (!ErpTenantGuard.isCommunityStaff(principal)) {
+            // Residents see only their own parcels, never the whole society's deliveries.
+            AppUser me = loggedInUserService.resolve(principal);
+            return ResponseEntity.ok(parcelService.getResidentParcels(communityId, me.getId(), me.getFlatNo()));
+        }
+        return ResponseEntity.ok(parcelService.getPendingParcels(communityId, flatNo));
     }
 
     @PostMapping("/{id}/generate-otp")
@@ -51,7 +58,11 @@ public class ParcelController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
-        return ResponseEntity.ok(parcelService.generateCollectionOtp(id, expectedCid));
+        if (ErpTenantGuard.isCommunityStaff(principal)) {
+            return ResponseEntity.ok(parcelService.generateCollectionOtp(id, expectedCid));
+        }
+        AppUser me = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(parcelService.generateCollectionOtp(id, expectedCid, me.getId(), me.getFlatNo()));
     }
 
     @PostMapping("/{id}/collect")

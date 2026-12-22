@@ -66,6 +66,17 @@ public class ExpoPushServiceImpl implements ExpoPushService {
     }
 
     @Override
+    public void sendToUserInApp(Long userId, String app, String title, String body,
+                                Map<String, Object> data, String channelId) {
+        if (userId == null) return;
+        List<PushToken> tokens = tokenRepo.findByUserIdAndActiveTrue(userId).stream()
+                .filter(t -> t.getApp() == null || app == null || app.equals(t.getApp()))
+                .toList();
+        if (tokens.isEmpty()) return;
+        dispatch(buildMessages(tokens, title, body, data, channelId));
+    }
+
+    @Override
     public void sendToUsers(List<Long> userIds, String title, String body,
                             Map<String, Object> data, String channelId) {
         if (userIds == null || userIds.isEmpty()) return;

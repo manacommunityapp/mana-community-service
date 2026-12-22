@@ -21,4 +21,13 @@ public class HandoverLockoutException extends ManaCommunityException {
         this.failedAttempts = failedAttempts;
         this.maxAttempts = maxAttempts;
     }
+
+    /** A lock that ends by itself: the driver may try again after {@code minutesLeft} minutes. */
+    public HandoverLockoutException(String groupReference, int failedAttempts, int maxAttempts, long minutesLeft) {
+        super(String.format("Too many wrong codes. Try again in %d minute%s, or ask the office to close this delivery.",
+                minutesLeft, minutesLeft == 1 ? "" : "s"), HttpStatus.TOO_MANY_REQUESTS, "HANDOVER_LOCKED_OUT");
+        this.groupReference = groupReference;
+        this.failedAttempts = failedAttempts;
+        this.maxAttempts = maxAttempts;
+    }
 }

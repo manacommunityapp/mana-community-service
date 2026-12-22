@@ -35,6 +35,12 @@ public interface ExpoPushService {
                     String channelId);
 
     /**
+     * Like {@link #sendToUser}, but only to devices of the given app, plus tokens that do not say
+     * which app they are from.
+     */
+    void sendToUserInApp(Long userId, String app, String title, String body, Map<String, Object> data, String channelId);
+
+    /**
      * Send a push notification to multiple users in a single batched Expo API call.
      * Token de-duplication is performed automatically.
      */

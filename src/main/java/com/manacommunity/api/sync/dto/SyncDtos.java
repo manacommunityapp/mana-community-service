@@ -33,7 +33,7 @@ public class SyncDtos {
         @NotNull(message = "Client timestamp is required")
         private LocalDateTime clientTimestamp;
 
-        /** Monotonic per-tablet counter to detect out-of-window batch replays. */
+        /** Per-tablet counter. Each number is accepted once; late ones are fine. */
         private Long localSeq;
 
         /** Per-pass rotating TOTP step or single-use nonce to block offline screenshot replay. */
@@ -45,7 +45,7 @@ public class SyncDtos {
         /** Gate identifier where offline clearance happened. */
         private String gateName;
 
-        /** Optional HMAC-SHA256 / keystore signature produced by the offline gate tablet. */
+        /** HMAC-SHA256 made with the tablet's key. Required for gate entries. */
         private String deviceSignature;
     }
 
@@ -166,6 +166,40 @@ public class SyncDtos {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class GateAssignmentRequest {
+        @NotBlank(message = "Gate name is required")
+        @jakarta.validation.constraints.Size(max = 100, message = "Gate name is too long")
+        private String gateName;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class GateBlockRequest {
+        @NotNull(message = "Say whether to block the tablet")
+        private Boolean blocked;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class GateTabletDto {
+        private String deviceId;
+        /** Null until a gate is assigned. */
+        private String gateName;
+        private String status;
+        private LocalDateTime lastSeenAt;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class SignedPreAuthEntryDto {
         private SyncEntityType entityType;
         private Long entityId;
@@ -184,10 +218,22 @@ public class SyncDtos {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class OfflineOtpDto {
+        private Long entityId;
+        private String otpHash;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class SignedGateRosterBundle {
         private Long communityId;
         private String deviceId;
         private String gateName;
+        /** False until an admin has assigned this tablet a gate. */
+        private boolean gateAssigned;
         private String signingSecret;
         private Long rosterVersion;
         private Long serverEpochMs;
@@ -196,6 +242,13 @@ public class SyncDtos {
         private String bundleSignature;
         private List<SignedPreAuthEntryDto> entries;
         private List<String> revokedPassCodes;
+        /**
+         * SHA-256 of each approved visitor's OTP, by pass, so a tablet can check an OTP offline.
+         * Signed separately with {@link #otpSignature}, so tablets on older apps, which do not know
+         * this list, still verify the rest.
+         */
+        private List<OfflineOtpDto> otpCodes;
+        private String otpSignature;
     }
 
     @Getter
@@ -210,6 +263,14 @@ public class SyncDtos {
         private String clientMutationId;
         private SyncEntityType entityType;
         private Long entityId;
+        /** The visitor or child, if the entry names one in this community. */
+        private String subjectName;
+        /** The guard who was signed in when the entry was sent. */
+        private String guardName;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        private Long guardUserId;
+        /** CHECK_IN or CHECK_OUT, when known. */
+        private String action;
         private String passCode;
         private String passNonce;
         private String gateName;

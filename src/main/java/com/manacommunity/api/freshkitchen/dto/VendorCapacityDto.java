@@ -20,6 +20,8 @@ public class VendorCapacityDto {
     @NotBlank(message = "vendorId is required")
     private String vendorId;
 
+    private Long vmsVendorId;
+
     private String vendorName;
 
     @NotBlank(message = "productId is required")
@@ -47,6 +49,7 @@ public class VendorCapacityDto {
         return VendorCapacityDto.builder()
                 .id(entity.getId())
                 .vendorId(entity.getVendorId())
+                .vmsVendorId(entity.getVmsVendorId())
                 .vendorName(entity.getVendorName())
                 .productId(entity.getProductId())
                 .productName(entity.getProductName())

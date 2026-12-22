@@ -311,7 +311,7 @@ public class FreshOrderRouterService {
                 .deliveryFee(deliveryFee)
                 .totalAmount(totalAmount)
                 .handoverOtp(handoverOtp)
-                .qrToken("QR-MANA-" + orderNumber)
+                .qrToken(com.manacommunity.api.commerce.core.service.HandoverQr.newToken())
                 .notes(paymentReference != null ? "PaymentRef: " + paymentReference : null)
                 .items(orderItems)
                 .build();

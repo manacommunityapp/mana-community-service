@@ -27,6 +27,9 @@ public class VendorProductionCapacity extends BaseAuditEntity {
     @Column(name = "vendor_id", nullable = false, length = 64)
     private String vendorId;
 
+    @Column(name = "vms_vendor_id")
+    private Long vmsVendorId;
+
     @Column(name = "vendor_name", length = 150)
     private String vendorName;
 

@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,6 +16,10 @@ public interface VendorProductionCapacityRepository extends JpaRepository<Vendor
             String vendorId, String productId, LocalDate productionDate);
 
     List<VendorProductionCapacity> findByVendorIdAndProductionDate(String vendorId, LocalDate productionDate);
+
+    List<VendorProductionCapacity> findByVmsVendorIdAndProductionDate(Long vmsVendorId, LocalDate productionDate);
+
+    List<VendorProductionCapacity> findByVmsVendorIdInAndProductionDate(Collection<Long> vmsVendorIds, LocalDate productionDate);
 
     List<VendorProductionCapacity> findByProductIdAndProductionDate(String productId, LocalDate productionDate);
 

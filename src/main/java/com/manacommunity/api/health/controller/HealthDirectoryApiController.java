@@ -55,16 +55,6 @@ public class HealthDirectoryApiController {
         return ResponseEntity.ok(healthDomainService.registerForCamp(campId, userId, patientId));
     }
 
-    @PostMapping("/appointments")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<AppointmentDto> bookAppointment(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody BookAppointmentRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.bookAppointment(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
     @GetMapping("/appointments/my")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<AppointmentDto>> getMyAppointments(
@@ -97,6 +87,15 @@ public class HealthDirectoryApiController {
         return ResponseEntity.ok(healthDomainService.getFamilyMembers(resolveTenantId(principal, tenantId, false), userId));
     }
 
+    @PostMapping("/patients/family")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<PatientDto> addFamilyMember(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @jakarta.validation.Valid @RequestBody AddPatientRequest request) {
+        Long userId = requireUserId(principal);
+        return ResponseEntity.ok(healthDomainService.addFamilyMember(resolveTenantId(principal, null, false), userId, request));
+    }
+
     @GetMapping("/records/{patientUuid}")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<MedicalRecordDto>> getPatientRecords(
@@ -106,6 +105,18 @@ public class HealthDirectoryApiController {
         Long userId = requireUserId(principal);
         Long resolvedTenant = resolveTenantId(principal, tenantId, false);
         return ResponseEntity.ok(healthDomainService.getPatientRecords(resolvedTenant, userId, isAdmin(principal), patientUuid));
+    }
+
+    @PostMapping("/records")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<MedicalRecordDto> addPatientRecord(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @jakarta.validation.Valid @RequestBody CreateMedicalRecordRequest request,
+            @RequestParam(required = false) Long tenantId) {
+        Long userId = requireUserId(principal);
+        Long resolvedTenant = resolveTenantId(principal, tenantId, false);
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(healthDomainService.addPatientRecord(resolvedTenant, userId, isAdmin(principal), request));
     }
 
     @GetMapping("/benefits/summary")
@@ -681,26 +692,7 @@ public class HealthDirectoryApiController {
         return ResponseEntity.ok(healthDomainService.submitExpertOpinionRequest(resolveTenantId(principal, tenantId, false), userId, req));
     }
 
-    @GetMapping("/doctors/walk-in")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<DoctorDto>> getWalkInDoctors(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestParam(required = false) String specialty) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getWalkInDoctors(resolveTenantId(principal, tenantId, false), userId, specialty));
-    }
-
     // ── Round 8 Endpoints ─────────────────────────────────────────────────────
-
-    @GetMapping("/doctors")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<DoctorDto>> getDoctors(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getDoctors(resolveTenantId(principal, tenantId, false), userId));
-    }
 
     @GetMapping("/radiology/centers")
     @PreAuthorize("isAuthenticated()")

@@ -159,12 +159,12 @@ public class SlotContentionPricingService {
                 .communityId(targetCommunityId)
                 .userId(userId)
                 .workerId(slot.getWorkerId())
-                .category(category != null ? category : "APPLIANCE")
+                .category(category != null ? category : "APPLIANCE_REPAIR")
                 .bookingType("SCHEDULED")
                 .scheduledAt(slot.getAvailableDate().atTime(slot.getSlotStart()).toInstant(java.time.ZoneOffset.UTC))
                 .flatNumber(flatNumber)
                 .quotedPrice(quotedPrice)
-                .status("CONFIRMED")
+                .status("ASSIGNED") // a technician holds the slot; CONFIRMED is not an hs_booking_status
                 .build());
     }
 }
