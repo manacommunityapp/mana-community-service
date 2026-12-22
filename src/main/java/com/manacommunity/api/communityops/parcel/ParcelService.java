@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The office's parcel desk (web admin and the Ops screens). Since V732 it works on the same parcels
+ * The office's parcel desk (web admin and the Ops screens). Since V733 it works on the same parcels
  * as Mana Gate ({@code parcel_record}), so a parcel logged at either place is seen at both, in the
  * resident's Package Room and in the control-room counts.
  */
