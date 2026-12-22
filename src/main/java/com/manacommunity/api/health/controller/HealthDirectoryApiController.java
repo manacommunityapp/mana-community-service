@@ -107,6 +107,18 @@ public class HealthDirectoryApiController {
         return ResponseEntity.ok(healthDomainService.getPatientRecords(resolvedTenant, userId, isAdmin(principal), patientUuid));
     }
 
+    @PostMapping("/records")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<MedicalRecordDto> addPatientRecord(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @jakarta.validation.Valid @RequestBody CreateMedicalRecordRequest request,
+            @RequestParam(required = false) Long tenantId) {
+        Long userId = requireUserId(principal);
+        Long resolvedTenant = resolveTenantId(principal, tenantId, false);
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(healthDomainService.addPatientRecord(resolvedTenant, userId, isAdmin(principal), request));
+    }
+
     @GetMapping("/benefits/summary")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<BenefitsSummaryDto> getBenefitsSummary(

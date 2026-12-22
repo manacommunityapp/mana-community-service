@@ -132,6 +132,25 @@ public class HealthDtos {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class CreateMedicalRecordRequest {
+        @jakarta.validation.constraints.NotNull(message = "Choose a patient.")
+        private UUID patientId;
+        @jakarta.validation.constraints.NotNull(message = "Choose a record type.")
+        private RecordType recordType;
+        @jakarta.validation.constraints.NotBlank(message = "Enter a record title.")
+        @jakarta.validation.constraints.Size(max = 255)
+        private String title;
+        private LocalDate recordDate;
+        @jakarta.validation.constraints.Size(max = 4000)
+        private String clinicalNotes;
+        @jakarta.validation.constraints.Size(max = 1000)
+        private String documentFileUrl;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class CampDto {
         private Long id;
         private String title;

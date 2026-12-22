@@ -255,17 +255,38 @@ public class HealthDomainService {
         assertPatientOwnership(tenantId, callerUserId, isAdmin, patientUuid);
         return medicalRecordRepository.findByTenantIdAndPatientIdOrderByRecordDateDesc(tenantId, patientUuid)
                 .stream()
-                .map(r -> MedicalRecordDto.builder()
-                        .id(r.getId())
-                        .patientId(r.getPatientId())
-                        .doctorId(r.getDoctorId())
-                        .recordType(r.getRecordType())
-                        .title(r.getTitle())
-                        .recordDate(r.getRecordDate())
-                        .clinicalNotes(r.getClinicalNotes())
-                        .documentFileUrl(r.getDocumentFileUrl())
-                        .build())
+                .map(HealthDomainService::mapMedicalRecordDto)
                 .collect(Collectors.toList());
+    }
+
+    public MedicalRecordDto addPatientRecord(
+            Long tenantId, Long callerUserId, boolean isAdmin, CreateMedicalRecordRequest req) {
+        assertPatientOwnership(tenantId, callerUserId, isAdmin, req.getPatientId());
+        HealthMedicalRecord saved = medicalRecordRepository.save(HealthMedicalRecord.builder()
+                .tenantId(tenantId)
+                .patientId(req.getPatientId())
+                .recordType(req.getRecordType())
+                .title(req.getTitle().trim())
+                .recordDate(req.getRecordDate() != null ? req.getRecordDate() : LocalDate.now())
+                .clinicalNotes(req.getClinicalNotes() != null && !req.getClinicalNotes().isBlank()
+                        ? req.getClinicalNotes().trim() : null)
+                .documentFileUrl(req.getDocumentFileUrl() != null && !req.getDocumentFileUrl().isBlank()
+                        ? req.getDocumentFileUrl().trim() : null)
+                .build());
+        return mapMedicalRecordDto(saved);
+    }
+
+    private static MedicalRecordDto mapMedicalRecordDto(HealthMedicalRecord r) {
+        return MedicalRecordDto.builder()
+                .id(r.getId())
+                .patientId(r.getPatientId())
+                .doctorId(r.getDoctorId())
+                .recordType(r.getRecordType())
+                .title(r.getTitle())
+                .recordDate(r.getRecordDate())
+                .clinicalNotes(r.getClinicalNotes())
+                .documentFileUrl(r.getDocumentFileUrl())
+                .build();
     }
 
     @Transactional(readOnly = true)

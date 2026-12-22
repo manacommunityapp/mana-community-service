@@ -154,4 +154,30 @@ class HealthPartnerServiceTest extends BaseRepositoryTest {
                 society, carePartnerLogin.getId(), careBooking.bookingUuid(), new UpdateHomecareStatusRequest("COMPLETED"));
         assertThat(completedCare.status()).isEqualTo("COMPLETED");
     }
+
+    @Test
+    @DisplayName("Residents can upload their own health records and others cannot attach records to their patient profile")
+    void residentMedicalRecordUploadAndOwnership() {
+        var patient = healthDomainService.addFamilyMember(society, resident.getId(),
+                new com.manacommunity.api.health.dto.HealthDtos.AddPatientRequest(
+                        "Child Patient", com.manacommunity.api.health.enums.HealthEnums.FamilyRelationship.CHILD,
+                        java.time.LocalDate.of(2018, 5, 1), "FEMALE", "O+"));
+        var saved = healthDomainService.addPatientRecord(society, resident.getId(), false,
+                com.manacommunity.api.health.dto.HealthDtos.CreateMedicalRecordRequest.builder()
+                        .patientId(patient.getPatientUuid())
+                        .recordType(com.manacommunity.api.health.enums.HealthEnums.RecordType.PRESCRIPTION)
+                        .title("Pediatric Rx")
+                        .documentFileUrl("https://cdn.example/rx.jpg")
+                        .build());
+        assertThat(saved.getTitle()).isEqualTo("Pediatric Rx");
+        assertThat(saved.getDocumentFileUrl()).isEqualTo("https://cdn.example/rx.jpg");
+
+        assertThatThrownBy(() -> healthDomainService.addPatientRecord(society, otherPartnerLogin.getId(), false,
+                com.manacommunity.api.health.dto.HealthDtos.CreateMedicalRecordRequest.builder()
+                        .patientId(patient.getPatientUuid())
+                        .recordType(com.manacommunity.api.health.enums.HealthEnums.RecordType.LAB_REPORT)
+                        .title("Injected")
+                        .build()))
+                .isInstanceOf(AccessDeniedException.class);
+    }
 }
