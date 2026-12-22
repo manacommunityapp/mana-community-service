@@ -15,7 +15,7 @@ public final class CommunityStaff {
     }
 
     public static boolean is(AppUser user) {
-        return ROLES.stream().anyMatch(user::hasRole);
+        return user != null && ROLES.stream().anyMatch(user::hasRole);
     }
 
     public static void require(AppUser user) {

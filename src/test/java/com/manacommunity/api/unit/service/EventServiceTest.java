@@ -483,6 +483,32 @@ class EventServiceTest {
         }
 
         @Test
+        @DisplayName("register rejects an event from a different community")
+        void register_rejectsDifferentCommunity() {
+            when(eventRepo.findById(100L)).thenReturn(Optional.of(event));
+            memberUser.setCommunity(TestDataBuilder.community(2L, "OTHER-COMMUNITY"));
+
+            assertThatThrownBy(() -> eventService.register(100L, memberUser))
+                    .isInstanceOf(UnauthorizedActionException.class)
+                    .hasMessageContaining("outside your community");
+
+            verifyNoInteractions(bookingRegRepo);
+        }
+
+        @Test
+        @DisplayName("register rejects a user without a community")
+        void register_rejectsMissingCommunity() {
+            when(eventRepo.findById(100L)).thenReturn(Optional.of(event));
+            memberUser.setCommunity(null);
+
+            assertThatThrownBy(() -> eventService.register(100L, memberUser))
+                    .isInstanceOf(UnauthorizedActionException.class)
+                    .hasMessageContaining("outside your community");
+
+            verifyNoInteractions(bookingRegRepo);
+        }
+
+        @Test
         @DisplayName("direct paid registration requires a reservation-scoped payment")
         void register_paidEventRequiresReservation() {
             event.setPriceType(EventCommunity.PriceType.PAID);
