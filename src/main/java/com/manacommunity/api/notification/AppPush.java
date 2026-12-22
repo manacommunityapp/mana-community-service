@@ -19,7 +19,7 @@ import java.util.Set;
 public class AppPush {
 
     /** The apps a token can belong to, as the mobile apps name themselves. */
-    public static final Set<String> APPS = Set.of("community", "gate", "partner", "field", "sports", "education", "healthpro");
+    public static final Set<String> APPS = Set.of("community", "gate", "partner", "field", "sports", "education", "healthpro", "manage", "workforce");
 
     public record Message(Long userId, String app, String title, String body, Map<String, Object> data) {}
 

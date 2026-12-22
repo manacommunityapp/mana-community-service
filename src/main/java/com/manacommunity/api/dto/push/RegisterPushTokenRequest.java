@@ -20,6 +20,6 @@ public class RegisterPushTokenRequest {
     private String platform;
 
     /** Which Mana app this is. Optional, for app versions that do not send it. */
-    @Pattern(regexp = "community|gate|partner|field|sports|education|healthpro", message = "Unknown app")
+    @Pattern(regexp = "community|gate|partner|field|sports|education|healthpro|manage|workforce", message = "Unknown app")
     private String app;
 }
