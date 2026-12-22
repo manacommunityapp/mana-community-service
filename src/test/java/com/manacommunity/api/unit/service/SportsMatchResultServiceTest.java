@@ -329,4 +329,64 @@ class SportsMatchResultServiceTest {
         assertThat(reqCaptor.getValue().oversTeamAStr()).isEqualTo("1.0");
         assertThat(reqCaptor.getValue().oversTeamBStr()).isEqualTo("0.4");
     }
+
+    @Test
+    @DisplayName("getMatchDetail builds full batting and bowling scorecard from live ball events when saved innings are missing")
+    void getMatchDetailBuildsScorecardFromLiveBallsWhenInningsMissing() {
+        SportsTournamentConfig config = SportsTournamentConfig.builder()
+                .id(62L)
+                .tournamentName("U18 Cricket")
+                .build();
+        var teamA = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(966L).teamName("Shreyansh Team").build();
+        var teamB = com.manacommunity.api.sports.model.SportsAuctionTeam.builder()
+                .id(965L).teamName("Vijay Team").build();
+        var batA = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(201L).playerName("Shreyansh").assignedTeam(teamA).build();
+        var batB = com.manacommunity.api.sports.model.SportsAuctionPlayer.builder()
+                .id(202L).playerName("Vijay L").assignedTeam(teamB).build();
+        SportsTournamentMatch match = SportsTournamentMatch.builder()
+                .id(1212L)
+                .config(config)
+                .teamA(teamA)
+                .teamB(teamB)
+                .round(MatchRound.SEMI_FINAL)
+                .matchNumber(1)
+                .status(MatchStatus.COMPLETED)
+                .tossWinner(teamB)
+                .tossDecision("BAT")
+                .winner(teamB)
+                .winnerName("Vijay Team")
+                .scoreTeamA("29/5 (7.5 ov)")
+                .scoreTeamB("76/2 (7.6 ov)")
+                .build();
+
+        List<com.manacommunity.api.sports.scheduler.SportsMatchBallEvent> balls = new java.util.ArrayList<>();
+        balls.add(com.manacommunity.api.sports.scheduler.SportsMatchBallEvent.builder()
+                .id(1L).match(match).inningsNumber(1).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(6).extrasRuns(0).isSix(true).batsman(batB).bowler(batA)
+                .totalRuns(76).totalWickets(2).totalOvers("7.6").build());
+        balls.add(com.manacommunity.api.sports.scheduler.SportsMatchBallEvent.builder()
+                .id(2L).match(match).inningsNumber(2).deliveryNumber(1).overNumber(0).ballNumber(1)
+                .runsScored(4).extrasRuns(0).isBoundary(true).batsman(batA).bowler(batB)
+                .totalRuns(29).totalWickets(5).totalOvers("7.5").build());
+
+        when(matchRepo.findById(1212L)).thenReturn(Optional.of(match));
+        when(resultRepo.findByMatchId(1212L)).thenReturn(Optional.empty());
+        when(ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(1212L)).thenReturn(balls);
+
+        SportsMatchDetailResponse detail = service.getMatchDetail(1212L);
+
+        assertThat(detail.innings()).hasSize(2);
+        assertThat(detail.tossWinnerName()).isEqualTo("Vijay Team");
+        assertThat(detail.tossDecision()).isEqualTo("BAT");
+        assertThat(detail.innings().get(0).battingTeamName()).isEqualTo("Vijay Team");
+        assertThat(detail.innings().get(0).totalRuns()).isEqualTo(76);
+        assertThat(detail.innings().get(0).totalOvers()).isEqualTo("8.0");
+        assertThat(detail.innings().get(0).batting()).extracting(SportsMatchDetailResponse.BattingRow::playerName).containsExactly("Vijay L");
+        assertThat(detail.innings().get(1).battingTeamName()).isEqualTo("Shreyansh Team");
+        assertThat(detail.innings().get(1).totalRuns()).isEqualTo(29);
+        assertThat(detail.innings().get(1).totalOvers()).isEqualTo("7.5");
+        assertThat(detail.innings().get(1).bowling()).extracting(SportsMatchDetailResponse.BowlingRow::playerName).containsExactly("Vijay L");
+    }
 }
