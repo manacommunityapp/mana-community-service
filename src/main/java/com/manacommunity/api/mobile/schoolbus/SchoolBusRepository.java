@@ -16,4 +16,6 @@ public interface SchoolBusRepository extends JpaRepository<SchoolBus, Long> {
     /** Buses whose driver or attendant phone ends in these digits; callers compare the full last ten digits. */
     @Query("SELECT b FROM SchoolBus b WHERE b.driverPhone LIKE CONCAT('%', :lastDigits) OR b.attendantPhone LIKE CONCAT('%', :lastDigits)")
     List<SchoolBus> findByCrewPhoneEnding(@Param("lastDigits") String lastDigits);
+
+    boolean existsByCommunityIdAndBusNumberIgnoreCase(Long communityId, String busNumber);
 }
