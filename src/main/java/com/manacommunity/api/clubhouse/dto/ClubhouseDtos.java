@@ -21,7 +21,9 @@ public final class ClubhouseDtos {
             String billingPreference,
             boolean overdueFrozen,
             int pinFailedAttempts,
-            Instant pinLockedUntil
+            Instant pinLockedUntil,
+            /** False until a resident of the flat sets a PIN; PIN charges are refused until then. */
+            boolean pinSet
     ) {}
 
     public record PosOrderRequest(
@@ -231,6 +233,14 @@ public final class ClubhouseDtos {
             GuestPassQuoteResponse quote,
             List<GuestAccessPassDto> passes
     ) {}
+
+    /** The society and flat a tab challenge or guest pass belongs to, for access checks. */
+    public record FlatScope(long societyId, long flatId) {}
+
+    public record SetTabPinRequest(long societyId, long flatId, String pin) {}
+
+    /** A flat found by tower and number, for the clubhouse counter. */
+    public record CounterFlatDto(long flatId, String towerBlock, String flatNumber, String unitCode) {}
 
     public record TurnstileValidateRequest(
             long societyId,

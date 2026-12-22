@@ -81,6 +81,18 @@ class ClubhousePosServiceTest {
         List<PosDailyBatchEntity> batches = new ArrayList<>();
         ClubhousePosService service = createServiceWithInMemoryStores(accounts, challenges, orders, batches);
 
+        // No PIN set yet: a PIN charge is refused without counting as a wrong guess
+        PosOrderRequest noPinYet = new PosOrderRequest(
+                1L, 1204L, "Tower A - 1204", "CAFE-POS-1", "Brew & Bean Café",
+                "tx-nopin", "Cold Brew x1", 18000L, 900L, "FLAT_TAB", "PIN", "4829", null);
+        assertThrows(com.manacommunity.api.exception.InvalidInputException.class, () -> service.authorizeOrder(noPinYet));
+        assertEquals(0, accounts.get(1204L).getPinFailedAttempts());
+
+        // The resident sets a PIN; obvious ones are refused
+        assertThrows(com.manacommunity.api.exception.InvalidInputException.class, () -> service.setTabPin(1L, 1204L, "1111"));
+        assertThrows(com.manacommunity.api.exception.InvalidInputException.class, () -> service.setTabPin(1L, 1204L, "12a4"));
+        assertTrue(service.setTabPin(1L, 1204L, "5073").pinSet());
+
         // Wrong PIN 5 times triggers 15m lockout
         for (int i = 1; i <= 5; i++) {
             PosOrderRequest badReq = new PosOrderRequest(
@@ -107,6 +119,28 @@ class ClubhousePosServiceTest {
         assertEquals(0L, captured.account().activeHoldsPaise());
         assertEquals(33600L, captured.account().unbilledTabPaise());
         assertEquals(1, orders.size());
+
+        // The right PIN works once set
+        PosOrderRequest goodPin = new PosOrderRequest(
+                1L, 1204L, "Tower A - 1204", "CAFE-POS-1", "Brew & Bean Café",
+                "tx-pin-ok", "Tea x1", 5000L, 250L, "FLAT_TAB", "PIN", "5073", null);
+        assertEquals("CAPTURED", service.authorizeOrder(goodPin).outcome());
+    }
+
+    @Test
+    void theCounterSeesALapsedRequestAsExpired() {
+        Map<Long, FlatTabAccountEntity> accounts = new HashMap<>();
+        Map<UUID, PosTabChallengeEntity> challenges = new HashMap<>();
+        ClubhousePosService service = createServiceWithInMemoryStores(accounts, challenges, new ArrayList<>(), new ArrayList<>());
+
+        PosAuthorizationResponse pending = service.authorizeOrder(new PosOrderRequest(
+                1L, 1205L, "Tower A - 1205", "CAFE-POS-1", "Brew & Bean Café",
+                "tx-push-2", "Juice x1", 9000L, 450L, "FLAT_TAB", "PUSH_CHALLENGE", null, null));
+        UUID id = pending.challenge().challengeId();
+        assertEquals("PENDING", service.getChallenge(id).status());
+
+        challenges.get(id).setExpiresAt(java.time.Instant.now().minusSeconds(5));
+        assertEquals("EXPIRED", service.getChallenge(id).status());
     }
 
     @Test

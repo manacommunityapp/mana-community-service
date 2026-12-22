@@ -107,6 +107,13 @@ public class GuestPassTurnstileService {
         return new IssueGuestPassesResponse(quote, issued);
     }
 
+    @Transactional(readOnly = true)
+    public FlatScope passScope(UUID passId) {
+        GuestAccessPassEntity pass = passRepository.findById(passId)
+                .orElseThrow(() -> new ResourceNotFoundException("Guest pass not found: " + passId));
+        return new FlatScope(pass.getSocietyId(), pass.getFlatId());
+    }
+
     @Transactional
     public GuestAccessPassDto cancelGuestPass(UUID passId) {
         GuestAccessPassEntity pass = passRepository.findById(passId)
