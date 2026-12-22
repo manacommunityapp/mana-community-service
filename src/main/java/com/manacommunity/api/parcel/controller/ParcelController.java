@@ -28,7 +28,7 @@ public class ParcelController {
 
     @PostMapping
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
-    public ResponseEntity<ParcelRecord> receiveParcel(
+    public ResponseEntity<ParcelView> receiveParcel(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody ReceiveParcelRequest request) {
         ParcelRecord parcel = parcelService.receiveParcel(
@@ -37,43 +37,75 @@ public class ParcelController {
                 request.getCourierName(),
                 request.getTrackingNumber(),
                 ErpTenantGuard.requireUserId(principal));
-        return ResponseEntity.status(HttpStatus.CREATED).body(parcel);
+        return ResponseEntity.status(HttpStatus.CREATED).body(ParcelView.forStaff(parcel));
     }
 
     @GetMapping
-    public ResponseEntity<List<ParcelRecord>> getParcels(
+    public ResponseEntity<List<ParcelView>> getParcels(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String flatNo) {
         Long communityId = ErpTenantGuard.requireCommunityId(principal);
         if (!ErpTenantGuard.isCommunityStaff(principal)) {
             // Residents see only their own parcels, never the whole society's deliveries.
             AppUser me = loggedInUserService.resolve(principal);
-            return ResponseEntity.ok(parcelService.getResidentParcels(communityId, me.getId(), me.getFlatNo()));
+            return ResponseEntity.ok(parcelService.getResidentParcels(communityId, me.getId(), me.getFlatNo())
+                    .stream().map(ParcelView::forResident).toList());
         }
-        return ResponseEntity.ok(parcelService.getPendingParcels(communityId, flatNo));
+        return ResponseEntity.ok(parcelService.getPendingParcels(communityId, flatNo)
+                .stream().map(ParcelView::forStaff).toList());
     }
 
     @PostMapping("/{id}/generate-otp")
-    public ResponseEntity<ParcelRecord> generateOtp(
+    public ResponseEntity<ParcelView> generateOtp(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
         if (ErpTenantGuard.isCommunityStaff(principal)) {
-            return ResponseEntity.ok(parcelService.generateCollectionOtp(id, expectedCid));
+            // Staff can issue a new code, but only the resident sees it (in their Package Room).
+            return ResponseEntity.ok(ParcelView.forStaff(parcelService.generateCollectionOtp(id, expectedCid)));
         }
         AppUser me = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(parcelService.generateCollectionOtp(id, expectedCid, me.getId(), me.getFlatNo()));
+        return ResponseEntity.ok(ParcelView.forResident(
+                parcelService.generateCollectionOtp(id, expectedCid, me.getId(), me.getFlatNo())));
     }
 
     @PostMapping("/{id}/collect")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
-    public ResponseEntity<ParcelRecord> collectParcel(
+    public ResponseEntity<ParcelView> collectParcel(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestBody Map<String, String> body) {
         String otp = body.get("otp");
         Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
-        return ResponseEntity.ok(parcelService.collectParcel(id, otp, expectedCid));
+        ParcelRecord collected = parcelService.collectParcel(id, otp, expectedCid);
+        collected.setCollectedByUserId(ErpTenantGuard.requireUserId(principal));
+        return ResponseEntity.ok(ParcelView.forStaff(parcelService.save(collected)));
+    }
+
+    /**
+     * A parcel as the caller may see it. The pickup code is the resident's proof of collection,
+     * so it goes only to the resident; staff see just whether a code has been issued and type in
+     * the code the resident shows them.
+     */
+    public record ParcelView(Long id, Long communityId, String flatNo, Long residentUserId, String courierName,
+                             String trackingNumber, String photoUrl, String status, String collectionOtp,
+                             boolean otpIssued, java.time.LocalDateTime otpExpiresAt,
+                             java.time.LocalDateTime collectedAt, java.time.LocalDateTime createdAt) {
+        public static ParcelView forResident(ParcelRecord p) {
+            return of(p, p.getCollectionOtp());
+        }
+
+        public static ParcelView forStaff(ParcelRecord p) {
+            return of(p, null);
+        }
+
+        private static ParcelView of(ParcelRecord p, String otp) {
+            boolean issued = p.getCollectionOtp() != null && !"COLLECTED".equals(p.getStatus());
+            return new ParcelView(p.getId(), p.getCommunityId(), p.getFlatNo(), p.getResidentUserId(),
+                    p.getCourierName(), p.getTrackingNumber(), p.getPhotoUrl(), p.getStatus(),
+                    "COLLECTED".equals(p.getStatus()) ? null : otp, issued, p.getOtpExpiresAt(),
+                    p.getCollectedAt(), p.getCreatedAt());
+        }
     }
 
     @Data

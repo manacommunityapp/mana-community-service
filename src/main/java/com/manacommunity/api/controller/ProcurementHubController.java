@@ -36,6 +36,33 @@ public class ProcurementHubController {
     @Value("${anthropic.api.key:}")
     private String anthropicApiKey;
 
+    /** Tells suppliers in Mana Partner about new requests for quotes and purchase orders. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.manacommunity.api.service.ExpoPushService pushService;
+
+    private void notifySupplier(SupplierProfile supplier, String title, String body) {
+        if (pushService == null || supplier == null || supplier.getOwnerUserId() == null) return;
+        try {
+            pushService.sendToUserInApp(supplier.getOwnerUserId(), "partner", title, body,
+                    Map.of("route", "/vendor/procurement"), "default");
+        } catch (RuntimeException e) {
+            // A failed push never undoes the order or request; the supplier still sees it in Partner.
+            org.slf4j.LoggerFactory.getLogger(ProcurementHubController.class)
+                    .warn("Supplier push failed for supplier {}: {}", supplier.getId(), e.getMessage());
+        }
+    }
+
+    /** Suppliers who can quote on this RFQ: the invited ones, or every linked supplier of the society. */
+    private void notifyRfqOpened(ProcurementRFQ rfq) {
+        java.util.Set<Long> invited = com.manacommunity.api.procurementhub.SupplierPortalService.invitedIds(rfq);
+        List<SupplierProfile> targets = invited.isEmpty()
+                ? supplierRepo.findByCommunityIdAndActiveTrueAndOwnerUserIdIsNotNull(rfq.getCommunityId())
+                : supplierRepo.findAllById(invited);
+        String body = rfq.getTitle() + (rfq.getQuotationDeadline() != null ? " · quotes close " + rfq.getQuotationDeadline() : "");
+        targets.forEach(s -> notifySupplier(s, "New request for quotes", body));
+    }
+
     public ProcurementHubController(
             SupplierProfileRepository supplierRepo,
             SupplierProductRepository productRepo,
@@ -228,8 +255,11 @@ public class ProcurementHubController {
 
         return rfqRepo.findByIdAndCommunityId(id, communityId(principal))
                 .map(rfq -> {
+                    boolean wasDraft = rfq.getStatus() == RFQStatus.DRAFT;
                     rfq.setStatus(RFQStatus.OPEN);
-                    return ResponseEntity.ok(rfqRepo.save(rfq));
+                    ProcurementRFQ saved = rfqRepo.save(rfq);
+                    if (wasDraft) notifyRfqOpened(saved);
+                    return ResponseEntity.ok(saved);
                 })
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -329,6 +359,8 @@ public class ProcurementHubController {
         }
 
         ProcurementPO savedPO = poRepo.save(po);
+        notifySupplier(quote.getSupplier(), "Your quote won",
+                "Purchase order " + savedPO.getPoNumber() + " for " + rfq.getTitle() + ". Confirm it in Society procurement.");
         return ResponseEntity.ok(toPODto(savedPO));
     }
 
@@ -1075,9 +1107,11 @@ public class ProcurementHubController {
         rfq.setIsReverseAuction(true);
         rfq.setAuctionDeadline(java.time.LocalDateTime.parse(req.auctionDeadline()));
         if (req.reservePrice() != null) rfq.setReservePrice(req.reservePrice());
-        if (rfq.getStatus() == RFQStatus.DRAFT) rfq.setStatus(RFQStatus.OPEN);
+        boolean wasDraft = rfq.getStatus() == RFQStatus.DRAFT;
+        if (wasDraft) rfq.setStatus(RFQStatus.OPEN);
 
         ProcurementRFQ saved = rfqRepo.save(rfq);
+        if (wasDraft) notifyRfqOpened(saved);
         return ResponseEntity.ok(toAuctionRFQDto(saved, userId(principal), communityId));
     }
 
@@ -1195,7 +1229,60 @@ public class ProcurementHubController {
         rfq.setStatus(RFQStatus.AWARDED);
         rfqRepo.save(rfq);
 
+        createAuctionPurchaseOrder(rfq, bid, communityId);
+
         return ResponseEntity.ok(toBidDto(bid, 1, false));
+    }
+
+    /**
+     * Turns an awarded reverse-auction bid into a purchase order the supplier sees in Partner.
+     * A bid is one all-inclusive total for the whole request, so the order has a single line at
+     * that total and lists the requested items in its notes, rather than inventing per-item prices.
+     * Bids placed from Partner store the supplier record's id and business name; older bids that
+     * do not match a supplier record get no order.
+     */
+    private void createAuctionPurchaseOrder(ProcurementRFQ rfq, AuctionBid bid, Long communityId) {
+        SupplierProfile supplier = bid.getSupplierId() == null ? null : supplierRepo.findById(bid.getSupplierId())
+                .filter(sp -> sp.getBusinessName() != null && sp.getBusinessName().equals(bid.getSupplierName()))
+                .orElse(null);
+        if (supplier == null) return;
+
+        java.time.LocalDate deadline = bid.getDeliveryDays() != null && bid.getDeliveryDays() > 0
+                ? java.time.LocalDate.now().plusDays(bid.getDeliveryDays())
+                : rfq.getDeliveryDeadline() != null ? rfq.getDeliveryDeadline() : java.time.LocalDate.now().plusDays(7);
+        String items = rfq.getItems().stream()
+                .map(i -> i.getQuantity() + " " + i.getUnit() + " " + i.getProductName())
+                .collect(java.util.stream.Collectors.joining(", "));
+
+        ProcurementPO po = ProcurementPO.builder()
+                .poNumber("PO-" + communityId + "-" + System.currentTimeMillis() % 100000)
+                .rfqId(rfq.getId())
+                .rfqNumber(rfq.getRfqNumber())
+                .supplier(supplier)
+                .communityId(communityId)
+                .status(POStatus.SENT)
+                .subTotal(bid.getBidAmount())
+                .gstAmount(java.math.BigDecimal.ZERO)
+                .deliveryCharge(java.math.BigDecimal.ZERO)
+                .grandTotal(bid.getBidAmount())
+                .deliveryDeadline(deadline)
+                .deliveryAddress(rfq.getDeliveryLocation())
+                .notes("Reverse auction award. The bid is the all-inclusive total for: " + items
+                        + (bid.getNotes() != null && !bid.getNotes().isBlank() ? ". Supplier notes: " + bid.getNotes() : ""))
+                .build();
+        po.getItems().add(POItem.builder()
+                .purchaseOrder(po)
+                .productName("All items as per " + rfq.getRfqNumber())
+                .unit("lot")
+                .quantity(1)
+                .pricePerUnit(bid.getBidAmount())
+                .gstPercent(java.math.BigDecimal.ZERO)
+                .totalPrice(bid.getBidAmount())
+                .leadTimeDays(bid.getDeliveryDays() != null ? bid.getDeliveryDays() : 3)
+                .build());
+        ProcurementPO saved = poRepo.save(po);
+        notifySupplier(supplier, "You won the auction",
+                "Purchase order " + saved.getPoNumber() + " for " + rfq.getTitle() + ". Confirm it in Society procurement.");
     }
 
     private AuctionRFQDto toAuctionRFQDto(ProcurementRFQ r, Long userId, Long communityId) {

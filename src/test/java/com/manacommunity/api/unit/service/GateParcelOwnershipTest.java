@@ -1,6 +1,7 @@
 package com.manacommunity.api.unit.service;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.parcel.controller.ParcelController.ParcelView;
 import com.manacommunity.api.parcel.entity.ParcelRecord;
 import com.manacommunity.api.parcel.repository.ParcelRecordRepository;
 import com.manacommunity.api.parcel.service.ParcelService;
@@ -65,5 +66,18 @@ class GateParcelOwnershipTest {
                 .thenReturn(List.of(mine, flatmates));
         assertThat(service.getResidentParcels(1L, 200L, "A-101")).containsExactly(mine);
         assertThat(service.getResidentParcels(1L, 200L, " ")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Only the resident sees the pickup code; staff see that one was issued")
+    void codeOnlyForResident() {
+        ParcelRecord p = ParcelRecord.builder().id(1L).flatNo("A-101").status("AWAITING_PICKUP").collectionOtp("123456").build();
+        assertThat(ParcelView.forResident(p).collectionOtp()).isEqualTo("123456");
+        assertThat(ParcelView.forStaff(p).collectionOtp()).isNull();
+        assertThat(ParcelView.forStaff(p).otpIssued()).isTrue();
+
+        p.setStatus("COLLECTED");
+        assertThat(ParcelView.forResident(p).collectionOtp()).isNull();
+        assertThat(ParcelView.forStaff(p).otpIssued()).isFalse();
     }
 }

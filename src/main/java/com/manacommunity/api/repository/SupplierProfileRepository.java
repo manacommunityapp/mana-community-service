@@ -30,4 +30,6 @@ public interface SupplierProfileRepository extends JpaRepository<SupplierProfile
 
     @Query("SELECT s FROM SupplierProfile s WHERE s.ownerUserId IS NULL AND s.active = true AND s.mobile LIKE CONCAT('%', :lastDigits)")
     List<SupplierProfile> findUnclaimedByMobileEnding(@Param("lastDigits") String lastDigits);
+
+    List<SupplierProfile> findByCommunityIdAndActiveTrueAndOwnerUserIdIsNotNull(Long communityId);
 }

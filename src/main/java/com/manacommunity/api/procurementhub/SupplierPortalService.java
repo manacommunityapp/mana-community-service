@@ -83,7 +83,7 @@ public class SupplierPortalService {
         return mine.stream().filter(s -> Objects.equals(s.getCommunityId(), rfq.getCommunityId())).findFirst();
     }
 
-    static Set<Long> invitedIds(ProcurementRFQ rfq) {
+    public static Set<Long> invitedIds(ProcurementRFQ rfq) {
         String raw = rfq.getInvitedSupplierIds();
         if (raw == null || raw.isBlank()) return Set.of();
         return Arrays.stream(raw.split("[,\\s]+"))

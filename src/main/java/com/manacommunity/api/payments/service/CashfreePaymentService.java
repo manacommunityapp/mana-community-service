@@ -567,6 +567,11 @@ public class CashfreePaymentService {
                 auditService.record(AuditAction.PAYMENT_REFUNDED, AuditModule.PAYMENT,
                         "CashfreeOrder", String.valueOf(order.getId()), prev, "REFUNDED");
                 log.info("Webhook refund SUCCESS: order {} REFUNDED for cfPaymentId={}", order.getId(), cfPaymentId);
+                if (unifiedOrders != null && order.getManaOrderId() != null) {
+                    BigDecimal confirmed = refund.has("refund_amount") ? BigDecimal.valueOf(refund.optDouble("refund_amount")) : null;
+                    unifiedOrders.completeGatewayRefund(
+                            com.manacommunity.api.payments.model.PaymentGateway.CASHFREE, order.getManaOrderId(), confirmed);
+                }
             });
         }
     }

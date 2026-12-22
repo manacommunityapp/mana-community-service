@@ -382,8 +382,35 @@ public class UnifiedPaymentOrderService {
             throw new IllegalArgumentException("Refund amount exceeds order amount");
         }
         order.setStatus(PaymentOrderStatus.REFUND_PENDING);
+        order.setPendingRefundAmount(refundAmount);
+        order.setRefundRequestedAt(null);
+        order.setRefundError(null);
         log.info("[PaymentOrder] REFUND_PENDING id={} amount={}", orderId, refundAmount);
-        return repository.save(order);
+        PaymentOrder saved = repository.save(order);
+        // Sent to the provider by RefundDispatcher once this transaction commits, so a cancellation
+        // that rolls back never leaves a refund already paid out.
+        eventPublisher.publishEvent(new RefundRequestedEvent(saved.getId()));
+        return saved;
+    }
+
+    /** Raised when a refund is started; handled after commit by {@link RefundDispatcher}. */
+    public record RefundRequestedEvent(Long orderId) {}
+
+    /**
+     * The provider confirmed a refund (Cashfree refund webhook). Completes the ledger order once.
+     * @return true when the order was waiting for this refund and is now refunded
+     */
+    @Transactional
+    public boolean completeGatewayRefund(PaymentGateway gateway, String gatewayOrderId, BigDecimal confirmedAmount) {
+        Optional<PaymentOrder> found = repository.findByGatewayAndGatewayOrderId(gateway, gatewayOrderId);
+        if (found.isEmpty() || found.get().getStatus() != PaymentOrderStatus.REFUND_PENDING) return false;
+        PaymentOrder order = found.get();
+        BigDecimal amount = order.getPendingRefundAmount() != null ? order.getPendingRefundAmount() : confirmedAmount;
+        if (amount == null || amount.signum() <= 0) amount = order.getAmount();
+        PaymentOrder done = markRefunded(order.getId(), amount);
+        done.setPendingRefundAmount(null);
+        repository.save(done);
+        return true;
     }
 
     @Transactional

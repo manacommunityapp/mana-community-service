@@ -112,6 +112,11 @@ public class ParcelService {
         return repo.save(parcel);
     }
 
+    @Transactional
+    public ParcelRecord save(ParcelRecord parcel) {
+        return repo.save(parcel);
+    }
+
     static boolean belongsTo(ParcelRecord parcel, Long userId, String flatNo) {
         if (parcel.getResidentUserId() != null) return parcel.getResidentUserId().equals(userId);
         return flatNo != null && !flatNo.isBlank() && parcel.getFlatNo() != null

@@ -128,6 +128,21 @@ public class PaymentOrder {
     @Builder.Default
     private BigDecimal grossAmount = BigDecimal.ZERO;
 
+    /** Amount of the refund started and not yet confirmed by the provider. */
+    @Column(name = "pending_refund_amount", precision = 14, scale = 2)
+    private BigDecimal pendingRefundAmount;
+
+    /** When the started refund was sent to the provider (Cashfree) or credited (Mana Pay); null until sent. */
+    @Column(name = "refund_requested_at")
+    private OffsetDateTime refundRequestedAt;
+
+    @Column(name = "refund_attempts", nullable = false)
+    @Builder.Default
+    private Integer refundAttempts = 0;
+
+    @Column(name = "refund_error", length = 500)
+    private String refundError;
+
     /** Optimistic locking — prevents concurrent status overwrites. */
     @Version
     private Long version;
