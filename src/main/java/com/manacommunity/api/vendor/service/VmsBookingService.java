@@ -96,6 +96,17 @@ public class VmsBookingService {
         return toResponse(bookingRepo.save(booking));
     }
 
+    /** Bookings for the vendor business the signed-in user runs in their current society (Mana Partner). */
+    @Transactional(readOnly = true)
+    public java.util.List<BookingResponse> getAssignedBookings(AppUser user) {
+        if (user.getCommunity() == null) return java.util.List.of();
+        return vendorRepo.findByUserIdAndCommunityId(user.getId(), user.getCommunity().getId())
+                .map(v -> bookingRepo.findByVendorId(v.getId(), org.springframework.data.domain.PageRequest.of(0, 100,
+                                org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "createdAt")))
+                        .map(this::toResponse).getContent())
+                .orElse(java.util.List.of());
+    }
+
     @Transactional
     public BookingResponse updateStatusForUser(Long id, String status, AppUser user, String reason, boolean manager) {
         Long communityId = user.getCommunity().getId();

@@ -28,6 +28,7 @@ public class HomeServicesController {
     private final ServicePackageService packageService;
     private final StaffJobPostService jobPostService;
     private final LoggedInUserService loggedInUserService;
+    private final com.manacommunity.api.homeservices.service.StaffGateOtpService staffGateOtpService;
 
     // ── Staff ───────────────────────────────────────────────────────
 
@@ -101,6 +102,24 @@ public class HomeServicesController {
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         if (communityId == null) return ResponseEntity.ok(List.of());
         return ResponseEntity.ok(attendanceService.getAttendanceSummary(communityId, from, to));
+    }
+
+    /** Mana Gate: send a one-time code to the domestic staff member's phone. */
+    @PostMapping("/staff/{id}/request-otp")
+    @PreAuthorize("hasAnyRole('GUARD','SECURITY','ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    public ResponseEntity<java.util.Map<String, Object>> requestStaffOtp(
+            @PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(staffGateOtpService.requestOtp(id, loggedInUserService.resolve(principal)));
+    }
+
+    /** Mana Gate: check the code and record the staff member's entry. */
+    @PostMapping("/staff/{id}/verify-otp")
+    @PreAuthorize("hasAnyRole('GUARD','SECURITY','ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    public ResponseEntity<StaffAttendanceResponse> verifyStaffOtp(
+            @PathVariable Long id, @RequestBody java.util.Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(staffGateOtpService.verifyOtp(id, body.get("otp"), body.get("gate"),
+                loggedInUserService.resolve(principal)));
     }
 
     @PostMapping("/attendance")

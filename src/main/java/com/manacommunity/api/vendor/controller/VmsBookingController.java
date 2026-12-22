@@ -49,6 +49,13 @@ public class VmsBookingController {
         return ResponseEntity.ok(bookingService.getUserBookings(user.getId(), status, pageable));
     }
 
+    /** The signed-in vendor's own bookings, for Mana Partner. */
+    @GetMapping("/assigned")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<java.util.List<BookingResponse>> getAssignedBookings(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(bookingService.getAssignedBookings(loggedInUserService.resolve(principal)));
+    }
+
     @GetMapping("/vendor/{vendorId}")
     @PreAuthorize("hasAuthority('View Vendor Management')")
     public ResponseEntity<Page<BookingResponse>> getVendorBookings(

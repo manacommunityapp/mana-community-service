@@ -33,15 +33,15 @@ public class KhataController {
     // ── Vendor Khata ──────────────────────────────────────────────────────
 
     @GetMapping("/vendor/parties")
-    public ResponseEntity<List<KhataParty>> getVendorParties(
+    public ResponseEntity<List<PartyView>> getVendorParties(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(partyRepo.findByUserIdAndKhataTypeOrderByLastActivityDesc(
-                user.getId(), KhataType.VENDOR));
+                user.getId(), KhataType.VENDOR).stream().map(PartyView::of).toList());
     }
 
     @PostMapping("/vendor/parties")
-    public ResponseEntity<KhataParty> addVendorParty(
+    public ResponseEntity<PartyView> addVendorParty(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody AddPartyRequest req) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -52,10 +52,10 @@ public class KhataController {
                 .name(req.name())
                 .phone(req.phone())
                 .khataType(KhataType.VENDOR)
-                .partyType(req.partyType() != null ? PartyType.valueOf(req.partyType()) : PartyType.CUSTOMER)
+                .partyType(partyType(req, PartyType.CUSTOMER))
                 .notes(req.notes())
                 .build();
-        return ResponseEntity.ok(partyRepo.save(party));
+        return ResponseEntity.ok(PartyView.of(partyRepo.save(party)));
     }
 
     @GetMapping("/vendor/stats")
@@ -68,15 +68,15 @@ public class KhataController {
     // ── Personal Khata ────────────────────────────────────────────────────
 
     @GetMapping("/personal/parties")
-    public ResponseEntity<List<KhataParty>> getPersonalParties(
+    public ResponseEntity<List<PartyView>> getPersonalParties(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(partyRepo.findByUserIdAndKhataTypeOrderByLastActivityDesc(
-                user.getId(), KhataType.PERSONAL));
+                user.getId(), KhataType.PERSONAL).stream().map(PartyView::of).toList());
     }
 
     @PostMapping("/personal/parties")
-    public ResponseEntity<KhataParty> addPersonalParty(
+    public ResponseEntity<PartyView> addPersonalParty(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody AddPartyRequest req) {
         AppUser user = loggedInUserService.resolve(principal);
@@ -87,10 +87,10 @@ public class KhataController {
                 .name(req.name())
                 .phone(req.phone())
                 .khataType(KhataType.PERSONAL)
-                .partyType(req.partyType() != null ? PartyType.valueOf(req.partyType()) : PartyType.FRIEND)
+                .partyType(partyType(req, PartyType.FRIEND))
                 .notes(req.notes())
                 .build();
-        return ResponseEntity.ok(partyRepo.save(party));
+        return ResponseEntity.ok(PartyView.of(partyRepo.save(party)));
     }
 
     @GetMapping("/personal/stats")
@@ -103,27 +103,40 @@ public class KhataController {
     // ── Entries (shared) ──────────────────────────────────────────────────
 
     @GetMapping("/parties/{partyId}/entries")
-    public ResponseEntity<List<KhataEntry>> getEntries(
+    public ResponseEntity<List<EntryView>> getEntries(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long partyId) {
         AppUser user = loggedInUserService.resolve(principal);
-        partyRepo.findByIdAndUserId(partyId, user.getId())
-                .orElseThrow(() -> new RuntimeException("Party not found"));
-        return ResponseEntity.ok(entryRepo.findByPartyIdOrderByEntryDateDescCreatedAtDesc(partyId));
+        owned(partyId, user);
+        return ResponseEntity.ok(entryRepo.findByPartyIdOrderByEntryDateDescCreatedAtDesc(partyId)
+                .stream().map(e -> EntryView.of(e, partyId)).toList());
+    }
+
+    @GetMapping("/parties/{partyId}")
+    public ResponseEntity<PartyView> getParty(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long partyId) {
+        return ResponseEntity.ok(PartyView.of(owned(partyId, loggedInUserService.resolve(principal))));
     }
 
     @PostMapping("/parties/{partyId}/entries")
-    public ResponseEntity<KhataEntry> addEntry(
+    public ResponseEntity<EntryView> addEntry(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long partyId,
             @RequestBody AddEntryRequest req) {
         AppUser user = loggedInUserService.resolve(principal);
-        KhataParty party = partyRepo.findByIdAndUserId(partyId, user.getId())
-                .orElseThrow(() -> new RuntimeException("Party not found"));
+        KhataParty party = owned(partyId, user);
 
+        if (req.amount() <= 0) throw new IllegalArgumentException("Amount must be more than zero.");
+        TransactionKind kind;
+        try {
+            kind = TransactionKind.valueOf(String.valueOf(req.kind()).toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Entry must be GAVE or GOT.");
+        }
         KhataEntry entry = KhataEntry.builder()
                 .party(party)
-                .kind(TransactionKind.valueOf(req.kind()))
+                .kind(kind)
                 .amount(BigDecimal.valueOf(req.amount()))
                 .note(req.note())
                 .entryDate(req.date() != null ? LocalDate.parse(req.date()) : LocalDate.now())
@@ -141,8 +154,7 @@ public class KhataController {
         }
         party.setLastActivity(LocalDateTime.now());
         partyRepo.save(party);
-
-        return ResponseEntity.ok(entry);
+        return ResponseEntity.ok(EntryView.of(entry, partyId));
     }
 
     @PostMapping("/parties/{partyId}/remind")
@@ -150,8 +162,7 @@ public class KhataController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long partyId) {
         AppUser user = loggedInUserService.resolve(principal);
-        KhataParty party = partyRepo.findByIdAndUserId(partyId, user.getId())
-                .orElseThrow(() -> new RuntimeException("Party not found"));
+        KhataParty party = owned(partyId, user);
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "phone", party.getPhone() != null ? party.getPhone() : "",
@@ -176,7 +187,42 @@ public class KhataController {
 
     // ── Request records ───────────────────────────────────────────────────
 
-    record AddPartyRequest(String name, String phone, String partyType, String notes) {}
+    /** {@code type} is accepted too, as older app builds send it. */
+    record AddPartyRequest(String name, String phone, String partyType, String type, String notes) {}
+
+    private KhataParty owned(Long partyId, AppUser user) {
+        return partyRepo.findByIdAndUserId(partyId, user.getId())
+                .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("Party not found: " + partyId));
+    }
+
+    private static PartyType partyType(AddPartyRequest req, PartyType fallback) {
+        String raw = req.partyType() != null ? req.partyType() : req.type();
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return PartyType.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Party type must be CUSTOMER, SUPPLIER, FRIEND or FAMILY.");
+        }
+    }
+
+    /** A party as its owner sees it; never carries the owner's account. */
+    public record PartyView(Long id, String name, String phone, String type, String khataType, BigDecimal balance,
+                            BigDecimal totalGave, BigDecimal totalGot, String notes, LocalDateTime lastActivity) {
+        static PartyView of(KhataParty p) {
+            return new PartyView(p.getId(), p.getName(), p.getPhone(),
+                    p.getPartyType() != null ? p.getPartyType().name() : null,
+                    p.getKhataType() != null ? p.getKhataType().name() : null,
+                    p.getBalance(), p.getTotalGave(), p.getTotalGot(), p.getNotes(), p.getLastActivity());
+        }
+    }
+
+    public record EntryView(Long id, Long partyId, String kind, BigDecimal amount, String note, LocalDate date,
+                            boolean hasReceipt, boolean reminderSent) {
+        static EntryView of(KhataEntry e, Long partyId) {
+            return new EntryView(e.getId(), partyId, e.getKind() != null ? e.getKind().name() : null, e.getAmount(),
+                    e.getNote(), e.getEntryDate(), Boolean.TRUE.equals(e.getHasReceipt()), Boolean.TRUE.equals(e.getReminderSent()));
+        }
+    }
 
     record AddEntryRequest(String kind, double amount, String note, String date) {}
 }
