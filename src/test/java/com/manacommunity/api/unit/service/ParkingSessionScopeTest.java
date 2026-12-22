@@ -3,6 +3,10 @@ package com.manacommunity.api.unit.service;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.service.PermissionCheckService;
+import com.manacommunity.api.security.AuditService;
+import com.manacommunity.api.security.AuditAction;
+import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.parking.controller.ParkingSessionController;
 import com.manacommunity.api.parking.entity.ParkingSession;
 import com.manacommunity.api.parking.entity.ParkingSlot;
@@ -29,7 +33,8 @@ class ParkingSessionScopeTest {
     private final ParkingSessionService sessions = mock(ParkingSessionService.class);
     private final LoggedInUserService users = mock(LoggedInUserService.class);
     private final UserPrincipal principal = mock(UserPrincipal.class);
-    private final ParkingSessionController controller = new ParkingSessionController(sessions, users);
+    private final PermissionCheckService permissions = mock(PermissionCheckService.class);
+    private final ParkingSessionController controller = new ParkingSessionController(sessions, users, permissions);
 
     private void caller(boolean staffRole) {
         AppUser user = mock(AppUser.class);
@@ -77,6 +82,7 @@ class ParkingSessionScopeTest {
         when(sessions.getActiveSessions(10L)).thenReturn(List.of());
         controller.getActiveSessionSummaries(10L, principal);
         verify(sessions).getActiveSessions(10L);
+        verify(permissions).requireAnyPermission(principal, "View Parking");
     }
 
     @Test
@@ -84,7 +90,7 @@ class ParkingSessionScopeTest {
         ParkingSessionRepository sessionRepo = mock(ParkingSessionRepository.class);
         ParkingSlotRepository slots = mock(ParkingSlotRepository.class);
         ParkingSessionService service = new ParkingSessionService(sessionRepo,
-                mock(ParkingSlotBookingRepository.class), slots, mock(EntityManager.class));
+                mock(ParkingSlotBookingRepository.class), slots, mock(EntityManager.class), mock(AuditService.class));
         Community foreign = mock(Community.class);
         when(foreign.getId()).thenReturn(20L);
         ParkingSlot slot = ParkingSlot.builder().id(2L).community(foreign).build();
@@ -105,10 +111,30 @@ class ParkingSessionScopeTest {
         when(sessionRepo.findTopByCommunityIdAndVehicleNumberAndExitTimeIsNullOrderByEntryTimeDesc(10L, "TEST001"))
                 .thenReturn(Optional.of(active));
         ParkingSessionService service = new ParkingSessionService(sessionRepo,
-                mock(ParkingSlotBookingRepository.class), mock(ParkingSlotRepository.class), em);
+                mock(ParkingSlotBookingRepository.class), mock(ParkingSlotRepository.class), em, mock(AuditService.class));
 
         assertThat(service.checkIn(10L, null, "test 001", ParkingSession.SessionType.VISITOR, 1L))
                 .isSameAs(active);
         verify(sessionRepo, never()).save(any(ParkingSession.class));
+    }
+    @Test
+    void parkingEntryRecordsRequiredAuditForNewSession() {
+        ParkingSessionRepository sessionRepo = mock(ParkingSessionRepository.class);
+        EntityManager em = mock(EntityManager.class);
+        AuditService audit = mock(AuditService.class);
+        Community community = mock(Community.class);
+        when(em.find(Community.class, 10L, LockModeType.PESSIMISTIC_WRITE)).thenReturn(community);
+        when(sessionRepo.findTopByCommunityIdAndVehicleNumberAndExitTimeIsNullOrderByEntryTimeDesc(10L, "TEST001"))
+                .thenReturn(Optional.empty());
+        when(sessionRepo.save(any(ParkingSession.class))).thenAnswer(invocation -> {
+            ParkingSession saved = invocation.getArgument(0);
+            saved.setId(4L);
+            return saved;
+        });
+        ParkingSessionService service = new ParkingSessionService(sessionRepo,
+                mock(ParkingSlotBookingRepository.class), mock(ParkingSlotRepository.class), em, audit);
+        service.checkIn(10L, null, "TEST001", ParkingSession.SessionType.VISITOR, 1L);
+        verify(audit).recordRequired(AuditAction.PARKING_SESSION_CHECKED_IN, AuditModule.PARKING,
+                "ParkingSession", "4", null, "{\"communityId\":10}");
     }
 }

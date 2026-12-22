@@ -3,6 +3,7 @@ package com.manacommunity.api.parking.controller;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.parking.entity.ParkingSession;
 import com.manacommunity.api.security.CommunityStaff;
+import com.manacommunity.api.service.PermissionCheckService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.parking.entity.ParkingSlotBooking;
@@ -26,6 +27,9 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 
+import static com.manacommunity.api.constants.PermissionConstants.MANAGE_PARKING;
+import static com.manacommunity.api.constants.PermissionConstants.VIEW_PARKING;
+
 @Tag(name = "Parking Sessions")
 @RestController
 @RequestMapping("/api/parking")
@@ -35,12 +39,13 @@ public class ParkingSessionController {
 
     private final ParkingSessionService sessionService;
     private final LoggedInUserService loggedInUserService;
+    private final PermissionCheckService permissionCheckService;
 
     @PostMapping("/sessions/check-in")
     public ResponseEntity<ApiResponse<ParkingSession>> checkIn(
             @Valid @RequestBody CheckInRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        AppUser staff = requireStaff(principal, req.communityId);
+        AppUser staff = requireStaff(principal, req.communityId, MANAGE_PARKING);
         ParkingSession session = sessionService.checkIn(
                 req.communityId, req.slotId, req.vehicleNumber,
                 req.sessionType != null ? req.sessionType : ParkingSession.SessionType.VISITOR,
@@ -53,7 +58,7 @@ public class ParkingSessionController {
             @PathVariable Long sessionId,
             @RequestParam Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        requireStaff(principal, communityId);
+        requireStaff(principal, communityId, MANAGE_PARKING);
         ParkingSession session = sessionService.checkOut(sessionId, communityId);
         return ResponseEntity.ok(ApiResponse.ok(session));
     }
@@ -62,7 +67,7 @@ public class ParkingSessionController {
     public ResponseEntity<ApiResponse<List<ParkingSession>>> getActiveSessions(
             @RequestParam Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        requireStaff(principal, communityId);
+        requireStaff(principal, communityId, VIEW_PARKING);
         return ResponseEntity.ok(ApiResponse.ok(sessionService.getActiveSessions(communityId)));
     }
 
@@ -70,7 +75,7 @@ public class ParkingSessionController {
     public ResponseEntity<ApiResponse<List<ParkingSessionSummary>>> getActiveSessionSummaries(
             @RequestParam Long communityId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        requireStaff(principal, communityId);
+        requireStaff(principal, communityId, VIEW_PARKING);
         return ResponseEntity.ok(ApiResponse.ok(sessionService.getActiveSessions(communityId).stream()
                 .map(session -> new ParkingSessionSummary(session.getId(), session.getVehicleNumber(),
                         session.getEntryTime(), session.getSessionType(), session.getOverstayFlag(),
@@ -82,9 +87,10 @@ public class ParkingSessionController {
                                         ParkingSession.SessionType sessionType, Boolean overstayFlag,
                                         Long slotId) {}
 
-    private AppUser requireStaff(UserPrincipal principal, Long communityId) {
+    private AppUser requireStaff(UserPrincipal principal, Long communityId, String permission) {
         AppUser user = requireCommunity(principal, communityId);
         CommunityStaff.require(user);
+        permissionCheckService.requireAnyPermission(principal, permission);
         return user;
     }
 

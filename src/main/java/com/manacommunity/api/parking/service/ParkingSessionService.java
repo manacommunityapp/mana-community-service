@@ -1,6 +1,9 @@
 package com.manacommunity.api.parking.service;
 
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.security.AuditAction;
+import com.manacommunity.api.security.AuditModule;
+import com.manacommunity.api.security.AuditService;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.parking.entity.ParkingSession;
@@ -31,6 +34,7 @@ public class ParkingSessionService {
     private final ParkingSlotBookingRepository bookingRepo;
     private final ParkingSlotRepository slotRepo;
     private final EntityManager em;
+    private final AuditService auditService;
 
     public ParkingSession checkIn(Long communityId, Long slotId, String vehicleNumber,
                                    ParkingSession.SessionType type, Long authorizedBy) {
@@ -62,7 +66,10 @@ public class ParkingSessionService {
                 .sessionType(type)
                 .authorizedBy(authorizedBy)
                 .build();
-        return sessionRepo.save(session);
+        ParkingSession saved = sessionRepo.save(session);
+        auditService.recordRequired(AuditAction.PARKING_SESSION_CHECKED_IN, AuditModule.PARKING,
+                "ParkingSession", String.valueOf(saved.getId()), null, "{\"communityId\":" + communityId + "}");
+        return saved;
     }
 
     public ParkingSession checkOut(Long sessionId, Long communityId) {
@@ -72,7 +79,10 @@ public class ParkingSessionService {
                 .orElseThrow(() -> new IllegalArgumentException("Session not found"));
         if (session.getExitTime() != null) throw new IllegalStateException("Session already checked out");
         session.setExitTime(Instant.now());
-        return sessionRepo.save(session);
+        ParkingSession saved = sessionRepo.save(session);
+        auditService.recordRequired(AuditAction.PARKING_SESSION_CHECKED_OUT, AuditModule.PARKING,
+                "ParkingSession", String.valueOf(saved.getId()), null, "{\"communityId\":" + communityId + "}");
+        return saved;
     }
 
     private Community lockCommunity(Long communityId) {
