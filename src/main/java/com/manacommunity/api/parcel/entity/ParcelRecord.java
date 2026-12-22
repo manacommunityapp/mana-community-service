@@ -46,7 +46,7 @@ public class ParcelRecord {
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
 
-    /** The office parcel_log row this was copied from by V732, if any. */
+    /** The office parcel_log row this was copied from by V733, if any. */
     @Column(name = "legacy_parcel_log_id")
     private Long legacyParcelLogId;
 
