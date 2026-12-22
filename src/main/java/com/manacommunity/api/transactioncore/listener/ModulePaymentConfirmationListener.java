@@ -63,6 +63,8 @@ public class ModulePaymentConfirmationListener {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.socialcircle.repository.KittyPartyExpenseShareRepository kittyExpenseShareRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.service.impl.VehicleCareLifecycle vehicleCare;
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -203,6 +205,12 @@ public class ModulePaymentConfirmationListener {
                     }
                 }
 
+                case VEHICLE_CARE_BOOKING -> {
+                    if (vehicleCare != null) vehicleCare.bookingPaid(order.getReferenceId(), order.getId(), event.getGatewayPaymentId());
+                }
+                case VEHICLE_CARE_PLAN -> {
+                    if (vehicleCare != null) vehicleCare.planPaid(order.getReferenceId(), event.getGatewayPaymentId());
+                }
                 case BBPS_BILL ->
                     log.info("[ModuleConfirm] BBPS bill {} payment captured — bbps_bill_fetch updated via BbpsController callback",
                             order.getReferenceId());

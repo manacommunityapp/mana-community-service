@@ -17,6 +17,8 @@ public class VehicleServiceCatalogResponse {
     private BigDecimal basePrice;
     private BigDecimal communityPrice;
     private boolean isPopular;
+    /** A wash plan covers this service. */
+    private boolean planEligible;
     private String gradientStart;
     private String gradientEnd;
     private List<VehicleServiceAddonResponse> addons;

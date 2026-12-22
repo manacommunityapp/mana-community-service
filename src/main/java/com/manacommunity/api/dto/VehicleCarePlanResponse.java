@@ -10,6 +10,9 @@ import java.time.LocalDate;
 public class VehicleCarePlanResponse {
     private Long id;
     private String planName;
+    private Long vehicleId;
+    /** What the plan costs each month. */
+    private java.math.BigDecimal price;
     private String frequencyLabel;
     private String vehicleNickname;
     private String vehiclePlate;
