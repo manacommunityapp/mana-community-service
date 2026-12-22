@@ -20,6 +20,7 @@ public class ProductionBatchDto {
     private String productId;
     private String productName;
     private String vendorId;
+    private Long vmsVendorId;
 
     @JsonFormat(pattern = "yyyy-MM-dd")
     private LocalDate productionDate;
@@ -47,6 +48,7 @@ public class ProductionBatchDto {
                 .productId(entity.getProductId())
                 .productName(entity.getProductName())
                 .vendorId(entity.getVendorId())
+                .vmsVendorId(entity.getVmsVendorId())
                 .productionDate(entity.getProductionDate())
                 .batchQuantity(entity.getBatchQuantity())
                 .storageTempCelsius(entity.getStorageTempCelsius())

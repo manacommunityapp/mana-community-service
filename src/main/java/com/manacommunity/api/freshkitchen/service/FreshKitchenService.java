@@ -173,12 +173,19 @@ public class FreshKitchenService {
      */
     @Transactional
     public ProductionBatchDto createProductionBatch(ProductionBatchDto dto) {
-        if (dto.getProductId() == null || dto.getVendorId() == null) {
+        if (dto.getProductId() == null || dto.getProductId().isBlank()
+                || dto.getVendorId() == null || dto.getVendorId().isBlank()) {
             throw new InvalidInputException("productId and vendorId are required");
         }
 
         FreshFoodProductConfig config = productConfigRepository.findByProductId(dto.getProductId())
-                .orElseThrow(() -> new ResourceNotFoundException("FreshFoodProductConfig", dto.getProductId()));
+                .orElse(null);
+        String resolvedProductName = config != null
+                ? config.getName()
+                : (dto.getProductName() != null && !dto.getProductName().isBlank() ? dto.getProductName().trim() : null);
+        if (resolvedProductName == null) {
+            throw new ResourceNotFoundException("FreshFoodProductConfig", dto.getProductId());
+        }
 
         String batchNumber = dto.getBatchNumber();
         if (batchNumber == null || batchNumber.isBlank()) {
@@ -186,14 +193,15 @@ public class FreshKitchenService {
             batchNumber = "BATCH-" + dto.getProductId() + "-" + dateStr + "-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         }
 
-        int shelfLifeHours = config.getShelfLifeHours() != null ? config.getShelfLifeHours() : 48;
+        int shelfLifeHours = config != null && config.getShelfLifeHours() != null ? config.getShelfLifeHours() : 48;
         LocalDateTime expiry = dto.getExpiryDateTime() != null ? dto.getExpiryDateTime() : LocalDateTime.now().plusHours(shelfLifeHours);
 
         FoodProductionBatch batch = FoodProductionBatch.builder()
                 .batchNumber(batchNumber)
                 .productId(dto.getProductId())
-                .productName(config.getName())
+                .productName(resolvedProductName)
                 .vendorId(dto.getVendorId())
+                .vmsVendorId(dto.getVmsVendorId())
                 .productionDate(dto.getProductionDate() != null ? dto.getProductionDate() : LocalDate.now())
                 .batchQuantity(dto.getBatchQuantity() != null ? dto.getBatchQuantity() : 0)
                 .storageTempCelsius(dto.getStorageTempCelsius())
@@ -256,6 +264,34 @@ public class FreshKitchenService {
                 .stream()
                 .map(ProductionBatchDto::fromEntity)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductionBatchDto> getBatchesForDate(LocalDate date) {
+        LocalDate queryDate = date != null ? date : LocalDate.now();
+        return batchRepository.findByProductionDate(queryDate)
+                .stream()
+                .map(ProductionBatchDto::fromEntity)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductionBatchDto> getBatchesByVmsVendors(Collection<Long> vmsVendorIds, LocalDate date) {
+        if (vmsVendorIds == null || vmsVendorIds.isEmpty()) {
+            return List.of();
+        }
+        LocalDate queryDate = date != null ? date : LocalDate.now();
+        return batchRepository.findByVmsVendorIdInAndProductionDate(vmsVendorIds, queryDate)
+                .stream()
+                .map(ProductionBatchDto::fromEntity)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ProductionBatchDto getBatchByNumber(String batchNumber) {
+        FoodProductionBatch batch = batchRepository.findByBatchNumber(batchNumber)
+                .orElseThrow(() -> new ResourceNotFoundException("FoodProductionBatch", batchNumber));
+        return ProductionBatchDto.fromEntity(batch);
     }
 
     /**
