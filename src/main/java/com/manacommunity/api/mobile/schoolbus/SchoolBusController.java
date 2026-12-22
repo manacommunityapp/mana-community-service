@@ -1,5 +1,7 @@
 package com.manacommunity.api.mobile.schoolbus;
 
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
+
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Community;
@@ -187,6 +189,10 @@ public class SchoolBusController {
             @PathVariable Long routeId) {
         AppUser user = loggedInUserService.resolve(principal);
         SchoolBus bus = requireCommunityBus(user, routeId);
+        // Children's names, stops and parents' phones: society staff or this bus's own crew only.
+        if (!ErpTenantGuard.isCommunityStaff(principal) && !SchoolBusCrewService.isCrew(bus, user)) {
+            throw new UnauthorizedActionException("Only society staff or this bus's crew can see its passengers.");
+        }
         List<Map<String, Object>> passengers = childRepo.findByBusIdAndActiveTrue(bus.getId())
                 .stream()
                 .map(c -> toPassengerResponse(c, bus.getId()))

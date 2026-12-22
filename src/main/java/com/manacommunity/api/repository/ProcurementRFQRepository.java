@@ -18,4 +18,9 @@ public interface ProcurementRFQRepository extends JpaRepository<ProcurementRFQ, 
     Optional<ProcurementRFQ> findByIdAndCommunityId(Long id, Long communityId);
 
     long countByCommunityIdAndStatusIn(Long communityId, List<RFQStatus> statuses);
+
+    List<ProcurementRFQ> findByStatusInAndQuotationDeadlineGreaterThanEqualOrderByCreatedAtDesc(
+            java.util.Collection<RFQStatus> statuses, java.time.LocalDate today);
+
+    List<ProcurementRFQ> findByIsReverseAuctionTrueAndStatusInOrderByCreatedAtDesc(java.util.Collection<RFQStatus> statuses);
 }

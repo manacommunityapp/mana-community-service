@@ -15,4 +15,8 @@ public interface SupplierQuoteRepository extends JpaRepository<SupplierQuote, Lo
     Optional<SupplierQuote> findByIdAndRfqId(Long id, Long rfqId);
 
     long countByRfqId(Long rfqId);
+
+    List<SupplierQuote> findBySupplierIdInOrderByCreatedAtDesc(java.util.Collection<Long> supplierIds);
+
+    List<SupplierQuote> findByRfqIdAndSupplierIdIn(Long rfqId, java.util.Collection<Long> supplierIds);
 }

@@ -25,4 +25,9 @@ public interface SupplierProfileRepository extends JpaRepository<SupplierProfile
 
     @Query("SELECT COUNT(s) FROM SupplierProfile s WHERE s.active = true AND s.verificationStatus = 'VERIFIED'")
     long countVerifiedSuppliers();
+
+    List<SupplierProfile> findByOwnerUserIdAndActiveTrue(Long ownerUserId);
+
+    @Query("SELECT s FROM SupplierProfile s WHERE s.ownerUserId IS NULL AND s.active = true AND s.mobile LIKE CONCAT('%', :lastDigits)")
+    List<SupplierProfile> findUnclaimedByMobileEnding(@Param("lastDigits") String lastDigits);
 }

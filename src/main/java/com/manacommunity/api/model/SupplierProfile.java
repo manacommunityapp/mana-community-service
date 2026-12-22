@@ -92,6 +92,10 @@ public class SupplierProfile {
     @Column(name = "community_id")
     private Long communityId;
 
+    /** The Mana account that runs this supplier, linked on first sign-in by the supplier's mobile number. */
+    @Column(name = "owner_user_id")
+    private Long ownerUserId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

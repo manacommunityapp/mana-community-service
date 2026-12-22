@@ -24,4 +24,6 @@ public interface ProcurementPORepository extends JpaRepository<ProcurementPO, Lo
     BigDecimal sumFulfilledSpend(@Param("communityId") Long communityId);
 
     long countByCommunityId(Long communityId);
+
+    List<ProcurementPO> findBySupplierIdInOrderByCreatedAtDesc(java.util.Collection<Long> supplierIds);
 }

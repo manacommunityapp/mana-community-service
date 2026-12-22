@@ -11,4 +11,9 @@ import java.util.Optional;
 public interface BusTripLogRepository extends JpaRepository<BusTripLog, Long> {
     List<BusTripLog> findByChildIdOrderByTripDateDescCreatedAtDesc(Long childId);
     Optional<BusTripLog> findFirstByChildIdAndTripDateOrderByCreatedAtDesc(Long childId, LocalDate date);
+
+    List<BusTripLog> findByBusIdAndTripDateAndDirection(Long busId, LocalDate tripDate, String direction);
+
+    Optional<BusTripLog> findFirstByBusIdAndChildIdAndTripDateAndDirectionOrderByCreatedAtDesc(
+            Long busId, Long childId, LocalDate tripDate, String direction);
 }
