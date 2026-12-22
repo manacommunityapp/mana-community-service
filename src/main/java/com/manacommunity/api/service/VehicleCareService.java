@@ -41,10 +41,11 @@ public interface VehicleCareService {
     VehicleCareBookingResponse updateJobStatus(AppUser technician, Long bookingId, String newStatus);
 
     // Payment & Lifecycle
-    VehicleCareBookingResponse confirmPayment(AppUser user, Long bookingId, String paymentReference);
 
     // Admin & Dispatch
-    VehicleCareBookingResponse assignTechnician(Long bookingId, Long technicianId);
+    /** A technician takes a paid, unassigned booking in a society they serve. */
+    VehicleCareBookingResponse acceptJob(AppUser technician, Long bookingId);
+    VehicleCareBookingResponse assignTechnician(AppUser admin, Long bookingId, Long technicianId);
     Page<VehicleCareBookingResponse> getCommunityBookings(Long communityId, String status, int page, int size);
 }
 

@@ -40,6 +40,11 @@ public class VehicleServiceCatalog {
     @Builder.Default
     private boolean isPopular = false;
 
+    /** A wash plan covers this service's price. */
+    @Column(name = "plan_eligible", nullable = false)
+    @Builder.Default
+    private boolean planEligible = false;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private boolean isActive = true;

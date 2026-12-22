@@ -51,7 +51,8 @@ public class PayablePricing {
             PaymentReferenceType.FOOD_ORDER, PaymentReferenceType.FOOD_GROCERY_ORDER,
             PaymentReferenceType.MARKETPLACE_ORDER, PaymentReferenceType.MARKET_LISTING_ORDER,
             PaymentReferenceType.TRIP_SETTLEMENT,
-            PaymentReferenceType.KITTY_VENDOR_BOOKING, PaymentReferenceType.KITTY_EXPENSE_SHARE);
+            PaymentReferenceType.KITTY_VENDOR_BOOKING, PaymentReferenceType.KITTY_EXPENSE_SHARE,
+            PaymentReferenceType.VEHICLE_CARE_BOOKING, PaymentReferenceType.VEHICLE_CARE_PLAN);
 
     private final EventBookingRegistrationRepository eventRegistrations;
     private final ResourceBookingRepository resourceBookings;
@@ -73,6 +74,10 @@ public class PayablePricing {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.socialcircle.repository.KittyPartyExpenseShareRepository kittyExpenseShares;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.repository.VehicleCareBookingRepository vehicleCareBookings;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.repository.VehicleCarePlanRepository vehicleCarePlans;
 
     /**
      * @param ownerId the member the record belongs to
@@ -175,6 +180,21 @@ public class PayablePricing {
                             .map(s -> new Payable(idOf(s.getUser()), s.getShareAmount(),
                                     "SETTLED".equalsIgnoreCase(s.getSettlementStatus()),
                                     "WAIVED".equalsIgnoreCase(s.getSettlementStatus())));
+            // The booking's own total: the service (unless a plan wash covered it) plus add-ons.
+            case VEHICLE_CARE_BOOKING -> vehicleCareBookings == null ? Optional.empty()
+                    : vehicleCareBookings.findById(referenceId)
+                            .filter(b -> communityId.equals(b.getCommunityId()))
+                            .map(b -> new Payable(idOf(b.getResident()), b.getTotalAmount(),
+                                    !"PENDING_PAYMENT".equals(b.getStatus()) && !"PAYMENT_FAILED".equals(b.getStatus()),
+                                    "CANCELLED".equals(b.getStatus())));
+            // The plan's listed price. An expired unpaid plan can still be paid; that starts it.
+            case VEHICLE_CARE_PLAN -> vehicleCarePlans == null ? Optional.empty()
+                    : vehicleCarePlans.findById(referenceId)
+                            .filter(p -> communityId.equals(p.getCommunityId()))
+                            .map(p -> new Payable(idOf(p.getResident()),
+                                    p.getPlanCatalog() == null ? null : p.getPlanCatalog().getPrice(),
+                                    !"PENDING_PAYMENT".equals(p.getStatus()) && !"EXPIRED".equals(p.getStatus()),
+                                    "CANCELLED".equals(p.getStatus())));
             default -> Optional.empty();
         };
     }

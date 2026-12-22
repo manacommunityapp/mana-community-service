@@ -135,14 +135,6 @@ public class VehicleCareController {
         return ResponseEntity.noContent().build();
     }
 
-    @PostMapping("/bookings/{bookingId}/confirm-payment")
-    public ResponseEntity<VehicleCareBookingResponse> confirmPayment(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @PathVariable Long bookingId,
-            @RequestParam(required = false) String paymentReference) {
-        AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(vehicleCareService.confirmPayment(user, bookingId, paymentReference));
-    }
 
     @PostMapping("/bookings/{bookingId}/review")
     public ResponseEntity<VehicleCareBookingResponse> submitReview(
@@ -197,6 +189,16 @@ public class VehicleCareController {
         return ResponseEntity.ok(vehicleCareService.getMyJobs(technician, filter));
     }
 
+    /** Take a paid booking nobody has taken yet (see GET /vendor/jobs?filter=open). */
+    @PostMapping("/vendor/jobs/{bookingId}/accept")
+    @PreAuthorize("hasAnyRole('ADMIN', 'COMMUNITY_ADMIN', 'SUPER_ADMIN', 'TECHNICIAN', 'VENDOR') or hasAuthority('Manage Vehicle Care')")
+    public ResponseEntity<VehicleCareBookingResponse> acceptJob(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long bookingId) {
+        AppUser technician = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(vehicleCareService.acceptJob(technician, bookingId));
+    }
+
     @PatchMapping("/vendor/jobs/{bookingId}/status")
     @PreAuthorize("hasAnyRole('ADMIN', 'COMMUNITY_ADMIN', 'SUPER_ADMIN', 'TECHNICIAN', 'VENDOR') or hasAuthority('Manage Vehicle Care')")
     public ResponseEntity<VehicleCareBookingResponse> updateJobStatus(
@@ -227,7 +229,7 @@ public class VehicleCareController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long bookingId,
             @RequestParam Long technicianId) {
-        loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(vehicleCareService.assignTechnician(bookingId, technicianId));
+        AppUser admin = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(vehicleCareService.assignTechnician(admin, bookingId, technicianId));
     }
 }

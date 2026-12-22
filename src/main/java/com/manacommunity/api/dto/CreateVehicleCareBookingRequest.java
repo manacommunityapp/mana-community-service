@@ -23,6 +23,9 @@ public class CreateVehicleCareBookingRequest {
     @JsonAlias({"location", "location_notes"})
     private String locationNotes;
 
+    /** Use a wash from this plan for the service. Add-ons are still paid for. */
+    private Long planId;
+
     private String idempotencyKey;
 }
 

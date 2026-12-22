@@ -10,5 +10,9 @@ public enum PaymentReferenceType {
     HEALTH_BOOKING, AMENITY_BOOKING, TRIP_SETTLEMENT,
     HOME_SERVICE, VENDOR_BOOKING,
     KITTY_VENDOR_BOOKING, KITTY_EXPENSE_SHARE,
-    BBPS_BILL, MANUAL
+    BBPS_BILL, MANUAL,
+    /** A doorstep vehicle-care (Washcaro) booking; the id is a {@code VehicleCareBooking} id. */
+    VEHICLE_CARE_BOOKING,
+    /** A monthly vehicle-care wash plan; the id is a {@code VehicleCarePlan} id. */
+    VEHICLE_CARE_PLAN
 }

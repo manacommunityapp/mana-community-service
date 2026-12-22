@@ -34,6 +34,8 @@ public class VehicleCareServiceImpl implements VehicleCareService {
     private final VehicleCarePlanCatalogRepository planCatalogRepo;
     private final VehicleCarePlanRepository planRepo;
     private final AppUserRepository appUserRepo;
+    private final com.manacommunity.api.serviceplatform.repository.ServiceProviderRepository serviceProviderRepo;
+    private final VehicleCareLifecycle lifecycle;
 
     // ── Vehicles ─────────────────────────────────────────────────
 
@@ -174,56 +176,90 @@ public class VehicleCareServiceImpl implements VehicleCareService {
     @Override
     @Transactional
     public VehicleCareBookingResponse createBooking(AppUser user, CreateVehicleCareBookingRequest req) {
+        if (user.getCommunity() == null) {
+            throw new IllegalArgumentException("Your account is not linked to a society");
+        }
+        Long communityId = user.getCommunity().getId();
         VehicleProfile vehicle = vehicleProfileRepo.findByIdAndOwner(req.getVehicleId(), user)
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle not found"));
         VehicleServiceCatalog service = catalogRepo.findById(req.getServiceId())
+                .filter(VehicleServiceCatalog::isActive)
                 .orElseThrow(() -> new ResourceNotFoundException("Service not found"));
+        if (!servesVehicle(service.getVehicleTypes(), vehicle.getVehicleType())) {
+            throw new IllegalArgumentException(service.getName() + " is not offered for this vehicle");
+        }
         VehicleServiceSlot slot = slotRepo.findByIdForUpdate(req.getSlotId())
                 .orElseThrow(() -> new ResourceNotFoundException("Slot not found"));
-
-        if (user.getCommunity() != null && !slot.getCommunityId().equals(user.getCommunity().getId())) {
+        if (!communityId.equals(slot.getCommunityId())) {
             throw new IllegalArgumentException("Selected slot belongs to a different community");
         }
-
+        if (slot.getSlotDate().isBefore(LocalDate.now())) {
+            throw new IllegalArgumentException("That slot has already passed");
+        }
         if (slot.getBookedCount() >= slot.getTotalCapacity()) {
             throw new IllegalStateException("Slot is fully booked");
+        }
+
+        // A plan wash covers the service itself; add-ons are always paid for.
+        VehicleCarePlan plan = null;
+        if (req.getPlanId() != null) {
+            plan = planRepo.findByIdAndResident(req.getPlanId(), user)
+                    .orElseThrow(() -> new ResourceNotFoundException("Plan not found"));
+            if (!"ACTIVE".equals(plan.getStatus())) {
+                throw new IllegalStateException("That plan is not active");
+            }
+            if (plan.getVehicle() == null || !plan.getVehicle().getId().equals(vehicle.getId())) {
+                throw new IllegalArgumentException("That plan is for a different vehicle");
+            }
+            if (plan.getEndDate() != null && slot.getSlotDate().isAfter(plan.getEndDate())) {
+                throw new IllegalArgumentException("The plan ends before that day");
+            }
+            if (plan.getCreditsUsed() >= plan.getCreditsTotal()) {
+                throw new IllegalStateException("No washes left on that plan this month");
+            }
+            if (!service.isPlanEligible()) {
+                throw new IllegalArgumentException(service.getName() + " is not covered by a wash plan");
+            }
+            plan.setCreditsUsed(plan.getCreditsUsed() + 1);
+            planRepo.save(plan);
+        }
+
+        List<VehicleServiceAddon> addons = new ArrayList<>();
+        BigDecimal addonTotal = BigDecimal.ZERO;
+        if (req.getAddonIds() != null) {
+            for (Long addonId : new LinkedHashSet<>(req.getAddonIds())) {
+                VehicleServiceAddon addon = addonRepo.findById(addonId)
+                        .filter(a -> a.getService() != null && a.getService().getId().equals(service.getId()) && a.isActive())
+                        .orElseThrow(() -> new IllegalArgumentException("That add-on is not available for " + service.getName()));
+                addons.add(addon);
+                addonTotal = addonTotal.add(addon.getPrice());
+            }
         }
 
         slot.setBookedCount(slot.getBookedCount() + 1);
         slotRepo.save(slot);
 
-
-        BigDecimal addonTotal = BigDecimal.ZERO;
+        BigDecimal base = plan != null ? BigDecimal.ZERO : service.getCommunityPrice();
+        BigDecimal total = base.add(addonTotal);
         VehicleCareBooking booking = VehicleCareBooking.builder()
                 .bookingNumber(generateBookingNumber())
                 .resident(user)
-                .communityId(user.getCommunity().getId())
+                .communityId(communityId)
                 .vehicle(vehicle)
                 .service(service)
                 .slot(slot)
-                .status("PENDING_PAYMENT")
-                .baseAmount(service.getCommunityPrice())
+                .plan(plan)
+                // Nothing to pay (a plan wash with no add-ons): confirmed straight away.
+                .status(total.signum() > 0 ? "PENDING_PAYMENT" : "CONFIRMED")
+                .baseAmount(base)
                 .addonAmount(addonTotal)
-                .totalAmount(service.getCommunityPrice())
+                .totalAmount(total)
                 .locationNotes(req.getLocationNotes())
                 .build();
         booking = bookingRepo.save(booking);
-
-        if (req.getAddonIds() != null && !req.getAddonIds().isEmpty()) {
-            for (Long addonId : req.getAddonIds()) {
-                VehicleServiceAddon addon = addonRepo.findById(addonId).orElse(null);
-                if (addon != null) {
-                    VehicleBookingAddon ba = VehicleBookingAddon.builder()
-                            .booking(booking).addon(addon).price(addon.getPrice()).build();
-                    bookingAddonRepo.save(ba);
-                    addonTotal = addonTotal.add(addon.getPrice());
-                }
-            }
-            booking.setAddonAmount(addonTotal);
-            booking.setTotalAmount(service.getCommunityPrice().add(addonTotal));
-            booking = bookingRepo.save(booking);
+        for (VehicleServiceAddon addon : addons) {
+            bookingAddonRepo.save(VehicleBookingAddon.builder().booking(booking).addon(addon).price(addon.getPrice()).build());
         }
-
         return toBookingResponse(booking);
     }
 
@@ -249,13 +285,12 @@ public class VehicleCareServiceImpl implements VehicleCareService {
         if (!cancellable.contains(booking.getStatus())) {
             throw new IllegalStateException("Booking cannot be cancelled in status: " + booking.getStatus());
         }
+        boolean paid = !"PENDING_PAYMENT".equals(booking.getStatus());
         booking.setStatus("CANCELLED");
-        VehicleServiceSlot slot = booking.getSlot();
-        if (slot.getBookedCount() > 0) {
-            slot.setBookedCount(slot.getBookedCount() - 1);
-            slotRepo.save(slot);
-        }
+        lifecycle.releaseHolds(booking);
         bookingRepo.save(booking);
+        // Cancelled before the visit: the full amount goes back.
+        if (paid) lifecycle.refund(booking);
     }
 
     @Override
@@ -288,23 +323,32 @@ public class VehicleCareServiceImpl implements VehicleCareService {
     @Override
     @Transactional
     public VehicleCarePlanResponse subscribePlan(AppUser user, SubscribeVehiclePlanRequest req) {
+        if (user.getCommunity() == null) {
+            throw new IllegalArgumentException("Your account is not linked to a society");
+        }
         VehicleCarePlanCatalog catalog = planCatalogRepo.findById(req.getPlanCatalogId())
+                .filter(VehicleCarePlanCatalog::isActive)
                 .orElseThrow(() -> new ResourceNotFoundException("Plan not found"));
         VehicleProfile vehicle = vehicleProfileRepo.findByIdAndOwner(req.getVehicleId(), user)
                 .orElseThrow(() -> new ResourceNotFoundException("Vehicle not found"));
-
-        LocalDate now = LocalDate.now();
+        if (!servesVehicle(catalog.getVehicleTypes(), vehicle.getVehicleType())) {
+            throw new IllegalArgumentException(catalog.getName() + " is not offered for this vehicle");
+        }
+        if (!planRepo.findByVehicleAndStatusIn(vehicle, List.of("ACTIVE", "PAUSED", "PENDING_PAYMENT")).isEmpty()) {
+            throw new IllegalStateException("This vehicle already has a wash plan");
+        }
+        // The plan starts when it is paid for (payments API, VEHICLE_CARE_PLAN).
+        LocalDate today = LocalDate.now();
         VehicleCarePlan plan = VehicleCarePlan.builder()
                 .resident(user)
                 .communityId(user.getCommunity().getId())
                 .planCatalog(catalog)
                 .vehicle(vehicle)
-                .status("ACTIVE")
+                .status("PENDING_PAYMENT")
                 .creditsTotal(catalog.getWashesPerMonth())
                 .creditsUsed(0)
-                .startDate(now)
-                .endDate(now.plusMonths(1))
-                .paymentReference(req.getPaymentReference())
+                .startDate(today)
+                .endDate(today.plusMonths(1))
                 .build();
         return toPlanResponse(planRepo.save(plan));
     }
@@ -312,13 +356,20 @@ public class VehicleCareServiceImpl implements VehicleCareService {
     @Override
     @Transactional
     public VehicleCarePlanResponse updatePlanStatus(AppUser user, Long planId, String newStatus) {
-        List<String> allowedPlanStatuses = Arrays.asList("ACTIVE", "PAUSED", "CANCELLED");
-        if (newStatus == null || !allowedPlanStatuses.contains(newStatus.toUpperCase())) {
-            throw new IllegalArgumentException("Invalid plan status: " + newStatus);
-        }
+        String target = newStatus == null ? "" : newStatus.toUpperCase();
         VehicleCarePlan plan = planRepo.findByIdAndResident(planId, user)
                 .orElseThrow(() -> new ResourceNotFoundException("Plan not found"));
-        plan.setStatus(newStatus.toUpperCase());
+        String current = plan.getStatus();
+        boolean allowed = switch (target) {
+            case "PAUSED" -> "ACTIVE".equals(current);
+            case "ACTIVE" -> "PAUSED".equals(current);
+            case "CANCELLED" -> List.of("ACTIVE", "PAUSED", "PENDING_PAYMENT").contains(current);
+            default -> false;
+        };
+        if (!allowed) {
+            throw new IllegalArgumentException("A " + current.toLowerCase() + " plan cannot be set to " + target.toLowerCase());
+        }
+        plan.setStatus(target);
         return toPlanResponse(planRepo.save(plan));
     }
 
@@ -326,38 +377,59 @@ public class VehicleCareServiceImpl implements VehicleCareService {
 
     @Override
     public List<VehicleCareBookingResponse> getMyJobs(AppUser technician, String filter) {
+        if ("open".equalsIgnoreCase(filter)) {
+            Set<Long> served = servedCommunities(technician);
+            if (served.isEmpty()) return List.of();
+            return bookingRepo.findOpenJobs(served).stream().map(this::toBookingResponse).collect(Collectors.toList());
+        }
         List<String> statuses = "history".equalsIgnoreCase(filter)
                 ? Arrays.asList("COMPLETED", "CANCELLED", "NO_SHOW")
-                : Arrays.asList("CONFIRMED", "ASSIGNED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS");
+                : Arrays.asList("ASSIGNED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS");
         return bookingRepo.findJobsForTechnician(technician, statuses)
                 .stream().map(this::toBookingResponse).collect(Collectors.toList());
     }
 
     @Override
     @Transactional
-    public VehicleCareBookingResponse updateJobStatus(AppUser technician, Long bookingId, String newStatus) {
-        List<String> allowedStatuses = Arrays.asList("CONFIRMED", "ASSIGNED", "EN_ROUTE", "ARRIVED", "IN_PROGRESS", "COMPLETED", "NO_SHOW", "CANCELLED");
-        if (newStatus == null || !allowedStatuses.contains(newStatus.toUpperCase())) {
-            throw new IllegalArgumentException("Invalid job status: " + newStatus);
-        }
+    public VehicleCareBookingResponse acceptJob(AppUser technician, Long bookingId) {
         VehicleCareBooking booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+        if (!servedCommunities(technician).contains(booking.getCommunityId())) {
+            throw new AccessDeniedException("You don't serve this society");
+        }
+        if (bookingRepo.claimOpenJob(bookingId, technician) == 0) {
+            throw new IllegalStateException("Someone else has taken this job, or it is not ready yet");
+        }
+        return toBookingResponse(bookingRepo.findById(bookingId).orElseThrow());
+    }
 
-        if (technician.getCommunity() != null && !booking.getCommunityId().equals(technician.getCommunity().getId())) {
-            throw new AccessDeniedException("Cannot update booking for another community");
+    /** Where a job can go next. CONFIRMED gives the job back to the open queue. */
+    private static final Map<String, Set<String>> NEXT_STATUS = Map.of(
+            "ASSIGNED", Set.of("EN_ROUTE", "ARRIVED", "IN_PROGRESS", "CONFIRMED"),
+            "EN_ROUTE", Set.of("ARRIVED", "IN_PROGRESS", "CONFIRMED"),
+            "ARRIVED", Set.of("IN_PROGRESS", "NO_SHOW"),
+            "IN_PROGRESS", Set.of("COMPLETED"));
+
+    @Override
+    @Transactional
+    public VehicleCareBookingResponse updateJobStatus(AppUser technician, Long bookingId, String newStatus) {
+        String target = newStatus == null ? "" : newStatus.toUpperCase();
+        VehicleCareBooking booking = bookingRepo.findById(bookingId)
+                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+        boolean assignedToMe = booking.getTechnician() != null && booking.getTechnician().getId().equals(technician.getId());
+        boolean societyAdmin = isSocietyAdmin(technician) && technician.getCommunity() != null
+                && booking.getCommunityId().equals(technician.getCommunity().getId());
+        if (!assignedToMe && !societyAdmin) {
+            throw new AccessDeniedException("Only the technician on this job can update it");
         }
-        if (booking.getTechnician() != null && !booking.getTechnician().getId().equals(technician.getId())) {
-            boolean isAdmin = (technician.getRole() != null && technician.getRole().toUpperCase().contains("ADMIN"))
-                    || (technician.effectiveUserRoles() != null && technician.effectiveUserRoles().stream()
-                    .anyMatch(r -> r.getName() != null && r.getName().toUpperCase().contains("ADMIN")));
-            if (!isAdmin) {
-                throw new AccessDeniedException("Not authorized to update this booking");
-            }
+        if (!NEXT_STATUS.getOrDefault(booking.getStatus(), Set.of()).contains(target)) {
+            throw new IllegalArgumentException("A job that is " + booking.getStatus().toLowerCase().replace('_', ' ')
+                    + " cannot move to " + target.toLowerCase().replace('_', ' '));
         }
-        if (booking.getTechnician() == null) {
-            booking.setTechnician(technician);
+        if ("CONFIRMED".equals(target)) {
+            booking.setTechnician(null);
         }
-        booking.setStatus(newStatus.toUpperCase());
+        booking.setStatus(target);
         return toBookingResponse(bookingRepo.save(booking));
     }
 
@@ -365,28 +437,62 @@ public class VehicleCareServiceImpl implements VehicleCareService {
 
     @Override
     @Transactional
-    public VehicleCareBookingResponse confirmPayment(AppUser user, Long bookingId, String paymentReference) {
-        VehicleCareBooking booking = bookingRepo.findByIdAndResident(bookingId, user)
+    public VehicleCareBookingResponse assignTechnician(AppUser admin, Long bookingId, Long technicianId) {
+        VehicleCareBooking booking = bookingRepo.findById(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
-        booking.setPaymentReference(paymentReference);
-        if ("PENDING_PAYMENT".equals(booking.getStatus())) {
-            booking.setStatus("CONFIRMED");
+        boolean superAdmin = hasAnyRole(admin, Set.of("SUPER_ADMIN"));
+        if (!superAdmin && (admin.getCommunity() == null || !booking.getCommunityId().equals(admin.getCommunity().getId()))) {
+            throw new AccessDeniedException("That booking is in another society");
         }
+        if (!List.of("CONFIRMED", "ASSIGNED").contains(booking.getStatus())) {
+            throw new IllegalStateException("Only a paid booking that hasn't started can be assigned");
+        }
+        AppUser tech = appUserRepo.findById(technicianId)
+                .orElseThrow(() -> new ResourceNotFoundException("Technician not found"));
+        if (!hasAnyRole(tech, TECHNICIAN_ROLES) || !servedCommunities(tech).contains(booking.getCommunityId())) {
+            throw new IllegalArgumentException("That person is not a vehicle-care technician for this society");
+        }
+        booking.setTechnician(tech);
+        booking.setStatus("ASSIGNED");
         return toBookingResponse(bookingRepo.save(booking));
     }
 
-    @Override
-    @Transactional
-    public VehicleCareBookingResponse assignTechnician(Long bookingId, Long technicianId) {
-        VehicleCareBooking booking = bookingRepo.findById(bookingId)
-                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
-        AppUser tech = appUserRepo.findById(technicianId)
-                .orElseThrow(() -> new ResourceNotFoundException("Technician not found"));
-        booking.setTechnician(tech);
-        if ("CONFIRMED".equals(booking.getStatus()) || "PENDING_PAYMENT".equals(booking.getStatus())) {
-            booking.setStatus("ASSIGNED");
+    // ── Who serves where ─────────────────────────────────────────
+
+    static final Set<String> TECHNICIAN_ROLES = Set.of("TECHNICIAN", "VENDOR");
+
+    /**
+     * The societies a vehicle-care technician works in: their own society, and every society
+     * where they are a verified service provider. Empty for anyone else.
+     */
+    Set<Long> servedCommunities(AppUser user) {
+        Set<Long> ids = new LinkedHashSet<>();
+        if (user.getCommunity() != null && (hasAnyRole(user, TECHNICIAN_ROLES) || isSocietyAdmin(user))) {
+            ids.add(user.getCommunity().getId());
         }
-        return toBookingResponse(bookingRepo.save(booking));
+        if (user.getId() != null && hasAnyRole(user, TECHNICIAN_ROLES)) {
+            serviceProviderRepo.findAllByUserId(user.getId()).stream()
+                    .filter(sp -> sp.getVerificationStatus() == com.manacommunity.api.serviceplatform.entity.enums.VerificationStatus.VERIFIED)
+                    .filter(sp -> sp.getCommunity() != null)
+                    .forEach(sp -> ids.add(sp.getCommunity().getId()));
+        }
+        return ids;
+    }
+
+    private static boolean isSocietyAdmin(AppUser user) {
+        return hasAnyRole(user, Set.of("ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN", "FACILITY_MANAGER", "ESTATE_MANAGER"));
+    }
+
+    private static boolean hasAnyRole(AppUser user, Set<String> roles) {
+        if (user == null) return false;
+        if (roles.stream().anyMatch(user::hasRole)) return true;
+        return user.effectiveUserRoles() != null && user.effectiveUserRoles().stream()
+                .anyMatch(r -> r.getName() != null && roles.contains(r.getName().toUpperCase()));
+    }
+
+    private static boolean servesVehicle(String vehicleTypes, String vehicleType) {
+        if (vehicleTypes == null || vehicleTypes.isBlank() || vehicleType == null) return true;
+        return Arrays.stream(vehicleTypes.split(",")).map(String::trim).anyMatch(t -> t.equalsIgnoreCase(vehicleType));
     }
 
     @Override
@@ -429,6 +535,7 @@ public class VehicleCareServiceImpl implements VehicleCareService {
                 .basePrice(s.getBasePrice())
                 .communityPrice(s.getCommunityPrice())
                 .isPopular(s.isPopular())
+                .planEligible(s.isPlanEligible())
                 .gradientStart(s.getGradientStart())
                 .gradientEnd(s.getGradientEnd())
                 .addons(addons)
@@ -482,7 +589,7 @@ public class VehicleCareServiceImpl implements VehicleCareService {
                 .vehicleDisplay(v != null ? (v.getMake() + " " + v.getModel()) : null)
                 .serviceId(svc != null ? svc.getId() : null)
                 .serviceName(svc != null ? svc.getName() : null)
-                .durationMinutes(svc != null ? svc.getDurationMinutes() : 0)
+                .durationMinutes(svc != null && svc.getDurationMinutes() != null ? svc.getDurationMinutes() : 0)
                 .slotId(slot != null ? slot.getId() : null)
                 .scheduledDate(slotDate)
                 .scheduledStart(startTime)
@@ -492,6 +599,8 @@ public class VehicleCareServiceImpl implements VehicleCareService {
                 .baseAmount(b.getBaseAmount())
                 .addonAmount(b.getAddonAmount())
                 .totalAmount(b.getTotalAmount())
+                .amountDue("PENDING_PAYMENT".equals(b.getStatus()) ? b.getTotalAmount() : BigDecimal.ZERO)
+                .planId(b.getPlan() != null ? b.getPlan().getId() : null)
                 .addons(addonResp)
                 .locationNotes(b.getLocationNotes())
                 .etaMinutes(b.getEtaMinutes())
@@ -504,7 +613,7 @@ public class VehicleCareServiceImpl implements VehicleCareService {
                 .endTime(endTime != null ? endTime.toString() : "")
                 .location(b.getLocationNotes() != null ? b.getLocationNotes() : "")
                 .quotedPrice(b.getTotalAmount())
-                .paidAmount(b.getTotalAmount())
+                .paidAmount(b.getPaymentOrderId() != null ? b.getTotalAmount() : BigDecimal.ZERO)
                 .addonNames(addonNames)
                 .canCancel(canCancel)
                 .canRate(canRate)
@@ -546,6 +655,8 @@ public class VehicleCareServiceImpl implements VehicleCareService {
         return VehicleCarePlanResponse.builder()
                 .id(p.getId())
                 .planName(planName)
+                .vehicleId(p.getVehicle() != null ? p.getVehicle().getId() : null)
+                .price(p.getPlanCatalog() != null ? p.getPlanCatalog().getPrice() : null)
                 .frequencyLabel(freq)
                 .vehicleNickname(vNick)
                 .vehiclePlate(vPlate)
