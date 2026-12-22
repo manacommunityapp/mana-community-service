@@ -9,6 +9,7 @@ import com.manacommunity.api.user.security.UserPrincipal;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -70,5 +71,13 @@ class HsRecurringPlanServiceTest {
         assertThat(plan.getStatus()).isEqualTo("ACTIVE");
         verify(plans, never()).save(any());
         assertThatThrownBy(() -> service.pause(6L)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("Recurring-plan background booking job is retired (no @Scheduled method)")
+    void scheduledJobIsRetired() {
+        for (var method : HsRecurringPlanService.class.getDeclaredMethods()) {
+            assertThat(method.getAnnotation(Scheduled.class)).isNull();
+        }
     }
 }

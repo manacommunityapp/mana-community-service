@@ -6,7 +6,6 @@ import com.manacommunity.api.homeservices.entity.HsRecurringPlan;
 import com.manacommunity.api.homeservices.repository.HsRecurringPlanRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,7 +50,11 @@ public class HsRecurringPlanService {
         return planRepo.save(p);
     }
 
-    @Scheduled(cron = "0 0 7 * * *")
+    /**
+     * Retired: active recurring plans no longer generate hidden bookings on a schedule.
+     * Existing plans remain readable and cancellable via {@link #myPlans}, {@link #pause}, and {@link #cancel}.
+     */
+    @Deprecated
     @Transactional
     public void generateDueBookings() {
         List<HsRecurringPlan> due = planRepo.findByStatusAndNextServiceDateLessThanEqual("ACTIVE", LocalDate.now());
