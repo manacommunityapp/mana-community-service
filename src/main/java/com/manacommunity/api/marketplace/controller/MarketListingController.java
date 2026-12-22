@@ -58,7 +58,7 @@ public class MarketListingController {
     public ResponseEntity<List<MarketListingResponse>> getMyListings(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(listingService.getMyListings(user.getId()));
+        return ResponseEntity.ok(listingService.getMyListings(user.getId(), selectedCommunityId(user)));
     }
 
     @GetMapping("/{id}")
@@ -84,7 +84,7 @@ public class MarketListingController {
             @Valid @RequestBody MarketListingRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(listingService.update(id, req, user.getId()));
+        return ResponseEntity.ok(listingService.update(id, req, user.getId(), selectedCommunityId(user)));
     }
 
     @PutMapping("/{id}/status")
@@ -94,7 +94,7 @@ public class MarketListingController {
             @RequestParam String status,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        listingService.updateStatus(id, status, user.getId());
+        listingService.updateStatus(id, status, user.getId(), selectedCommunityId(user));
         return ResponseEntity.ok().build();
     }
 
@@ -103,7 +103,15 @@ public class MarketListingController {
     public ResponseEntity<Void> delete(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
-        listingService.adminDelete(id);
+        AppUser user = loggedInUserService.resolve(principal);
+        listingService.deleteOwned(id, user.getId(), selectedCommunityId(user));
         return ResponseEntity.noContent().build();
+    }
+
+    private Long selectedCommunityId(AppUser user) {
+        if (user.getCommunity() == null || user.getCommunity().getId() == null) {
+            throw new org.springframework.security.access.AccessDeniedException("Select an authorised community before managing listings");
+        }
+        return user.getCommunity().getId();
     }
 }

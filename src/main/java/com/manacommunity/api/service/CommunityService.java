@@ -20,6 +20,9 @@ public interface CommunityService {
         return getCommunitiesByType(type);
     }
 
+    /** Returns all communities, including inactive, for the protected platform console. */
+    List<CommunityResponse> getPlatformCommunities();
+
     /** Creates a new community. */
     CommunityResponse createCommunity(CommunityResponse request);
 

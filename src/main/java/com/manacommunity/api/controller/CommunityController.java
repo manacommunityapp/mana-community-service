@@ -101,6 +101,13 @@ public class CommunityController {
         return ResponseEntity.ok(result);
     }
 
+    /** Platform-only community inventory, including inactive communities. */
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @GetMapping("/platform")
+    public ResponseEntity<List<CommunityResponse>> getPlatformCommunities() {
+        return ResponseEntity.ok(communityService.getPlatformCommunities());
+    }
+
     /**
      * GET /api/communities/{id}
      * Returns a specific community's details, enabled modules, and block configurations.

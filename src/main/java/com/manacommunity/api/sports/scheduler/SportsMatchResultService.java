@@ -626,7 +626,14 @@ public class SportsMatchResultService {
             if (result.getBestBowler() != null) bestBowl = toPlayerBrief(result.getBestBowler());
             if (result.getTossWinner() != null) tossWinnerName = result.getTossWinner().getTeamName();
         }
+        if (tossWinnerName == null && match.getTossWinner() != null) {
+            tossWinnerName = match.getTossWinner().getTeamName();
+        }
+        String tossDecision = result != null && result.getTossDecision() != null
+                ? result.getTossDecision()
+                : match.getTossDecision();
 
+        int bpo = ballsPerOver(match);
         List<InningsDetail> inningsDetails = new ArrayList<>();
         if (result != null) {
             List<SportsMatchInnings> inningsList = inningsRepo.findByMatchResultIdOrderByInningsNumber(result.getId());
@@ -635,6 +642,9 @@ public class SportsMatchResultService {
                 List<SportsBowlingPerformance> bowlPerfs = bowlingRepo.findByInningsIdOrderByBowlingOrder(inn.getId());
                 inningsDetails.add(toInningsDetail(inn, batPerfs, bowlPerfs));
             }
+        }
+        if (inningsDetails.isEmpty()) {
+            inningsDetails.addAll(buildDetailInningsFallback(match, bpo));
         }
 
         Long configId = match.getConfig().getId();
@@ -656,7 +666,7 @@ public class SportsMatchResultService {
             match.getWinner() != null ? match.getWinner().getTeamName() : null,
             match.getMatchSummary(), match.getMatchNotes(),
             tossWinnerName,
-            result != null ? result.getTossDecision() : null,
+            tossDecision,
             mom, bestBat, bestBowl,
             match.getUmpires(),
             match.getVenue() != null ? match.getVenue().getName() : null,
@@ -785,6 +795,93 @@ public class SportsMatchResultService {
         stats.setManOfMatchCount((int) momCount);
 
         statsRepo.save(stats);
+    }
+
+    private List<InningsDetail> buildDetailInningsFallback(SportsTournamentMatch match, int ballsPerOver) {
+        List<SportsMatchBallEvent> balls = ballRepo.findByMatchIdAndIsUndoneFalseOrderByDeliveryNumber(match.getId());
+        if (balls != null && !balls.isEmpty()) {
+            Map<Long, String> playerNames = new HashMap<>();
+            for (SportsMatchBallEvent b : balls) {
+                if (b.getBatsman() != null && b.getBatsman().getId() != null) {
+                    playerNames.putIfAbsent(b.getBatsman().getId(), b.getBatsman().getPlayerName());
+                }
+                if (b.getNonStriker() != null && b.getNonStriker().getId() != null) {
+                    playerNames.putIfAbsent(b.getNonStriker().getId(), b.getNonStriker().getPlayerName());
+                }
+                if (b.getBowler() != null && b.getBowler().getId() != null) {
+                    playerNames.putIfAbsent(b.getBowler().getId(), b.getBowler().getPlayerName());
+                }
+                if (b.getDismissedPlayer() != null && b.getDismissedPlayer().getId() != null) {
+                    playerNames.putIfAbsent(b.getDismissedPlayer().getId(), b.getDismissedPlayer().getPlayerName());
+                }
+                if (b.getFielder() != null && b.getFielder().getId() != null) {
+                    playerNames.putIfAbsent(b.getFielder().getId(), b.getFielder().getPlayerName());
+                }
+            }
+            ParsedCricketScore parsedA = parseCricketScoreSummary(match.getScoreTeamA(), ballsPerOver);
+            ParsedCricketScore parsedB = parseCricketScoreSummary(match.getScoreTeamB(), ballsPerOver);
+            List<SportsMatchResultDetailRequest.InningsRequest> built = reconcileOverriddenInnings(
+                    match, SportsScorecardBuilder.build(match, balls, ballsPerOver), parsedA, parsedB, ballsPerOver);
+            return built.stream().map(inReq -> toInningsDetailFromRequest(match, inReq, playerNames, ballsPerOver)).toList();
+        }
+        ParsedCricketScore parsedA = parseCricketScoreSummary(match.getScoreTeamA(), ballsPerOver);
+        ParsedCricketScore parsedB = parseCricketScoreSummary(match.getScoreTeamB(), ballsPerOver);
+        if (parsedA != null && parsedB != null && match.getTeamA() != null && match.getTeamB() != null
+                && parsedA.wickets() <= 10 && parsedB.wickets() <= 10) {
+            return buildSummaryInningsFromOverrides(match, parsedA, parsedB).stream()
+                    .map(inReq -> toInningsDetailFromRequest(match, inReq, Map.of(), ballsPerOver))
+                    .toList();
+        }
+        return Collections.emptyList();
+    }
+
+    private InningsDetail toInningsDetailFromRequest(
+            SportsTournamentMatch match,
+            SportsMatchResultDetailRequest.InningsRequest inReq,
+            Map<Long, String> playerNames,
+            int ballsPerOver) {
+        SportsAuctionTeam batTeam = resolveMatchTeam(match, inReq.battingTeamId());
+        SportsAuctionTeam bowlTeam = resolveMatchTeam(match, inReq.bowlingTeamId());
+        String oversNorm = normalizeCricketOvers(inReq.totalOvers(), ballsPerOver);
+        BigDecimal trueOvers = com.manacommunity.api.sports.util.CricketOversUtils
+                .oversNotationToTrueOvers(oversNorm, 6);
+        String runRate = trueOvers.compareTo(BigDecimal.ZERO) > 0
+                ? new BigDecimal(inReq.totalRuns()).divide(trueOvers, 2, RoundingMode.HALF_UP).toPlainString()
+                : "0.00";
+        List<BattingRow> batting = inReq.batting() == null ? List.of() : inReq.batting().stream().map(b -> {
+            String sr = b.ballsFaced() > 0
+                    ? new BigDecimal(b.runsScored() * 100).divide(new BigDecimal(b.ballsFaced()), 2, RoundingMode.HALF_UP).toPlainString()
+                    : "0.00";
+            return new BattingRow(
+                    b.playerId(),
+                    playerNames.getOrDefault(b.playerId(), "Player #" + b.playerId()),
+                    b.battingPosition(), b.runsScored(), b.ballsFaced(), b.fours(), b.sixes(),
+                    sr, b.dismissalType(),
+                    b.dismissedByPlayerId() != null ? playerNames.get(b.dismissedByPlayerId()) : null,
+                    b.fielderPlayerId() != null ? playerNames.get(b.fielderPlayerId()) : null);
+        }).toList();
+        List<BowlingRow> bowling = inReq.bowling() == null ? List.of() : inReq.bowling().stream().map(bw -> {
+            String bwOvers = normalizeCricketOvers(bw.oversBowled(), ballsPerOver);
+            BigDecimal trueBwOvers = com.manacommunity.api.sports.util.CricketOversUtils
+                    .oversNotationToTrueOvers(bwOvers, 6);
+            String eco = trueBwOvers.compareTo(BigDecimal.ZERO) > 0
+                    ? new BigDecimal(bw.runsConceded()).divide(trueBwOvers, 2, RoundingMode.HALF_UP).toPlainString()
+                    : "0.00";
+            return new BowlingRow(
+                    bw.playerId(),
+                    playerNames.getOrDefault(bw.playerId(), "Player #" + bw.playerId()),
+                    bw.bowlingOrder(), bwOvers, bw.maidens(), bw.runsConceded(), bw.wicketsTaken(),
+                    eco, bw.dotBalls(), bw.wides(), bw.noBalls());
+        }).toList();
+        return new InningsDetail(
+                inReq.inningsNumber(),
+                batTeam.getTeamName(),
+                bowlTeam.getTeamName(),
+                inReq.totalRuns(), inReq.totalWickets(),
+                oversNorm,
+                inReq.extras(), inReq.extrasDetail(),
+                inReq.target(), runRate,
+                batting, bowling, inReq.fallOfWickets());
     }
 
     private InningsDetail toInningsDetail(SportsMatchInnings inn, List<SportsBattingPerformance> batPerfs, List<SportsBowlingPerformance> bowlPerfs) {

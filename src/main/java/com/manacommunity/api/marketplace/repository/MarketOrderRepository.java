@@ -15,11 +15,32 @@ import java.util.Optional;
 @Repository
 public interface MarketOrderRepository extends JpaRepository<MarketOrder, Long> {
 
+    interface SellerCustomerSummary {
+        Long getBuyerId();
+        String getBuyerName();
+        Long getOrderCount();
+        java.time.LocalDateTime getLatestOrderAt();
+    }
+
+    @Query(value = "SELECT o.buyer.id AS buyerId, COALESCE(o.buyer.fullName, o.buyer.email) AS buyerName, " +
+            "COUNT(o.id) AS orderCount, MAX(o.createdAt) AS latestOrderAt FROM MarketOrder o " +
+            "WHERE o.seller.id = :sellerId AND o.community.id = :communityId AND o.buyer IS NOT NULL " +
+            "GROUP BY o.buyer.id, o.buyer.fullName, o.buyer.email ORDER BY MAX(o.createdAt) DESC",
+            countQuery = "SELECT COUNT(DISTINCT o.buyer.id) FROM MarketOrder o " +
+                    "WHERE o.seller.id = :sellerId AND o.community.id = :communityId AND o.buyer IS NOT NULL")
+    Page<SellerCustomerSummary> findSellerCustomers(@Param("sellerId") Long sellerId,
+                                                     @Param("communityId") Long communityId,
+                                                     Pageable pageable);
+
     Optional<MarketOrder> findByOrderNumber(String orderNumber);
 
     Page<MarketOrder> findByBuyerId(Long buyerId, Pageable pageable);
 
+    Page<MarketOrder> findByBuyerIdAndCommunityId(Long buyerId, Long communityId, Pageable pageable);
+
     Page<MarketOrder> findBySellerId(Long sellerId, Pageable pageable);
+
+    Page<MarketOrder> findBySellerIdAndCommunityId(Long sellerId, Long communityId, Pageable pageable);
 
     Page<MarketOrder> findByCommunityId(Long communityId, Pageable pageable);
 

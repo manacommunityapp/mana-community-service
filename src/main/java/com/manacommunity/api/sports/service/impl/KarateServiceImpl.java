@@ -105,6 +105,7 @@ public class KarateServiceImpl implements KarateService {
 
     @Override
     public List<KarateBatch> listBatches(Long programId, AppUser user) {
+        getProgram(programId, user);
         return batchRepo.findByProgramIdOrderByStartDateAsc(programId);
     }
 
@@ -157,6 +158,11 @@ public class KarateServiceImpl implements KarateService {
     public KarateAttendanceResponse getAttendance(Long batchId, AppUser admin) {
         KarateBatch batch = batchRepo.findById(batchId)
                 .orElseThrow(() -> new ResourceNotFoundException("Karate batch not found: " + batchId));
+        if (admin == null || admin.getCommunity() == null || batch.getProgram() == null
+                || batch.getProgram().getCommunity() == null
+                || !admin.getCommunity().getId().equals(batch.getProgram().getCommunity().getId())) {
+            throw new ResourceNotFoundException("Karate batch not found: " + batchId);
+        }
 
         List<KarateEnrollment> enrollments = enrollmentRepo.findByBatchIdOrderByEnrolledAtAsc(batchId);
 

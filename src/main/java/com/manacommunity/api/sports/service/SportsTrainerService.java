@@ -22,7 +22,7 @@ public interface SportsTrainerService {
     SportsTrainerResponse updateTrainer(Long trainerId, Long communityId, Long actorUserId, boolean isAdmin, SportsTrainerRequest request);
 
     /** Admin: approve or reject */
-    SportsTrainerResponse updateStatus(Long trainerId, String status, Long adminUserId, String rejectionReason);
+    SportsTrainerResponse updateStatus(Long trainerId, Long communityId, String status, Long adminUserId, String rejectionReason);
 
     /** List open slots for a trainer */
     List<TrainerSlotResponse> listSlots(Long trainerId);

@@ -119,9 +119,15 @@ public class SportsTrainerServiceImpl implements SportsTrainerService {
 
     @Override
     @Transactional
-    public SportsTrainerResponse updateStatus(Long trainerId, String status, Long adminUserId, String rejectionReason) {
+    public SportsTrainerResponse updateStatus(Long trainerId, Long communityId, String status, Long adminUserId, String rejectionReason) {
         SportsTrainer trainer = trainerRepo.findById(trainerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Trainer not found: " + trainerId));
+        if (communityId == null || trainer.getCommunity() == null || !communityId.equals(trainer.getCommunity().getId())) {
+            throw new ResourceNotFoundException("Trainer not found: " + trainerId);
+        }
+        if (status == null || !java.util.Set.of("APPROVED", "REJECTED", "PENDING").contains(status)) {
+            throw new InvalidInputException("Invalid trainer status");
+        }
 
         trainer.setStatus(status);
         if ("APPROVED".equals(status)) {

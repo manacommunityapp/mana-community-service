@@ -65,7 +65,9 @@ public class MobileMarketplaceController {
     public ResponseEntity<List<MarketListingResponse>> getMyListings(
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(listingService.getMyListings(user.getId()));
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        if (communityId == null) return ResponseEntity.ok(List.of());
+        return ResponseEntity.ok(listingService.getMyListings(user.getId(), communityId));
     }
 
     /** POST /api/marketplace/mobile/listings — create a new listing */
@@ -88,7 +90,10 @@ public class MobileMarketplaceController {
             @PathVariable Long id,
             @Valid @RequestBody MarketListingRequest req) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(listingService.update(id, req, user.getId()));
+        if (user.getCommunity() == null || user.getCommunity().getId() == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        return ResponseEntity.ok(listingService.update(id, req, user.getId(), user.getCommunity().getId()));
     }
 
     /** PUT /api/marketplace/mobile/listings/{id}/status — mark listing sold/available */
@@ -98,7 +103,10 @@ public class MobileMarketplaceController {
             @PathVariable Long id,
             @RequestParam String status) {
         AppUser user = loggedInUserService.resolve(principal);
-        listingService.updateStatus(id, status, user.getId());
+        if (user.getCommunity() == null || user.getCommunity().getId() == null) {
+            return ResponseEntity.badRequest().build();
+        }
+        listingService.updateStatus(id, status, user.getId(), user.getCommunity().getId());
         return ResponseEntity.ok().build();
     }
 }
