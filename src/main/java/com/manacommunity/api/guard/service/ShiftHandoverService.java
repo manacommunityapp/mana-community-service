@@ -11,6 +11,7 @@ import com.manacommunity.api.security.CommunityStaff;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
@@ -18,6 +19,7 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class ShiftHandoverService {
 
     private final ShiftHandoverRepository repo;
@@ -36,6 +38,7 @@ public class ShiftHandoverService {
         return repo.findByCommunityIdOrderByCreatedAtDesc(cid);
     }
 
+    @Transactional
     public ShiftHandover create(CreateHandoverRequest req, AppUser user) {
         CommunityStaff.require(user);
         if (user == null || user.getCommunity() == null || user.getCommunity().getId() == null) {
@@ -56,6 +59,7 @@ public class ShiftHandoverService {
         return repo.save(h);
     }
 
+    @Transactional
     public ShiftHandover acknowledge(Long id, AppUser user) {
         return acknowledge(id, user, Set.of());
     }
@@ -65,6 +69,7 @@ public class ShiftHandoverService {
      * still inside, uncollected parcels at gate, offline hardware alerts) before a shift
      * handover can transition to ACKNOWLEDGED.
      */
+    @Transactional
     public ShiftHandover acknowledge(Long id, AppUser user, Set<Long> acknowledgedOpenItemIds) {
         CommunityStaff.require(user);
         ShiftHandover h = repo.findById(id)
