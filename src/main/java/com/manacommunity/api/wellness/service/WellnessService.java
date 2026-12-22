@@ -200,6 +200,9 @@ public class WellnessService {
 
     @Transactional
     public WaterLogDto logWater(Long userId, WaterLogDto dto) {
+        if (dto == null || dto.getAmountMl() == null || dto.getAmountMl() <= 0 || dto.getAmountMl() > 5000) {
+            throw new IllegalArgumentException("Enter an amount between 1 and 5000 ml.");
+        }
         WaterLog log = WaterLog.builder()
                 .userId(userId)
                 .logDate(dto.getLogDate() != null ? dto.getLogDate() : LocalDate.now())

@@ -1,6 +1,12 @@
 package com.manacommunity.api.hrm.controller;
 
+import com.manacommunity.api.access.biometric.BiometricEnums;
+import com.manacommunity.api.access.biometric.BiometricUserEnrollmentRepository;
+import com.manacommunity.api.access.biometric.TrustedBiometricVerifier;
 import com.manacommunity.api.hrm.entity.HrEmployee;
+import com.manacommunity.api.hrm.repository.HrAttendanceZoneRepository;
+import com.manacommunity.api.repository.CommunityRepository;
+import org.springframework.beans.factory.ObjectProvider;
 import com.manacommunity.api.hrm.entity.HrEmployeeDocument;
 import com.manacommunity.api.hrm.entity.HrEmployeeShift;
 import com.manacommunity.api.hrm.repository.HrEmployeeDocumentRepository;
@@ -36,6 +42,39 @@ public class HrSelfServiceController {
     private final HrEmployeeShiftRepository shiftRepository;
     private final HrEmployeeDocumentRepository documentRepository;
     private final LoggedInUserService loggedInUserService;
+    private final ObjectProvider<TrustedBiometricVerifier> faceVerifier;
+    private final ObjectProvider<BiometricUserEnrollmentRepository> enrollments;
+    private final ObjectProvider<HrAttendanceZoneRepository> zones;
+    private final CommunityRepository communityRepository;
+
+    /**
+     * What the punch screen should tell the member: whether selfies are face-matched, whether their face is
+     * registered (an unregistered face is not checked), and whether a work zone limits where they can punch.
+     */
+    public record FaceCheckStatus(boolean faceCheckOn, boolean faceRegistered, boolean workZoneSet) {}
+
+    @GetMapping("/attendance/face-check")
+    public FaceCheckStatus faceCheck(@AuthenticationPrincipal UserPrincipal principal) {
+        Long userId = loggedInUserService.resolve(principal).getId();
+        TrustedBiometricVerifier verifier = faceVerifier.getIfAvailable();
+        boolean on = verifier != null && verifier.isConfigured();
+        BiometricUserEnrollmentRepository repo = enrollments.getIfAvailable();
+        boolean registered = repo != null && repo.findByUserId(userId)
+                .filter(e -> e.getEnrollmentStatus() == BiometricEnums.EnrollmentStatus.ENROLLED)
+                .isPresent();
+        boolean zoneSet = false;
+        for (HrEmployee e : me(principal)) {
+            Long communityId = e.getOrganization() == null ? null : e.getOrganization().getCommunityId();
+            if (communityId == null) continue;
+            HrAttendanceZoneRepository zoneRepo = zones.getIfAvailable();
+            if (zoneRepo != null && !zoneRepo.findByCommunityIdAndIsActiveTrue(communityId).isEmpty()) { zoneSet = true; break; }
+            boolean radius = communityRepository.findById(communityId)
+                    .filter(c -> c.getAttendanceRadiusMeters() != null && c.getLatitude() != null && c.getLongitude() != null)
+                    .isPresent();
+            if (radius) { zoneSet = true; break; }
+        }
+        return new FaceCheckStatus(on, registered, zoneSet);
+    }
 
     public record MyShift(Long id, Long employeeId, String employeeName, Long shiftId, String shiftName,
                           LocalDate shiftDate, LocalTime startTime, LocalTime endTime, int breakMinutes, String status) {}
