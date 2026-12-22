@@ -37,6 +37,19 @@ public class ParcelRecord {
     @Column(name = "photo_url", length = 500)
     private String photoUrl;
 
+    @Column(name = "sender_name", length = 255)
+    private String senderName;
+
+    @Column(name = "description", length = 500)
+    private String description;
+
+    @Column(name = "notes", columnDefinition = "TEXT")
+    private String notes;
+
+    /** The office parcel_log row this was copied from by V732, if any. */
+    @Column(name = "legacy_parcel_log_id")
+    private Long legacyParcelLogId;
+
     @Column(length = 20, nullable = false)
     @Builder.Default
     private String status = "AWAITING_PICKUP";

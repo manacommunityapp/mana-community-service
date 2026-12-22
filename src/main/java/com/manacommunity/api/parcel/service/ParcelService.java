@@ -117,6 +117,11 @@ public class ParcelService {
         return repo.save(parcel);
     }
 
+    /** Whether this parcel is the resident's: addressed to them, or to their flat when no person was named. */
+    public static boolean isResidentsParcel(ParcelRecord parcel, Long userId, String flatNo) {
+        return belongsTo(parcel, userId, flatNo);
+    }
+
     static boolean belongsTo(ParcelRecord parcel, Long userId, String flatNo) {
         if (parcel.getResidentUserId() != null) return parcel.getResidentUserId().equals(userId);
         return flatNo != null && !flatNo.isBlank() && parcel.getFlatNo() != null

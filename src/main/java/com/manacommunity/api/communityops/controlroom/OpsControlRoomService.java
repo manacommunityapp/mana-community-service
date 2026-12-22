@@ -7,8 +7,7 @@ import com.manacommunity.api.communityops.attendance.AttendanceStatus;
 import com.manacommunity.api.communityops.attendance.StaffShiftRepository;
 import com.manacommunity.api.communityops.move.MoveRequestRepository;
 import com.manacommunity.api.communityops.move.MoveStatus;
-import com.manacommunity.api.communityops.parcel.ParcelLogRepository;
-import com.manacommunity.api.communityops.parcel.ParcelStatus;
+import com.manacommunity.api.communityops.parcel.ParcelService;
 import com.manacommunity.api.communityops.pass.DigitalPassRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -20,7 +19,7 @@ import java.time.*;
 public class OpsControlRoomService {
 
     private final StaffShiftRepository shiftRepo;
-    private final ParcelLogRepository parcelRepo;
+    private final ParcelService parcelRepo;
     private final DigitalPassRepository passRepo;
     private final AssetMaintenanceLogRepository maintLogRepo;
     private final AssetMaintenanceScheduleRepository maintScheduleRepo;
@@ -33,7 +32,7 @@ public class OpsControlRoomService {
 
         return new OpsControlRoomSummary(
             shiftRepo.countByCommunityIdAndShiftDateAndStatus(communityId, today, AttendanceStatus.PRESENT),
-            parcelRepo.countByCommunityIdAndStatus(communityId, ParcelStatus.RECEIVED),
+            parcelRepo.countPending(communityId),
             passRepo.countByCommunityIdAndValidFromBetween(communityId, dayStart, dayEnd),
             maintLogRepo.countByCommunityIdAndStatus(communityId, MaintenanceLogStatus.OVERDUE),
             maintScheduleRepo.countByAssetCommunityIdAndNextDueBetween(communityId, today, today.plusDays(7)),

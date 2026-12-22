@@ -4,6 +4,8 @@ import com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedN
 import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationCategory;
 import com.manacommunity.api.notification.orchestrator.NotificationEnums.NotificationPriority;
 import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
+import com.manacommunity.api.parcel.entity.ParcelRecord;
+import com.manacommunity.api.parcel.repository.ParcelRecordRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -11,39 +13,49 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
-import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * The office's parcel desk (web admin and the Ops screens). Since V732 it works on the same parcels
+ * as Mana Gate ({@code parcel_record}), so a parcel logged at either place is seen at both, in the
+ * resident's Package Room and in the control-room counts.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class ParcelService {
 
-    private final ParcelLogRepository repo;
+    static final String AWAITING = "AWAITING_PICKUP";
+    static final String COLLECTED = "COLLECTED";
+
+    private final ParcelRecordRepository repo;
     private final ObjectProvider<UnifiedNotificationService> notificationServiceProvider;
     private final SecureRandom random = new SecureRandom();
 
+    /** Logs a parcel at the desk with a pickup code, and sends the code to the named resident. */
     @Transactional
-    public ParcelLog receive(Long communityId, Long guardUserId, ParcelReceiveRequest req) {
+    public ParcelRecord receive(Long communityId, Long staffUserId, ParcelReceiveRequest req) {
+        if (req == null || req.flatNumber() == null || req.flatNumber().isBlank()) {
+            throw new IllegalArgumentException("Flat number is required.");
+        }
         String otp = String.format("%06d", random.nextInt(1_000_000));
-        ParcelLog parcel = repo.save(ParcelLog.builder()
-            .communityId(communityId)
-            .flatNumber(req.flatNumber())
-            .residentUserId(req.residentUserId())
-            .senderName(req.senderName())
-            .courierName(req.courierName())
-            .trackingNumber(req.trackingNumber())
-            .description(req.description())
-            .status(ParcelStatus.RECEIVED)
-            .receivedBy(guardUserId)
-            .receivedAt(Instant.now())
-            .pickupOtp(otp)
-            .notes(req.notes())
-            .build());
-        log.info("[Parcel] received id={} flat={} otp={}", parcel.getId(), req.flatNumber(), otp);
+        ParcelRecord parcel = repo.save(ParcelRecord.builder()
+                .communityId(communityId)
+                .flatNo(req.flatNumber().trim())
+                .residentUserId(req.residentUserId())
+                .senderName(req.senderName())
+                .courierName(req.courierName())
+                .trackingNumber(req.trackingNumber())
+                .description(req.description())
+                .notes(req.notes())
+                .receivedByGuardId(staffUserId)
+                .status(AWAITING)
+                .collectionOtp(otp)
+                .build());
+        log.info("[Parcel] received id={} flat={}", parcel.getId(), parcel.getFlatNo());
 
-        // Dispatch OTP pickup notification to resident
         if (parcel.getResidentUserId() != null) {
             try {
                 UnifiedNotificationService notif = notificationServiceProvider.getIfAvailable();
@@ -57,11 +69,9 @@ public class ParcelService {
                                     req.courierName() != null ? req.courierName() : "Courier",
                                     req.senderName() != null ? req.senderName() : "Sender",
                                     otp))
-                            .data(Map.of("parcelId", parcel.getId(), "otp", otp, "flatNumber", req.flatNumber()))
-                            .actionUrl("/resident/parcels/" + parcel.getId())
+                            .data(Map.of("parcelId", parcel.getId(), "flatNumber", parcel.getFlatNo()))
+                            .actionUrl("/visitors/packages")
                             .build());
-                    parcel.setStatus(ParcelStatus.NOTIFIED);
-                    parcel = repo.save(parcel);
                 }
             } catch (Exception e) {
                 log.warn("[Parcel] Failed to dispatch pickup notification for parcel {}: {}", parcel.getId(), e.getMessage());
@@ -71,37 +81,60 @@ public class ParcelService {
     }
 
     @Transactional
-    public ParcelLog acknowledge(Long parcelId, Long residentUserId, String otp) {
-        return acknowledge(parcelId, residentUserId, otp, null, false);
+    public ParcelRecord acknowledge(Long parcelId, Long userId, String otp) {
+        return acknowledge(parcelId, userId, otp, null, false, null);
     }
 
+    /**
+     * Records a pickup with the parcel's code. Staff can confirm any parcel in their society; a
+     * resident only their own (addressed to them, or to their flat when no person was named).
+     */
     @Transactional
-    public ParcelLog acknowledge(Long parcelId, Long residentUserId, String otp, Long expectedCommunityId, boolean isStaff) {
-        ParcelLog parcel = repo.findById(parcelId)
-            .orElseThrow(() -> new IllegalArgumentException("Parcel not found"));
+    public ParcelRecord acknowledge(Long parcelId, Long userId, String otp, Long expectedCommunityId,
+                                    boolean isStaff, String residentFlatNo) {
+        ParcelRecord parcel = repo.findById(parcelId)
+                .orElseThrow(() -> new IllegalArgumentException("Parcel not found"));
         if (expectedCommunityId != null && !expectedCommunityId.equals(parcel.getCommunityId())) {
             throw new org.springframework.security.access.AccessDeniedException("Cross-community parcel acknowledgement denied.");
         }
-        if (!isStaff && parcel.getResidentUserId() != null && !residentUserId.equals(parcel.getResidentUserId())) {
+        if (!isStaff && !com.manacommunity.api.parcel.service.ParcelService.isResidentsParcel(parcel, userId, residentFlatNo)) {
             throw new org.springframework.security.access.AccessDeniedException("Not authorized to acknowledge another resident's parcel.");
         }
-        if (!otp.equals(parcel.getPickupOtp())) throw new IllegalArgumentException("Invalid OTP");
-        if (parcel.getStatus() == ParcelStatus.PICKED_UP) throw new IllegalStateException("Already picked up");
-        parcel.setStatus(ParcelStatus.PICKED_UP);
-        parcel.setPickedUpBy(residentUserId);
-        parcel.setPickedUpAt(Instant.now());
+        if (COLLECTED.equals(parcel.getStatus())) throw new IllegalStateException("Already picked up");
+        if (otp == null || parcel.getCollectionOtp() == null || !otp.trim().equals(parcel.getCollectionOtp())) {
+            throw new IllegalArgumentException("Invalid OTP");
+        }
+        if (parcel.getOtpExpiresAt() != null && LocalDateTime.now().isAfter(parcel.getOtpExpiresAt())) {
+            throw new IllegalArgumentException("OTP has expired");
+        }
+        parcel.setStatus(COLLECTED);
+        parcel.setCollectedByUserId(userId);
+        parcel.setCollectedAt(LocalDateTime.now());
         return repo.save(parcel);
     }
 
-    public List<ParcelLog> getPendingForCommunity(Long communityId) {
-        return repo.findByCommunityIdAndStatus(communityId, ParcelStatus.RECEIVED);
+    /** The resident's parcels waiting at the desk or gate. */
+    public List<ParcelRecord> getMyParcels(Long communityId, Long userId, String flatNo) {
+        if (flatNo == null || flatNo.isBlank()) return List.of();
+        return repo.findByCommunityIdAndFlatNoAndStatusOrderByCreatedAtDesc(communityId, flatNo.trim(), AWAITING).stream()
+                .filter(p -> com.manacommunity.api.parcel.service.ParcelService.isResidentsParcel(p, userId, flatNo))
+                .toList();
     }
 
-    public List<ParcelLog> getPendingForFlat(Long communityId, String flatNumber) {
-        return repo.findByCommunityIdAndFlatNumberAndStatus(communityId, flatNumber, ParcelStatus.RECEIVED);
+    /** Every parcel waiting at the desk or gate for the society. */
+    public List<ParcelRecord> getPendingForCommunity(Long communityId) {
+        return repo.findByCommunityIdAndStatusOrderByCreatedAtDesc(communityId, AWAITING);
     }
 
-    public List<ParcelLog> getMyParcels(Long residentUserId) {
-        return repo.findByResidentUserIdAndStatusIn(residentUserId, List.of(ParcelStatus.RECEIVED, ParcelStatus.NOTIFIED));
+    public List<ParcelRecord> getPendingForFlat(Long communityId, String flatNumber) {
+        return repo.findByCommunityIdAndFlatNoAndStatusOrderByCreatedAtDesc(communityId, flatNumber, AWAITING);
+    }
+
+    public long countPending(Long communityId) {
+        return repo.countByCommunityIdAndStatus(communityId, AWAITING);
+    }
+
+    public long countCollected(Long communityId) {
+        return repo.countByCommunityIdAndStatus(communityId, COLLECTED);
     }
 }

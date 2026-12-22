@@ -17,12 +17,13 @@ import java.util.List;
 public class ParcelController {
 
     private final ParcelService service;
+    private final com.manacommunity.api.user.service.LoggedInUserService loggedInUserService;
 
     @PostMapping("/receive")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
     public ResponseEntity<ParcelLogResponse> receive(@RequestBody ParcelReceiveRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        ParcelLog parcel = service.receive(
+        var parcel = service.receive(
                 ErpTenantGuard.requireCommunityId(principal),
                 ErpTenantGuard.requireUserId(principal),
                 req);
@@ -37,8 +38,10 @@ public class ParcelController {
     }
 
     @GetMapping("/my")
-    public ResponseEntity<List<ParcelLog>> myParcels(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getMyParcels(ErpTenantGuard.requireUserId(principal)));
+    public ResponseEntity<List<ParcelLogResponse>> myParcels(@AuthenticationPrincipal UserPrincipal principal) {
+        var me = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(service.getMyParcels(ErpTenantGuard.requireCommunityId(principal), me.getId(), me.getFlatNo())
+                .stream().map(ParcelLogResponse::from).toList());
     }
 
     @PostMapping("/{id}/acknowledge")
@@ -46,12 +49,14 @@ public class ParcelController {
             @RequestBody AcknowledgeRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
-        ParcelLog parcel = service.acknowledge(
+        boolean staff = ErpTenantGuard.isCommunityStaff(principal);
+        var parcel = service.acknowledge(
                 id,
                 ErpTenantGuard.requireUserId(principal),
                 req.otp(),
                 expectedCid,
-                ErpTenantGuard.isCommunityStaff(principal));
+                staff,
+                staff ? null : loggedInUserService.resolve(principal).getFlatNo());
         return ResponseEntity.ok(ParcelLogResponse.from(parcel));
     }
 
