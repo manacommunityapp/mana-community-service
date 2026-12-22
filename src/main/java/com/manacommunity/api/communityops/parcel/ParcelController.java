@@ -20,18 +20,20 @@ public class ParcelController {
 
     @PostMapping("/receive")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
-    public ResponseEntity<ParcelLog> receive(@RequestBody ParcelReceiveRequest req,
+    public ResponseEntity<ParcelLogResponse> receive(@RequestBody ParcelReceiveRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.status(201).body(service.receive(
+        ParcelLog parcel = service.receive(
                 ErpTenantGuard.requireCommunityId(principal),
                 ErpTenantGuard.requireUserId(principal),
-                req));
+                req);
+        return ResponseEntity.status(201).body(ParcelLogResponse.from(parcel));
     }
 
     @GetMapping("/pending")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
-    public ResponseEntity<List<ParcelLog>> pending(@AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getPendingForCommunity(ErpTenantGuard.requireCommunityId(principal)));
+    public ResponseEntity<List<ParcelLogResponse>> pending(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(service.getPendingForCommunity(ErpTenantGuard.requireCommunityId(principal))
+                .stream().map(ParcelLogResponse::from).toList());
     }
 
     @GetMapping("/my")
@@ -40,16 +42,17 @@ public class ParcelController {
     }
 
     @PostMapping("/{id}/acknowledge")
-    public ResponseEntity<ParcelLog> acknowledge(@PathVariable Long id,
+    public ResponseEntity<ParcelLogResponse> acknowledge(@PathVariable Long id,
             @RequestBody AcknowledgeRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
-        return ResponseEntity.ok(service.acknowledge(
+        ParcelLog parcel = service.acknowledge(
                 id,
                 ErpTenantGuard.requireUserId(principal),
                 req.otp(),
                 expectedCid,
-                ErpTenantGuard.isCommunityStaff(principal)));
+                ErpTenantGuard.isCommunityStaff(principal));
+        return ResponseEntity.ok(ParcelLogResponse.from(parcel));
     }
 
     record AcknowledgeRequest(String otp) {}

@@ -102,7 +102,7 @@ public class SportsTrainerController {
         AppUser admin = loggedInUserService.resolve(principal);
         String status = body.get("status");
         String reason = body.get("rejectionReason");
-        return ResponseEntity.ok(trainerService.updateStatus(id, status, admin.getId(), reason));
+        return ResponseEntity.ok(trainerService.updateStatus(id, principal.getCommunityId(), status, admin.getId(), reason));
     }
 
     // ── Slots ─────────────────────────────────────────────────────────────────
