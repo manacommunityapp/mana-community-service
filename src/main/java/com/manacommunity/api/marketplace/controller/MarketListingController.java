@@ -63,8 +63,12 @@ public class MarketListingController {
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('View Marketplace')")
-    public ResponseEntity<MarketListingResponse> getById(@PathVariable Long id) {
-        return ResponseEntity.ok(listingService.getById(id));
+    public ResponseEntity<MarketListingResponse> getById(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(listingService.getById(id, communityId));
     }
 
     @PostMapping

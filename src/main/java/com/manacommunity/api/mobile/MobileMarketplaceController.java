@@ -56,8 +56,11 @@ public class MobileMarketplaceController {
     /** GET /api/marketplace/mobile/listings/{id} — single listing */
     @GetMapping("/listings/{id}")
     public ResponseEntity<MarketListingResponse> getListing(
-            @PathVariable Long id) {
-        return ResponseEntity.ok(listingService.getById(id));
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(listingService.getById(id, communityId));
     }
 
     /** GET /api/marketplace/mobile/my-listings — resident's own listings */

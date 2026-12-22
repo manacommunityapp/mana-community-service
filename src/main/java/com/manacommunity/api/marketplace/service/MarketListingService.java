@@ -64,10 +64,15 @@ public class MarketListingService {
                 .collect(Collectors.toList());
     }
 
-    public MarketListingResponse getById(Long id) {
+    public MarketListingResponse getById(Long id, Long communityId) {
+        if (communityId == null) {
+            throw new ResourceNotFoundException("Listing not found");
+        }
         return listingRepository.findById(id)
+                .filter(listing -> listing.getCommunity() != null
+                        && communityId.equals(listing.getCommunity().getId()))
                 .map(this::toResponse)
-                .orElseThrow(() -> new ResourceNotFoundException("Listing not found with id: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Listing not found"));
     }
 
     @Transactional
