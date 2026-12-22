@@ -159,7 +159,7 @@ public class SecurityConfig { // BUG FIX: was package-private
                 "X-Community-ID", "X-Organization-Id", "X-Tenant-ID",
                 "X-Tower-Id", "X-Flat-Id", "X-Property-Id", "X-User-Id",
                 "X-Correlation-Id", "X-Correlation-ID", "X-Request-Id",
-                "X-Platform", "X-App-Version", "X-Network-Type", "X-Gate-Device",
+                "X-Platform", "X-App-Version", "X-Network-Type", "X-Gate-Device", "X-Device-Id", "X-Device-Secret",
                 "X-Trace-Id", "X-Anonymized-Society-ID",
                 "traceparent", "tracestate", "baggage"
         ));
@@ -303,6 +303,9 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers(HttpMethod.GET, "/api/education/public/documents/verify/*").permitAll()
                 // Public careers list on a verified institution's microsite: open postings only, no salary or applicant data.
                 .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*/vacancies").permitAll()
+                // Clubhouse counters and lobby displays: authenticated by X-Device-Id and X-Device-Secret in
+                // CommunityDeviceService, so a lobby display runs without a staff session. GET only.
+                .requestMatchers(HttpMethod.GET, "/api/v1/devices/status", "/api/v1/devices/display/feed").permitAll()
                 .requestMatchers("/api/insurance/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 .requestMatchers("/api/payments/cashfree/admin/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 // STOMP/WebSocket handshake — the CONNECT frame is authenticated
