@@ -45,7 +45,7 @@ class SchoolBusAdminServiceTest {
         assertThat(view.busNumber()).isEqualTo("KA-01-1234");
         assertThat(view.schoolName()).isEqualTo("DPS");
         assertThat(view.routeName()).isEqualTo("Main Route");
-        assertThat(view.driverPhone()).isEqualTo("+91 98480 22338");
+        assertThat(view.driverPhone()).isEqualTo("919848022338");
         verify(buses).save(argThat(b -> b.getCommunity() == society && "IDLE".equals(b.getStatus())));
     }
 

@@ -18,6 +18,8 @@ import java.util.*;
 
 @RestController
 @RequestMapping("/api/procurement-hub")
+// Replies read each quote's and order's supplier after loading; open-in-view is off, so keep a session per request.
+@org.springframework.transaction.annotation.Transactional
 public class ProcurementHubController {
 
     private final SupplierProfileRepository supplierRepo;
@@ -424,11 +426,15 @@ public class ProcurementHubController {
 
     @PostMapping("/suppliers")
     @PreAuthorize("hasAuthority('View Admin')")
-    public ResponseEntity<SupplierProfile> createSupplier(@RequestBody SupplierRequest req) {
+    public ResponseEntity<SupplierProfile> createSupplier(@RequestBody SupplierRequest req,
+                                                          @AuthenticationPrincipal UserPrincipal principal) {
         SupplierProfile supplier = SupplierProfile.builder()
+                // The society adding the supplier; its requests for quotes then reach the supplier in Partner.
+                .communityId(communityId(principal))
                 .businessName(req.businessName())
                 .contactPerson(req.contactPerson())
-                .mobile(req.mobile())
+                // Digits only, so the supplier's sign-in number matches however it was typed.
+                .mobile(req.mobile() == null ? null : req.mobile().replaceAll("\\D", ""))
                 .email(req.email())
                 .gstNumber(req.gstNumber())
                 .address(req.address())

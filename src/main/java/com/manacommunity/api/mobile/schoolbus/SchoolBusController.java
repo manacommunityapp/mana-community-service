@@ -26,6 +26,8 @@ import java.util.stream.Collectors;
 @RequestMapping({"/api/school-bus", "/api/mobility/school-bus"})
 @PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
+// Responses read the child's parent and bus after loading; open-in-view is off, so keep a session per request.
+@org.springframework.transaction.annotation.Transactional
 public class SchoolBusController {
 
     private final SchoolBusRepository busRepo;

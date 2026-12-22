@@ -105,7 +105,8 @@ public class SchoolBusAdminService {
         if (SchoolBusCrewService.lastTenDigits(t) == null) {
             throw new IllegalArgumentException(label + " must be a mobile number with at least 10 digits.");
         }
-        return t;
+        // Stored as digits only, so Mana Field finds the crew however the number was typed.
+        return t.replaceAll("\\D", "");
     }
 
     static BusRequest validated(BusRequest r) {
