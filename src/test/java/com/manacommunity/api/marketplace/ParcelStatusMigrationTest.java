@@ -60,7 +60,7 @@ class ParcelStatusMigrationTest {
     void preservesRecordsAndSupportsStringBoundQueriesAndWrites() throws Exception {
         assertThatThrownBy(this::pendingCount).isInstanceOf(SQLException.class).hasMessageContaining("operator does not exist");
         try (var sql = connection.createStatement()) {
-            sql.execute(resource("V731__parcel_status_string_mapping.sql").replace("manacommunity.", schema + "."));
+            sql.execute(resource("V732__parcel_status_string_mapping.sql").replace("manacommunity.", schema + "."));
         }
         assertThat(pendingCount()).isEqualTo(1);
         try (var update = connection.prepareStatement("UPDATE parcel_log SET status = ? WHERE flat_number = 'TEST-1'")) {
