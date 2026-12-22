@@ -33,11 +33,17 @@ public class HealthLabHomeCollection extends BaseAuditEntity {
     @Column(name = "patient_id", nullable = false)
     private UUID patientId;
 
+    @Column(name = "provider_id")
+    private Long providerId;
+
     @Column(name = "package_id", length = 80)
     private String packageId;
 
     @Column(name = "package_name", length = 200)
     private String packageName;
+
+    @Column(name = "price")
+    private Integer price;
 
     @Column(name = "collection_date", length = 20)
     private String collectionDate;
@@ -53,6 +59,9 @@ public class HealthLabHomeCollection extends BaseAuditEntity {
 
     @Column(name = "phlebotomist_name", length = 150)
     private String phlebotomistName;
+
+    @Column(name = "phlebotomist_phone", length = 50)
+    private String phlebotomistPhone;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)

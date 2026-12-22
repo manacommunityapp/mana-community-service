@@ -195,9 +195,11 @@ public class HealthDtos {
         private UUID bookingUuid;
         private UUID patientId;
         private String packageName;
+        private Integer price;
         private String collectionDate;
         private String collectionSlot;
         private String phlebotomistName;
+        private String phlebotomistPhone;
         private LabCollectionStatus status;
         private String reportUrl;
         private LocalDateTime bookedAt;

@@ -9,5 +9,6 @@ import java.util.UUID;
 
 public interface HealthLabHomeCollectionRepository extends JpaRepository<HealthLabHomeCollection, Long> {
     List<HealthLabHomeCollection> findByTenantIdAndResidentUserIdOrderByCreatedAtDesc(Long tenantId, Long residentUserId);
+    List<HealthLabHomeCollection> findByTenantIdAndProviderIdInOrderByCreatedAtDesc(Long tenantId, List<Long> providerIds);
     Optional<HealthLabHomeCollection> findByBookingUuid(UUID bookingUuid);
 }

@@ -13,5 +13,8 @@ import java.util.UUID;
 public interface HealthProviderRepository extends JpaRepository<HealthProvider, Long> {
     List<HealthProvider> findByTenantIdAndIsActiveTrue(Long tenantId);
     List<HealthProvider> findByTenantIdAndCategoryAndIsActiveTrue(Long tenantId, ProviderCategory category);
+    List<HealthProvider> findByTenantIdAndCategoryInAndIsActiveTrueOrderByIdDesc(Long tenantId, List<ProviderCategory> categories);
+    List<HealthProvider> findByTenantIdAndCategoryAndIsActiveTrueAndIsVerifiedTrue(Long tenantId, ProviderCategory category);
+    List<HealthProvider> findByTenantIdAndAppUserIdAndIsActiveTrue(Long tenantId, Long appUserId);
     Optional<HealthProvider> findByProviderUuid(UUID providerUuid);
 }

@@ -44,6 +44,9 @@ public class HealthDomainService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private HealthAppointmentRefund refunds;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HealthLabPackageRepository labPackageRepository;
+
     public HealthDomainService(
             HealthProviderRepository providerRepository,
             HealthDoctorRepository doctorRepository,
@@ -363,14 +366,52 @@ public class HealthDomainService {
 
     public LabHomeCollectionDto bookLabHomeCollection(Long tenantId, Long residentUserId,
                                                        LabHomeCollectionBookingRequest req) {
+        Long providerId = null;
+        Long partnerUserId = null;
+        String packageName = req.getPackageId();
+        Integer price = null;
+        if (labPackageRepository != null) {
+            HealthLabPackage pkg = parsePackageId(req.getPackageId())
+                    .flatMap(labPackageRepository::findById)
+                    .filter(p -> tenantId.equals(p.getTenantId()) && Boolean.TRUE.equals(p.getIsActive()))
+                    .orElseThrow(() -> new IllegalArgumentException("This lab package is not available in your society."));
+            HealthProvider provider = providerRepository.findById(pkg.getProviderId())
+                    .filter(p -> tenantId.equals(p.getTenantId())
+                            && p.getCategory() == ProviderCategory.DIAGNOSTIC_CENTER
+                            && Boolean.TRUE.equals(p.getIsActive())
+                            && Boolean.TRUE.equals(p.getIsVerified()))
+                    .orElseThrow(() -> new IllegalArgumentException("No verified lab partner is available for this package."));
+            providerId = provider.getId();
+            partnerUserId = provider.getAppUserId();
+            packageName = pkg.getName();
+            price = pkg.getPrice();
+        }
         HealthLabHomeCollection booking = HealthLabHomeCollection.builder()
                 .tenantId(tenantId).residentUserId(residentUserId)
+                .providerId(providerId).price(price)
                 .patientId(req.getPatientId()).packageId(req.getPackageId())
-                .packageName(req.getPackageId()).collectionDate(req.getCollectionDate())
+                .packageName(packageName).collectionDate(req.getCollectionDate())
                 .collectionSlot(req.getCollectionSlot()).address(req.getAddress())
                 .specialInstructions(req.getSpecialInstructions())
-                .build(); // no phlebotomist until a lab partner assigns one
-        return mapToLabCollectionDto(labHomeCollectionRepository.save(booking));
+                .build();
+        HealthLabHomeCollection saved = labHomeCollectionRepository.save(booking);
+        if (push != null && partnerUserId != null) {
+            push.send(partnerUserId, "partner", "New lab sample pickup",
+                    packageName + " · " + req.getCollectionDate(),
+                    Map.of("type", "HEALTH_LAB_BOOKING", "bookingId", saved.getBookingUuid().toString()));
+        }
+        return mapToLabCollectionDto(saved);
+    }
+
+    private static Optional<Long> parsePackageId(String packageId) {
+        if (packageId == null || packageId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Long.parseLong(packageId.trim()));
+        } catch (NumberFormatException ex) {
+            return Optional.empty();
+        }
     }
 
     @Transactional(readOnly = true)
@@ -383,8 +424,9 @@ public class HealthDomainService {
     private LabHomeCollectionDto mapToLabCollectionDto(HealthLabHomeCollection b) {
         return LabHomeCollectionDto.builder()
                 .id(b.getId()).bookingUuid(b.getBookingUuid()).patientId(b.getPatientId())
-                .packageName(b.getPackageName()).collectionDate(b.getCollectionDate())
-                .collectionSlot(b.getCollectionSlot()).phlebotomistName(b.getPhlebotomistName())
+                .packageName(b.getPackageName()).price(b.getPrice())
+                .collectionDate(b.getCollectionDate()).collectionSlot(b.getCollectionSlot())
+                .phlebotomistName(b.getPhlebotomistName()).phlebotomistPhone(b.getPhlebotomistPhone())
                 .status(b.getStatus()).reportUrl(b.getReportUrl()).bookedAt(b.getCreatedAt()).build();
     }
 
