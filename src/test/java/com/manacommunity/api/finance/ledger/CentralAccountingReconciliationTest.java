@@ -322,7 +322,7 @@ class CentralAccountingReconciliationTest {
         PaySocietyVendorBillDto payBillDto = new PaySocietyVendorBillDto();
         payBillDto.setAmount(new BigDecimal("2500.00"));
         payBillDto.setPaymentMethod("NEFT");
-        socSvc.payVendorBill(71L, payBillDto);
+        socSvc.payVendorBill(71L, payBillDto, 5L);
 
         when(fiRepo.findByIdAndCommunityId(81L, 5L)).thenReturn(Optional.of(FinanceInvoice.builder()
                 .id(81L).communityId(5L).code("INV/081").grandTotal(new BigDecimal("1500.00")).status("Sent").build()));

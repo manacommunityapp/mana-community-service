@@ -89,6 +89,12 @@ public class FinanceInvoice {
     @Column(name = "other_charges", precision = 14, scale = 2) private BigDecimal otherCharges;
     @Column(name = "grand_total", precision = 14, scale = 2) private BigDecimal grandTotal;
 
+    /** Received so far through "record payment"; the invoice is Paid only once this covers the total. */
+    @NotAudited
+    @Column(name = "paid_amount", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal paidAmount = BigDecimal.ZERO;
+
     @NotAudited
     @ElementCollection
     @CollectionTable(name = "finance_invoice_line", joinColumns = @JoinColumn(name = "invoice_id"))

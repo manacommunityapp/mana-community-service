@@ -47,7 +47,7 @@ public class SocietyFinanceController {
     public ResponseEntity<SocietyExpenseDto> createExpense(
             @Valid @RequestBody CreateSocietyExpenseDto dto,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireRecorder(principal);
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(service.createExpense(resolveCommunityId(principal, user), dto, user));
     }
@@ -57,7 +57,7 @@ public class SocietyFinanceController {
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireRecorder(principal);
         AppUser user = loggedInUserService.resolve(principal);
         String notes = body != null ? body.get("notes") : null;
         return ResponseEntity.ok(service.verifyExpense(
@@ -69,7 +69,7 @@ public class SocietyFinanceController {
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireApprover(principal);
         AppUser user = loggedInUserService.resolve(principal);
         String notes = body != null ? body.get("notes") : null;
         return ResponseEntity.ok(service.approveExpense(
@@ -81,7 +81,7 @@ public class SocietyFinanceController {
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireApprover(principal);
         AppUser user = loggedInUserService.resolve(principal);
         String utr = body != null ? body.get("utrReference") : null;
         String method = body != null ? body.get("paymentMethod") : null;
@@ -181,7 +181,7 @@ public class SocietyFinanceController {
     public ResponseEntity<SocietyVendorBillDto> createVendorBill(
             @Valid @RequestBody CreateSocietyVendorBillDto dto,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireRecorder(principal);
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(service.createVendorBill(resolveCommunityId(principal, user), dto, user));
     }
@@ -191,10 +191,10 @@ public class SocietyFinanceController {
             @PathVariable Long id,
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireApprover(principal);
         AppUser user = loggedInUserService.resolve(principal);
         String notes = body != null ? body.get("notes") : null;
-        return ResponseEntity.ok(service.approveVendorBill(id, notes, user));
+        return ResponseEntity.ok(service.approveVendorBill(id, notes, user, resolveCommunityId(principal, user)));
     }
 
     @PostMapping("/vendor-bills/{id}/pay")
@@ -202,8 +202,9 @@ public class SocietyFinanceController {
             @PathVariable Long id,
             @Valid @RequestBody PaySocietyVendorBillDto dto,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
-        return ResponseEntity.ok(service.payVendorBill(id, dto));
+        com.manacommunity.api.finance.service.FinanceRoles.requireApprover(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(service.payVendorBill(id, dto, resolveCommunityId(principal, user)));
     }
 
     // ── Invoice Payment Recording ─────────────────────────────────
@@ -212,7 +213,7 @@ public class SocietyFinanceController {
     public ResponseEntity<Map<String, Object>> recordInvoicePayment(
             @Valid @RequestBody RecordInvoicePaymentDto dto,
             @AuthenticationPrincipal UserPrincipal principal) {
-        permissionCheckService.requireAnyPermission(principal, VIEW_ADMIN);
+        com.manacommunity.api.finance.service.FinanceRoles.requireRecorder(principal);
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(service.recordInvoicePayment(resolveCommunityId(principal, user), dto));
     }
