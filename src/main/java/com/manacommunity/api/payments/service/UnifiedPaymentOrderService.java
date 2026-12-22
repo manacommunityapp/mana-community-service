@@ -435,8 +435,14 @@ public class UnifiedPaymentOrderService {
         stateMachine.assertTransition(order.getStatus(), next);
         order.setStatus(next);
         log.info("[PaymentOrder] {} id={} refundedTotal={}", next, orderId, totalRefunded);
-        return repository.save(order);
+        PaymentOrder saved = repository.save(order);
+        // Lets the appointment or booking this paid for show the money as returned.
+        eventPublisher.publishEvent(new PaymentOrderRefundedEvent(saved.getId(), next == PaymentOrderStatus.REFUNDED));
+        return saved;
     }
+
+    /** Raised when the money of a refund is back with the payer; handled in the same transaction. */
+    public record PaymentOrderRefundedEvent(Long orderId, boolean fullyRefunded) {}
 
     // ─── Ledger / receipt binding ────────────────────────────────────────────────
 

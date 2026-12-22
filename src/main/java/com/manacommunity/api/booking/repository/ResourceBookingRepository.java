@@ -158,4 +158,6 @@ public interface ResourceBookingRepository extends JpaRepository<ResourceBooking
             "AND b.updatedAt BETWEEN :from AND :to")
     long countCompletedPlatformBookings(@Param("from") java.time.LocalDateTime from,
                                         @Param("to") java.time.LocalDateTime to);
+
+    List<ResourceBooking> findByPaymentOrderId(Long paymentOrderId);
 }
