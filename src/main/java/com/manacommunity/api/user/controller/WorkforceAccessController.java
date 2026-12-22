@@ -4,6 +4,11 @@ import com.manacommunity.api.fresh.vendor.dto.VendorStaffDto;
 import com.manacommunity.api.fresh.vendor.model.VendorStaffRole;
 import com.manacommunity.api.fresh.vendor.service.FreshVendorStaffService;
 import com.manacommunity.api.health.repository.HealthDoctorRepository;
+import com.manacommunity.api.hrm.entity.HrEmployee;
+import com.manacommunity.api.hrm.entity.HrEmployeeRole;
+import com.manacommunity.api.hrm.enums.EmploymentStatus;
+import com.manacommunity.api.hrm.repository.HrEmployeeRepository;
+import com.manacommunity.api.hrm.repository.HrEmployeeRoleRepository;
 import com.manacommunity.api.homeservice.repository.HomeServiceWorkerRepository;
 import com.manacommunity.api.mobility.repository.MobilityDriverRepository;
 import com.manacommunity.api.user.dto.WorkforceAccessDto;
@@ -22,8 +27,12 @@ import java.util.Set;
 
 /**
  * Resolves the signed-in caller's operational workforce and clinical capabilities
- * across linked domain tables (drivers, technicians, Fresh vendor staff, and doctors)
- * without mutating core resident role assignments.
+ * across linked domain tables (drivers, technicians, Fresh vendor staff, doctors and
+ * HRM employees) without mutating core resident role assignments.
+ *
+ * <p>HRM capabilities: {@code HR_EMPLOYEE} for an active or on-notice employee record,
+ * and {@code HR_ADMIN}, {@code HR_MANAGER} or {@code HR_LINE_MANAGER} (HRM's MANAGER) for
+ * the HR roles those records hold. The HRM endpoints still check the organisation's roles.
  */
 @RestController
 @RequestMapping("/api/v1/workforce/access")
@@ -34,6 +43,8 @@ public class WorkforceAccessController {
     private final MobilityDriverRepository mobilityDriverRepository;
     private final HomeServiceWorkerRepository homeServiceWorkerRepository;
     private final HealthDoctorRepository healthDoctorRepository;
+    private final HrEmployeeRepository hrEmployeeRepository;
+    private final HrEmployeeRoleRepository hrEmployeeRoleRepository;
 
     @GetMapping("/me")
     @PreAuthorize("isAuthenticated()")
@@ -54,6 +65,8 @@ public class WorkforceAccessController {
         if (hasDriver) caps.add("FIELD_DRIVER");
         if (hasTechnician) caps.add("FIELD_TECHNICIAN");
         if (hasDoctor) caps.add("HEALTH_DOCTOR");
+
+        addHrCapabilities(userId, caps);
 
         for (VendorStaffDto m : memberships) {
             VendorStaffRole staffRole = m.getVendorRole();
@@ -79,5 +92,24 @@ public class WorkforceAccessController {
                 .freshVendorMemberships(memberships)
                 .derivedCapabilities(List.copyOf(caps))
                 .build());
+    }
+
+    private void addHrCapabilities(Long userId, Set<String> caps) {
+        List<Long> employeeIds = hrEmployeeRepository.findByManaUserId(userId).stream()
+                .filter(e -> e.getEmploymentStatus() == EmploymentStatus.ACTIVE
+                        || e.getEmploymentStatus() == EmploymentStatus.ON_NOTICE)
+                .map(HrEmployee::getId)
+                .toList();
+        if (employeeIds.isEmpty()) return;
+        caps.add("HR_EMPLOYEE");
+        for (HrEmployeeRole role : hrEmployeeRoleRepository.findByEmployeeIdInAndIsActiveTrue(employeeIds)) {
+            if (role.getRole() == null) continue;
+            switch (role.getRole()) {
+                case HR_ADMIN -> caps.add("HR_ADMIN");
+                case HR_MANAGER -> caps.add("HR_MANAGER");
+                case MANAGER -> caps.add("HR_LINE_MANAGER");
+                case EMPLOYEE -> { /* covered by HR_EMPLOYEE */ }
+            }
+        }
     }
 }
