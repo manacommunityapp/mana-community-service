@@ -75,9 +75,6 @@ class EventServiceTest {
     @Mock NotificationRepository notificationRepo;
     @Mock AppUserRepository appUserRepo;
     @Mock com.fasterxml.jackson.databind.ObjectMapper objectMapper;
-    // EventService gained this dependency when paid event registration started
-    // requiring a confirmed PaymentOrder instead of trusting the client.
-    @Mock com.manacommunity.api.payments.repository.PaymentOrderRepository paymentOrderRepo;
 
     private EventService eventService;
 
@@ -94,8 +91,7 @@ class EventServiceTest {
                 activityRegRepo, programRepo, galleryRepo, invoiceRepo, mediaRepo,
                 mediaUrlService, bookingRegRepo, notificationRepo, poojaSevaRepo,
                 culturalEventRepo, competitionRepo, lunchDinnerRepo, familyMemberRepo,
-                ticketCategoryRepo, eventContactRepo, poojaUserRegRepo, appUserRepo, objectMapper,
-                paymentOrderRepo
+                ticketCategoryRepo, eventContactRepo, poojaUserRegRepo, appUserRepo, objectMapper
         );
         community = TestDataBuilder.community(1L, "INVITE123");
         adminUser = TestDataBuilder.adminUser();
@@ -484,6 +480,20 @@ class EventServiceTest {
 
             assertThat(response).isNotNull();
             verify(bookingRegRepo).save(any(EventBookingRegistration.class));
+        }
+
+        @Test
+        @DisplayName("direct paid registration requires a reservation-scoped payment")
+        void register_paidEventRequiresReservation() {
+            event.setPriceType(EventCommunity.PriceType.PAID);
+            event.setPrice(100.0);
+            when(eventRepo.findById(100L)).thenReturn(Optional.of(event));
+
+            assertThatThrownBy(() -> eventService.register(100L, memberUser))
+                    .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                            error -> assertThat(error.getStatusCode())
+                                    .isEqualTo(org.springframework.http.HttpStatus.PAYMENT_REQUIRED));
+            verify(bookingRegRepo, never()).save(any(EventBookingRegistration.class));
         }
 
         @Test
