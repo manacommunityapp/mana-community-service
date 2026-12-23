@@ -172,7 +172,8 @@ class P0AuthzAndIsolationTest {
 
     @Test
     void clubhousePosService_rejectsExpiredOfflineTotpQr() {
-        ClubhousePosService service = new ClubhousePosService(accountRepo, challengeRepo, posOrderRepo, batchRepo);
+        ClubhousePosService service = new ClubhousePosService(accountRepo, challengeRepo, posOrderRepo, batchRepo,
+                mock(com.manacommunity.api.resident.repository.CommunityFlatRepository.class));
         FlatTabAccountEntity account = new FlatTabAccountEntity();
         account.setAccountId(UUID.randomUUID());
         account.setSocietyId(10L);
