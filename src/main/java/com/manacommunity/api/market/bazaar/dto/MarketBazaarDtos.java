@@ -64,7 +64,7 @@ public final class MarketBazaarDtos {
             String vendorName, String businessName, String category, String phone, String products,
             List<String> complianceDocuments, String status, LocalDateTime requestedAt,
             BigDecimal amountDue, String currency, Long bookingId, String paymentOrderId,
-            String rejectionReason
+            String rejectionReason, java.time.LocalDate eventDate
     ) {}
 
     public record EventAnalyticsResponse(

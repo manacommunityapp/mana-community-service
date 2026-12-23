@@ -356,7 +356,7 @@ public class MarketBazaarService {
                 readJson(application.getComplianceDocuments()), application.getStatus(), application.getRequestedAt(),
                 booking == null ? null : booking.getAmount(), booking == null ? "INR" : booking.getCurrency(),
                 booking == null ? null : booking.getId(), booking == null ? null : booking.getPaymentOrderId(),
-                application.getRejectionReason());
+                application.getRejectionReason(), application.getEvent().getEvent().getStartDate());
     }
     private CommunityMarketEvent requireEvent(Long id, Long communityId) {
         return eventRepository.findScoped(id, communityId)
