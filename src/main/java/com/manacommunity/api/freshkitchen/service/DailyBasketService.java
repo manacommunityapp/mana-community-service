@@ -605,6 +605,14 @@ public class DailyBasketService {
                 .filter(o -> !"PAID".equalsIgnoreCase(o.getPaymentStatus()))
                 .toList();
         for (CommerceOrder order : unpaid) {
+            // The kitchen held capacity for this basket at 10 PM; it will not be made.
+            if (order.getItems() != null) {
+                for (CommerceOrderItem item : order.getItems()) {
+                    if (item.getProductId() != null && item.getQuantity() != null && item.getQuantity() > 0) {
+                        capacityService.releaseAnyCapacity(item.getProductId(), order.getEstimatedDeliveryDate(), item.getQuantity());
+                    }
+                }
+            }
             order.setStatus(CommerceOrderStatus.CANCELLED);
             commerceOrderRepository.save(order);
             notificationService.notifyDailyBasketNotDelivered(order);

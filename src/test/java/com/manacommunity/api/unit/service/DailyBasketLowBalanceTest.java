@@ -133,7 +133,9 @@ class DailyBasketLowBalanceTest {
                 .status(CommerceOrderStatus.PENDING).paymentStatus("PENDING_PAYMENT")
                 .handoverOtp("481923").qrToken("TKN-DB-1-X")
                 .estimatedDeliveryDate(date).totalAmount(new BigDecimal("120.00"))
-                .items(new ArrayList<>()).build();
+                .items(new ArrayList<>(List.of(com.manacommunity.api.commerce.core.model.CommerceOrderItem.builder()
+                        .productId("BATTER-1KG").quantity(2).unitPrice(new BigDecimal("60.00")).build())))
+                .build();
     }
 
     @Test
@@ -149,6 +151,7 @@ class DailyBasketLowBalanceTest {
         assertEquals(CommerceOrderStatus.CANCELLED, unpaid.getStatus());
         verify(notificationService, never()).notifyMorningOutForDeliveryWithPin(any());
         verify(notificationService).notifyDailyBasketNotDelivered(unpaid);
+        verify(capacityService).releaseAnyCapacity("BATTER-1KG", today, 2); // the kitchen gets the slot back
     }
 
     @Test
