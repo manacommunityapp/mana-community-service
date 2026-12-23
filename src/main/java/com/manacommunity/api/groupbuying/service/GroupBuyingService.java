@@ -15,6 +15,8 @@ import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +33,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class GroupBuyingService {
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     private final GroupDealRepository dealRepository;
     private final GroupBuyOrderRepository orderRepository;
@@ -862,7 +867,9 @@ public class GroupBuyingService {
             demand.setVendorOffers(new ArrayList<>());
         }
         demand.getVendorOffers().add(offer);
-        demandRepository.save(demand);
+        // Return the identity of this offer, not an unassigned transient child.
+        entityManager.persist(offer);
+        entityManager.flush();
 
         return mapToVendorOfferDto(offer);
     }
