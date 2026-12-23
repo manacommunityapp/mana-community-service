@@ -43,12 +43,12 @@ class GroupBuyingReadTransactionTest {
             assertTrue(TransactionSynchronizationManager.isCurrentTransactionReadOnly());
             return List.of();
         });
-        assertEquals(List.of(), proxy().getDemandBoard(1L));
+        assertEquals(List.of(), proxy().getDemandBoard(1L, 101L));
     }
 
     @Test
     void explicitDemandWriteOverridesReadOnlyDefault() {
-        when(demands.save(any(CommunityDemand.class))).thenAnswer(invocation -> {
+        when(demands.saveAndFlush(any(CommunityDemand.class))).thenAnswer(invocation -> {
             assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
             assertFalse(TransactionSynchronizationManager.isCurrentTransactionReadOnly(), "Demand writes must retain writable transactions");
             return invocation.getArgument(0);

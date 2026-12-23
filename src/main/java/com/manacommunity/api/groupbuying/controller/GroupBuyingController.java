@@ -213,7 +213,7 @@ public class GroupBuyingController {
     @GetMapping("/demand")
     public ResponseEntity<List<DemandResponse>> getDemandBoard(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(groupBuyingService.getDemandBoard(user.getCommunity().getId()));
+        return ResponseEntity.ok(groupBuyingService.getDemandBoard(user.getCommunity().getId(), user.getId()));
     }
 
     @PostMapping("/demand")
@@ -225,7 +225,7 @@ public class GroupBuyingController {
     }
 
     @PostMapping("/demand/{id}/upvote")
-    public ResponseEntity<Void> upvoteDemand(@PathVariable Long id,
+    public ResponseEntity<Void> upvoteDemand(@PathVariable("id") Long id,
                                               @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         groupBuyingService.upvoteDemand(id, user);

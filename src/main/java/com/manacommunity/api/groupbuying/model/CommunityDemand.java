@@ -51,6 +51,10 @@ public class CommunityDemand extends BaseAuditEntity {
     @Builder.Default
     private Integer upvotesCount = 1;
 
+    @Column(name = "legacy_upvotes_count", nullable = false)
+    @Builder.Default
+    private Integer legacyUpvotesCount = 0;
+
     @Column(name = "target_upvotes")
     @Builder.Default
     private Integer targetUpvotes = 25;

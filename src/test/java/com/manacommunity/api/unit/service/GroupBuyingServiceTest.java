@@ -234,7 +234,7 @@ class GroupBuyingServiceTest {
                 .createdByUser(testUser)
                 .build();
 
-        when(demandRepository.save(any(CommunityDemand.class))).thenReturn(demand);
+        when(demandRepository.saveAndFlush(any(CommunityDemand.class))).thenReturn(demand);
 
         CreateDemandRequest request = new CreateDemandRequest();
         request.setTitle("Organic Ghee 1L");

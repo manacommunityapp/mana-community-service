@@ -20,6 +20,7 @@ public class DemandResponse {
     private Integer upvotes;
     private Integer targetUpvotes;
     private Boolean hasUpvoted;
+    private Integer legacyUpvotes;
     private BigDecimal preferredPriceMin;
     private BigDecimal preferredPriceMax;
     private String preferredBrand;

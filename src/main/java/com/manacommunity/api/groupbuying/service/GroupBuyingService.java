@@ -738,13 +738,23 @@ public class GroupBuyingService {
                 .stream().map(this::mapToOrderResponse).collect(Collectors.toList());
     }
 
-    public List<DemandResponse> getDemandBoard(Long communityId) {
-        return demandRepository.findByCommunityIdOrderByUpvotesCountDesc(communityId)
-                .stream().map(this::mapToDemandResponse).collect(Collectors.toList());
+    public List<DemandResponse> getDemandBoard(Long communityId, Long userId) {
+        if (communityId == null || userId == null) {
+            throw new org.springframework.security.access.AccessDeniedException("An authenticated community member is required.");
+        }
+        List<CommunityDemand> demands = demandRepository.findByCommunityIdOrderByUpvotesCountDesc(communityId);
+        if (demands.isEmpty()) return Collections.emptyList();
+        Set<Long> votedIds = new HashSet<>(demandRepository.findVotedDemandIds(communityId, userId));
+        return demands.stream().map(demand -> mapToDemandResponse(demand, votedIds.contains(demand.getId())))
+                .collect(Collectors.toList());
     }
 
     @Transactional
     public DemandResponse createDemand(Long communityId, AppUser user, CreateDemandRequest request) {
+        if (user == null || user.getId() == null || communityId == null || user.getCommunity() == null
+                || !Objects.equals(communityId, user.getCommunity().getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("An authenticated community member is required.");
+        }
         CommunityDemand demand = CommunityDemand.builder()
                 .community(user.getCommunity())
                 .createdByUser(user)
@@ -758,19 +768,22 @@ public class GroupBuyingService {
                 .targetUpvotes(20)
                 .build();
 
-        demandRepository.save(demand);
-        return mapToDemandResponse(demand);
+        demand = demandRepository.saveAndFlush(demand);
+        // The initial interest belongs to the creator and must not be counted twice.
+        demandRepository.insertVote(demand.getId(), user.getId());
+        return mapToDemandResponse(demand, true);
     }
 
     @Transactional
     public void upvoteDemand(Long id, AppUser user) {
-        CommunityDemand demand = demandRepository.findById(id)
+        CommunityDemand demand = demandRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("Demand not found: " + id));
-        if (user == null || user.getCommunity() == null || demand.getCommunity() == null
+        if (user == null || user.getId() == null || user.getCommunity() == null || demand.getCommunity() == null
                 || !Objects.equals(user.getCommunity().getId(), demand.getCommunity().getId())) {
             throw new org.springframework.security.access.AccessDeniedException("Demand is outside the current community.");
         }
         if (demand.getStatus() != DemandStatus.OPEN) throw new IllegalStateException("Only open demands can be upvoted.");
+        if (demandRepository.insertVote(id, user.getId()) == 0) return;
         demand.setUpvotesCount(demand.getUpvotesCount() + 1);
         demand.setInterestedResidents(demand.getInterestedResidents() + 1);
         demandRepository.save(demand);
@@ -882,7 +895,7 @@ public class GroupBuyingService {
 
     @Transactional
     public GroupDealResponse acceptVendorOffer(Long demandId, Long offerId, AppUser user) {
-        CommunityDemand demand = demandRepository.findById(demandId)
+        CommunityDemand demand = demandRepository.findByIdForUpdate(demandId)
                 .orElseThrow(() -> new IllegalArgumentException("Demand not found: " + demandId));
         if (demand.getCreatedByUser() == null || !Objects.equals(demand.getCreatedByUser().getId(), user.getId())) {
             throw new org.springframework.security.access.AccessDeniedException("Only the resident who created this demand can accept an offer.");
@@ -1229,7 +1242,7 @@ public class GroupBuyingService {
                 .build();
     }
 
-    private DemandResponse mapToDemandResponse(CommunityDemand demand) {
+    private DemandResponse mapToDemandResponse(CommunityDemand demand, boolean hasUpvoted) {
         List<VendorOfferDto> offers = demand.getVendorOffers() != null
                 ? demand.getVendorOffers().stream().map(this::mapToVendorOfferDto).collect(Collectors.toList())
                 : Collections.emptyList();
@@ -1243,7 +1256,8 @@ public class GroupBuyingService {
                 .expectedQty(demand.getExpectedQty())
                 .upvotes(demand.getUpvotesCount())
                 .targetUpvotes(demand.getTargetUpvotes())
-                .hasUpvoted(false)
+                .hasUpvoted(hasUpvoted)
+                .legacyUpvotes(demand.getLegacyUpvotesCount())
                 .preferredPriceMin(demand.getPreferredPriceMin())
                 .preferredPriceMax(demand.getPreferredPriceMax())
                 .preferredBrand(demand.getPreferredBrand())
