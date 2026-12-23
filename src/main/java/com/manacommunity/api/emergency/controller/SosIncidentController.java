@@ -96,8 +96,9 @@ public class SosIncidentController {
         return ResponseEntity.ok(sosService.recordGuardArrival(user, id, notes));
     }
 
+    /** Security staff, or the resident who raised it (resolved / false alarm only; checked in the service). */
     @PostMapping("/sos/{id}/resolve")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<SosIncidentResponse> resolveSos(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,

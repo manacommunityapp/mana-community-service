@@ -29,6 +29,7 @@ public class HomeServicesController {
     private final StaffJobPostService jobPostService;
     private final LoggedInUserService loggedInUserService;
     private final com.manacommunity.api.homeservices.service.StaffGateOtpService staffGateOtpService;
+    private final com.manacommunity.api.homeservices.service.StaffMonthlyAttendanceService monthlyAttendance;
 
     // ── Staff ───────────────────────────────────────────────────────
 
@@ -91,6 +92,15 @@ public class HomeServicesController {
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         if (communityId == null) return ResponseEntity.ok(List.of());
         return ResponseEntity.ok(attendanceService.getAttendance(communityId, date));
+    }
+
+    @GetMapping("/attendance/monthly/{staffId}")
+    public ResponseEntity<com.manacommunity.api.homeservices.service.StaffMonthlyAttendanceService.Month> monthlyAttendance(
+            @PathVariable Long staffId, @RequestParam int year, @RequestParam int month,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(monthlyAttendance.month(communityId, staffId, year, month));
     }
 
     @GetMapping("/attendance/summary")

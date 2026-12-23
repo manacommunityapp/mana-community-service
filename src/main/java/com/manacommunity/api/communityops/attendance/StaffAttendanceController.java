@@ -31,20 +31,34 @@ public class StaffAttendanceController {
                 service.getReport(ErpTenantGuard.requireCommunityId(principal), today, today)));
     }
 
+    /** Shown on the staff clock-in screen: whether I am clocked in now, since when, and minutes worked today. */
+    public record MyShiftStatus(boolean clockedIn, java.time.Instant clockedInSince, long totalMinutesToday) {}
+
+    @GetMapping("/status")
+    public ResponseEntity<MyShiftStatus> myStatus(@AuthenticationPrincipal UserPrincipal principal) {
+        Long me = ErpTenantGuard.requireUserId(principal);
+        return ResponseEntity.ok(service.myShiftToday(ErpTenantGuard.requireCommunityId(principal), me).map(s -> {
+            boolean in = s.getActualStart() != null && s.getActualEnd() == null;
+            java.time.Instant end = s.getActualEnd() != null ? s.getActualEnd() : java.time.Instant.now();
+            long minutes = s.getActualStart() == null ? 0 : Math.max(0, java.time.Duration.between(s.getActualStart(), end).toMinutes());
+            return new MyShiftStatus(in, in ? s.getActualStart() : null, minutes);
+        }).orElse(new MyShiftStatus(false, null, 0)));
+    }
+
     @PostMapping("/clock-in")
-    public ResponseEntity<StaffShift> clockIn(@RequestBody ClockRequest req,
+    public ResponseEntity<StaffShift> clockIn(@RequestBody(required = false) ClockRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long callerId = ErpTenantGuard.requireUserId(principal);
-        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req.staffUserId() != null)
+        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req != null && req.staffUserId() != null)
                 ? req.staffUserId() : callerId;
         return ResponseEntity.ok(service.clockIn(ErpTenantGuard.requireCommunityId(principal), targetStaffId, callerId));
     }
 
     @PostMapping("/clock-out")
-    public ResponseEntity<StaffShift> clockOut(@RequestBody ClockRequest req,
+    public ResponseEntity<StaffShift> clockOut(@RequestBody(required = false) ClockRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long callerId = ErpTenantGuard.requireUserId(principal);
-        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req.staffUserId() != null)
+        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req != null && req.staffUserId() != null)
                 ? req.staffUserId() : callerId;
         return ResponseEntity.ok(service.clockOut(ErpTenantGuard.requireCommunityId(principal), targetStaffId));
     }
@@ -79,7 +93,7 @@ public class StaffAttendanceController {
     public ResponseEntity<StaffLeaveRequest> applyLeave(@RequestBody LeaveRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long callerId = ErpTenantGuard.requireUserId(principal);
-        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req.staffUserId() != null)
+        Long targetStaffId = (ErpTenantGuard.isCommunityStaff(principal) && req != null && req.staffUserId() != null)
                 ? req.staffUserId() : callerId;
         return ResponseEntity.status(201).body(service.createLeaveRequest(ErpTenantGuard.requireCommunityId(principal),
             targetStaffId, req.leaveType(), req.fromDate(), req.toDate(), req.reason()));

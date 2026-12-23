@@ -39,6 +39,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class MarketBazaarService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MarketBazaarService.class);
     private static final List<String> ACTIVE_APPLICATIONS = List.of("SUBMITTED", "UNDER_REVIEW", "APPROVED", "PAYMENT_PENDING", "CONFIRMED");
     private final MarketEventRepository eventRepository;
     private final EventCommunityRepository communityEventRepository;
@@ -294,6 +295,29 @@ public class MarketBazaarService {
             booking.getApplication().setStatus("EXPIRED");
             booking.getStall().setStatus("AVAILABLE");
         }
+    }
+
+    /**
+     * Pays back stall payments that arrived too late (after the hold expired) or for the wrong amount.
+     * Such bookings are left REFUND_PENDING; one is refunded only while its Cashfree order is still PAID,
+     * so a refund is never sent twice. Returns how many refunds were started.
+     */
+    public int refundLatePayments() {
+        CashfreePaymentService payments = cashfreePaymentService.getIfAvailable();
+        if (payments == null) return 0;
+        int started = 0;
+        for (MarketBooking booking : bookingRepository.findTop50ByStatusOrderByUpdatedAtAsc("REFUND_PENDING")) {
+            if (booking.getPaymentOrderId() == null) continue;
+            CashfreeOrder order = cashfreeRepository.findByManaOrderId(booking.getPaymentOrderId()).orElse(null);
+            if (order == null || !"PAID".equals(order.getStatus())) continue;
+            try {
+                payments.initiateRefund(order.getManaOrderId(), order.getAmount(), "Market stall payment not used");
+                started++;
+            } catch (Exception e) {
+                log.warn("Refund for market booking {} could not start yet: {}", booking.getId(), e.getMessage());
+            }
+        }
+        return started;
     }
 
     @Transactional

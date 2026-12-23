@@ -207,8 +207,22 @@ public class SosIncidentService {
         SosIncident incident = incidentRepository.findById(incidentId)
                 .orElseThrow(() -> new ResourceNotFoundException("SosIncident", incidentId));
         requireSameSociety(resolver, incident);
+        boolean staff = java.util.stream.Stream.of("ADMIN", "SUPER_ADMIN", "COMMUNITY_ADMIN", "ESTATE_MANAGER", "FACILITY_MANAGER",
+                "FACILITY_ADMIN", "GUARD", "SECURITY", "STAFF").anyMatch(resolver::hasRole);
+        boolean raisedIt = incident.getResident() != null && incident.getResident().getId().equals(resolver.getId());
+        if (!staff && !raisedIt) {
+            throw new org.springframework.security.access.AccessDeniedException("Only security staff or the person who raised this SOS can close it.");
+        }
+        IncidentStatus target = request.status() != null ? request.status() : IncidentStatus.RESOLVED;
+        if (!staff) {
+            // The resident who raised it can say they are safe or that it was a mistake, but cannot lift a gate lockdown.
+            if (target != IncidentStatus.RESOLVED && target != IncidentStatus.FALSE_ALARM) {
+                throw new IllegalArgumentException("You can mark your SOS resolved or a false alarm.");
+            }
+            request = new SosResolveRequest(target, request.resolutionNotes(), false);
+        }
 
-        incident.setStatus(request.status() != null ? request.status() : IncidentStatus.RESOLVED);
+        incident.setStatus(target);
         incident.setResolvedAt(LocalDateTime.now());
         incident.setResolutionNotes(request.resolutionNotes());
         incident.setResolvedBy(resolver);

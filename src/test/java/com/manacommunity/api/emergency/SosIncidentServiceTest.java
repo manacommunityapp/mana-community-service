@@ -71,6 +71,8 @@ public class SosIncidentServiceTest {
         guard.setId(88L);
         guard.setFullName("Guard Vikram");
         guard.setCommunity(community);
+        guard = org.mockito.Mockito.spy(guard);
+        org.mockito.Mockito.doReturn(true).when(guard).hasRole("GUARD");
 
         when(incidentRepository.save(any(SosIncident.class))).thenAnswer(inv -> {
             SosIncident i = inv.getArgument(0);
@@ -178,5 +180,30 @@ public class SosIncidentServiceTest {
         assertThat(res.status()).isEqualTo("RESOLVED");
         assertThat(res.lockdownInitiated()).isFalse();
         verify(lockdownLogRepository).save(argThat(log -> log.getDirective() == GateLockdownLog.LockdownDirective.NORMAL_RESTORE));
+    }
+
+    @Test
+    @DisplayName("The resident who raised an SOS can close it, but cannot lift a gate lockdown; other residents cannot")
+    void residentClosesOwnSos() {
+        SosIncident incident = SosIncident.builder()
+                .id(502L).community(community).resident(resident).status(IncidentStatus.TRIGGERED)
+                .lockdownInitiated(true).triggeredAt(LocalDateTime.now().minusMinutes(2)).build();
+        when(incidentRepository.findById(502L)).thenReturn(Optional.of(incident));
+
+        AppUser neighbour = new AppUser();
+        neighbour.setId(11L);
+        neighbour.setCommunity(community);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> sosService.resolveSos(neighbour, 502L,
+                new SosResolveRequest(IncidentStatus.RESOLVED, null, true)))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> sosService.resolveSos(resident, 502L,
+                new SosResolveRequest(IncidentStatus.DISPATCHED, null, false)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        SosIncidentResponse res = sosService.resolveSos(resident, 502L, new SosResolveRequest(IncidentStatus.FALSE_ALARM, "Pressed by mistake", true));
+        assertThat(res.status()).isEqualTo("FALSE_ALARM");
+        assertThat(res.lockdownInitiated()).isTrue();
+        verify(lockdownLogRepository, never()).save(any());
     }
 }
