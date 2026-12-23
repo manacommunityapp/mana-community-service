@@ -3,6 +3,7 @@
 -- The seeded PT slabs and income-tax slabs are the published rates as understood in Dec 2026.
 -- They MUST be reviewed by a chartered accountant before payroll is run on them. They are data:
 -- correct a rate with a later migration or an admin update, never in code.
+-- Safe to run twice: rates already present are kept, including corrected ones.
 ALTER TABLE hr_organizations
     ADD COLUMN IF NOT EXISTS payroll_state_code VARCHAR(5),
     ADD COLUMN IF NOT EXISTS pf_restrict_to_wage_ceiling BOOLEAN NOT NULL DEFAULT TRUE;
@@ -83,8 +84,9 @@ CREATE TABLE IF NOT EXISTS hr_tax_declarations (
 -- Professional tax slabs (monthly gross, both ends inclusive). Rows with NULL gender apply to
 -- everyone without a gender-specific row. Tamil Nadu (half-yearly PT) is not supported yet.
 -- ---------------------------------------------------------------------------------------------
-INSERT INTO hr_professional_tax_slabs (state_code, gender, min_monthly_gross, max_monthly_gross, monthly_tax, february_tax, effective_from) VALUES
- ('TG', NULL,     0.00, 15000.00,   0.00, NULL, DATE '2025-04-01'),
+INSERT INTO hr_professional_tax_slabs (state_code, gender, min_monthly_gross, max_monthly_gross, monthly_tax, february_tax, effective_from)
+SELECT s.* FROM (VALUES
+ ('TG', NULL::text, 0.00, 15000.00, 0.00, NULL::numeric, DATE '2025-04-01'),
  ('TG', NULL, 15000.01, 20000.00, 150.00, NULL, DATE '2025-04-01'),
  ('TG', NULL, 20000.01,     NULL, 200.00, NULL, DATE '2025-04-01'),
  ('AP', NULL,     0.00, 15000.00,   0.00, NULL, DATE '2025-04-01'),
@@ -103,7 +105,9 @@ INSERT INTO hr_professional_tax_slabs (state_code, gender, min_monthly_gross, ma
  ('WB', NULL, 25000.01, 40000.00, 150.00, NULL, DATE '2025-04-01'),
  ('WB', NULL, 40000.01,     NULL, 200.00, NULL, DATE '2025-04-01'),
  ('GJ', NULL,     0.00, 11999.99,   0.00, NULL, DATE '2025-04-01'),
- ('GJ', NULL, 12000.00,     NULL, 200.00, NULL, DATE '2025-04-01');
+ ('GJ', NULL, 12000.00,     NULL, 200.00, NULL, DATE '2025-04-01'))
+ AS s(state_code, gender, min_monthly_gross, max_monthly_gross, monthly_tax, february_tax, effective_from)
+WHERE NOT EXISTS (SELECT 1 FROM hr_professional_tax_slabs t WHERE t.state_code = s.state_code);
 
 -- ---------------------------------------------------------------------------------------------
 -- Income-tax slabs and rules for salaried individuals below 60. Surcharge (income above
@@ -119,7 +123,8 @@ CROSS JOIN (VALUES
   (1200000.00, 1600000.00, 0.1500),
   (1600000.00, 2000000.00, 0.2000),
   (2000000.00, 2400000.00, 0.2500),
-  (2400000.00,       NULL, 0.3000)) AS s(lower_limit, upper_limit, rate);
+  (2400000.00,       NULL, 0.3000)) AS s(lower_limit, upper_limit, rate)
+WHERE NOT EXISTS (SELECT 1 FROM hr_income_tax_slabs t WHERE t.financial_year = fy AND t.regime = 'NEW');
 
 INSERT INTO hr_income_tax_slabs (financial_year, regime, lower_limit, upper_limit, rate)
 SELECT fy, 'OLD', lower_limit, upper_limit, rate FROM (VALUES ('2025-26'), ('2026-27')) AS y(fy)
@@ -127,11 +132,13 @@ CROSS JOIN (VALUES
   (      0.00,  250000.00, 0.0000),
   ( 250000.00,  500000.00, 0.0500),
   ( 500000.00, 1000000.00, 0.2000),
-  (1000000.00,       NULL, 0.3000)) AS s(lower_limit, upper_limit, rate);
+  (1000000.00,       NULL, 0.3000)) AS s(lower_limit, upper_limit, rate)
+WHERE NOT EXISTS (SELECT 1 FROM hr_income_tax_slabs t WHERE t.financial_year = fy AND t.regime = 'OLD');
 
 INSERT INTO hr_income_tax_rules (financial_year, regime, standard_deduction, rebate_income_limit, rebate_max,
                                  rebate_marginal_relief, cess_rate, max_80c, max_home_loan_interest) VALUES
  ('2025-26', 'NEW', 75000.00, 1200000.00, 60000.00, TRUE,  0.0400, NULL, NULL),
  ('2026-27', 'NEW', 75000.00, 1200000.00, 60000.00, TRUE,  0.0400, NULL, NULL),
  ('2025-26', 'OLD', 50000.00,  500000.00, 12500.00, FALSE, 0.0400, 150000.00, 200000.00),
- ('2026-27', 'OLD', 50000.00,  500000.00, 12500.00, FALSE, 0.0400, 150000.00, 200000.00);
+ ('2026-27', 'OLD', 50000.00,  500000.00, 12500.00, FALSE, 0.0400, 150000.00, 200000.00)
+ON CONFLICT (financial_year, regime) DO NOTHING;
