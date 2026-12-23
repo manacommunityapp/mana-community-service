@@ -18,4 +18,15 @@ public interface HrEmployeeShiftRepository extends JpaRepository<HrEmployeeShift
     Optional<HrEmployeeShift> findByEmployeeIdAndShiftDate(Long employeeId, LocalDate shiftDate);
 
     boolean existsByEmployeeIdAndShiftDate(Long employeeId, LocalDate shiftDate);
+
+    /** Today's assignments nobody has been reminded about yet (candidates for a missed check-in alert). */
+    List<HrEmployeeShift> findByShiftDateAndMissedCheckInAlertedAtIsNull(LocalDate shiftDate);
+
+    /** Claims the missed check-in alert for one assignment; 1 for the caller that wins, 0 otherwise. */
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @org.springframework.data.jpa.repository.Query("UPDATE HrEmployeeShift s SET s.missedCheckInAlertedAt = :at "
+            + "WHERE s.id = :id AND s.missedCheckInAlertedAt IS NULL")
+    int claimMissedCheckInAlert(@org.springframework.data.repository.query.Param("id") Long id,
+                                @org.springframework.data.repository.query.Param("at") java.time.LocalDateTime at);
 }

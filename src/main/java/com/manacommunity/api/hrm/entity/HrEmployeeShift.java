@@ -41,6 +41,10 @@ public class HrEmployeeShift {
     @Builder.Default
     private ShiftAssignmentStatus status = ShiftAssignmentStatus.ASSIGNED;
 
+    /** When the employee was told they had not checked in for this shift; set once. */
+    @Column(name = "missed_check_in_alerted_at")
+    private LocalDateTime missedCheckInAlertedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
