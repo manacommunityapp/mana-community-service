@@ -47,6 +47,11 @@ public class HrEmployeeDocument {
     @Builder.Default
     private Boolean isVerified = false;
 
+    /** Last expiry reminder sent: 0 none, 1 at 30 days, 2 at 7 days, 3 on expiry. */
+    @Column(name = "expiry_reminder_stage", nullable = false)
+    @Builder.Default
+    private Integer expiryReminderStage = 0;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

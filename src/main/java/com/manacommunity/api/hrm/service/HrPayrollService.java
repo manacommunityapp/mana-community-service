@@ -40,6 +40,8 @@ public class HrPayrollService {
     private final HrIncomeTaxRuleRepository taxRuleRepository;
     private final HrTaxDeclarationRepository taxDeclarationRepository;
     private final IndianPayrollCalculator.Rates rates;
+    @Autowired(required = false)
+    private HrNotifier notifier;
 
     public HrPayrollService(
             HrPayrollRunRepository payrollRunRepository,
@@ -458,10 +460,15 @@ public class HrPayrollService {
         if (!run.getOrganizationId().equals(orgId)) throw new AccessDeniedException("Access denied");
         if (!"APPROVED".equals(run.getStatus())) throw new IllegalStateException("Run must be APPROVED before publishing");
         LocalDateTime now = LocalDateTime.now();
+        String period = HrNotices.period(run.getPayrollMonth(), run.getPayrollYear());
         for (HrPayslip ps : payslipRepository.findByPayrollRunId(runId)) {
             ps.setIsPublished(true);
             ps.setPublishedAt(now);
             payslipRepository.save(ps);
+            if (notifier != null) {
+                notifier.notify(ps.getEmployee(), HrNotifier.Kind.HR_PAYSLIP, "Payslip for " + period,
+                        "Your payslip for " + period + " is ready. Net pay " + HrNotices.rupees(ps.getNetSalary()) + ".", ps.getId());
+            }
         }
         if (expenseClaimRepository != null) {
             for (HrExpenseClaim claim : expenseClaimRepository.findByReimbursedInPayrollId(runId)) {

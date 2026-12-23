@@ -18,6 +18,8 @@ public class HrShiftService {
 
     private final HrShiftRepository shiftRepository;
     private final HrEmployeeShiftRepository employeeShiftRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HrNotifier notifier;
     private final HrEmployeeRepository employeeRepository;
 
     @Transactional
@@ -59,7 +61,11 @@ public class HrShiftService {
                 .shift(shift)
                 .shiftDate(request.getShiftDate())
                 .build();
-        return employeeShiftRepository.save(assignment);
+        HrEmployeeShift saved = employeeShiftRepository.save(assignment);
+        if (notifier != null) {
+            notifier.notify(employee, HrNotifier.Kind.HR_SHIFT_ASSIGNED, "New shift", HrNotices.shiftSummary(saved) + ".", saved.getId());
+        }
+        return saved;
     }
 
     @Transactional(readOnly = true)
