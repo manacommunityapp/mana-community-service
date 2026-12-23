@@ -79,6 +79,13 @@ public class MarketBazaarController {
             @PathVariable Long applicationId, @Valid @RequestBody RejectRequest request) {
         return marketService.reject(user(principal), applicationId, request.reason());
     }
+    public record CancelRequest(String reason) {}
+
+    @PostMapping("/applications/{applicationId}/cancel")
+    public ApplicationResponse cancelOwn(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long applicationId,
+            @RequestBody(required = false) CancelRequest request) {
+        return marketService.cancelOwn(user(principal), applicationId, request == null ? null : request.reason());
+    }
     @PostMapping("/bookings/{bookingId}/checkout")
     public CashfreeOrderResponse checkout(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long bookingId) {
         return marketService.checkout(user(principal), bookingId);

@@ -179,6 +179,70 @@ public class MarketBazaarService {
         return applicationResponse(saved);
     }
 
+    /** Vendors may cancel a paid stall themselves up to this long before the event starts. */
+    static final java.time.Duration SELF_CANCEL_NOTICE = java.time.Duration.ofHours(24);
+
+    /**
+     * The vendor withdraws its own application or gives up its stall. Unpaid holds free the stall at once;
+     * a paid stall is refunded in full through Cashfree, and if the refund cannot start nothing is cancelled.
+     */
+    @Transactional
+    public ApplicationResponse cancelOwn(AppUser user, Long applicationId, String reason) {
+        MarketApplication application = applicationRepository.findScoped(applicationId, communityId(user))
+                .filter(a -> a.getApplicant() != null && a.getApplicant().getId().equals(user.getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Market application", applicationId));
+        String from = application.getStatus();
+        String note = reason == null || reason.isBlank() ? "Cancelled by vendor" : reason.trim();
+        if (note.length() > 1000) note = note.substring(0, 1000);
+        switch (from) {
+            case "SUBMITTED", "UNDER_REVIEW", "APPROVED" -> application.setStatus("WITHDRAWN");
+            case "PAYMENT_PENDING" -> {
+                bookingRepository.findByApplicationId(application.getId()).ifPresent(b -> {
+                    b.setStatus("CANCELLED");
+                    if (b.getStall() != null && "HELD".equals(b.getStall().getStatus())) b.getStall().setStatus("AVAILABLE");
+                });
+                application.setStatus("CANCELLED");
+            }
+            case "CONFIRMED" -> {
+                MarketBooking booking = bookingRepository.findByApplicationId(application.getId())
+                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "This stall has no booking to cancel."));
+                java.time.LocalDateTime starts = eventStart(application);
+                if (starts != null && java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Kolkata")).plus(SELF_CANCEL_NOTICE).isAfter(starts)) {
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Paid stalls can be cancelled up to 24 hours before the event. Please contact the organiser.");
+                }
+                if (booking.getAmount() != null && booking.getAmount().signum() > 0) {
+                    if (booking.getPaymentOrderId() == null) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "This payment cannot be refunded automatically. Please contact the organiser.");
+                    }
+                    CashfreePaymentService payments = cashfreePaymentService.getIfAvailable();
+                    if (payments == null) {
+                        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Refunds are not available right now. Please try again later.");
+                    }
+                    payments.initiateRefund(booking.getPaymentOrderId(), booking.getAmount(), "Stall " + booking.getStall().getStallNumber() + " cancelled by vendor");
+                    booking.setStatus("REFUND_PENDING");
+                } else {
+                    booking.setStatus("CANCELLED");
+                }
+                if (booking.getStall() != null) booking.getStall().setStatus("AVAILABLE");
+                application.setStatus("CANCELLED");
+            }
+            default -> throw new ResponseStatusException(HttpStatus.CONFLICT, "This application can no longer be cancelled.");
+        }
+        application.setRejectionReason(note);
+        MarketApplication saved = applicationRepository.save(application);
+        auditService.record(AuditAction.MARKET_APPLICATION_CANCELLED, AuditModule.MARKETPLACE, "MarketApplication",
+                String.valueOf(saved.getId()), from, saved.getStatus());
+        return applicationResponse(saved);
+    }
+
+    private static java.time.LocalDateTime eventStart(MarketApplication application) {
+        var market = application.getEvent();
+        var event = market == null ? null : market.getEvent();
+        if (event == null || event.getStartDate() == null) return null;
+        return event.getStartDate().atTime(event.getStartTime() == null ? java.time.LocalTime.MIDNIGHT : event.getStartTime());
+    }
+
     @Transactional
     public CashfreeOrderResponse checkout(AppUser user, Long bookingId) {
         MarketBooking booking = bookingRepository.findByIdAndApplicantIdForUpdate(bookingId, user.getId())
