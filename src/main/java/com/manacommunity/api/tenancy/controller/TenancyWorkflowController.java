@@ -28,6 +28,7 @@ public class TenancyWorkflowController {
     private final MoveSlotThrottlingService slotService;
     private final TenantRecordRepository tenantRepository;
     private final MoveSlotRepository slotRepository;
+    private final com.manacommunity.api.user.service.LoggedInUserService loggedInUserService;
 
     // === Tenant Records ===
 
@@ -94,7 +95,7 @@ public class TenancyWorkflowController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody DocumentUploadRequest req) {
         ErpTenantGuard.requireSameCommunity(principal, sagaService.resolveTenantCommunityId(req.tenantRecordId()));
-        return ResponseEntity.ok(documentService.uploadDocument(req.tenantRecordId(), req.documentType(), req.fileName()));
+        return ResponseEntity.ok(documentService.uploadDocument(req.tenantRecordId(), req.documentType(), req.fileName(), 256L * 1024, req.validUntil()));
     }
 
     @PostMapping("/documents/review/{documentId}")
@@ -103,21 +104,21 @@ public class TenancyWorkflowController {
             @PathVariable Long documentId,
             @RequestBody DocumentReviewRequest req) {
         ErpTenantGuard.requireSameCommunity(principal, documentService.resolveDocumentCommunityId(documentId));
-        return ResponseEntity.ok(documentService.reviewDocument(documentId, req.approved(), req.remarks(), req.reviewerName()));
+        return ResponseEntity.ok(documentService.reviewDocument(documentId, req.approved(), req.remarks(), reviewerOf(principal), req.validUntil()));
     }
 
     @GetMapping("/documents/pipeline")
     public ResponseEntity<DocumentVerificationService.DocumentPipelineSummary> getDocumentPipeline(
             @AuthenticationPrincipal UserPrincipal principal) {
         ErpTenantGuard.requireStaff(principal);
-        return ResponseEntity.ok(documentService.getPipelineSummary());
+        return ResponseEntity.ok(documentService.getPipelineSummary(scope(principal)));
     }
 
     @GetMapping("/documents/expiry-alerts")
     public ResponseEntity<List<DocumentVerificationService.ExpiryAlert>> getExpiryAlerts(
             @AuthenticationPrincipal UserPrincipal principal) {
         ErpTenantGuard.requireStaff(principal);
-        return ResponseEntity.ok(documentService.checkExpiryAlerts());
+        return ResponseEntity.ok(documentService.checkExpiryAlerts(scope(principal)));
     }
 
     // === Slot Throttling ===
@@ -238,8 +239,19 @@ public class TenancyWorkflowController {
     }
 
     // Request DTOs
-    public record DocumentUploadRequest(Long tenantRecordId, DocumentType documentType, String fileName) {}
-    public record DocumentReviewRequest(boolean approved, String remarks, String reviewerName) {}
+    /** Super admins see every society; everyone else only their own. */
+    private static Long scope(UserPrincipal principal) {
+        return ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
+    }
+
+    private String reviewerOf(UserPrincipal principal) {
+        String name = loggedInUserService.resolve(principal).getFullName();
+        return name == null || name.isBlank() ? "Committee member" : name.trim();
+    }
+
+    public record DocumentUploadRequest(Long tenantRecordId, DocumentType documentType, String fileName, java.time.LocalDate validUntil) {}
+    /** reviewerName is ignored: the review is recorded against the signed-in reviewer. */
+    public record DocumentReviewRequest(boolean approved, String remarks, String reviewerName, java.time.LocalDate validUntil) {}
     public record SlotBookingRequest(Long communityId, String tower, String flatNumber, Long tenantRecordId,
                                       String date, String startTime, SlotType type,
                                       String vehicleNumber, String vehicleType, String driverName, String driverPhone) {}

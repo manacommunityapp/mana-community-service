@@ -123,7 +123,7 @@ class TenancyLifecycleAndKycTest {
     }
 
     @Test
-    @DisplayName("Validates KYC file size/extension limits, generates MC watermark, and sets 11-month lease expiry + reminder")
+    @DisplayName("Validates KYC file limits; queues for committee review without inventing details; lease expiry from the tenant's lease")
     void shouldEnforceKycFileLimitsWatermarkingAnd11MonthLeaseExpiry() {
         assertThatThrownBy(() -> documentVerificationService.uploadDocument(
                 11L, DocumentType.AADHAAR, "oversize.pdf", 12L * 1024 * 1024))
@@ -141,14 +141,31 @@ class TenancyLifecycleAndKycTest {
             return d;
         });
 
+        LocalDate leaseEnd = LocalDate.now().plusMonths(11);
+        when(tenantRepository.findById(11L)).thenReturn(java.util.Optional.of(
+                com.manacommunity.api.tenancy.entity.TenantRecord.builder().id(11L).communityId(1L).leaseEndDate(leaseEnd).build()));
+
         TenantDocument leaseDoc = documentVerificationService.uploadDocument(
                 11L, DocumentType.RENTAL_AGREEMENT, "signed_lease.pdf", 1024L * 512);
 
         assertThat(leaseDoc.getVerificationStatus()).isEqualTo(VerificationStatus.MC_REVIEW_PENDING);
-        assertThat(leaseDoc.getEncryptionKeyRef()).startsWith("AES-256-KMS-");
-        assertThat(leaseDoc.getWatermarkedPreviewPath()).contains("MC-CONFIDENTIAL");
-        assertThat(leaseDoc.getDocumentExpiryDate()).isEqualTo(LocalDate.now().plusMonths(11));
-        assertThat(leaseDoc.getExpiryReminderDate()).isEqualTo(LocalDate.now().plusMonths(10));
+        // Nothing is read from the file, so nothing is filled in or claimed.
+        assertThat(leaseDoc.getOcrExtractedData()).isNull();
+        assertThat(leaseDoc.getOcrConfidenceScore()).isZero();
+        assertThat(leaseDoc.getEncryptionKeyRef()).isNull();
+        assertThat(leaseDoc.getWatermarkedPreviewPath()).isNull();
+        assertThat(documentVerificationService.generateMcPreviewWatermark(88L, "Asha")).contains("MC-CONFIDENTIAL");
+        assertThat(leaseDoc.getDocumentExpiryDate()).isEqualTo(leaseEnd);
+        assertThat(leaseDoc.getExpiryReminderDate()).isEqualTo(leaseEnd.minusDays(30));
+
+        TenantDocument police = documentVerificationService.uploadDocument(
+                11L, DocumentType.POLICE_VERIFICATION, "pv.pdf", 1024L * 100);
+        assertThat(police.getDocumentExpiryDate()).isNull();
+        when(documentRepository.findById(88L)).thenReturn(java.util.Optional.of(police));
+        LocalDate printed = LocalDate.now().plusMonths(6);
+        TenantDocument reviewed = documentVerificationService.reviewDocument(88L, true, "ok", "Asha", printed);
+        assertThat(reviewed.getDocumentExpiryDate()).isEqualTo(printed);
+        assertThat(reviewed.getVerifiedBy()).isEqualTo("Asha");
     }
 
     @Test

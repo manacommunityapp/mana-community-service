@@ -308,7 +308,8 @@ class ErpP0SecurityLockdownTest {
         MoveSlotRepository slotRepo = mock(MoveSlotRepository.class);
 
         TenancyWorkflowController ctrl = new TenancyWorkflowController(
-                sagaService, docService, slotService, tenantRepo, slotRepo);
+                sagaService, docService, slotService, tenantRepo, slotRepo,
+                mock(com.manacommunity.api.user.service.LoggedInUserService.class));
         UserPrincipal adminSoc1 = principal(10L, 1L, "ESTATE_MANAGER");
 
         TenantRecord t1 = TenantRecord.builder().id(1L).communityId(1L).tenantName("A").build();

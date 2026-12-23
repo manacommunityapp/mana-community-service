@@ -43,6 +43,17 @@ public class DocumentVerificationService {
 
     @Transactional
     public TenantDocument uploadDocument(Long tenantRecordId, DocumentType type, String fileName, long fileSizeBytes) {
+        return uploadDocument(tenantRecordId, type, fileName, fileSizeBytes, null);
+    }
+
+    /**
+     * Records an uploaded KYC document and queues it for the managing committee to review.
+     * Nothing is read from the document automatically: there is no OCR provider, so no details are filled in.
+     * {@code validUntil} is the expiry printed on the document, when the uploader gives it.
+     */
+    @Transactional
+    public TenantDocument uploadDocument(Long tenantRecordId, DocumentType type, String fileName, long fileSizeBytes,
+                                         LocalDate validUntil) {
         if (fileName == null || fileName.isBlank()) {
             throw new IllegalArgumentException("Document filename is required");
         }
@@ -63,11 +74,7 @@ public class DocumentVerificationService {
                 .build();
 
         doc = documentRepository.save(doc);
-
-        // Trigger async OCR pipeline
-        processOcr(doc);
-
-        return doc;
+        return queueForReview(doc, validUntil);
     }
 
     /** Builds a tamper-evident Management Committee viewer watermark token for document previews. */
@@ -76,46 +83,45 @@ public class DocumentVerificationService {
         return "WM::DOC-" + documentId + "::MC-CONFIDENTIAL::VIEWER=" + viewer + "::NO-DOWNLOAD";
     }
 
+    /** Kept for callers of the old name; documents are reviewed by people, not read by a machine. */
     @Transactional
     public TenantDocument processOcr(TenantDocument doc) {
-        doc.setVerificationStatus(VerificationStatus.OCR_QUEUED);
-        documentRepository.save(doc);
+        return queueForReview(doc, null);
+    }
 
-        // Simulate OCR processing
-        Map<String, String> extracted = simulateOcr(doc.getDocumentType());
-        double confidence = 0.85 + Math.random() * 0.14;
-
-        doc.setOcrExtractedData(extracted.toString());
-        doc.setOcrConfidenceScore(Math.round(confidence * 100.0) / 100.0);
-        doc.setOcrProcessedAt(LocalDateTime.now());
-        doc.setVerificationStatus(VerificationStatus.OCR_COMPLETE);
-
-        // PII encryption
-        doc.setEncryptedStoragePath("/encrypted/tenant/" + doc.getTenantRecordId() + "/" + doc.getId());
-        doc.setEncryptionKeyRef("AES-256-KMS-" + UUID.randomUUID().toString().substring(0, 8));
-        doc.setVerificationStatus(VerificationStatus.PII_ENCRYPTED);
-
-        // Watermarked preview generation (embeds MC preview watermark token)
-        doc.setWatermarkedPreviewPath("/previews/wm-" + doc.getId() + ".pdf?wm=" + generateMcPreviewWatermark(doc.getId(), "MC_COMMITTEE"));
-        doc.setVerificationStatus(VerificationStatus.WATERMARK_GENERATED);
-
-        // Set expiry based on document type
-        if (doc.getDocumentType() == DocumentType.RENTAL_AGREEMENT) {
-            doc.setDocumentExpiryDate(LocalDate.now().plusMonths(11));
-            doc.setExpiryReminderDate(LocalDate.now().plusMonths(10));
-        } else if (doc.getDocumentType() == DocumentType.POLICE_VERIFICATION) {
-            doc.setDocumentExpiryDate(LocalDate.now().plusMonths(12));
-            doc.setExpiryReminderDate(LocalDate.now().plusMonths(11));
-        }
-
+    @Transactional
+    public TenantDocument queueForReview(TenantDocument doc, LocalDate validUntil) {
+        doc.setOcrExtractedData(null);
+        doc.setOcrConfidenceScore(0);
+        doc.setOcrProcessedAt(null);
+        setExpiry(doc, validUntil != null ? validUntil : defaultExpiry(doc));
         doc.setVerificationStatus(VerificationStatus.MC_REVIEW_PENDING);
         return documentRepository.save(doc);
     }
 
+    /** A rental agreement runs until the tenant's recorded lease end; other documents only have the date printed on them. */
+    private LocalDate defaultExpiry(TenantDocument doc) {
+        if (doc.getDocumentType() != DocumentType.RENTAL_AGREEMENT || doc.getTenantRecordId() == null) return null;
+        return tenantRepository.findById(doc.getTenantRecordId()).map(TenantRecord::getLeaseEndDate).orElse(null);
+    }
+
+    private static void setExpiry(TenantDocument doc, LocalDate expiry) {
+        doc.setDocumentExpiryDate(expiry);
+        doc.setExpiryReminderDate(expiry == null ? null : expiry.minusDays(30));
+        doc.setExpiryReminderSent(false);
+    }
+
     @Transactional
     public TenantDocument reviewDocument(Long documentId, boolean approved, String remarks, String reviewerName) {
+        return reviewDocument(documentId, approved, remarks, reviewerName, null);
+    }
+
+    /** The reviewer may enter the validity date printed on the document (for example on a police verification). */
+    @Transactional
+    public TenantDocument reviewDocument(Long documentId, boolean approved, String remarks, String reviewerName, LocalDate validUntil) {
         TenantDocument doc = documentRepository.findById(documentId)
-                .orElseThrow(() -> new RuntimeException("Document not found"));
+                .orElseThrow(() -> new IllegalArgumentException("Document not found"));
+        if (validUntil != null) setExpiry(doc, validUntil);
 
         doc.setVerifierRemarks(remarks);
         doc.setVerifiedBy(reviewerName);
@@ -153,8 +159,15 @@ public class DocumentVerificationService {
     }
 
     public List<ExpiryAlert> checkExpiryAlerts() {
+        return checkExpiryAlerts(null);
+    }
+
+    /** {@code communityId} null means every society (super admin only). */
+    public List<ExpiryAlert> checkExpiryAlerts(Long communityId) {
         LocalDate threshold = LocalDate.now().plusDays(30);
-        List<TenantDocument> expiring = documentRepository.findExpiringDocuments(threshold);
+        java.util.Set<Long> tenants = tenantIds(communityId);
+        List<TenantDocument> expiring = documentRepository.findExpiringDocuments(threshold).stream()
+                .filter(d -> tenants == null || tenants.contains(d.getTenantRecordId())).toList();
 
         return expiring.stream().map(doc -> {
             long daysLeft = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), doc.getDocumentExpiryDate());
@@ -166,7 +179,20 @@ public class DocumentVerificationService {
     }
 
     public DocumentPipelineSummary getPipelineSummary() {
-        List<TenantDocument> all = documentRepository.findAll();
+        return getPipelineSummary(null);
+    }
+
+    private java.util.Set<Long> tenantIds(Long communityId) {
+        if (communityId == null) return null;
+        return tenantRepository.findAll().stream().filter(t -> communityId.equals(t.getCommunityId()))
+                .map(TenantRecord::getId).collect(Collectors.toSet());
+    }
+
+    /** {@code communityId} null means every society (super admin only). */
+    public DocumentPipelineSummary getPipelineSummary(Long communityId) {
+        java.util.Set<Long> tenants = tenantIds(communityId);
+        List<TenantDocument> all = documentRepository.findAll().stream()
+                .filter(d -> tenants == null || tenants.contains(d.getTenantRecordId())).toList();
         Map<String, Long> byStatus = all.stream()
                 .collect(Collectors.groupingBy(d -> d.getVerificationStatus().name(), Collectors.counting()));
         Map<String, Long> byType = all.stream()
@@ -177,24 +203,12 @@ public class DocumentVerificationService {
                 .mapToDouble(TenantDocument::getOcrConfidenceScore)
                 .average().orElse(0);
 
-        List<TenantDocument> pendingReview = documentRepository.findPendingMcReview();
-        List<ExpiryAlert> expiryAlerts = checkExpiryAlerts();
+        List<TenantDocument> pendingReview = documentRepository.findPendingMcReview().stream()
+                .filter(d -> tenants == null || tenants.contains(d.getTenantRecordId())).toList();
+        List<ExpiryAlert> expiryAlerts = checkExpiryAlerts(communityId);
 
         return new DocumentPipelineSummary(byStatus, byType, avgConfidence,
                 pendingReview.size(), expiryAlerts, all);
-    }
-
-    private Map<String, String> simulateOcr(DocumentType type) {
-        return switch (type) {
-            case AADHAAR -> Map.of("name", "Tenant Name", "aadhaarNumber", "XXXX-XXXX-" + (1000 + new Random().nextInt(9000)),
-                    "dob", "1990-05-15", "address", "Flat 302, Tower A");
-            case RENTAL_AGREEMENT -> Map.of("landlord", "Owner Name", "tenant", "Tenant Name",
-                    "monthlyRent", "₹25,000", "startDate", LocalDate.now().toString(),
-                    "endDate", LocalDate.now().plusMonths(11).toString(), "securityDeposit", "₹1,00,000");
-            case POLICE_VERIFICATION -> Map.of("stationName", "Madhapur PS", "verificationNumber", "PV-" + (10000 + new Random().nextInt(90000)),
-                    "status", "CLEAR", "validUpto", LocalDate.now().plusMonths(12).toString());
-            default -> Map.of("type", type.name(), "status", "parsed");
-        };
     }
 
     public record ExpiryAlert(Long documentId, Long tenantRecordId, String documentType,
