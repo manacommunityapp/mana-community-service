@@ -30,6 +30,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -53,7 +54,9 @@ class HrmAndHealthSecurityTest {
     @BeforeEach
     void setUp() {
         attendanceController = new HrAttendanceController(attendanceService, employeeService, loggedInUserService);
-        payrollController = new HrPayrollController(payrollService, employeeService, loggedInUserService);
+        payrollController = new HrPayrollController(payrollService, employeeService, loggedInUserService,
+                mock(com.manacommunity.api.hrm.service.HrPayrollDocumentService.class),
+                mock(com.manacommunity.api.hrm.service.HrStatutoryProfileService.class));
         healthController = new HealthDirectoryApiController(healthDomainService);
 
         regularEmployee = new UserPrincipal(
@@ -69,11 +72,13 @@ class HrmAndHealthSecurityTest {
     }
 
     @Test
-    @DisplayName("HrAttendanceController and HrPayrollController enforce verifyManagerAccess on manager endpoints")
+    @DisplayName("HrAttendanceController enforces manager access; HrPayrollController enforces HR access")
     void hrmControllersBlockNonManagersAcrossAttendanceAndPayroll() {
         when(loggedInUserService.resolve(regularEmployee)).thenReturn(callerUser);
         doThrow(new AccessDeniedException("Insufficient role: HR_ADMIN, HR_MANAGER or MANAGER required"))
                 .when(employeeService).verifyManagerAccess(5L, 301L);
+        doThrow(new AccessDeniedException("Insufficient role: HR_ADMIN or HR_MANAGER required"))
+                .when(employeeService).verifyHrAccess(5L, 301L);
 
         assertThatThrownBy(() -> attendanceController.getAttendanceReport(5L, LocalDate.now(), 0, 20, regularEmployee))
                 .isInstanceOf(AccessDeniedException.class);

@@ -364,13 +364,15 @@ class P0AuthzAndIsolationTest {
         HrPayrollService payrollService = mock(HrPayrollService.class);
         HrEmployeeService employeeService = mock(HrEmployeeService.class);
         LoggedInUserService loggedInUser = mock(LoggedInUserService.class);
-        HrPayrollController controller = new HrPayrollController(payrollService, employeeService, loggedInUser);
+        HrPayrollController controller = new HrPayrollController(payrollService, employeeService, loggedInUser,
+                mock(com.manacommunity.api.hrm.service.HrPayrollDocumentService.class),
+                mock(com.manacommunity.api.hrm.service.HrStatutoryProfileService.class));
 
         UserPrincipal p = principal(10L, 1L, "USER");
         AppUser caller = appUser(10L, community(1L));
         when(loggedInUser.resolve(p)).thenReturn(caller);
-        doThrow(new AccessDeniedException("Manager access required"))
-                .when(employeeService).verifyManagerAccess(5L, 10L);
+        doThrow(new AccessDeniedException("HR access required"))
+                .when(employeeService).verifyHrAccess(5L, 10L);
 
         assertThrows(AccessDeniedException.class, () -> controller.processRun(5L, 1L, p));
     }
