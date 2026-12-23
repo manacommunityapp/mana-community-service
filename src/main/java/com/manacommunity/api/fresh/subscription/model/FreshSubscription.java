@@ -63,6 +63,13 @@ public class FreshSubscription {
     @Column(name = "daily_total_amount", precision = 10, scale = 2)
     private BigDecimal dailyTotalAmount;
 
+    /** Last delivery date that was skipped, and why (LOW_BALANCE or OUT_OF_STOCK); cleared once one goes out. */
+    @Column(name = "last_skipped_on")
+    private LocalDate lastSkippedOn;
+
+    @Column(name = "last_skip_reason", length = 40)
+    private String lastSkipReason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
