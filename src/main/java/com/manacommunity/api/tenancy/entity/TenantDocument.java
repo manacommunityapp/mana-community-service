@@ -22,6 +22,10 @@ public class TenantDocument extends BaseAuditEntity {
     private DocumentType documentType;
 
     private String originalFileName;
+
+    /** The uploaded file (media library id), opened by reviewers from the review queue. */
+    @jakarta.persistence.Column(name = "media_id")
+    private java.util.UUID mediaId;
     private String encryptedStoragePath;
     private String watermarkedPreviewPath;
     private String encryptionKeyRef;
