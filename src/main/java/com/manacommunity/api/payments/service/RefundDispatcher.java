@@ -30,6 +30,10 @@ import java.util.Set;
  * <p>A refund that could not be sent is retried every 15 minutes, up to {@value #MAX_ATTEMPTS} tries.
  * Each try first claims the order (optimistic lock), so two servers never send the same refund; and
  * Cashfree itself refuses a second refund on an order that is no longer paid.
+ *
+ * <p>Every refund started here records its amount. An order waiting for a refund with no recorded
+ * amount was started by a server version that left refunds to the office, so it may already be settled
+ * and the amount due is unknown: it is never sent automatically.
  */
 @Slf4j
 @Service
@@ -78,7 +82,7 @@ public class RefundDispatcher {
         }
         if (claimed == null) return false;
 
-        BigDecimal amount = claimed.getPendingRefundAmount() != null ? claimed.getPendingRefundAmount() : claimed.getAmount();
+        BigDecimal amount = claimed.getPendingRefundAmount();
         try {
             if (claimed.getGateway() == PaymentGateway.CASHFREE) {
                 CashfreePaymentService cf = cashfree.getIfAvailable();
@@ -109,6 +113,7 @@ public class RefundDispatcher {
     private PaymentOrder claim(Long orderId) {
         PaymentOrder o = orders.findById(orderId).orElse(null);
         if (o == null || o.getStatus() != PaymentOrderStatus.REFUND_PENDING || o.getRefundRequestedAt() != null
+                || o.getPendingRefundAmount() == null
                 || !SENDABLE.contains(o.getGateway()) || (o.getGateway() == PaymentGateway.CASHFREE && o.getGatewayOrderId() == null)
                 || (o.getRefundAttempts() != null && o.getRefundAttempts() >= MAX_ATTEMPTS)) {
             return null;
