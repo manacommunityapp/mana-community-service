@@ -31,6 +31,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class GroupBuyingService {
 
+    private static final java.security.SecureRandom PIN_RANDOM = new java.security.SecureRandom();
+
+
     private final GroupDealRepository dealRepository;
     private final GroupBuyOrderRepository orderRepository;
     private final CommunityDemandRepository demandRepository;
@@ -508,16 +511,20 @@ public class GroupBuyingService {
             throw new IllegalStateException("A collector cannot be authorized for an inactive or completed order.");
         }
 
-        String pin = String.format("%04d", (int) (Math.random() * 9000) + 1000);
-        order.setCollectorName(request.getName());
-        order.setCollectorRelation(request.getRelation());
+        String name = request.getName() == null ? "" : request.getName().trim();
+        if (name.isEmpty()) throw new IllegalArgumentException("Enter the name of the person collecting.");
+        String relation = request.getRelation() != null && !request.getRelation().isBlank()
+                ? request.getRelation().trim() : request.getRelationship();
+        String pin = String.format("%04d", PIN_RANDOM.nextInt(9000) + 1000);
+        order.setCollectorName(name);
+        order.setCollectorRelation(relation);
         order.setCollectorPin(pin);
         orderRepository.save(order);
 
         return AuthorizedCollectorResponse.builder()
                 .orderNumber(orderNumber)
-                .collectorName(request.getName())
-                .collectorRelation(request.getRelation())
+                .collectorName(name)
+                .collectorRelation(relation)
                 .collectorPin(pin)
                 .authorizedAt(LocalDateTime.now())
                 .build();
