@@ -28,6 +28,42 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class CommerceCoreServiceImpl implements CommerceCoreService {
 
+    /** Order tracking timeline (Track order screen); optional so a failure here never blocks the order itself. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.fulfillment.service.FulfillmentService fulfillmentService;
+
+    private void timeline(CommerceOrder order, String eventType, AppUser actor, String role, String note) {
+        if (fulfillmentService == null || order == null || order.getOrderNumber() == null) return;
+        String orderNumber = order.getOrderNumber();
+        Long communityId = order.getCommunity() == null ? null : order.getCommunity().getId();
+        Long actorId = actor == null ? null : actor.getId();
+        recordAfterCommit(fulfillmentService, orderNumber, communityId, eventType, actorId, role, note);
+    }
+
+    /** Written only once the order change has committed, in its own transaction, so it can never undo the order. */
+    static void recordAfterCommit(com.manacommunity.api.fulfillment.service.FulfillmentService fulfillment, String orderNumber,
+                                  Long communityId, String eventType, Long actorId, String role, String note) {
+        Runnable write = () -> {
+            try {
+                fulfillment.recordEvent(orderNumber, "COMMERCE", communityId, eventType, actorId, role, note);
+            } catch (Exception e) {
+                log.warn("Could not add {} to the timeline of order {}: {}", eventType, orderNumber, e.getMessage());
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            write.run();
+                        }
+                    });
+        } else {
+            write.run();
+        }
+    }
+
+
     private final CommerceOrderRepository orderRepository;
     private final CommercePaymentRepository paymentRepository;
     private final CommerceHandoverPassRepository handoverPassRepository;
@@ -186,6 +222,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
 
         orderItems.forEach(i -> i.setOrder(order));
         CommerceOrder savedOrder = orderRepository.save(order);
+        timeline(savedOrder, "PLACED", buyer, "BUYER", null);
 
         return toDto(savedOrder);
     }
@@ -496,6 +533,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         order.setCancellationReason(reason);
         CommerceOrder saved = orderRepository.save(order);
         notificationService.notifyOrderCancelled(saved);
+        timeline(saved, "CANCELLED", user, null, reason);
         return toDto(saved);
     }
 
@@ -513,6 +551,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         if (vendorNote != null && !vendorNote.isBlank()) order.setVendorNotes(vendorNote);
         CommerceOrder saved = orderRepository.save(order);
         notificationService.notifyOrderProcessing(saved);
+        timeline(saved, "PREPARING", vendor, "SELLER", vendorNote);
         return toDtoWithoutOtp(saved);
     }
 
@@ -529,6 +568,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         order.setStatus(CommerceOrderStatus.READY_FOR_PICKUP);
         CommerceOrder saved = orderRepository.save(order);
         notificationService.notifyOrderReady(saved);
+        timeline(saved, "READY", vendor, "SELLER", null);
         return toDtoWithoutOtp(saved);
     }
 
@@ -550,6 +590,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
         }
         CommerceOrder saved = orderRepository.save(order);
         notificationService.notifyOrderOutForDelivery(saved);
+        timeline(saved, "OUT_FOR_DELIVERY", vendor, "SELLER", null);
         return toDtoWithoutOtp(saved);
     }
 
@@ -589,6 +630,7 @@ public class CommerceCoreServiceImpl implements CommerceCoreService {
                     saved.getTotalAmount());
         }
         notificationService.notifyOrderDelivered(saved);
+        timeline(saved, "DELIVERED", user, null, null);
         return toDtoWithoutOtp(saved);
     }
 
