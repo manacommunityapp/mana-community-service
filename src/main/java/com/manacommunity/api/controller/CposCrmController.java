@@ -42,7 +42,8 @@ public class CposCrmController {
     private final CposCrmServiceImpl crmService;
     private final LoggedInUserService loggedInUserService;
 
-    public record StageRequest(@NotBlank @Pattern(regexp = "(?i)NEW|CONTACTED|QUALIFIED|SITE_VISIT|NEGOTIATION|CLOSED") String stage) {}
+    public record StageRequest(@NotBlank @Pattern(regexp = "(?i)NEW|CONTACTED|QUALIFIED|SITE_VISIT|NEGOTIATION|CLOSED|LOST") String stage,
+                               @Size(max = 1000) String reason) {}
     public record ActivityRequest(@NotBlank @Size(max = 40) String type, @NotBlank @Size(max = 4000) String note) {}
     public record FollowUpRequest(@NotNull LocalDateTime followUpAt, @Size(max = 4000) String note) {}
     public record RejectRequest(@NotBlank @Size(max = 1000) String reason) {}
@@ -114,7 +115,7 @@ public class CposCrmController {
             @Valid @RequestBody StageRequest body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.updateStage(user, id, body.stage()));
+        return ResponseEntity.ok(crmService.updateStage(user, id, body.stage(), body.reason()));
     }
 
     @PostMapping("/leads/{id}/activities")

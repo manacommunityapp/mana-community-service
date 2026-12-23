@@ -37,6 +37,7 @@ public class CposCrmServiceImpl {
 
     private static final List<String> STAGE_ORDER =
             List.of("NEW", "CONTACTED", "QUALIFIED", "SITE_VISIT", "NEGOTIATION", "CLOSED");
+    static final String LOST = "LOST";
 
     private final CposCrmLeadRepository leadRepo;
     private final CposCrmActivityRepository activityRepo;
@@ -333,9 +334,28 @@ public class CposCrmServiceImpl {
 
     @Transactional
     public CposCrmLeadDto updateStage(AppUser user, Long id, String stage) {
+        return updateStage(user, id, stage, null);
+    }
+
+    /** A lead can be marked LOST from any stage (no approval needed) and reopened later; the reason is kept as an activity. */
+    @Transactional
+    public CposCrmLeadDto updateStage(AppUser user, Long id, String stage, String reason) {
         CposCrmLead lead = leadFor(user, id);
         if (stage == null || stage.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stage is required");
         String normalizedStage = stage.trim().toUpperCase(Locale.ROOT);
+        if (LOST.equals(normalizedStage)) {
+            if (!LOST.equals(lead.getStage())) {
+                lead.setDaysTotal(lead.getDaysTotal() + lead.getDaysInStage());
+                lead.setDaysInStage(0);
+                lead.setStage(LOST);
+                lead.setStageChangedAt(LocalDateTime.now());
+                leadRepo.save(lead);
+                activityRepo.save(CposCrmActivity.builder().lead(lead).activityType("LOST")
+                        .note(reason == null || reason.isBlank() ? "Marked lost" : reason.trim())
+                        .createdBy(user.getFullName()).build());
+            }
+            return toLeadDto(lead);
+        }
         int prevIdx = STAGE_ORDER.indexOf(lead.getStage());
         int newIdx  = STAGE_ORDER.indexOf(normalizedStage);
         if (newIdx < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid stage: " + stage);
@@ -463,7 +483,7 @@ public class CposCrmServiceImpl {
                     .probabilityPct(prob).weightedRevenueLakhs(weighted).build();
         }).collect(Collectors.toList());
         long totalWeighted = stageForecast.stream().mapToLong(CposCrmAnalyticsDto.StageForecastDto::getWeightedRevenueLakhs).sum();
-        long pipelineLeads = allLeads.stream().filter(l -> !"CLOSED".equals(l.getStage())).count();
+        long pipelineLeads = allLeads.stream().filter(l -> !"CLOSED".equals(l.getStage()) && !LOST.equals(l.getStage())).count();
 
         return CposCrmAnalyticsDto.builder()
                 .totalLeads(total)

@@ -35,6 +35,9 @@ class CposCrmAgentScopeTest {
     @Mock CposCrmLeadRepository leadRepo;
     @Mock CposBrokerCommissionRepository commissionRepo;
     @Mock SmsProvider smsProvider;
+    @Mock com.manacommunity.api.repository.CposCrmActivityRepository activityRepo;
+    @Mock com.manacommunity.api.user.repository.AppUserRepository appUserRepo;
+    @Mock com.manacommunity.api.service.ExpoPushService expoPushService;
     @InjectMocks CposCrmServiceImpl service;
 
     private final Community society = Community.builder().id(1L).build();
@@ -54,6 +57,17 @@ class CposCrmAgentScopeTest {
         when(u.getFullName()).thenReturn(name);
         when(u.hasRole(anyString())).thenAnswer(i -> List.of(roles).contains(i.<String>getArgument(0)));
         return u;
+    }
+
+    @Test
+    @DisplayName("A lead can be marked lost from any stage without approval, with the reason kept, and reopened")
+    void markLost() {
+        AppUser agent = user("Asha Agent", "STAFF");
+        var dto = service.updateStage(agent, 7L, "lost", "Bought elsewhere");
+        org.assertj.core.api.Assertions.assertThat(lead.getStage()).isEqualTo("LOST");
+        verify(activityRepo).save(argThat(a -> "LOST".equals(a.getActivityType()) && "Bought elsewhere".equals(a.getNote())));
+        service.updateStage(agent, 7L, "CONTACTED");
+        org.assertj.core.api.Assertions.assertThat(lead.getStage()).isEqualTo("CONTACTED");
     }
 
     @Test
