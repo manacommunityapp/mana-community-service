@@ -59,6 +59,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -344,6 +345,8 @@ class FreshStorefrontAndSubscriptionTest {
         when(pauseRepository.findPausedSubscriptionIdsForDate(targetDate)).thenReturn(List.of(2L));
         when(subscriptionRepository.findByCommunityIdAndStatus(1L, FreshSubscription.Status.ACTIVE))
                 .thenReturn(List.of(subActive, subPaused, subUnfunded));
+        when(subscriptionRepository.findByIdForUpdate(anyLong())).thenAnswer(inv -> java.util.stream.Stream
+                .of(subActive, subPaused, subUnfunded).filter(x -> x.getId().equals(inv.getArgument(0))).findFirst());
         when(freshOrderRepository.findByResidentIdOrderByCreatedAtDesc(anyLong())).thenReturn(List.of());
         when(vendorProductRepository.findById(100L)).thenReturn(Optional.of(product));
         when(stockRepository.findBySkuId("BAT-500"))
@@ -400,6 +403,7 @@ class FreshStorefrontAndSubscriptionTest {
 
         when(pauseRepository.findPausedSubscriptionIdsForDate(targetDate)).thenReturn(List.of());
         when(subscriptionRepository.findByCommunityIdAndStatus(1L, FreshSubscription.Status.ACTIVE)).thenReturn(List.of(sub));
+        when(subscriptionRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(sub));
         when(freshOrderRepository.findByResidentIdOrderByCreatedAtDesc(11L)).thenReturn(List.of());
         when(vendorProductRepository.findById(100L)).thenReturn(Optional.of(product));
         when(stockRepository.findBySkuId("BAT-500"))
@@ -417,5 +421,51 @@ class FreshStorefrontAndSubscriptionTest {
         verify(freshOrderRepository, never()).save(any());
         assertThat(sub.getLastSkipReason()).isEqualTo("OUT_OF_STOCK");
         verify(notices).notifyFreshSubscriptionSkipped(11L, 1L, 10L, targetDate, "OUT_OF_STOCK", null);
+    }
+
+    @Test
+    @DisplayName("A second run for the same day (another server, or a manual run) does not charge again")
+    void aSecondRunForTheSameDayDoesNotChargeAgain() {
+        FreshSubscriptionSchedulerService scheduler = new FreshSubscriptionSchedulerService(
+                subscriptionRepository, pauseRepository, freshOrderRepository);
+        ReflectionTestUtils.setField(scheduler, "manaPayGatewayService", manaPayGatewayService);
+
+        LocalDate day = LocalDate.of(2026, 12, 9);
+        FreshSubscription sub = FreshSubscription.builder()
+                .id(20L).communityId(1L).residentId(21L).status(FreshSubscription.Status.ACTIVE)
+                .deliveryDaysMask(127).deliveryAddress("Tower A - 101").deliverySlot("06:00_08:00").build();
+        sub.setItems(List.of(FreshSubscriptionItem.builder().subscription(sub).vendorProductId(100L)
+                .quantity(new BigDecimal("1")).unitPrice(new BigDecimal("50.00")).build()));
+
+        List<FreshOrder> saved = new ArrayList<>();
+        when(pauseRepository.findPausedSubscriptionIdsForDate(day)).thenReturn(List.of());
+        when(subscriptionRepository.findByCommunityIdAndStatus(1L, FreshSubscription.Status.ACTIVE)).thenReturn(List.of(sub));
+        when(subscriptionRepository.findByIdForUpdate(20L)).thenReturn(Optional.of(sub));
+        when(freshOrderRepository.findByResidentIdOrderByCreatedAtDesc(21L)).thenAnswer(inv -> List.copyOf(saved));
+        when(freshOrderRepository.save(any(FreshOrder.class))).thenAnswer(inv -> {
+            saved.add(inv.getArgument(0));
+            return inv.getArgument(0);
+        });
+        when(manaPayGatewayService.initiatePayment(eq(21L), eq(1L), any(), anyString())).thenReturn("MANA-ONCE");
+
+        assertThat(scheduler.generateForCommunity(1L, day)).isEqualTo(1);
+        assertThat(scheduler.generateForCommunity(1L, day)).isEqualTo(0);
+
+        verify(manaPayGatewayService, times(1)).initiatePayment(eq(21L), eq(1L), any(), anyString());
+        verify(subscriptionRepository, times(2)).findByIdForUpdate(20L); // each run takes the row lock first
+    }
+
+    @Test
+    @DisplayName("The 05:00 job runs only on the server that holds the cluster lease")
+    void theDailyJobRunsOnlyUnderTheClusterLease() {
+        FreshSubscriptionSchedulerService service = mock(FreshSubscriptionSchedulerService.class);
+        com.manacommunity.api.common.lock.DistributedJobLockService locks =
+                mock(com.manacommunity.api.common.lock.DistributedJobLockService.class);
+        when(locks.executeWithLock(eq("fresh_subscription_daily_orders"), any(), any())).thenReturn(false);
+
+        new com.manacommunity.api.fresh.subscription.scheduler.FreshSubscriptionScheduler(service, locks)
+                .runDailySubscriptionOrders();
+
+        verify(service, never()).generateDailyOrders();
     }
 }
