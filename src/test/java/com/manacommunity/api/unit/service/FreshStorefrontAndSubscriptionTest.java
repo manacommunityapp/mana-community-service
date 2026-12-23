@@ -325,6 +325,8 @@ class FreshStorefrontAndSubscriptionTest {
         subActive.setItems(List.of(FreshSubscriptionItem.builder()
                 .subscription(subActive).vendorProductId(100L).quantity(new BigDecimal("2")).unitPrice(new BigDecimal("80.00"))
                 .build()));
+        subActive.setLastSkippedOn(targetDate.minusDays(1)); // skipped yesterday; delivered today
+        subActive.setLastSkipReason("LOW_BALANCE");
 
         FreshSubscription subPaused = FreshSubscription.builder()
                 .id(2L).communityId(1L).residentId(12L).status(FreshSubscription.Status.ACTIVE)
@@ -353,6 +355,10 @@ class FreshStorefrontAndSubscriptionTest {
                 .thenThrow(new InsufficientWalletBalanceException("Low balance"));
         when(freshOrderRepository.save(any(FreshOrder.class))).thenAnswer(inv -> inv.getArgument(0));
 
+        com.manacommunity.api.commerce.core.service.CommerceNotificationService notices =
+                mock(com.manacommunity.api.commerce.core.service.CommerceNotificationService.class);
+        ReflectionTestUtils.setField(scheduler, "notificationService", notices);
+
         int generated = scheduler.generateForCommunity(1L, targetDate);
 
         assertThat(generated).isEqualTo(1);
@@ -360,6 +366,18 @@ class FreshStorefrontAndSubscriptionTest {
                 o.getResidentId().equals(11L)
                         && o.getTotalAmount().compareTo(new BigDecimal("160.00")) == 0
                         && o.getNotes().contains("WalletRef: MANA-SUB-OK")));
+
+        // The unfunded resident is told, and the app can show the skip.
+        assertThat(subUnfunded.getLastSkippedOn()).isEqualTo(targetDate);
+        assertThat(subUnfunded.getLastSkipReason()).isEqualTo("LOW_BALANCE");
+        verify(notices).notifyFreshSubscriptionSkipped(13L, 1L, 3L, targetDate, "LOW_BALANCE", new BigDecimal("80.00"));
+        // A delivered subscription no longer shows yesterday's skip.
+        assertThat(subActive.getLastSkippedOn()).isNull();
+        assertThat(subActive.getLastSkipReason()).isNull();
+
+        // Running the day again does not tell the resident twice.
+        scheduler.generateForCommunity(1L, targetDate);
+        verify(notices, times(1)).notifyFreshSubscriptionSkipped(eq(13L), anyLong(), anyLong(), any(), anyString(), any());
     }
 
     @Test
@@ -388,10 +406,16 @@ class FreshStorefrontAndSubscriptionTest {
                 .thenReturn(List.of(FreshProductStock.builder().skuId("BAT-500").availableQty(new BigDecimal("2")).build()));
         when(stockRepository.findBySkuId("BAT-1000")).thenReturn(List.of());
 
+        com.manacommunity.api.commerce.core.service.CommerceNotificationService notices =
+                mock(com.manacommunity.api.commerce.core.service.CommerceNotificationService.class);
+        ReflectionTestUtils.setField(scheduler, "notificationService", notices);
+
         int generated = scheduler.generateForCommunity(1L, targetDate);
 
         assertThat(generated).isEqualTo(0);
         verify(manaPayGatewayService, never()).initiatePayment(anyLong(), anyLong(), any(), anyString());
         verify(freshOrderRepository, never()).save(any());
+        assertThat(sub.getLastSkipReason()).isEqualTo("OUT_OF_STOCK");
+        verify(notices).notifyFreshSubscriptionSkipped(11L, 1L, 10L, targetDate, "OUT_OF_STOCK", null);
     }
 }

@@ -417,16 +417,23 @@ public class DailyBasketService {
                 order.setIsEscrowLocked(true);
                 log.info("Auto-debited ₹{} from wallet for order {}", subtotal, orderNum);
             } else {
+                // Not confirmed until paid: dispatch only sends CONFIRMED orders, and an unpaid
+                // basket still unpaid at dispatch time is cancelled.
+                order.setStatus(CommerceOrderStatus.PENDING);
                 order.setPaymentMethod("CASHFREE_SUBSCRIPTION");
                 order.setPaymentStatus("PENDING_PAYMENT");
                 order.setIsEscrowLocked(false);
-                log.info("Insufficient wallet balance for order {}. Marked as PENDING_PAYMENT.", orderNum);
+                log.info("Insufficient wallet balance for order {}. Awaiting payment.", orderNum);
             }
 
             CommerceOrder saved = commerceOrderRepository.save(order);
             ordersGenerated++;
             log.info("Generated Daily Basket CommerceOrder {} for basket {} total ₹{}", orderNum, basket.getId(), subtotal);
-            notificationService.notifyOrderConfirmed(saved);
+            if ("PAID".equals(saved.getPaymentStatus())) {
+                notificationService.notifyOrderConfirmed(saved);
+            } else {
+                notificationService.notifyDailyBasketUnpaid(saved);
+            }
         }
 
         return ordersGenerated;
@@ -443,17 +450,27 @@ public class DailyBasketService {
                 .filter(o -> queryDate.equals(o.getEstimatedDeliveryDate()))
                 .findFirst();
 
-        if (todayOrder.isPresent()) {
-            return DeliveryPassDto.fromEntity(todayOrder.get());
-        }
-
-        // Fallback: any active (CONFIRMED/OUT_FOR_DELIVERY) order for the user
-        Optional<CommerceOrder> activeOrder = orders.stream()
+        // Otherwise: an order on its way, or an upcoming one still waiting for payment
+        // (after the 10 PM run, so the resident can pay for tomorrow's basket tonight).
+        Optional<CommerceOrder> pass = todayOrder.isPresent() ? todayOrder : orders.stream()
                 .filter(o -> o.getOrderNumber() != null && o.getOrderNumber().startsWith("DB-"))
-                .filter(o -> o.getStatus() == CommerceOrderStatus.CONFIRMED || o.getStatus() == CommerceOrderStatus.OUT_FOR_DELIVERY)
+                .filter(o -> o.getStatus() == CommerceOrderStatus.CONFIRMED
+                        || o.getStatus() == CommerceOrderStatus.OUT_FOR_DELIVERY
+                        || (o.getStatus() == CommerceOrderStatus.PENDING
+                                && "PENDING_PAYMENT".equalsIgnoreCase(o.getPaymentStatus())
+                                && o.getEstimatedDeliveryDate() != null
+                                && !o.getEstimatedDeliveryDate().isBefore(queryDate)))
                 .findFirst();
 
-        return activeOrder.map(DeliveryPassDto::fromEntity).orElse(null);
+        return pass.map(o -> {
+            DeliveryPassDto dto = DeliveryPassDto.fromEntity(o);
+            if (!isHandoverAllowed(o)) {
+                // No handover code for a basket that is unpaid, cancelled or already delivered.
+                dto.setHandoverOtp(null);
+                dto.setQrToken(null);
+            }
+            return dto;
+        }).orElse(null);
     }
 
     @Transactional(readOnly = true)
@@ -515,6 +532,11 @@ public class DailyBasketService {
             throw new InvalidInputException(
                     "Delivery verification failed: a valid 6-digit OTP or matching QR token must be provided.");
         }
+        if (!isHandoverAllowed(order)) {
+            throw new InvalidInputException("This order cannot be handed over: it is "
+                    + ("PENDING_PAYMENT".equals(order.getPaymentStatus()) ? "not paid" : order.getStatus().name().toLowerCase().replace('_', ' '))
+                    + ".");
+        }
 
         order.setStatus(CommerceOrderStatus.DELIVERED);
         order.setIsEscrowLocked(false);
@@ -541,7 +563,22 @@ public class DailyBasketService {
             boolean hasItems = basket.getItems().stream()
                     .filter(item -> Boolean.TRUE.equals(item.getIsActive()))
                     .anyMatch(item -> item.isActiveOnDay(dow));
-            if (hasItems) {
+            if (!hasItems) {
+                continue;
+            }
+            BigDecimal due = basket.getItems().stream()
+                    .filter(item -> Boolean.TRUE.equals(item.getIsActive()))
+                    .filter(item -> item.isActiveOnDay(dow))
+                    .map(item -> (item.getUnitPrice() != null ? item.getUnitPrice() : BigDecimal.ZERO)
+                            .multiply(BigDecimal.valueOf(item.getQuantity() != null ? item.getQuantity() : 0)))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal balance = basket.getCommunity() == null ? BigDecimal.ZERO
+                    : commerceWalletRepository.findByUserIdAndCommunityId(basket.getUser().getId(), basket.getCommunity().getId())
+                            .map(CommerceWallet::getBalance).orElse(BigDecimal.ZERO);
+            if (due.signum() > 0 && balance.compareTo(due) < 0) {
+                notificationService.notifyDailyBasketLowBalance(basket.getUser().getId(),
+                        basket.getCommunity() != null ? basket.getCommunity().getId() : null, due, balance);
+            } else {
                 notificationService.notifyNightlyBasketCutoffReminder(basket.getUser().getId(), basket.getDeliverySlot());
             }
         }
@@ -560,7 +597,30 @@ public class DailyBasketService {
             commerceOrderRepository.save(order);
             notificationService.notifyMorningOutForDeliveryWithPin(order);
         }
+
+        List<CommerceOrder> unpaid = commerceOrderRepository.findAll().stream()
+                .filter(o -> o.getOrderNumber() != null && o.getOrderNumber().startsWith("DB-"))
+                .filter(o -> today.equals(o.getEstimatedDeliveryDate()))
+                .filter(o -> o.getStatus() == CommerceOrderStatus.PENDING)
+                .filter(o -> !"PAID".equalsIgnoreCase(o.getPaymentStatus()))
+                .toList();
+        for (CommerceOrder order : unpaid) {
+            order.setStatus(CommerceOrderStatus.CANCELLED);
+            commerceOrderRepository.save(order);
+            notificationService.notifyDailyBasketNotDelivered(order);
+        }
+        if (!unpaid.isEmpty()) {
+            log.info("Cancelled {} unpaid daily basket orders for {}", unpaid.size(), today);
+        }
         return orders.size();
     }
-}
 
+    /** A basket may be handed over only once it is paid and on its way (or confirmed). */
+    static boolean isHandoverAllowed(CommerceOrder order) {
+        if ("PENDING_PAYMENT".equalsIgnoreCase(order.getPaymentStatus())) {
+            return false;
+        }
+        return order.getStatus() == CommerceOrderStatus.CONFIRMED
+                || order.getStatus() == CommerceOrderStatus.OUT_FOR_DELIVERY;
+    }
+}
