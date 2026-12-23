@@ -4,6 +4,9 @@ import com.manacommunity.api.clubhouse.dto.ClubhouseDtos.*;
 import com.manacommunity.api.clubhouse.entity.*;
 import com.manacommunity.api.clubhouse.repository.*;
 import com.manacommunity.api.exception.UnauthorizedActionException;
+import com.manacommunity.api.resident.model.CommunityFlat;
+import com.manacommunity.api.resident.repository.CommunityFlatRepository;
+import com.manacommunity.api.model.Community;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -70,7 +73,31 @@ class ClubhousePosServiceTest {
             return b;
         });
 
-        return new ClubhousePosService(accRepo, chRepo, ordRepo, batchRepo);
+        when(ordRepo.findById(any())).thenAnswer(inv -> orders.stream()
+                .filter(o -> o.getOrderId().equals(inv.getArgument(0))).findFirst());
+
+        // Society 1 has flats 1204 ("A - 1204") and 305 ("C - 305"); flat 999 belongs to society 2.
+        CommunityFlatRepository flatRepo = Mockito.mock(CommunityFlatRepository.class);
+        when(flatRepo.findById(anyLong())).thenAnswer(inv -> {
+            long id = inv.getArgument(0);
+            if (id == 1204L) return Optional.of(flat(1204L, 1L, "A", "1204"));
+            if (id == 305L) return Optional.of(flat(305L, 1L, "C", "305"));
+            if (id == 999L) return Optional.of(flat(999L, 2L, "Z", "999"));
+            return Optional.empty();
+        });
+
+        return new ClubhousePosService(accRepo, chRepo, ordRepo, batchRepo, flatRepo);
+    }
+
+    private static CommunityFlat flat(long id, long societyId, String tower, String number) {
+        Community community = new Community();
+        community.setId(societyId);
+        CommunityFlat f = new CommunityFlat();
+        f.setId(id);
+        f.setCommunity(community);
+        f.setTowerBlock(tower);
+        f.setFlatNumber(number);
+        return f;
     }
 
     @Test
@@ -143,43 +170,127 @@ class ClubhousePosServiceTest {
         assertEquals("EXPIRED", service.getChallenge(id).status());
     }
 
-    @Test
-    void offlineSyncDedupesHonorAndFreezesOverrunThenReconcilesEodBatch() {
-        Map<Long, FlatTabAccountEntity> accounts = new HashMap<>();
-        Map<UUID, PosTabChallengeEntity> challenges = new HashMap<>();
-        List<PosOrderEntity> orders = new ArrayList<>();
-        List<PosDailyBatchEntity> batches = new ArrayList<>();
-        ClubhousePosService service = createServiceWithInMemoryStores(accounts, challenges, orders, batches);
+    private static OfflineOrderSyncItem offline(String tx, long flatId, String label, long subtotal, long gst, Instant at) {
+        return new OfflineOrderSyncItem(tx, flatId, label, "CAFE-POS-1", "Club Café", "Masala Chai x2",
+                subtotal, gst, "OFFLINE_QR", at);
+    }
 
-        // Pre-seed Tower A - 1204 near limit: ₹10,000 limit, ₹9,200 already unbilled (₹800 left)
+    @Test
+    void offlineSyncChargesWithinCapHoldsOverrunAndReconcilesOnlyCharged() {
+        Map<Long, FlatTabAccountEntity> accounts = new HashMap<>();
+        List<PosOrderEntity> orders = new ArrayList<>();
+        ClubhousePosService service = createServiceWithInMemoryStores(accounts, new HashMap<>(), orders, new ArrayList<>());
+
+        // ₹10,000 limit with ₹9,200 already unbilled (₹800 left)
         service.getOrProvisionAccount(1L, 1204L, "Tower A - 1204");
         accounts.get(1204L).setUnbilledTabPaise(920_000L);
 
-        // Two offline orders: first ₹500 (within limit), second ₹600 (overruns limit -> Honor-and-Freeze)
-        OfflineOrderSyncItem item1 = new OfflineOrderSyncItem(
-                "off-uuid-1", 1204L, "Tower A - 1204", "CAFE-POS-1", "Club Café",
-                "Masala Chai x2", 47619L, 2381L, "OFFLINE_QR", Instant.now());
-        OfflineOrderSyncItem item2 = new OfflineOrderSyncItem(
-                "off-uuid-2", 1204L, "Tower A - 1204", "CAFE-POS-1", "Club Café",
-                "Club Sandwich x2", 57143L, 2857L, "OFFLINE_QR", Instant.now());
+        OfflineOrderSyncItem item1 = offline("off-uuid-1", 1204L, "Tower A - 1204", 47619L, 2381L, Instant.now());
+        OfflineOrderSyncItem item2 = offline("off-uuid-2", 1204L, "Tower A - 1204", 57143L, 2857L, Instant.now());
 
         OfflineSyncResultDto sync1 = service.syncOfflineOrders(new OfflineSyncBatchRequest(1L, List.of(item1, item2)));
-        assertEquals(2, sync1.syncedCount());
-        assertEquals(1, sync1.overrunFreezeCount());
-        assertTrue(accounts.get(1204L).isOverdueFrozen());
+        assertEquals(1, sync1.syncedCount());
+        assertEquals(1, sync1.heldForReviewCount());
+        assertEquals(1, sync1.overrunFreezeCount(), "kept for older clients");
+        assertTrue(sync1.rejected().isEmpty());
+        assertEquals(970_000L, accounts.get(1204L).getUnbilledTabPaise(), "the held ₹600 is not charged");
+        assertFalse(accounts.get(1204L).isOverdueFrozen(), "a device can't freeze a resident's tab");
+        assertEquals("HELD_FOR_REVIEW", orders.stream()
+                .filter(o -> "off-uuid-2".equals(o.getClientTxUuid())).findFirst().orElseThrow().getStatus());
 
-        // Re-submitting item1 must deduplicate idempotently
         OfflineSyncResultDto replay = service.syncOfflineOrders(new OfflineSyncBatchRequest(1L, List.of(item1)));
         assertEquals(0, replay.syncedCount());
         assertEquals(1, replay.deduplicatedCount());
 
-        // EOD Batch Reconciliation captures both orders and flags overrun status
         PosDailyBatchDto batch = service.closeAndReconcileDailyBatch(
                 new ReconcileBatchRequest(1L, "CAFE-POS-1", LocalDate.now(ClubhousePosService.IST).toString()));
-        assertEquals(2, batch.orderCount());
-        assertEquals(110_000L, batch.grossPaise());
+        assertEquals(1, batch.orderCount(), "held orders are not settled");
+        assertEquals(50_000L, batch.grossPaise());
+        PosOrderEntity heldOrder = orders.stream().filter(o -> "off-uuid-2".equals(o.getClientTxUuid())).findFirst().orElseThrow();
+        assertEquals("HELD_FOR_REVIEW", heldOrder.getStatus());
+        assertNull(heldOrder.getBatchId());
+    }
+
+    @Test
+    void offlineSyncRefusesFlatsOutsideTheSocietyAndBadItems() {
+        Map<Long, FlatTabAccountEntity> accounts = new HashMap<>();
+        List<PosOrderEntity> orders = new ArrayList<>();
+        ClubhousePosService service = createServiceWithInMemoryStores(accounts, new HashMap<>(), orders, new ArrayList<>());
+        Instant now = Instant.now();
+
+        OfflineSyncResultDto res = service.syncOfflineOrders(new OfflineSyncBatchRequest(1L, List.of(
+                offline("other-society", 999L, "A - 1204", 1000L, 50L, now),
+                offline("no-such-flat", 4242L, "A - 1204", 1000L, 50L, now),
+                offline("zero", 1204L, "x", 0L, 0L, now),
+                offline("negative", 1204L, "x", -500L, 600L, now),
+                offline("future", 1204L, "x", 1000L, 50L, now.plusSeconds(3600)),
+                offline("stale", 1204L, "x", 1000L, 50L, now.minusSeconds(8L * 24 * 3600)),
+                offline("twice", 305L, "C - 305", 1000L, 50L, now),
+                offline("twice", 305L, "C - 305", 1000L, 50L, now))));
+
+        assertEquals(1, res.syncedCount());
+        assertEquals(7, res.rejected().size());
+        Map<String, String> why = new HashMap<>();
+        res.rejected().forEach(r -> why.putIfAbsent(r.clientTxUuid(), r.reason()));
+        assertEquals("That flat is not in this society", why.get("other-society"));
+        assertEquals("That flat is not in this society", why.get("no-such-flat"));
+        assertEquals("Amount must be more than zero", why.get("zero"));
+        assertEquals("Amount must be more than zero", why.get("negative"));
+        assertEquals("Order time is in the future", why.get("future"));
+        assertTrue(why.get("stale").startsWith("Order is older than"));
+        assertEquals("This order appears twice in the batch", why.get("twice"));
+        assertFalse(accounts.containsKey(999L), "no tab is created for another society's flat");
+        assertEquals(1, orders.size());
+    }
+
+    @Test
+    void offlineSyncUsesTheSocietysUnitLabelNotTheDevices() {
+        Map<Long, FlatTabAccountEntity> accounts = new HashMap<>();
+        List<PosOrderEntity> orders = new ArrayList<>();
+        ClubhousePosService service = createServiceWithInMemoryStores(accounts, new HashMap<>(), orders, new ArrayList<>());
+
+        service.syncOfflineOrders(new OfflineSyncBatchRequest(1L, List.of(
+                offline("label", 305L, "Penthouse 1 (VIP)", 1000L, 50L, Instant.now()))));
+        assertEquals("C - 305", accounts.get(305L).getUnitCode());
+        assertEquals("C - 305", orders.get(0).getUnitCode());
+    }
+
+    @Test
+    void adminApprovesOrVoidsHeldOfflineOrders() {
+        Map<Long, FlatTabAccountEntity> accounts = new HashMap<>();
+        List<PosOrderEntity> orders = new ArrayList<>();
+        ClubhousePosService service = createServiceWithInMemoryStores(accounts, new HashMap<>(), orders, new ArrayList<>());
+        service.getOrProvisionAccount(1L, 1204L, null);
+        accounts.get(1204L).setUnbilledTabPaise(920_000L);
+
+        // Both over the ₹1,500 offline cap -> held
+        service.syncOfflineOrders(new OfflineSyncBatchRequest(1L, List.of(
+                offline("big-1", 1204L, null, 200_000L, 0L, Instant.now()),
+                offline("big-2", 1204L, null, 160_000L, 0L, Instant.now()))));
+        UUID first = orders.get(0).getOrderId();
+        UUID second = orders.get(1).getOrderId();
+        assertEquals(1L, service.orderSocietyId(first));
+
+        PosOrderDto approved = service.reviewHeldOrder(first, 1L, new ReviewHeldOrderRequest(true, "Resident confirmed"), 77L);
+        assertEquals("CAPTURED", approved.status());
+        assertEquals(1_120_000L, accounts.get(1204L).getUnbilledTabPaise());
+        assertTrue(accounts.get(1204L).isOverdueFrozen(), "approving past the credit limit freezes further charges");
+        PosOrderEntity firstOrder = orders.stream().filter(o -> o.getOrderId().equals(first)).findFirst().orElseThrow();
+        assertEquals(77L, firstOrder.getReviewedBy());
+        assertEquals("Resident confirmed", firstOrder.getReviewNote());
+
+        PosOrderDto voided = service.reviewHeldOrder(second, 1L, new ReviewHeldOrderRequest(false, null), 77L);
+        assertEquals("VOIDED", voided.status());
+        assertEquals(1_120_000L, accounts.get(1204L).getUnbilledTabPaise(), "voiding charges nothing");
+
+        assertThrows(com.manacommunity.api.exception.InvalidInputException.class,
+                () -> service.reviewHeldOrder(first, 1L, new ReviewHeldOrderRequest(false, null), 77L));
+        assertThrows(com.manacommunity.api.exception.ResourceNotFoundException.class,
+                () -> service.reviewHeldOrder(second, 2L, new ReviewHeldOrderRequest(true, null), 77L));
+
+        PosDailyBatchDto batch = service.closeAndReconcileDailyBatch(
+                new ReconcileBatchRequest(1L, "CAFE-POS-1", LocalDate.now(ClubhousePosService.IST).toString()));
+        assertEquals(1, batch.orderCount(), "the approved order is settled, the voided one is not");
         assertEquals(1, batch.offlineOverrunCount());
-        assertEquals("RECON_WITH_OFFLINE_OVERRUN", batch.erpStatus());
-        assertTrue(batch.erpVoucherRef().startsWith("JV-POS-"));
     }
 }

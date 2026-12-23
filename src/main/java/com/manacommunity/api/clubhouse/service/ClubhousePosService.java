@@ -6,7 +6,8 @@ import com.manacommunity.api.clubhouse.repository.*;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
-import lombok.RequiredArgsConstructor;
+import com.manacommunity.api.resident.model.CommunityFlat;
+import com.manacommunity.api.resident.repository.CommunityFlatRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,7 +22,6 @@ import java.util.*;
  * and EOD ERP batch reconciliation service.
  */
 @Service
-@RequiredArgsConstructor
 public class ClubhousePosService {
 
     static final ZoneId IST = ZoneId.of("Asia/Kolkata");
@@ -34,6 +34,24 @@ public class ClubhousePosService {
     private final PosTabChallengeRepository challengeRepository;
     private final PosOrderRepository orderRepository;
     private final PosDailyBatchRepository batchRepository;
+    private final CommunityFlatRepository flatRepository;
+
+    /** Offline orders older than this, or dated in the future beyond the skew, are refused. */
+    static final int OFFLINE_MAX_AGE_DAYS = 7;
+    static final int CLOCK_SKEW_MINUTES = 5;
+    static final String HELD_FOR_REVIEW = "HELD_FOR_REVIEW";
+    static final String VOIDED = "VOIDED";
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ClubhousePosService(FlatTabAccountRepository accountRepository, PosTabChallengeRepository challengeRepository,
+                               PosOrderRepository orderRepository, PosDailyBatchRepository batchRepository,
+                               CommunityFlatRepository flatRepository) {
+        this.accountRepository = accountRepository;
+        this.challengeRepository = challengeRepository;
+        this.orderRepository = orderRepository;
+        this.batchRepository = batchRepository;
+        this.flatRepository = flatRepository;
+    }
 
     @Transactional
     public FlatTabAccountDto getOrProvisionAccount(long societyId, long flatId, String unitCode) {
@@ -167,14 +185,33 @@ public class ClubhousePosService {
         return new PosAuthorizationResponse("CAPTURED", toChallengeDto(challenge), captured, toAccountDto(account));
     }
 
+    /**
+     * Applies a counter's offline queue. The counter took these orders without reaching the server, so nothing
+     * the device says about the flat is trusted: each flat must be in this society, the unit label comes from
+     * the society's own flat record, and amounts, dates and lengths are checked. Orders within the flat's
+     * offline cap and credit are charged; larger ones, or ones on a frozen tab, are recorded as
+     * HELD_FOR_REVIEW and charged only if an admin approves them. Refused orders are reported back.
+     */
     @Transactional
     public OfflineSyncResultDto syncOfflineOrders(OfflineSyncBatchRequest batchReq) {
         List<PosOrderDto> syncedOrders = new ArrayList<>();
+        List<OfflineSyncRejection> rejected = new ArrayList<>();
         int synced = 0;
         int deduped = 0;
-        int overrunFreeze = 0;
+        int held = 0;
+        List<OfflineOrderSyncItem> items = batchReq.items() == null ? List.of() : batchReq.items();
+        Set<String> seenInBatch = new HashSet<>();
+        Instant now = Instant.now();
 
-        for (OfflineOrderSyncItem item : batchReq.items()) {
+        for (OfflineOrderSyncItem item : items) {
+            String problem = offlineItemProblem(item, now);
+            if (problem == null && !seenInBatch.add(item.clientTxUuid())) {
+                problem = "This order appears twice in the batch";
+            }
+            if (problem != null) {
+                rejected.add(new OfflineSyncRejection(item == null ? null : item.clientTxUuid(), problem));
+                continue;
+            }
             Optional<PosOrderEntity> existing = orderRepository.findBySocietyIdAndClientTxUuid(
                     batchReq.societyId(), item.clientTxUuid());
             if (existing.isPresent()) {
@@ -182,18 +219,17 @@ public class ClubhousePosService {
                 deduped++;
                 continue;
             }
-
-            FlatTabAccountEntity account = findOrCreateAccount(
-                    batchReq.societyId(), item.flatId(), item.unitCode());
-            long total = item.subtotalPaise() + item.gstPaise();
-            long availableBefore = account.availableCreditPaise();
-            boolean overrun = account.isOverdueFrozen() || availableBefore < total || total > account.getOfflineFloorCapPaise();
-
-            // Honor-and-Freeze: honor signed offline café receipt for settlement while freezing further tab charges on overrun
-            if (overrun) {
-                account.setOverdueFrozen(true);
-                overrunFreeze++;
+            Optional<CommunityFlat> flat = flatInSociety(batchReq.societyId(), item.flatId());
+            if (flat.isEmpty()) {
+                rejected.add(new OfflineSyncRejection(item.clientTxUuid(), "That flat is not in this society"));
+                continue;
             }
+
+            FlatTabAccountEntity account = findOrCreateAccount(batchReq.societyId(), item.flatId(), flatLabel(flat.get()));
+            long total = item.subtotalPaise() + item.gstPaise();
+            boolean overrun = account.isOverdueFrozen()
+                    || account.availableCreditPaise() < total
+                    || total > account.getOfflineFloorCapPaise();
 
             PosOrderRequest syntheticReq = new PosOrderRequest(
                     batchReq.societyId(),
@@ -206,18 +242,96 @@ public class ClubhousePosService {
                     item.subtotalPaise(),
                     item.gstPaise(),
                     "FLAT_TAB",
-                    item.authMethod() != null ? item.authMethod() : "OFFLINE_QR",
+                    item.authMethod() != null && !item.authMethod().isBlank() ? item.authMethod() : "OFFLINE_QR",
                     null,
                     null
             );
-            PosOrderDto dto = captureOrderInternal(
-                    account, syntheticReq, item.clientTxUuid(), null,
-                    "FLAT_TAB", syntheticReq.authMethod(), true, overrun, item.orderedAt());
-            syncedOrders.add(dto);
-            synced++;
+            if (overrun) {
+                syncedOrders.add(recordOrder(account, syntheticReq, item.clientTxUuid(), null, "FLAT_TAB",
+                        syntheticReq.authMethod(), true, true, item.orderedAt(), HELD_FOR_REVIEW));
+                held++;
+            } else {
+                syncedOrders.add(captureOrderInternal(account, syntheticReq, item.clientTxUuid(), null,
+                        "FLAT_TAB", syntheticReq.authMethod(), true, false, item.orderedAt()));
+                synced++;
+            }
         }
 
-        return new OfflineSyncResultDto(batchReq.items().size(), synced, deduped, overrunFreeze, syncedOrders);
+        return new OfflineSyncResultDto(items.size(), synced, deduped, held, syncedOrders, held, rejected);
+    }
+
+    /** Why an offline item can't be accepted as sent, or null if it can. */
+    static String offlineItemProblem(OfflineOrderSyncItem item, Instant now) {
+        if (item == null) return "Empty order";
+        if (item.clientTxUuid() == null || item.clientTxUuid().isBlank() || item.clientTxUuid().length() > 100) {
+            return "Missing or too long order id";
+        }
+        if (item.flatId() <= 0) return "Missing flat";
+        if (item.subtotalPaise() < 0 || item.gstPaise() < 0 || item.subtotalPaise() + item.gstPaise() <= 0) {
+            return "Amount must be more than zero";
+        }
+        if (item.terminalId() == null || item.terminalId().isBlank() || item.terminalId().length() > 60) {
+            return "Missing or too long terminal id";
+        }
+        if (item.outletName() == null || item.outletName().isBlank() || item.outletName().length() > 120) {
+            return "Missing or too long outlet name";
+        }
+        if (item.itemsSummary() == null || item.itemsSummary().isBlank() || item.itemsSummary().length() > 400) {
+            return "Missing or too long item list";
+        }
+        if (item.authMethod() != null && item.authMethod().length() > 30) return "Unknown authorisation method";
+        if (item.orderedAt() == null) return "Missing order time";
+        if (item.orderedAt().isAfter(now.plus(CLOCK_SKEW_MINUTES, ChronoUnit.MINUTES))) {
+            return "Order time is in the future";
+        }
+        if (item.orderedAt().isBefore(now.minus(OFFLINE_MAX_AGE_DAYS, ChronoUnit.DAYS))) {
+            return "Order is older than " + OFFLINE_MAX_AGE_DAYS + " days";
+        }
+        return null;
+    }
+
+    /** Society of an order, for checking the caller's access before a review. */
+    @Transactional(readOnly = true)
+    public long orderSocietyId(UUID orderId) {
+        return orderRepository.findById(orderId)
+                .map(PosOrderEntity::getSocietyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found"));
+    }
+
+    /**
+     * An admin's decision on an offline order held for review. Approving charges it to the flat's tab now;
+     * if that takes the flat over its credit, further tab charges are frozen until it is settled. Voiding
+     * records the decision and charges nothing.
+     */
+    @Transactional
+    public PosOrderDto reviewHeldOrder(UUID orderId, long societyId, ReviewHeldOrderRequest req, Long reviewerUserId) {
+        PosOrderEntity order = orderRepository.findById(orderId)
+                .filter(o -> o.getSocietyId() != null && o.getSocietyId() == societyId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found"));
+        if (!HELD_FOR_REVIEW.equals(order.getStatus())) {
+            throw new InvalidInputException("Only an order held for review can be approved or voided");
+        }
+        if (req.note() != null && req.note().length() > 500) {
+            throw new InvalidInputException("Note is too long");
+        }
+        if (req.approve()) {
+            FlatTabAccountEntity account = accountRepository.findBySocietyIdAndFlatId(societyId, order.getFlatId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Flat tab not found"));
+            account.setUnbilledTabPaise(account.getUnbilledTabPaise() + order.getTotalPaise());
+            if (account.availableCreditPaise() < 0) {
+                account.setOverdueFrozen(true);
+            }
+            account.setUpdatedAt(Instant.now());
+            accountRepository.save(account);
+            order.setStatus("CAPTURED");
+        } else {
+            order.setStatus(VOIDED);
+        }
+        order.setReviewedBy(reviewerUserId);
+        order.setReviewedAt(Instant.now());
+        order.setReviewNote(req.note() == null || req.note().isBlank() ? null : req.note().trim());
+        orderRepository.save(order);
+        return toOrderDto(order);
     }
 
     @Transactional(readOnly = true)
@@ -307,6 +421,8 @@ public class ClubhousePosService {
         String hashRoot = GENESIS_HASH;
 
         UUID batchId = UUID.randomUUID();
+        // Held and voided offline orders are not settled: held ones wait for an admin, voided ones were never charged.
+        unbatched = unbatched.stream().filter(o -> "CAPTURED".equals(o.getStatus())).toList();
         for (PosOrderEntity order : unbatched) {
             gross += order.getTotalPaise();
             gst += order.getGstPaise();
@@ -384,6 +500,23 @@ public class ClubhousePosService {
         }
         account.setUpdatedAt(Instant.now());
         accountRepository.save(account);
+        return recordOrder(account, req, clientTxUuid, challengeId, settlementMode, authMethod,
+                provisionalOffline, offlineOverrun, orderedAt, "CAPTURED");
+    }
+
+    /** Saves an order on the society's hash chain without touching the flat's tab. */
+    private PosOrderDto recordOrder(
+            FlatTabAccountEntity account,
+            PosOrderRequest req,
+            String clientTxUuid,
+            UUID challengeId,
+            String settlementMode,
+            String authMethod,
+            boolean provisionalOffline,
+            boolean offlineOverrun,
+            Instant orderedAt,
+            String status) {
+        long totalPaise = req.subtotalPaise() + req.gstPaise();
 
         String prevHash = orderRepository.findTopBySocietyIdOrderByCreatedAtDesc(req.societyId())
                 .map(PosOrderEntity::getHashChainDigest)
@@ -405,7 +538,7 @@ public class ClubhousePosService {
         order.setTotalPaise(totalPaise);
         order.setSettlementMode(settlementMode);
         order.setAuthMethod(authMethod);
-        order.setStatus("CAPTURED");
+        order.setStatus(status);
         order.setProvisionalOffline(provisionalOffline);
         order.setOfflineOverrun(offlineOverrun);
         order.setPrevOrderHash(prevHash);
@@ -473,18 +606,49 @@ public class ClubhousePosService {
         }
     }
 
+    /**
+     * The flat's tab, created on first use. The unit label is the society's own flat record when there is
+     * one; a label sent by a device is used only for a flat the server has no record of (legacy data).
+     */
+    private Optional<CommunityFlat> flatInSociety(long societyId, long flatId) {
+        if (flatRepository == null) return Optional.empty();
+        return flatRepository.findById(flatId)
+                .filter(f -> f.getCommunity() != null && f.getCommunity().getId() != null
+                        && f.getCommunity().getId() == societyId);
+    }
+
+    /** "B - 204" from the society's flat record, at most 40 characters (the column size). */
+    static String flatLabel(CommunityFlat flat) {
+        String tower = flat.getTowerBlock() == null ? "" : flat.getTowerBlock().trim();
+        String number = flat.getFlatNumber() == null ? "" : flat.getFlatNumber().trim();
+        String label = tower.isEmpty() ? number : number.isEmpty() ? tower : tower + " - " + number;
+        return truncate(label.isEmpty() ? "Flat " + flat.getId() : label, 40);
+    }
+
+    private static String truncate(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+
     private FlatTabAccountEntity findOrCreateAccount(long societyId, long flatId, String unitCode) {
-        return accountRepository.findBySocietyIdAndFlatId(societyId, flatId)
-                .orElseGet(() -> {
-                    FlatTabAccountEntity acc = new FlatTabAccountEntity();
-                    acc.setAccountId(UUID.randomUUID());
-                    acc.setSocietyId(societyId);
-                    acc.setFlatId(flatId);
-                    acc.setUnitCode(unitCode != null && !unitCode.isBlank() ? unitCode : "Tower A - " + flatId);
-                    acc.setCreditLimitPaise(1_000_000L);
-                    acc.setOfflineFloorCapPaise(150_000L);
-                    return accountRepository.save(acc);
-                });
+        String serverLabel = flatInSociety(societyId, flatId).map(ClubhousePosService::flatLabel).orElse(null);
+        Optional<FlatTabAccountEntity> found = accountRepository.findBySocietyIdAndFlatId(societyId, flatId);
+        if (found.isPresent()) {
+            FlatTabAccountEntity acc = found.get();
+            if (serverLabel != null && !serverLabel.equals(acc.getUnitCode())) {
+                acc.setUnitCode(serverLabel);
+                accountRepository.save(acc);
+            }
+            return acc;
+        }
+        String label = serverLabel != null ? serverLabel : unitCode;
+        FlatTabAccountEntity acc = new FlatTabAccountEntity();
+        acc.setAccountId(UUID.randomUUID());
+        acc.setSocietyId(societyId);
+        acc.setFlatId(flatId);
+        acc.setUnitCode(label != null && !label.isBlank() ? truncate(label, 40) : "Flat " + flatId);
+        acc.setCreditLimitPaise(1_000_000L);
+        acc.setOfflineFloorCapPaise(150_000L);
+        return accountRepository.save(acc);
     }
 
     private static String normalizeSettlementMode(String mode) {

@@ -112,13 +112,35 @@ public final class ClubhouseDtos {
             boolean approve
     ) {}
 
+    /**
+     * Result of syncing a counter's offline queue.
+     *
+     * @param syncedCount        orders charged to the flat's tab
+     * @param heldForReviewCount orders recorded but not charged: over the offline cap, over the flat's credit,
+     *                           or on a frozen tab. An admin approves or voids them.
+     * @param overrunFreezeCount same as {@code heldForReviewCount}; kept for older clients
+     * @param rejected           orders refused outright and never recorded, with the reason
+     */
     public record OfflineSyncResultDto(
             int totalSubmitted,
             int syncedCount,
             int deduplicatedCount,
             int overrunFreezeCount,
-            List<PosOrderDto> orders
-    ) {}
+            List<PosOrderDto> orders,
+            int heldForReviewCount,
+            List<OfflineSyncRejection> rejected
+    ) {
+        public OfflineSyncResultDto(int totalSubmitted, int syncedCount, int deduplicatedCount,
+                                    int overrunFreezeCount, List<PosOrderDto> orders) {
+            this(totalSubmitted, syncedCount, deduplicatedCount, overrunFreezeCount, orders, overrunFreezeCount, List.of());
+        }
+    }
+
+    /** An offline order the server refused, e.g. a flat that is not in this society. */
+    public record OfflineSyncRejection(String clientTxUuid, String reason) {}
+
+    /** An admin's decision on an offline order that was held for review. */
+    public record ReviewHeldOrderRequest(boolean approve, String note) {}
 
     public record ReconcileBatchRequest(
             long societyId,
