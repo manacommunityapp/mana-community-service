@@ -133,6 +133,20 @@ class BazaarVendorCancelTest {
         assertThat(service.refundLatePayments()).isEqualTo(1);
         verify(payments).initiateRefund(eq("MANA-ORD-1"), eq(new BigDecimal("1500")), anyString());
         verify(payments, never()).initiateRefund(eq("MANA-ORD-2"), any(), any());
+        verify(bookings).clearRefundDue(30L);
+        verify(bookings, never()).clearRefundDue(31L);
+    }
+
+    @Test
+    @DisplayName("A repeated payment notice never makes a refund automatic")
+    void repeatedNoticeIsNotRefunded() {
+        when(bookings.findById(30L)).thenReturn(Optional.of(booking));
+        for (String status : java.util.List.of("REFUND_PENDING", "CONFIRMED")) {
+            booking.setStatus(status);
+            service.confirmPaidBooking(30L, 10L, booking.getAmount());
+            assertThat(booking.getStatus()).isEqualTo("REFUND_PENDING");
+            assertThat(booking.getRefundDueAt()).as(status).isNull();
+        }
     }
 
     @Test
