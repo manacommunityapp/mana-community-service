@@ -33,6 +33,9 @@ public class HrExpenseService {
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
 
+    @Autowired(required = false)
+    private HrNotifier notifier;
+
     @Transactional
     public HrExpenseClaim createClaim(Long orgId, Long employeeId, HrExpenseClaim claim, List<HrExpenseItem> items) {
         HrEmployee emp = employeeRepository.findById(employeeId)
@@ -68,7 +71,14 @@ public class HrExpenseService {
         }
         if (!"DRAFT".equals(claim.getStatus())) throw new IllegalStateException("Only DRAFT claims can be submitted");
         claim.setStatus("SUBMITTED");
-        return claimRepository.save(claim);
+        HrExpenseClaim saved = claimRepository.save(claim);
+        if (notifier != null && saved.getEmployee() != null) {
+            notifier.notifyAll(notifier.approversFor(saved.getEmployee(), false, null), HrNotifier.Kind.HR_EXPENSE_SUBMITTED,
+                    "Expense claim from " + HrNotices.name(saved.getEmployee()),
+                    "\"" + saved.getClaimTitle() + "\" for " + HrNotices.rupees(saved.getTotalAmount()) + " is waiting for your approval in the HR portal.",
+                    saved.getId());
+        }
+        return saved;
     }
 
     @Transactional
@@ -103,6 +113,11 @@ public class HrExpenseService {
                     .narration("HR expense claim approved: " + saved.getClaimTitle())
                     .build()));
         }
+        if (notifier != null) {
+            notifier.notify(saved.getEmployee(), HrNotifier.Kind.HR_EXPENSE_DECISION, "Expense claim approved",
+                    "\"" + saved.getClaimTitle() + "\" is approved for " + HrNotices.rupees(saved.getApprovedAmount())
+                            + ". It will be paid with your next salary.", saved.getId());
+        }
         return saved;
     }
 
@@ -119,7 +134,12 @@ public class HrExpenseService {
         claim.setRejectionReason(reason);
         claim.setApprovedBy(rejectedBy);
         claim.setApprovedAt(LocalDateTime.now());
-        return claimRepository.save(claim);
+        HrExpenseClaim saved = claimRepository.save(claim);
+        if (notifier != null) {
+            notifier.notify(saved.getEmployee(), HrNotifier.Kind.HR_EXPENSE_DECISION, "Expense claim not approved",
+                    "\"" + saved.getClaimTitle() + "\" was not approved." + HrNotices.remarks(reason), saved.getId());
+        }
+        return saved;
     }
 
     public Page<HrExpenseClaim> getMyClaims(Long employeeId, Pageable pageable) {
@@ -155,7 +175,12 @@ public class HrExpenseService {
         req.setStatus("APPROVED");
         req.setApprovedBy(approvedBy);
         req.setApprovedAt(LocalDateTime.now());
-        return travelRepository.save(req);
+        HrTravelRequest saved = travelRepository.save(req);
+        if (notifier != null) {
+            notifier.notify(saved.getEmployee(), HrNotifier.Kind.HR_TRAVEL_DECISION, "Travel request approved",
+                    "Your trip to " + saved.getDestination() + " is approved.", saved.getId());
+        }
+        return saved;
     }
 
     @Transactional
@@ -171,7 +196,12 @@ public class HrExpenseService {
         req.setRejectionReason(reason);
         req.setApprovedBy(rejectedBy);
         req.setApprovedAt(LocalDateTime.now());
-        return travelRepository.save(req);
+        HrTravelRequest saved = travelRepository.save(req);
+        if (notifier != null) {
+            notifier.notify(saved.getEmployee(), HrNotifier.Kind.HR_TRAVEL_DECISION, "Travel request not approved",
+                    "Your trip to " + saved.getDestination() + " was not approved." + HrNotices.remarks(reason), saved.getId());
+        }
+        return saved;
     }
 
     private void verifyNotSelfAction(HrEmployee owner, Long actorEmployeeId, String actionDescription) {
