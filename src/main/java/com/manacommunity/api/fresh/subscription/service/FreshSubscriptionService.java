@@ -204,6 +204,8 @@ public class FreshSubscriptionService {
         m.put("deliverySlot", sub.getDeliverySlot());
         m.put("deliveryAddress", sub.getDeliveryAddress());
         m.put("dailyTotalAmount", sub.getDailyTotalAmount());
+        m.put("lastSkippedOn", sub.getLastSkippedOn() != null ? sub.getLastSkippedOn().toString() : null);
+        m.put("lastSkipReason", sub.getLastSkipReason());
 
         List<Map<String, Object>> itemList = new ArrayList<>();
         for (FreshSubscriptionItem it : sub.getItems()) {

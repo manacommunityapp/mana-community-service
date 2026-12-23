@@ -6,6 +6,7 @@ import com.manacommunity.api.hrm.service.ContractorWorkforceService.AgencyHours;
 import com.manacommunity.api.hrm.service.ContractorWorkforceService.AgencyRequest;
 import com.manacommunity.api.hrm.service.ContractorWorkforceService.AgencyView;
 import com.manacommunity.api.hrm.service.ContractorWorkforceService.WorkerRequest;
+import com.manacommunity.api.hrm.service.ContractorWorkforceService.WorkerUpdateRequest;
 import com.manacommunity.api.hrm.service.ContractorWorkforceService.WorkerView;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -21,7 +22,9 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/hr/contractors")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','HR_ADMIN')")
+// Who may manage contractors is decided in ContractorWorkforceService: the society office roles, or an
+// active HR admin or HR manager of the organisation.
+@PreAuthorize("isAuthenticated()")
 public class HrContractorController {
 
     private final ContractorWorkforceService contractors;
@@ -43,6 +46,19 @@ public class HrContractorController {
                                    @RequestBody AgencyRequest request,
                                    @AuthenticationPrincipal UserPrincipal principal) {
         return contractors.updateAgency(loggedInUserService.resolve(principal), orgId, agencyId, request);
+    }
+
+    @DeleteMapping("/{orgId}/agencies/{agencyId}")
+    public AgencyView deactivateAgency(@PathVariable Long orgId, @PathVariable Long agencyId,
+                                       @AuthenticationPrincipal UserPrincipal principal) {
+        return contractors.deactivateAgency(loggedInUserService.resolve(principal), orgId, agencyId);
+    }
+
+    @PutMapping("/{orgId}/workers/{workerId}")
+    public WorkerView updateWorker(@PathVariable Long orgId, @PathVariable Long workerId,
+                                   @RequestBody WorkerUpdateRequest request,
+                                   @AuthenticationPrincipal UserPrincipal principal) {
+        return contractors.updateWorker(loggedInUserService.resolve(principal), orgId, workerId, request);
     }
 
     @GetMapping("/{orgId}/workers")

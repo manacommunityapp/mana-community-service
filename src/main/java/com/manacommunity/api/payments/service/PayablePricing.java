@@ -145,7 +145,10 @@ public class PayablePricing {
             case MARKETPLACE_ORDER -> commerceOrders.findById(referenceId)
                     .filter(o -> in(o.getCommunity(), communityId))
                     .map(o -> new Payable(idOf(o.getBuyer()), o.getTotalAmount(),
-                            "PAID".equalsIgnoreCase(o.getPaymentStatus()), false));
+                            "PAID".equalsIgnoreCase(o.getPaymentStatus()),
+                            // A cancelled order (an unpaid daily basket at dispatch, say) is no longer payable.
+                            o.getStatus() == com.manacommunity.api.commerce.core.model.CommerceOrderStatus.CANCELLED
+                                    || o.getStatus() == com.manacommunity.api.commerce.core.model.CommerceOrderStatus.REFUNDED));
             // What is owed is the server's own total, and only the buyer may pay it. Cash-on-handover
             // orders are settled in person, never through a gateway, so nothing is due online on them.
             case MARKET_LISTING_ORDER -> marketOrders == null ? Optional.empty()

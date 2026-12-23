@@ -46,6 +46,9 @@ public class FreshSubscriptionSchedulerService {
     @Autowired(required = false)
     private FreshProductStockRepository stockRepository;
 
+    @Autowired(required = false)
+    private com.manacommunity.api.commerce.core.service.CommerceNotificationService notificationService;
+
     /**
      * Runs at 05:00 every morning.  For each active subscription whose
      * delivery-days bitmask includes today and that is not currently on
@@ -109,6 +112,7 @@ public class FreshSubscriptionSchedulerService {
 
         if (!hasAvailableStock(sub)) {
             log.warn("Subscription #{} skipped for {} due to insufficient stock.", sub.getId(), date);
+            recordSkip(sub, date, "OUT_OF_STOCK", null);
             return false;
         }
 
@@ -125,12 +129,30 @@ public class FreshSubscriptionSchedulerService {
             } catch (InsufficientWalletBalanceException ex) {
                 log.warn("Subscription #{} skipped for {} — insufficient wallet balance for resident {}: {}",
                         sub.getId(), date, sub.getResidentId(), ex.getMessage());
+                recordSkip(sub, date, "LOW_BALANCE", order.getTotalAmount());
                 return false;
             }
         }
 
         orderRepository.save(order);
+        if (sub.getLastSkippedOn() != null) {
+            sub.setLastSkippedOn(null);
+            sub.setLastSkipReason(null);
+            subscriptionRepository.save(sub);
+        }
         return true;
+    }
+
+    /** Keeps the skip on the subscription for the app, and tells the resident once per date. */
+    private void recordSkip(FreshSubscription sub, LocalDate date, String reason, BigDecimal amount) {
+        boolean alreadyTold = date.equals(sub.getLastSkippedOn()) && reason.equals(sub.getLastSkipReason());
+        sub.setLastSkippedOn(date);
+        sub.setLastSkipReason(reason);
+        subscriptionRepository.save(sub);
+        if (!alreadyTold && notificationService != null) {
+            notificationService.notifyFreshSubscriptionSkipped(sub.getResidentId(), sub.getCommunityId(),
+                    sub.getId(), date, reason, amount);
+        }
     }
 
     private boolean hasAvailableStock(FreshSubscription sub) {
