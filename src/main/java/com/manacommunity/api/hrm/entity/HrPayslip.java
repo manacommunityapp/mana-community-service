@@ -36,6 +36,16 @@ public class HrPayslip {
     @Column(name = "total_deductions", precision = 14, scale = 2) @Builder.Default private BigDecimal totalDeductions = BigDecimal.ZERO;
     @Column(name = "net_salary", precision = 14, scale = 2) @Builder.Default private BigDecimal netSalary = BigDecimal.ZERO;
     @Column(name = "reimbursements_paid", precision = 14, scale = 2) @Builder.Default private BigDecimal reimbursementsPaid = BigDecimal.ZERO;
+    /** Wage the PF contribution was computed on (basic + DA, capped when the organisation restricts to the ceiling). */
+    @Column(name = "pf_wage", precision = 14, scale = 2) @Builder.Default private BigDecimal pfWage = BigDecimal.ZERO;
+    @Column(name = "tax_regime", length = 10) private String taxRegime;
+    /** Projected taxable income for the financial year that this month's TDS was based on. */
+    @Column(name = "projected_annual_taxable", precision = 14, scale = 2) private BigDecimal projectedAnnualTaxable;
+    @Column(name = "projected_annual_tax", precision = 14, scale = 2) private BigDecimal projectedAnnualTax;
+    /** MANUAL (typed in the salary structure), COMPUTED (from tax slabs) or NONE. */
+    @Column(name = "tds_basis", length = 10) private String tdsBasis;
+    /** SLAB (state slab table) or MANUAL (salary structure fallback). */
+    @Column(name = "pt_basis", length = 10) private String ptBasis;
     @Column(name = "is_published", nullable = false) @Builder.Default private Boolean isPublished = false;
     @Column(name = "published_at") private LocalDateTime publishedAt;
     @Column(name = "created_at", nullable = false, updatable = false) private LocalDateTime createdAt;

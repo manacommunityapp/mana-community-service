@@ -26,12 +26,6 @@ import java.util.Set;
 @Service
 public class HrPayrollService {
 
-    private static final BigDecimal PF_RATE = new BigDecimal("0.12");
-    private static final BigDecimal PF_CAP = new BigDecimal("1800.00");
-    private static final BigDecimal ESI_THRESHOLD = new BigDecimal("21000.00");
-    private static final BigDecimal ESI_EMP_RATE = new BigDecimal("0.0075");
-    private static final BigDecimal ESI_EMR_RATE = new BigDecimal("0.0325");
-
     private final HrPayrollRunRepository payrollRunRepository;
     private final HrPayslipRepository payslipRepository;
     private final HrSalaryStructureRepository salaryStructureRepository;
@@ -41,6 +35,11 @@ public class HrPayrollService {
     private final HrHolidayRepository holidayRepository;
     private final HrLeaveRequestRepository leaveRequestRepository;
     private final HrExpenseClaimRepository expenseClaimRepository;
+    private final HrProfessionalTaxSlabRepository ptSlabRepository;
+    private final HrIncomeTaxSlabRepository taxSlabRepository;
+    private final HrIncomeTaxRuleRepository taxRuleRepository;
+    private final HrTaxDeclarationRepository taxDeclarationRepository;
+    private final IndianPayrollCalculator.Rates rates;
 
     public HrPayrollService(
             HrPayrollRunRepository payrollRunRepository,
@@ -53,6 +52,21 @@ public class HrPayrollService {
                 employeeRepository, attendanceRepository, null, null, null);
     }
 
+    public HrPayrollService(
+            HrPayrollRunRepository payrollRunRepository,
+            HrPayslipRepository payslipRepository,
+            HrSalaryStructureRepository salaryStructureRepository,
+            HrSalaryComponentRepository componentRepository,
+            HrEmployeeRepository employeeRepository,
+            HrAttendanceRepository attendanceRepository,
+            HrHolidayRepository holidayRepository,
+            HrLeaveRequestRepository leaveRequestRepository,
+            HrExpenseClaimRepository expenseClaimRepository) {
+        this(payrollRunRepository, payslipRepository, salaryStructureRepository, componentRepository,
+                employeeRepository, attendanceRepository, holidayRepository, leaveRequestRepository,
+                expenseClaimRepository, null, null, null, null, null);
+    }
+
     @Autowired
     public HrPayrollService(
             HrPayrollRunRepository payrollRunRepository,
@@ -63,7 +77,17 @@ public class HrPayrollService {
             HrAttendanceRepository attendanceRepository,
             @Autowired(required = false) HrHolidayRepository holidayRepository,
             @Autowired(required = false) HrLeaveRequestRepository leaveRequestRepository,
-            @Autowired(required = false) HrExpenseClaimRepository expenseClaimRepository) {
+            @Autowired(required = false) HrExpenseClaimRepository expenseClaimRepository,
+            @Autowired(required = false) HrProfessionalTaxSlabRepository ptSlabRepository,
+            @Autowired(required = false) HrIncomeTaxSlabRepository taxSlabRepository,
+            @Autowired(required = false) HrIncomeTaxRuleRepository taxRuleRepository,
+            @Autowired(required = false) HrTaxDeclarationRepository taxDeclarationRepository,
+            @Autowired(required = false) HrStatutoryRates statutoryRates) {
+        this.ptSlabRepository = ptSlabRepository;
+        this.taxSlabRepository = taxSlabRepository;
+        this.taxRuleRepository = taxRuleRepository;
+        this.taxDeclarationRepository = taxDeclarationRepository;
+        this.rates = statutoryRates != null ? statutoryRates.rates() : IndianPayrollCalculator.Rates.DEFAULTS;
         this.payrollRunRepository = payrollRunRepository;
         this.payslipRepository = payslipRepository;
         this.salaryStructureRepository = salaryStructureRepository;
@@ -137,16 +161,52 @@ public class HrPayrollService {
             BigDecimal other = prorate(structure.getOtherAllowancesMonthly(), ratio);
             BigDecimal gross = basic.add(hra).add(da).add(special).add(other);
 
-            // India-statutory deductions — rates subject to regulatory validation before production use
-            BigDecimal pfEmp = basic.multiply(PF_RATE).setScale(2, RoundingMode.HALF_UP).min(PF_CAP);
-            BigDecimal pfEmr = basic.multiply(PF_RATE).setScale(2, RoundingMode.HALF_UP).min(PF_CAP);
-            BigDecimal esiEmp = gross.compareTo(ESI_THRESHOLD) <= 0
-                ? gross.multiply(ESI_EMP_RATE).setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-            BigDecimal esiEmr = gross.compareTo(ESI_THRESHOLD) <= 0
-                ? gross.multiply(ESI_EMR_RATE).setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-            BigDecimal pt = (gross.compareTo(BigDecimal.ZERO) > 0 && structure.getProfessionalTaxMonthly() != null)
-                ? structure.getProfessionalTaxMonthly().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-            BigDecimal tds = prorate(structure.getTdsMonthly(), ratio);
+            // India statutory deductions. Rates and slabs are data (HrStatutoryRates, slab tables);
+            // have a CA review them before production use.
+            HrOrganization org = emp.getOrganization();
+            boolean restrictPf = org == null || !Boolean.FALSE.equals(org.getPfRestrictToWageCeiling());
+            List<HrPayslip> earlierThisYear = earlierPayslipsThisFinancialYear(orgId, emp.getId(), run);
+
+            IndianPayrollCalculator.Pf pf = IndianPayrollCalculator.pf(
+                    basic, da, !Boolean.FALSE.equals(emp.getPfApplicable()), restrictPf, rates);
+            BigDecimal pfEmp = pf.employee();
+            BigDecimal pfEmr = pf.employer();
+
+            BigDecimal contractedGross = contractedMonthlyGross(structure);
+            boolean esiCovered = IndianPayrollCalculator.esiCovered(
+                    contractedGross, coveredByEsiEarlierInPeriod(earlierThisYear, run), rates);
+            IndianPayrollCalculator.Esi esi = IndianPayrollCalculator.esi(gross, esiCovered, rates);
+            BigDecimal esiEmp = esi.employee();
+            BigDecimal esiEmr = esi.employer();
+
+            String ptBasis = "NONE";
+            BigDecimal pt = slabProfessionalTax(emp, gross, run.getPayrollMonth(), periodEnd);
+            if (pt != null) {
+                ptBasis = "SLAB";
+            } else if (gross.signum() > 0 && structure.getProfessionalTaxMonthly() != null
+                    && structure.getProfessionalTaxMonthly().signum() > 0) {
+                pt = structure.getProfessionalTaxMonthly().setScale(2, RoundingMode.HALF_UP);
+                ptBasis = "MANUAL";
+            } else {
+                pt = BigDecimal.ZERO.setScale(2);
+            }
+
+            String regime = IndianPayrollCalculator.REGIME_OLD.equalsIgnoreCase(emp.getTaxRegime())
+                    ? IndianPayrollCalculator.REGIME_OLD : IndianPayrollCalculator.REGIME_NEW;
+            String tdsBasis = "NONE";
+            BigDecimal tds = BigDecimal.ZERO.setScale(2);
+            IndianPayrollCalculator.TaxProjection projection = null;
+            if (structure.getTdsMonthly() != null && structure.getTdsMonthly().signum() > 0) {
+                tds = prorate(structure.getTdsMonthly(), ratio);
+                tdsBasis = "MANUAL";
+            } else if (gross.signum() > 0) {
+                projection = projectTds(emp, structure, run, regime, gross, pfEmp, pt, contractedGross,
+                        restrictPf, earlierThisYear);
+                if (projection != null) {
+                    tds = projection.monthlyTds();
+                    tdsBasis = "COMPUTED";
+                }
+            }
             BigDecimal totalDed = pfEmp.add(esiEmp).add(pt).add(tds);
             BigDecimal reimbursements = collectApprovedReimbursements(orgId, emp.getId(), periodEnd, runId);
             BigDecimal net = gross.subtract(totalDed).add(reimbursements);
@@ -173,6 +233,12 @@ public class HrPayrollService {
             payslip.setTotalDeductions(totalDed);
             payslip.setReimbursementsPaid(reimbursements);
             payslip.setNetSalary(net);
+            payslip.setPfWage(pf.wage());
+            payslip.setPtBasis(ptBasis);
+            payslip.setTdsBasis(tdsBasis);
+            payslip.setTaxRegime(regime);
+            payslip.setProjectedAnnualTaxable(projection != null ? projection.annualTaxable() : null);
+            payslip.setProjectedAnnualTax(projection != null ? projection.annualTax() : null);
             payslipRepository.save(payslip);
 
             totalGross = totalGross.add(gross);
@@ -188,6 +254,99 @@ public class HrPayrollService {
         run.setEmployeeCount(processedCount);
         run.setProcessedAt(LocalDateTime.now());
         return payrollRunRepository.save(run);
+    }
+
+    private static BigDecimal contractedMonthlyGross(HrSalaryStructure s) {
+        return IndianPayrollCalculator.nz(s.getBasicMonthly())
+                .add(IndianPayrollCalculator.nz(s.getHraMonthly()))
+                .add(IndianPayrollCalculator.nz(s.getDaMonthly()))
+                .add(IndianPayrollCalculator.nz(s.getSpecialAllowanceMonthly()))
+                .add(IndianPayrollCalculator.nz(s.getOtherAllowancesMonthly()));
+    }
+
+    private static LocalDate periodOf(HrPayrollRun r) {
+        return LocalDate.of(r.getPayrollYear(), r.getPayrollMonth(), 1);
+    }
+
+    /** This employee's payslips from earlier runs of the same organisation in the current financial year. */
+    private List<HrPayslip> earlierPayslipsThisFinancialYear(Long orgId, Long employeeId, HrPayrollRun run) {
+        LocalDate current = periodOf(run);
+        LocalDate fyStart = IndianPayrollCalculator.financialYearStart(run.getPayrollMonth(), run.getPayrollYear());
+        List<HrPayslip> all = payslipRepository.findByEmployeeIdOrderByCreatedAtDesc(employeeId);
+        if (all == null) {
+            return List.of();
+        }
+        return all.stream()
+                .filter(p -> p.getPayrollRun() != null && !Objects.equals(p.getPayrollRun().getId(), run.getId()))
+                .filter(p -> Objects.equals(p.getOrganizationId(), orgId))
+                .filter(p -> {
+                    LocalDate d = periodOf(p.getPayrollRun());
+                    return !d.isBefore(fyStart) && d.isBefore(current);
+                })
+                .toList();
+    }
+
+    private static boolean coveredByEsiEarlierInPeriod(List<HrPayslip> earlier, HrPayrollRun run) {
+        LocalDate periodStart = IndianPayrollCalculator.esiPeriodStart(run.getPayrollMonth(), run.getPayrollYear());
+        return earlier.stream().anyMatch(p -> !periodOf(p.getPayrollRun()).isBefore(periodStart)
+                && (IndianPayrollCalculator.nz(p.getEsiEmployee()).signum() > 0
+                    || IndianPayrollCalculator.nz(p.getEsiEmployer()).signum() > 0));
+    }
+
+    /** Slab professional tax for the employee's work state (or the organisation's), or null if none is configured. */
+    private BigDecimal slabProfessionalTax(HrEmployee emp, BigDecimal gross, int month, LocalDate onDate) {
+        if (ptSlabRepository == null) {
+            return null;
+        }
+        String state = emp.getWorkStateCode();
+        if ((state == null || state.isBlank()) && emp.getOrganization() != null) {
+            state = emp.getOrganization().getPayrollStateCode();
+        }
+        if (state == null || state.isBlank()) {
+            return null;
+        }
+        List<HrProfessionalTaxSlab> slabs = ptSlabRepository
+                .findByStateCodeAndIsActiveTrueAndEffectiveFromLessThanEqual(state.trim().toUpperCase(), onDate);
+        return IndianPayrollCalculator.professionalTax(slabs, emp.getGender(), gross, month);
+    }
+
+    /**
+     * TDS for this month from a projection of the whole financial year: what was paid in earlier months,
+     * this month, and the contracted salary for the months left. Returns null when no tax tables exist
+     * for the year and regime.
+     */
+    private IndianPayrollCalculator.TaxProjection projectTds(
+            HrEmployee emp, HrSalaryStructure structure, HrPayrollRun run, String regime,
+            BigDecimal gross, BigDecimal pfEmp, BigDecimal pt, BigDecimal contractedGross,
+            boolean restrictPf, List<HrPayslip> earlier) {
+        if (taxSlabRepository == null || taxRuleRepository == null) {
+            return null;
+        }
+        String fy = IndianPayrollCalculator.financialYear(run.getPayrollMonth(), run.getPayrollYear());
+        HrIncomeTaxRule rule = taxRuleRepository.findByFinancialYearAndRegime(fy, regime).orElse(null);
+        List<HrIncomeTaxSlab> slabs = taxSlabRepository.findByFinancialYearAndRegimeOrderByLowerLimitAsc(fy, regime);
+        if (rule == null || slabs == null || slabs.isEmpty()) {
+            return null;
+        }
+        int remaining = IndianPayrollCalculator.remainingMonthsInFinancialYear(run.getPayrollMonth());
+        BigDecimal later = BigDecimal.valueOf(remaining - 1L);
+        BigDecimal fullMonthPf = IndianPayrollCalculator.pf(structure.getBasicMonthly(), structure.getDaMonthly(),
+                !Boolean.FALSE.equals(emp.getPfApplicable()), restrictPf, rates).employee();
+
+        BigDecimal ytdGross = BigDecimal.ZERO, ytdPf = BigDecimal.ZERO, ytdPt = BigDecimal.ZERO, ytdTds = BigDecimal.ZERO;
+        for (HrPayslip p : earlier) {
+            ytdGross = ytdGross.add(IndianPayrollCalculator.nz(p.getGrossSalary()));
+            ytdPf = ytdPf.add(IndianPayrollCalculator.nz(p.getPfEmployee()));
+            ytdPt = ytdPt.add(IndianPayrollCalculator.nz(p.getProfessionalTax()));
+            ytdTds = ytdTds.add(IndianPayrollCalculator.nz(p.getTds()));
+        }
+        BigDecimal projectedGross = ytdGross.add(gross).add(contractedGross.multiply(later));
+        BigDecimal projectedPf = ytdPf.add(pfEmp).add(fullMonthPf.multiply(later));
+        BigDecimal projectedPt = ytdPt.add(pt).add(pt.multiply(later));
+        HrTaxDeclaration declaration = taxDeclarationRepository == null ? null
+                : taxDeclarationRepository.findByEmployeeIdAndFinancialYear(emp.getId(), fy).orElse(null);
+        return IndianPayrollCalculator.projectTds(regime, projectedGross, projectedPf, projectedPt,
+                declaration, slabs, rule, ytdTds, remaining);
     }
 
     private Set<LocalDate> loadMandatoryHolidays(Long orgId, LocalDate from, LocalDate to) {
@@ -337,8 +496,9 @@ public class HrPayrollService {
 
     @Transactional
     public HrSalaryStructure setSalaryStructure(Long orgId, Long employeeId, HrSalaryStructure structure, Long createdBy) {
-        HrEmployee emp = employeeRepository.findById(employeeId)
-            .orElseThrow(() -> new EntityNotFoundException("Employee not found"));
+        HrEmployee emp = employeeRepository.findByIdAndOrganizationId(employeeId, orgId)
+            .orElseThrow(() -> new EntityNotFoundException("Employee not found in this organization"));
+        structure.setId(null);
         structure.setOrganizationId(orgId);
         structure.setEmployee(emp);
         structure.setCreatedBy(createdBy);
@@ -346,6 +506,12 @@ public class HrPayrollService {
     }
 
     public List<HrSalaryStructure> getSalaryHistory(Long employeeId) {
+        return salaryStructureRepository.findByEmployeeIdOrderByEffectiveFromDesc(employeeId);
+    }
+
+    public List<HrSalaryStructure> getSalaryHistory(Long orgId, Long employeeId) {
+        employeeRepository.findByIdAndOrganizationId(employeeId, orgId)
+            .orElseThrow(() -> new EntityNotFoundException("Employee not found in this organization"));
         return salaryStructureRepository.findByEmployeeIdOrderByEffectiveFromDesc(employeeId);
     }
 

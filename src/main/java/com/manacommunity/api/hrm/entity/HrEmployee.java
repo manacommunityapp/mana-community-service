@@ -88,6 +88,46 @@ public class HrEmployee {
     @Column(name = "emergency_contact_phone", length = 15)
     private String emergencyContactPhone;
 
+    /** MALE / FEMALE / OTHER. Only used where a state's professional-tax slabs differ by gender. */
+    @Column(name = "gender", length = 10)
+    private String gender;
+
+    /** Two-letter state code where the employee works (e.g. TG). Overrides the organisation's payroll state for PT. */
+    @Column(name = "work_state_code", length = 5)
+    private String workStateCode;
+
+    /** NEW or OLD income-tax regime, chosen by the employee for TDS. */
+    @Column(name = "tax_regime", nullable = false, length = 10)
+    @Builder.Default
+    private String taxRegime = "NEW";
+
+    /** False for an employee who is legally excluded from EPF (for example joined above the wage ceiling and opted out). */
+    @Column(name = "pf_applicable", nullable = false)
+    @Builder.Default
+    private Boolean pfApplicable = true;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Convert(converter = com.manacommunity.api.security.EncryptedStringConverter.class)
+    @Column(name = "pan_number", length = 512)
+    private String panNumber;
+
+    @Column(name = "uan_number", length = 20)
+    private String uanNumber;
+
+    @Column(name = "esic_number", length = 20)
+    private String esicNumber;
+
+    @Column(name = "bank_account_name", length = 150)
+    private String bankAccountName;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Convert(converter = com.manacommunity.api.security.EncryptedStringConverter.class)
+    @Column(name = "bank_account_number", length = 512)
+    private String bankAccountNumber;
+
+    @Column(name = "bank_ifsc", length = 11)
+    private String bankIfsc;
+
     @Version
     @Column(name = "version")
     private Long version;

@@ -60,6 +60,15 @@ public class HrOrganization {
     @Builder.Default
     private Integer weeklyWorkHours = 48;
 
+    /** Two-letter state code used for professional tax when an employee has no work state of their own. */
+    @Column(name = "payroll_state_code", length = 5)
+    private String payrollStateCode;
+
+    /** When true (the usual choice), EPF is computed on wages capped at the statutory ceiling (Rs 15,000). */
+    @Column(name = "pf_restrict_to_wage_ceiling", nullable = false)
+    @Builder.Default
+    private Boolean pfRestrictToWageCeiling = true;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
