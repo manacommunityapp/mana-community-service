@@ -196,6 +196,32 @@ public class VendorProductionCapacityService {
         return false;
     }
 
+    /**
+     * Gives back capacity taken by {@link #checkAndReserveAnyCapacity} for an order that will not be made
+     * (an unpaid daily basket cancelled at dispatch). The reservation does not record which kitchen's row it
+     * used, so this returns it to the product's rows for the date that hold reservations, never more than
+     * they hold. Returns the quantity released.
+     */
+    @Transactional
+    public int releaseAnyCapacity(String productId, LocalDate productionDate, int quantity) {
+        int remaining = Math.max(0, quantity);
+        for (VendorProductionCapacity cap : capacityRepository.findByProductIdAndProductionDate(productId, productionDate)) {
+            if (remaining == 0) break;
+            int reserved = cap.getReservedQuantity() == null ? 0 : cap.getReservedQuantity();
+            int back = Math.min(reserved, remaining);
+            if (back <= 0) continue;
+            cap.setReservedQuantity(reserved - back);
+            int available = Math.max(0, cap.getMaxCapacity() - cap.getReservedQuantity());
+            cap.setAvailableQuantity(available);
+            if (available > 0) {
+                cap.setIsSoldOut(false);
+            }
+            capacityRepository.save(cap);
+            remaining -= back;
+        }
+        return quantity - remaining;
+    }
+
     @Transactional
     public VendorCapacityDto autoMarkSoldOut(Long capacityId) {
         VendorProductionCapacity capacity = capacityRepository.findById(capacityId)

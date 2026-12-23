@@ -17,7 +17,6 @@ import com.manacommunity.api.vendor.commerce.repository.VendorProductRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,18 +49,18 @@ public class FreshSubscriptionSchedulerService {
     private com.manacommunity.api.commerce.core.service.CommerceNotificationService notificationService;
 
     /**
-     * Runs at 05:00 every morning.  For each active subscription whose
-     * delivery-days bitmask includes today and that is not currently on
-     * vacation pause, generates a confirmed FreshOrder.
+     * Run at 05:00 by {@link com.manacommunity.api.fresh.subscription.scheduler.FreshSubscriptionScheduler},
+     * under a cluster lock. For each active subscription whose delivery-days bitmask includes today and that
+     * is not on vacation pause, charges the wallet and generates a confirmed FreshOrder.
      */
-    @Scheduled(cron = "0 0 5 * * *")
     @Transactional
     public void generateDailyOrders() {
         LocalDate today = LocalDate.now();
         int todayBit = 1 << (today.getDayOfWeek().getValue() - 1); // Mon=1→bit0 … Sun=7→bit6
 
-        List<FreshSubscription> active = subscriptionRepository
-                .findByStatus(FreshSubscription.Status.ACTIVE);
+        List<FreshSubscription> active = new ArrayList<>(subscriptionRepository
+                .findByStatus(FreshSubscription.Status.ACTIVE));
+        active.sort(java.util.Comparator.comparing(FreshSubscription::getId)); // same lock order on every run
 
         // All subscriptions currently paused today.
         Set<Long> pausedIds = pauseRepository.findPausedSubscriptionIdsForDate(today)
@@ -87,8 +86,9 @@ public class FreshSubscriptionSchedulerService {
         Set<Long> pausedIds = pauseRepository.findPausedSubscriptionIdsForDate(date)
                 .stream().collect(Collectors.toSet());
 
-        List<FreshSubscription> subs = subscriptionRepository
-                .findByCommunityIdAndStatus(communityId, FreshSubscription.Status.ACTIVE);
+        List<FreshSubscription> subs = new ArrayList<>(subscriptionRepository
+                .findByCommunityIdAndStatus(communityId, FreshSubscription.Status.ACTIVE));
+        subs.sort(java.util.Comparator.comparing(FreshSubscription::getId));
 
         int count = 0;
         for (FreshSubscription sub : subs) {
@@ -103,7 +103,13 @@ public class FreshSubscriptionSchedulerService {
         return count;
     }
 
-    private boolean tryGenerateAndBillOrder(FreshSubscription sub, LocalDate date) {
+    private boolean tryGenerateAndBillOrder(FreshSubscription listed, LocalDate date) {
+        // Hold the subscription row until this run commits: a concurrent run waits here, then finds
+        // this run's order below and skips, so the wallet is charged once.
+        FreshSubscription sub = subscriptionRepository.findByIdForUpdate(listed.getId()).orElse(null);
+        if (sub == null || sub.getStatus() != FreshSubscription.Status.ACTIVE) {
+            return false;
+        }
         String marker = "Auto-generated from subscription #" + sub.getId() + " for " + date;
         List<FreshOrder> existing = orderRepository.findByResidentIdOrderByCreatedAtDesc(sub.getResidentId());
         if (existing != null && existing.stream().anyMatch(o -> o.getNotes() != null && o.getNotes().contains(marker))) {
