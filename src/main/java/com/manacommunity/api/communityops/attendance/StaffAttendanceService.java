@@ -34,6 +34,12 @@ public class StaffAttendanceService {
         return shiftRepo.save(shift);
     }
 
+    /** The caller's own shift today, if any. */
+    @Transactional(readOnly = true)
+    public java.util.Optional<StaffShift> myShiftToday(Long communityId, Long staffUserId) {
+        return shiftRepo.findByCommunityIdAndStaffUserIdAndShiftDate(communityId, staffUserId, LocalDate.now());
+    }
+
     @Transactional
     public StaffShift clockOut(Long communityId, Long staffUserId) {
         LocalDate today = LocalDate.now();

@@ -40,6 +40,27 @@ public class ParcelController {
         return ResponseEntity.status(HttpStatus.CREATED).body(ParcelView.forStaff(parcel));
     }
 
+    /** Waiting, collected today and received this month: the society's for staff, your own for residents. */
+    public record ParcelStats(long pendingCount, long collectedTodayCount, long totalThisMonth) {}
+
+    @GetMapping("/stats")
+    public ResponseEntity<ParcelStats> stats(@AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = ErpTenantGuard.requireCommunityId(principal);
+        java.util.List<ParcelRecord> parcels;
+        if (ErpTenantGuard.isCommunityStaff(principal)) {
+            parcels = parcelService.getAllParcels(communityId);
+        } else {
+            AppUser me = loggedInUserService.resolve(principal);
+            parcels = parcelService.getResidentParcels(communityId, me.getId(), me.getFlatNo());
+        }
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        java.time.LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
+        long pending = parcels.stream().filter(p -> !"COLLECTED".equals(p.getStatus())).count();
+        long collectedToday = parcels.stream().filter(p -> p.getCollectedAt() != null && p.getCollectedAt().toLocalDate().equals(today)).count();
+        long month = parcels.stream().filter(p -> p.getCreatedAt() != null && !p.getCreatedAt().isBefore(monthStart)).count();
+        return ResponseEntity.ok(new ParcelStats(pending, collectedToday, month));
+    }
+
     @GetMapping
     public ResponseEntity<List<ParcelView>> getParcels(
             @AuthenticationPrincipal UserPrincipal principal,

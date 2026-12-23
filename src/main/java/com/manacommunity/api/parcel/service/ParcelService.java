@@ -128,6 +128,11 @@ public class ParcelService {
                 && parcel.getFlatNo().trim().equalsIgnoreCase(flatNo.trim());
     }
 
+    @Transactional(readOnly = true)
+    public List<ParcelRecord> getAllParcels(Long communityId) {
+        return repo.findByCommunityIdOrderByCreatedAtDesc(communityId);
+    }
+
     /** A resident's parcels waiting at the gate: addressed to them, or to their flat with no named person. */
     @Transactional(readOnly = true)
     public List<ParcelRecord> getResidentParcels(Long communityId, Long userId, String flatNo) {
