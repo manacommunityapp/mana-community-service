@@ -129,6 +129,11 @@ public class ModulePaymentConfirmationListener {
                 case MARKETPLACE_ORDER ->
                     commerceOrderRepo.findById(order.getReferenceId()).ifPresent(co -> {
                         co.setPaymentStatus("PAID");
+                        // Same as the commerce verify path: a paid online order waiting for its
+                        // payment is confirmed, so the seller (Mana Fresh, BOQ suppliers…) acts on it.
+                        if (co.getStatus() == com.manacommunity.api.commerce.core.model.CommerceOrderStatus.PENDING) {
+                            co.setStatus(com.manacommunity.api.commerce.core.model.CommerceOrderStatus.CONFIRMED);
+                        }
                         commerceOrderRepo.save(co);
                         log.info("[ModuleConfirm] Commerce order {} marked PAID", order.getReferenceId());
                     });
