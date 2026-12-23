@@ -29,6 +29,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class GroupBuyingService {
 
     private static final java.security.SecureRandom PIN_RANDOM = new java.security.SecureRandom();
