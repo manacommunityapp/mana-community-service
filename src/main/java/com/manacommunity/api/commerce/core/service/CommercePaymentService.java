@@ -44,6 +44,10 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CommercePaymentService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.fulfillment.service.FulfillmentService fulfillmentService;
+
+
     private final CommerceOrderRepository orderRepository;
     private final CommerceHandoverPassRepository handoverPassRepository;
     private final CommercePaymentRepository paymentRepository;
@@ -164,6 +168,10 @@ public class CommercePaymentService {
         order.setStatus(CommerceOrderStatus.CONFIRMED);
         order.setPaymentStatus("PAID");
         orderRepository.save(order);
+        if (fulfillmentService != null && order.getOrderNumber() != null) {
+            CommerceCoreServiceImpl.recordAfterCommit(fulfillmentService, order.getOrderNumber(),
+                    order.getCommunity() == null ? null : order.getCommunity().getId(), "CONFIRMED", null, "SYSTEM", "Payment received");
+        }
 
         if (eventPublisher != null && order.getCommunity() != null
                 && order.getTotalAmount() != null && order.getTotalAmount().signum() > 0) {

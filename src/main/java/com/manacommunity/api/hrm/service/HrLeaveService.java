@@ -24,6 +24,8 @@ public class HrLeaveService {
     private final HrLeaveBalanceRepository leaveBalanceRepository;
     private final HrLeaveTypeRepository leaveTypeRepository;
     private final HrEmployeeRepository employeeRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HrNotifier notifier;
 
     @Transactional
     public LeaveRequestResponse applyLeave(HrEmployee employee, ApplyLeaveRequest request) {
@@ -106,6 +108,13 @@ public class HrLeaveService {
                 .build();
 
         leaveRequest = leaveRequestRepository.save(leaveRequest);
+        if (notifier != null) {
+            boolean hrOnly = Boolean.TRUE.equals(leaveType.getRequiresHrApproval())
+                    && (leaveType.getApprovalLevels() == null || leaveType.getApprovalLevels() < 2);
+            notifier.notifyAll(notifier.approversFor(employee, hrOnly, null), HrNotifier.Kind.HR_LEAVE_REQUEST,
+                    "Leave request from " + HrNotices.name(employee),
+                    HrNotices.leaveSummary(leaveRequest) + " is waiting for your approval.", leaveRequest.getId());
+        }
         return toResponse(leaveRequest);
     }
 
@@ -138,7 +147,15 @@ public class HrLeaveService {
             leaveRequest.setL1ApprovedBy(approvedBy);
             leaveRequest.setL1ApprovedAt(LocalDateTime.now());
             leaveRequest.setL1Remarks(request.getApproverRemarks());
-            return toResponse(leaveRequestRepository.save(leaveRequest));
+            HrLeaveRequest l1 = leaveRequestRepository.save(leaveRequest);
+            if (notifier != null) {
+                notifier.notifyAll(
+                        notifier.hrStaff(orgId, List.of(approvedBy, l1.getEmployee().getManaUserId())),
+                        HrNotifier.Kind.HR_LEAVE_REQUEST,
+                        "Leave needs final approval: " + HrNotices.name(l1.getEmployee()),
+                        HrNotices.leaveSummary(l1) + " was approved at the first level and needs your approval.", l1.getId());
+            }
+            return toResponse(l1);
         }
 
         if (status == LeaveApprovalStatus.L1_APPROVED
@@ -182,6 +199,11 @@ public class HrLeaveService {
         balance.setRemainingBalance(balance.getTotalBalance() - balance.getUsedBalance());
         leaveBalanceRepository.save(balance);
 
+        if (notifier != null) {
+            notifier.notify(emp, HrNotifier.Kind.HR_LEAVE_DECISION, "Leave approved",
+                    HrNotices.leaveSummary(savedRequest) + " is approved." + HrNotices.remarks(request.getApproverRemarks()),
+                    savedRequest.getId());
+        }
         return toResponse(savedRequest);
     }
 
@@ -204,6 +226,11 @@ public class HrLeaveService {
         leaveRequest.setApproverRemarks(request.getApproverRemarks());
         leaveRequest.setApprovedAt(LocalDateTime.now());
         leaveRequest = leaveRequestRepository.save(leaveRequest);
+        if (notifier != null) {
+            notifier.notify(leaveRequest.getEmployee(), HrNotifier.Kind.HR_LEAVE_DECISION, "Leave not approved",
+                    HrNotices.leaveSummary(leaveRequest) + " was not approved." + HrNotices.remarks(request.getApproverRemarks()),
+                    leaveRequest.getId());
+        }
         return toResponse(leaveRequest);
     }
 

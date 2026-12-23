@@ -19,6 +19,8 @@ public class HrShiftSwapService {
     private final HrShiftSwapRepository swapRepository;
     private final HrEmployeeRepository employeeRepository;
     private final HrEmployeeShiftRepository employeeShiftRepository;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HrNotifier notifier;
 
     @Transactional
     public HrShiftSwapRequest requestSwap(Long orgId, Long requesterEmployeeId, Long targetEmployeeId,
@@ -36,7 +38,7 @@ public class HrShiftSwapService {
         employeeShiftRepository.findByEmployeeIdAndShiftDate(targetEmployeeId, targetDate)
                 .orElseThrow(() -> new IllegalArgumentException("Target employee doesn't have a shift on " + targetDate));
 
-        return swapRepository.save(HrShiftSwapRequest.builder()
+        HrShiftSwapRequest saved = swapRepository.save(HrShiftSwapRequest.builder()
                 .organizationId(orgId)
                 .requesterEmployee(requester)
                 .targetEmployee(target)
@@ -44,6 +46,12 @@ public class HrShiftSwapService {
                 .targetShiftDate(targetDate)
                 .reason(reason)
                 .build());
+        if (notifier != null) {
+            notifier.notify(target, HrNotifier.Kind.HR_SWAP_REQUEST, "Shift swap request",
+                    HrNotices.name(requester) + " wants to swap their shift on " + HrNotices.day(requesterDate)
+                            + " for yours on " + HrNotices.day(targetDate) + ".", saved.getId());
+        }
+        return saved;
     }
 
     @Transactional
@@ -68,7 +76,22 @@ public class HrShiftSwapService {
         swap.setColleagueRespondedAt(LocalDateTime.now());
         swap.setStatus(accepted ? "PENDING_MANAGER" : "REJECTED");
         if (!accepted) swap.setRejectionReason(rejectionReason);
-        return swapRepository.save(swap);
+        HrShiftSwapRequest saved = swapRepository.save(swap);
+        if (notifier != null) {
+            HrEmployee requester = saved.getRequesterEmployee();
+            String swapText = HrNotices.day(saved.getRequesterShiftDate()) + " ↔ " + HrNotices.day(saved.getTargetShiftDate());
+            if (accepted) {
+                notifier.notifyAll(notifier.approversFor(requester, false, List.of(saved.getTargetEmployee().getManaUserId())),
+                        HrNotifier.Kind.HR_SWAP_APPROVAL, "Shift swap to approve",
+                        HrNotices.name(requester) + " and " + HrNotices.name(saved.getTargetEmployee())
+                                + " agreed to swap shifts (" + swapText + "). Approve it in the HR portal.", saved.getId());
+            } else {
+                notifier.notify(requester, HrNotifier.Kind.HR_SWAP_DECISION, "Shift swap declined",
+                        HrNotices.name(saved.getTargetEmployee()) + " declined the swap (" + swapText + ")."
+                                + HrNotices.remarks(rejectionReason), saved.getId());
+            }
+        }
+        return saved;
     }
 
     @Transactional
@@ -110,7 +133,16 @@ public class HrShiftSwapService {
             employeeShiftRepository.save(requesterShift);
             employeeShiftRepository.save(targetShift);
         }
-        return swapRepository.save(swap);
+        HrShiftSwapRequest saved = swapRepository.save(swap);
+        if (notifier != null) {
+            String swapText = HrNotices.day(saved.getRequesterShiftDate()) + " ↔ " + HrNotices.day(saved.getTargetShiftDate());
+            String title = approved ? "Shift swap approved" : "Shift swap not approved";
+            String body = (approved ? "Your shift swap (" + swapText + ") is approved." : "Your shift swap (" + swapText + ") was not approved.")
+                    + (approved ? "" : HrNotices.remarks(reason));
+            notifier.notifyAll(List.of(saved.getRequesterEmployee(), saved.getTargetEmployee()),
+                    HrNotifier.Kind.HR_SWAP_DECISION, title, body, saved.getId());
+        }
+        return saved;
     }
 
     @Transactional(readOnly = true)

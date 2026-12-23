@@ -32,6 +32,12 @@ public class TenantRecord extends BaseAuditEntity {
     private LocalDate leaseStartDate;
     private LocalDate leaseEndDate;
 
+    @jakarta.persistence.Column(name = "monthly_rent", precision = 12, scale = 2)
+    private java.math.BigDecimal monthlyRent;
+
+    @jakarta.persistence.Column(name = "deposit_amount", precision = 12, scale = 2)
+    private java.math.BigDecimal depositAmount;
+
     private boolean appAccessActive;
     private int activeRfidTags;
     private int linkedDailyHelps;
