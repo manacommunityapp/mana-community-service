@@ -81,4 +81,14 @@ public class PosOrderEntity {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
+
+    /** Who approved or voided an offline order that was held for review. */
+    @Column(name = "reviewed_by")
+    private Long reviewedBy;
+
+    @Column(name = "reviewed_at")
+    private Instant reviewedAt;
+
+    @Column(name = "review_note", length = 500)
+    private String reviewNote;
 }

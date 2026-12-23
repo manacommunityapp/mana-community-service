@@ -104,6 +104,22 @@ public class ClubhouseController {
         return ResponseEntity.ok(posService.listOrders(societyId));
     }
 
+    /**
+     * Approve or void an offline order that was held for review. Counter staff cannot decide on orders
+     * their own counter sent; an admin or manager does.
+     */
+    @PostMapping("/pos/orders/{orderId}/review")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_ADMIN','MANAGER')")
+    public ResponseEntity<PosOrderDto> reviewHeldOrder(
+            @PathVariable UUID orderId,
+            @RequestBody ReviewHeldOrderRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        long societyId = posService.orderSocietyId(orderId);
+        assertSocietyAccess(principal, societyId);
+        AppUser reviewer = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(posService.reviewHeldOrder(orderId, societyId, request, reviewer.getId()));
+    }
+
     @PostMapping("/pos/batches/reconcile")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','FINANCE_ADMIN','MANAGER')")
     public ResponseEntity<PosDailyBatchDto> reconcileDailyBatch(
