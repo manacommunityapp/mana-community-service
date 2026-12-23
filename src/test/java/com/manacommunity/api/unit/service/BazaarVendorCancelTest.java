@@ -36,6 +36,7 @@ class BazaarVendorCancelTest {
 
     private final MarketApplicationRepository applications = mock(MarketApplicationRepository.class);
     private final MarketBookingRepository bookings = mock(MarketBookingRepository.class);
+    private final CashfreeOrderRepository cashfreeOrders = mock(CashfreeOrderRepository.class);
     private final CashfreePaymentService payments = mock(CashfreePaymentService.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<CashfreePaymentService> paymentProvider = mock(ObjectProvider.class);
@@ -52,7 +53,7 @@ class BazaarVendorCancelTest {
     void setUp() {
         when(paymentProvider.getIfAvailable()).thenReturn(payments);
         service = new MarketBazaarService(mock(MarketEventRepository.class), mock(EventCommunityRepository.class),
-                mock(MarketStallRepository.class), applications, bookings, mock(CashfreeOrderRepository.class),
+                mock(MarketStallRepository.class), applications, bookings, cashfreeOrders,
                 paymentProvider, new ObjectMapper(), mock(AuditService.class));
         event = EventCommunity.builder().id(5L).title("Diwali Bazaar").community(society)
                 .startDate(LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(5)).build();
@@ -114,5 +115,23 @@ class BazaarVendorCancelTest {
     void otherVendor() {
         AppUser other = AppUser.builder().id(11L).community(society).build();
         assertThatThrownBy(() -> service.cancelOwn(other, 20L, null)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    @DisplayName("Late payments are refunded once, only while the Cashfree order is still paid")
+    void lateRefunds() {
+        booking.setStatus("REFUND_PENDING");
+        MarketBooking unpaid = MarketBooking.builder().id(31L).status("REFUND_PENDING").paymentOrderId("MANA-ORD-2").build();
+        when(bookings.findTop50ByStatusOrderByUpdatedAtAsc("REFUND_PENDING")).thenReturn(java.util.List.of(booking, unpaid));
+        com.manacommunity.api.payments.entity.CashfreeOrder paid = new com.manacommunity.api.payments.entity.CashfreeOrder();
+        paid.setManaOrderId("MANA-ORD-1"); paid.setStatus("PAID"); paid.setAmount(new BigDecimal("1500"));
+        com.manacommunity.api.payments.entity.CashfreeOrder refunding = new com.manacommunity.api.payments.entity.CashfreeOrder();
+        refunding.setManaOrderId("MANA-ORD-2"); refunding.setStatus("REFUND_PENDING"); refunding.setAmount(BigDecimal.TEN);
+        when(cashfreeOrders.findByManaOrderId("MANA-ORD-1")).thenReturn(Optional.of(paid));
+        when(cashfreeOrders.findByManaOrderId("MANA-ORD-2")).thenReturn(Optional.of(refunding));
+
+        assertThat(service.refundLatePayments()).isEqualTo(1);
+        verify(payments).initiateRefund(eq("MANA-ORD-1"), eq(new BigDecimal("1500")), anyString());
+        verify(payments, never()).initiateRefund(eq("MANA-ORD-2"), any(), any());
     }
 }

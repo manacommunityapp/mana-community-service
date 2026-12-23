@@ -14,4 +14,10 @@ public class MarketBazaarHoldScheduler {
     public void releaseExpiredHolds() {
         marketBazaarService.expireHolds();
     }
+
+    /** Late or mismatched stall payments are refunded automatically. */
+    @Scheduled(fixedDelayString = "${app.market.bazaar.late-refund-delay-ms:900000}", initialDelay = 120000)
+    public void refundLatePayments() {
+        marketBazaarService.refundLatePayments();
+    }
 }
