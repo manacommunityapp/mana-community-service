@@ -86,6 +86,116 @@ public class GeneratorMaintenanceService {
         return saved;
     }
 
+    private static final java.util.Set<String> RUN_REASONS = java.util.Set.of("GRID_OUTAGE", "SCHEDULED_TEST_RUN", "MAINTENANCE_RUN", "PEAK_SHAVING");
+
+    /** Puts the generator on load now; the start time and fuel level are kept on the generator until it is stopped. */
+    @Transactional
+    public GeneratorAsset startRun(Long communityId, Long generatorId, String reason, String operatorName) {
+        GeneratorAsset gen = getGenerator(communityId, generatorId);
+        if (gen.getRunStartedAt() != null) throw new IllegalStateException(gen.getName() + " is already running.");
+        if ("FAULT".equals(gen.getStatus()) || "MAINTENANCE".equals(gen.getStatus())) {
+            throw new IllegalStateException(gen.getName() + " is marked " + gen.getStatus().toLowerCase() + " and cannot be started.");
+        }
+        // A standard reason code, or the operator's own words (kept to the column's 40 characters).
+        String r = reason == null || reason.isBlank() ? "GRID_OUTAGE" : reason.trim();
+        if (RUN_REASONS.contains(r.toUpperCase(java.util.Locale.ROOT))) r = r.toUpperCase(java.util.Locale.ROOT);
+        if (r.length() > 40) r = r.substring(0, 40);
+        gen.setRunStartedAt(LocalDateTime.now());
+        gen.setRunStartFuelLiters(gen.getCurrentFuelLiters() == null ? BigDecimal.ZERO : gen.getCurrentFuelLiters());
+        gen.setRunReason(r);
+        gen.setRunOperator(operatorName == null || operatorName.isBlank() ? null : operatorName.trim());
+        gen.setStatus("RUNNING");
+        return generatorAssetRepository.save(gen);
+    }
+
+    /** Ends the run with the operator's readings and files it as a run log. */
+    @Transactional
+    public GeneratorRunLog stopRun(Long communityId, Long generatorId, BigDecimal endFuelLiters, BigDecimal unitsGeneratedKwh, String notes) {
+        GeneratorAsset gen = getGenerator(communityId, generatorId);
+        if (gen.getRunStartedAt() == null) throw new IllegalStateException(gen.getName() + " is not running.");
+        if (endFuelLiters == null || endFuelLiters.signum() < 0) throw new IllegalArgumentException("Enter the fuel level now, in litres.");
+        if (gen.getFuelTankCapacityLiters() != null && endFuelLiters.compareTo(gen.getFuelTankCapacityLiters()) > 0) {
+            throw new IllegalArgumentException("That is more fuel than the tank holds.");
+        }
+        if (unitsGeneratedKwh == null || unitsGeneratedKwh.signum() < 0) throw new IllegalArgumentException("Enter the units generated (kWh) from the meter.");
+        GeneratorRunRequest req = new GeneratorRunRequest();
+        req.setGeneratorId(gen.getId());
+        req.setStartTime(gen.getRunStartedAt());
+        req.setEndTime(LocalDateTime.now());
+        req.setStartFuelLiters(gen.getRunStartFuelLiters() == null ? endFuelLiters : gen.getRunStartFuelLiters());
+        req.setEndFuelLiters(endFuelLiters);
+        req.setUnitsGeneratedKwh(unitsGeneratedKwh);
+        req.setReason(gen.getRunReason());
+        req.setOperatorName(gen.getRunOperator());
+        req.setNotes(notes);
+        gen.setRunStartedAt(null);
+        gen.setRunStartFuelLiters(null);
+        gen.setRunReason(null);
+        gen.setRunOperator(null);
+        return logRun(communityId, req);
+    }
+
+    /** Operator readings: fuel, status, battery and coolant. A running generator's status changes only by stopping it. */
+    @Transactional
+    public GeneratorAsset updateTelemetry(Long communityId, Long generatorId, BigDecimal fuel, String status, BigDecimal battery, Integer coolant) {
+        GeneratorAsset gen = getGenerator(communityId, generatorId);
+        if (fuel != null) {
+            if (fuel.signum() < 0 || (gen.getFuelTankCapacityLiters() != null && fuel.compareTo(gen.getFuelTankCapacityLiters()) > 0)) {
+                throw new IllegalArgumentException("Fuel must be between 0 and the tank's capacity.");
+            }
+            gen.setCurrentFuelLiters(fuel);
+        }
+        if (status != null && !status.isBlank()) {
+            String st = status.trim().toUpperCase(java.util.Locale.ROOT);
+            if (!java.util.Set.of("STANDBY", "MAINTENANCE", "FAULT").contains(st)) {
+                throw new IllegalArgumentException("Status must be standby, maintenance or fault; start a run to put it on load.");
+            }
+            if (gen.getRunStartedAt() != null) throw new IllegalStateException("Stop the run before changing the status.");
+            gen.setStatus(st);
+        }
+        if (battery != null) {
+            if (battery.compareTo(BigDecimal.ZERO) < 0 || battery.compareTo(BigDecimal.valueOf(30)) > 0) throw new IllegalArgumentException("Battery voltage looks wrong.");
+            gen.setBatteryVoltage(battery);
+        }
+        if (coolant != null) {
+            if (coolant < -20 || coolant > 150) throw new IllegalArgumentException("Coolant temperature looks wrong.");
+            gen.setCoolantTempCelsius(coolant);
+        }
+        return generatorAssetRepository.save(gen);
+    }
+
+    public record Overview(int totalGenerators, int runningGenerators, int standbyGenerators, int faultGenerators,
+                           BigDecimal totalFuelLiters, BigDecimal totalFuelCapacity, int fuelPercentage,
+                           BigDecimal totalRunHoursMonth, BigDecimal fuelConsumedMonthLiters, BigDecimal estimatedBackupHoursRemaining) {}
+
+    @Transactional(readOnly = true)
+    public Overview overview(Long communityId) {
+        List<GeneratorAsset> gens = getGenerators(communityId);
+        BigDecimal fuel = BigDecimal.ZERO, cap = BigDecimal.ZERO;
+        int running = 0, standby = 0, fault = 0;
+        for (GeneratorAsset g : gens) {
+            fuel = fuel.add(g.getCurrentFuelLiters() == null ? BigDecimal.ZERO : g.getCurrentFuelLiters());
+            cap = cap.add(g.getFuelTankCapacityLiters() == null ? BigDecimal.ZERO : g.getFuelTankCapacityLiters());
+            switch (g.getStatus() == null ? "STANDBY" : g.getStatus()) {
+                case "RUNNING" -> running++;
+                case "FAULT", "MAINTENANCE" -> fault++;
+                default -> standby++;
+            }
+        }
+        LocalDateTime monthStart = java.time.LocalDate.now().withDayOfMonth(1).atStartOfDay();
+        BigDecimal hours = BigDecimal.ZERO, used = BigDecimal.ZERO;
+        for (GeneratorRunLog r : generatorRunLogRepository.findByGeneratorCommunityIdOrderByStartTimeDesc(communityId)) {
+            if (r.getStartTime() == null || r.getStartTime().isBefore(monthStart)) continue;
+            hours = hours.add(r.getDurationHours() == null ? BigDecimal.ZERO : r.getDurationHours());
+            used = used.add(r.getDieselConsumedLiters() == null ? BigDecimal.ZERO : r.getDieselConsumedLiters());
+        }
+        // Backup left at this month's average burn rate; unknown (zero) until there is a run to measure it.
+        BigDecimal backup = hours.signum() > 0 && used.signum() > 0
+                ? fuel.divide(used.divide(hours, 4, RoundingMode.HALF_UP), 1, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+        int pct = cap.signum() > 0 ? fuel.multiply(BigDecimal.valueOf(100)).divide(cap, 0, RoundingMode.HALF_UP).intValue() : 0;
+        return new Overview(gens.size(), running, standby, fault, fuel, cap, pct, hours, used, backup);
+    }
+
     @Transactional
     public GeneratorFuelRefill logRefill(Long communityId, GeneratorRefillRequest req) {
         GeneratorAsset gen = getGenerator(communityId, req.getGeneratorId());

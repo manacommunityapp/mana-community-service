@@ -18,6 +18,26 @@ public class WatchlistService {
         return watchlistRepository.findByCommunityIdAndStatusNot(user.getCommunity().getId(), "REMOVED");
     }
 
+    /**
+     * Active entries matching a vehicle number, phone or name (guard lookups). Vehicle numbers and phones
+     * are compared without spaces, dashes and case; a name matches on any part.
+     */
+    public List<WatchlistEntry> check(AppUser user, String query) {
+        String q = query == null ? "" : query.trim();
+        if (q.length() < 3) throw new IllegalArgumentException("Enter at least 3 characters to check.");
+        String key = q.replaceAll("[^0-9A-Za-z]", "").toUpperCase(java.util.Locale.ROOT);
+        String digits = q.replaceAll("[^0-9]", "");
+        String lower = q.toLowerCase(java.util.Locale.ROOT);
+        return getWatchlist(user).stream()
+                .filter(e -> "ACTIVE".equalsIgnoreCase(e.getStatus()))
+                .filter(e -> (e.getVehicleNumber() != null && !key.isEmpty()
+                                && e.getVehicleNumber().replaceAll("[^0-9A-Za-z]", "").toUpperCase(java.util.Locale.ROOT).equals(key))
+                        || (e.getPhone() != null && digits.length() >= 10
+                                && e.getPhone().replaceAll("[^0-9]", "").endsWith(digits.substring(digits.length() - 10)))
+                        || (e.getName() != null && e.getName().toLowerCase(java.util.Locale.ROOT).contains(lower)))
+                .toList();
+    }
+
     public WatchlistEntry add(WatchlistRequest req, AppUser user) {
         return watchlistRepository.save(WatchlistEntry.builder()
                 .community(user.getCommunity())

@@ -24,6 +24,11 @@ public class WatchlistController {
     private final WatchlistService watchlistService;
     private final LoggedInUserService loggedInUserService;
 
+    @GetMapping("/check")
+    public ResponseEntity<List<WatchlistEntry>> check(@RequestParam String query, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(watchlistService.check(loggedInUserService.resolve(principal), query));
+    }
+
     @GetMapping
     public ResponseEntity<List<WatchlistEntry>> getWatchlist(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(watchlistService.getWatchlist(loggedInUserService.resolve(principal)));

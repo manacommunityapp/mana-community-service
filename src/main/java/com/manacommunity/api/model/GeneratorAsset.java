@@ -83,6 +83,19 @@ public class GeneratorAsset {
     @Column(name = "meter_serial_number", length = 100)
     private String meterSerialNumber;
 
+    /** Set while a run started from the app is in progress. */
+    @Column(name = "run_started_at")
+    private java.time.LocalDateTime runStartedAt;
+
+    @Column(name = "run_start_fuel_liters", precision = 10, scale = 2)
+    private BigDecimal runStartFuelLiters;
+
+    @Column(name = "run_reason", length = 40)
+    private String runReason;
+
+    @Column(name = "run_operator", length = 100)
+    private String runOperator;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

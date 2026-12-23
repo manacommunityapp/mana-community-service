@@ -39,6 +39,11 @@ public class JobApplication {
     @Column(name = "applied_at", nullable = false, updatable = false)
     private LocalDateTime appliedAt;
 
+    /** PENDING, ACCEPTED or REJECTED. */
+    @Column(nullable = false, length = 20)
+    @Builder.Default
+    private String status = "PENDING";
+
     @PrePersist
     protected void onCreate() {
         appliedAt = LocalDateTime.now();

@@ -37,6 +37,43 @@ public class GeneratorMaintenanceController {
         return ResponseEntity.ok(generatorMaintenanceService.getGenerator(user.getCommunity().getId(), id));
     }
 
+    public record StartRunRequest(String reason, String operatorName) {}
+    public record StopRunRequest(java.math.BigDecimal endFuelLiters, java.math.BigDecimal unitsGeneratedKwh, String notes) {}
+    public record TelemetryRequest(java.math.BigDecimal currentFuelLiters, String status, java.math.BigDecimal batteryVoltage, Integer coolantTempC) {}
+
+    @PostMapping("/generators/{id}/runs/start")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','GUARD','STAFF')")
+    public ResponseEntity<GeneratorAsset> startRun(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id,
+                                                   @RequestBody(required = false) StartRunRequest body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(generatorMaintenanceService.startRun(user.getCommunity().getId(), id,
+                body == null ? null : body.reason(), body == null ? user.getFullName() : body.operatorName()));
+    }
+
+    @PostMapping("/generators/{id}/runs/stop")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','GUARD','STAFF')")
+    public ResponseEntity<GeneratorRunLog> stopRun(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id,
+                                                   @RequestBody StopRunRequest body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(generatorMaintenanceService.stopRun(user.getCommunity().getId(), id,
+                body.endFuelLiters(), body.unitsGeneratedKwh(), body.notes()));
+    }
+
+    @PutMapping("/generators/{id}/telemetry")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','GUARD','STAFF')")
+    public ResponseEntity<GeneratorAsset> telemetry(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long id,
+                                                    @RequestBody TelemetryRequest body) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(generatorMaintenanceService.updateTelemetry(user.getCommunity().getId(), id,
+                body.currentFuelLiters(), body.status(), body.batteryVoltage(), body.coolantTempC()));
+    }
+
+    @GetMapping("/overview")
+    public ResponseEntity<GeneratorMaintenanceService.Overview> overview(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(generatorMaintenanceService.overview(user.getCommunity().getId()));
+    }
+
     @PostMapping("/runs")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','GUARD','STAFF')")
     public ResponseEntity<GeneratorRunLog> logRun(

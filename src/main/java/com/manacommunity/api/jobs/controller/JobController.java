@@ -101,4 +101,43 @@ public class JobController {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(jobService.apply(id, req, user));
     }
+
+    @GetMapping("/applications/mine")
+    @PreAuthorize("hasAuthority('Apply Job')")
+    public ResponseEntity<List<JobService.ApplicationView>> myApplications(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(jobService.myApplications(loggedInUserService.resolve(principal).getId()));
+    }
+
+    @PutMapping("/{id}/filled")
+    @PreAuthorize("hasAuthority('Create Job')")
+    public ResponseEntity<JobResponse> filled(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(jobService.markFilled(id, loggedInUserService.resolve(principal).getId()));
+    }
+
+    @DeleteMapping("/{id}/apply")
+    @PreAuthorize("hasAuthority('Apply Job')")
+    public ResponseEntity<Void> withdraw(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        jobService.withdraw(id, loggedInUserService.resolve(principal));
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{id}/applications")
+    @PreAuthorize("hasAuthority('Create Job')")
+    public ResponseEntity<List<JobService.ApplicationView>> applications(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(jobService.applicationsFor(id, loggedInUserService.resolve(principal).getId()));
+    }
+
+    @PutMapping("/{id}/applications/{applicationId}/accept")
+    @PreAuthorize("hasAuthority('Create Job')")
+    public ResponseEntity<JobService.ApplicationView> accept(@PathVariable Long id, @PathVariable Long applicationId,
+                                                             @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(jobService.decide(id, applicationId, loggedInUserService.resolve(principal).getId(), true));
+    }
+
+    @PutMapping("/{id}/applications/{applicationId}/reject")
+    @PreAuthorize("hasAuthority('Create Job')")
+    public ResponseEntity<JobService.ApplicationView> reject(@PathVariable Long id, @PathVariable Long applicationId,
+                                                             @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(jobService.decide(id, applicationId, loggedInUserService.resolve(principal).getId(), false));
+    }
 }

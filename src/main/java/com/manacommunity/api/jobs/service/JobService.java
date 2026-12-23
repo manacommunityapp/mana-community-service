@@ -120,6 +120,64 @@ public class JobService {
         return toResponse(jobRepo.findById(jobId).orElseThrow(), applicant.getId());
     }
 
+    /** What a poster sees of an applicant, and what an applicant sees of their own application. */
+    public record ApplicationView(Long id, Long jobId, String jobTitle, Long applicantId, String applicantName,
+                                  String applicantFlat, String resumeUrl, String coverNote, String status,
+                                  java.time.LocalDateTime appliedAt) {}
+
+    private static ApplicationView view(JobApplication a) {
+        AppUser u = a.getApplicant();
+        return new ApplicationView(a.getId(), a.getJob().getId(), a.getJob().getTitle(), u == null ? null : u.getId(),
+                u == null ? null : u.getFullName(), u == null ? null : u.getFlatNo(), a.getResumeUrl(), a.getCoverNote(),
+                a.getStatus() == null ? "PENDING" : a.getStatus(), a.getAppliedAt());
+    }
+
+    private Job owned(Long jobId, Long userId) {
+        Job job = jobRepo.findById(jobId).orElseThrow(() -> new IllegalArgumentException("Job not found: " + jobId));
+        if (!job.getPostedBy().getId().equals(userId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Only the person who posted this job can do that.");
+        }
+        return job;
+    }
+
+    @Transactional
+    public JobResponse markFilled(Long id, Long userId) {
+        Job job = owned(id, userId);
+        job.setStatus(Job.JobStatus.FILLED);
+        return toResponse(jobRepo.save(job), userId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ApplicationView> applicationsFor(Long jobId, Long userId) {
+        owned(jobId, userId);
+        return appRepo.findByJobId(jobId).stream().map(JobService::view).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ApplicationView> myApplications(Long userId) {
+        return appRepo.findByApplicantIdOrderByAppliedAtDesc(userId).stream().map(JobService::view).toList();
+    }
+
+    @Transactional
+    public ApplicationView decide(Long jobId, Long applicationId, Long userId, boolean accept) {
+        owned(jobId, userId);
+        JobApplication a = appRepo.findById(applicationId)
+                .filter(x -> x.getJob().getId().equals(jobId))
+                .orElseThrow(() -> new IllegalArgumentException("Application not found: " + applicationId));
+        a.setStatus(accept ? "ACCEPTED" : "REJECTED");
+        return view(appRepo.save(a));
+    }
+
+    @Transactional
+    public void withdraw(Long jobId, AppUser applicant) {
+        JobApplication a = appRepo.findByJobIdAndApplicantId(jobId, applicant.getId())
+                .orElseThrow(() -> new IllegalArgumentException("You have not applied for this job."));
+        if (!"PENDING".equals(a.getStatus() == null ? "PENDING" : a.getStatus())) {
+            throw new IllegalStateException("The poster has already answered your application.");
+        }
+        appRepo.delete(a);
+    }
+
     private JobResponse toResponse(Job j, Long currentUserId) {
         boolean hasApplied = currentUserId != null && appRepo.existsByJobIdAndApplicantId(j.getId(), currentUserId);
         return JobResponse.builder()
