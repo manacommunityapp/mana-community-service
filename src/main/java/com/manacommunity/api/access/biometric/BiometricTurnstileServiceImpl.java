@@ -478,6 +478,11 @@ public class BiometricTurnstileServiceImpl implements BiometricTurnstileService 
         }
         if (contractorWorkerRepository != null) {
             for (HrContractorWorker w : contractorWorkerRepository.findBiometricEnrolledByCommunityId(communityId)) {
+                // Off the rolls (worker or whole agency): their face no longer opens the gate.
+                if ("INACTIVE".equalsIgnoreCase(w.getStatus())
+                        || (w.getAgency() != null && Boolean.FALSE.equals(w.getAgency().getIsActive()))) {
+                    continue;
+                }
                 List<Double> vec = parseEmbedding(w.getEmbeddingVectorB64());
                 if (!vec.isEmpty()) {
                     candidates.add(new EnrolledCandidate(

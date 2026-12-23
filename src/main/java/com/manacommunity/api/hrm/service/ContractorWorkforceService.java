@@ -30,6 +30,9 @@ import java.util.*;
 @Transactional
 public class ContractorWorkforceService {
 
+    static final String ACTIVE = "ACTIVE";
+    static final String INACTIVE = "INACTIVE";
+
     /** An entry with no exit stops counting after this long: the exit was missed. */
     static final Duration LONGEST_SHIFT = Duration.ofHours(18);
 
@@ -41,6 +44,17 @@ public class ContractorWorkforceService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.access.biometric.TrustedBiometricVerifier trustedVerifier;
+
+    // HR staff are admitted by their role in the organisation, not only by a society-wide role.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.hrm.repository.HrEmployeeRepository hrEmployees;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.hrm.repository.HrEmployeeRoleRepository hrEmployeeRoles;
+
+    /** Society-wide roles that manage contractors (the same list the API used to check). */
+    static final List<String> OFFICE_ROLES = List.of("ADMIN", "SOCIETY_ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN",
+            "ESTATE_MANAGER", "FACILITY_MANAGER", "HR_ADMIN");
 
     public ContractorWorkforceService(
             HrContractorAgencyRepository agencies,
@@ -83,6 +97,11 @@ public class ContractorWorkforceService {
     public record WorkerRequest(Long agencyId, String workerCode, String fullName, String phone, String category,
                                 String deployedSite, String shiftName, Boolean kycVerified, Boolean dpdpConsentSigned,
                                 Boolean safetyTrainingPassed) {
+    }
+
+    /** Fields the office may correct after a worker is added. Null leaves a field unchanged. */
+    public record WorkerUpdateRequest(String phone, String category, String deployedSite, String shiftName,
+                                      Boolean kycVerified, Boolean safetyTrainingPassed, String status) {
     }
 
     public record Roster(List<AgencyView> agencies, List<WorkerView> workers) {
@@ -173,6 +192,50 @@ public class ContractorWorkforceService {
         return view(workers.save(worker), false);
     }
 
+    public WorkerView updateWorker(AppUser user, Long orgId, Long workerId, WorkerUpdateRequest request) {
+        HrOrganization org = organization(user, orgId);
+        HrContractorWorker worker = workerOf(org, workerId);
+        boolean onDuty = onDuty(org.getCommunityId()).contains(worker.getId());
+        if (request.status() != null) {
+            String status = request.status().trim().toUpperCase(Locale.ROOT);
+            if (!status.equals(ACTIVE) && !status.equals(INACTIVE)) {
+                throw new InvalidInputException("Status must be ACTIVE or INACTIVE.");
+            }
+            if (status.equals(INACTIVE) && onDuty) {
+                throw new InvalidInputException(worker.getFullName() + " is on duty. Record their exit at the gate first.");
+            }
+            worker.setStatus(status);
+        }
+        if (request.phone() != null) worker.setPhone(trimmed(request.phone()));
+        if (request.category() != null) worker.setCategory(trimmed(request.category()));
+        if (request.deployedSite() != null) worker.setDeployedSite(trimmed(request.deployedSite()));
+        if (request.shiftName() != null) worker.setShiftName(trimmed(request.shiftName()));
+        if (request.kycVerified() != null) worker.setKycVerified(request.kycVerified());
+        if (request.safetyTrainingPassed() != null) worker.setSafetyTrainingPassed(request.safetyTrainingPassed());
+        return view(workers.save(worker), onDuty);
+    }
+
+    /** Ends the contract: the agency and its workers leave the rolls. Not while any of them is inside. */
+    public AgencyView deactivateAgency(AppUser user, Long orgId, Long agencyId) {
+        HrOrganization org = organization(user, orgId);
+        HrContractorAgency agency = agencyOf(org, agencyId);
+        Set<Long> onDuty = onDuty(org.getCommunityId());
+        List<HrContractorWorker> crew = workers.findByAgencyId(agency.getId());
+        long inside = crew.stream().filter(w -> onDuty.contains(w.getId())).count();
+        if (inside > 0) {
+            throw new InvalidInputException(inside + " of this agency's workers are on duty. Record their exit first.");
+        }
+        for (HrContractorWorker w : crew) {
+            if (!INACTIVE.equals(w.getStatus())) {
+                w.setStatus(INACTIVE);
+                workers.save(w);
+            }
+        }
+        agency.setIsActive(false);
+        agency.setUpdatedAt(LocalDateTime.now());
+        return view(agencies.save(agency), 0);
+    }
+
     /** Hours between recorded entry and exit in the month, priced at each agency's hourly rate. */
     @Transactional(readOnly = true)
     public List<AgencyHours> hours(AppUser user, Long orgId, YearMonth month) {
@@ -227,6 +290,7 @@ public class ContractorWorkforceService {
             int present = 0;
             for (HrContractorWorker w : workers.findByAgencyId(a.getId())) {
                 boolean in = onDuty.contains(w.getId());
+                if (!in && INACTIVE.equals(w.getStatus())) continue; // off the rolls
                 if (in) present++;
                 workerViews.add(new WorkerView(w.getId(), a.getId(), a.getAgencyName(), w.getWorkerCode(),
                         w.getFullName(), null, w.getCategory(), w.getDeployedSite(), w.getShiftName(),
@@ -253,6 +317,9 @@ public class ContractorWorkforceService {
                     .filter(w -> w.getAgency() != null && communityId.equals(w.getAgency().getCommunityId()))
                     .orElseThrow(() -> new InvalidInputException("That worker is not on your society's rolls."));
             if (onDuty.contains(id) == (direction == Direction.IN)) continue;
+            if (direction == Direction.IN && INACTIVE.equals(worker.getStatus())) {
+                throw new InvalidInputException(worker.getFullName() + " is no longer on the rolls.");
+            }
             punches.save(HrContractorPunch.builder().communityId(communityId).workerId(id)
                     .direction(direction).punchedAt(now).punchedBy(user.getId()).build());
             worker.setLastPunchTime(now);
@@ -313,6 +380,9 @@ public class ContractorWorkforceService {
 
         HrContractorWorker worker = opt.get();
         Set<Long> onDuty = onDuty(communityId);
+        if (direction == Direction.IN && INACTIVE.equals(worker.getStatus()) && !onDuty.contains(worker.getId())) {
+            return Optional.empty(); // off the rolls: a face match does not let them in
+        }
         if (onDuty.contains(worker.getId()) != (direction == Direction.IN)) {
             LocalDateTime when = at != null ? at : LocalDateTime.now();
             punches.save(HrContractorPunch.builder()
@@ -361,7 +431,33 @@ public class ContractorWorkforceService {
                 || !(user.hasRole("SUPER_ADMIN") || org.getCommunityId().equals(communityOf(user)))) {
             throw new AccessDeniedException("This organisation is not part of your society.");
         }
+        if (OFFICE_ROLES.stream().noneMatch(user::hasRole) && !isHrManagerOf(user, org)) {
+            throw new AccessDeniedException("Only the society office or this organisation's HR admins and managers can manage contractors.");
+        }
         return org;
+    }
+
+    /** An active HR_ADMIN or HR_MANAGER role on the caller's employee record in this organisation. */
+    private boolean isHrManagerOf(AppUser user, HrOrganization org) {
+        if (hrEmployees == null || hrEmployeeRoles == null || user.getId() == null) return false;
+        List<Long> employeeIds = hrEmployees.findByManaUserId(user.getId()).stream()
+                .filter(e -> e.getOrganization() != null && org.getId().equals(e.getOrganization().getId()))
+                .filter(e -> e.getEmploymentStatus() == com.manacommunity.api.hrm.enums.EmploymentStatus.ACTIVE
+                        || e.getEmploymentStatus() == com.manacommunity.api.hrm.enums.EmploymentStatus.ON_NOTICE)
+                .map(com.manacommunity.api.hrm.entity.HrEmployee::getId)
+                .toList();
+        if (employeeIds.isEmpty()) return false;
+        return hrEmployeeRoles.findByEmployeeIdInAndIsActiveTrue(employeeIds).stream()
+                .filter(r -> r.getOrganizationId() == null || org.getId().equals(r.getOrganizationId()))
+                .anyMatch(r -> r.getRole() == com.manacommunity.api.hrm.enums.HrmRole.HR_ADMIN
+                        || r.getRole() == com.manacommunity.api.hrm.enums.HrmRole.HR_MANAGER);
+    }
+
+    private HrContractorWorker workerOf(HrOrganization org, Long workerId) {
+        return workers.findById(workerId)
+                .filter(w -> w.getAgency() != null && org.getId().equals(w.getOrganizationId())
+                        && org.getCommunityId().equals(w.getAgency().getCommunityId()))
+                .orElseThrow(() -> new InvalidInputException("That worker is not on your society's rolls."));
     }
 
     private HrContractorAgency agencyOf(HrOrganization org, Long agencyId) {

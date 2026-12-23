@@ -182,6 +182,51 @@ public class BiometricTurnstileServiceTest {
     }
 
     @Test
+    @DisplayName("A contractor taken off the rolls is not a face candidate, so the gate does not open for them")
+    @SuppressWarnings("unchecked")
+    void testInactiveContractorIsNotAFaceCandidate() throws Exception {
+        TrustedBiometricVerifier verifier = mock(TrustedBiometricVerifier.class);
+        when(verifier.isConfigured()).thenReturn(true);
+        injectField(service, "trustedVerifier", verifier);
+        injectField(service, "ruleEngine", new com.manacommunity.api.access.biometric.engine.TurnstileAccessRuleEngine());
+        var contractorRepo = mock(com.manacommunity.api.hrm.repository.HrContractorWorkerRepository.class);
+        injectField(service, "contractorWorkerRepository", contractorRepo);
+
+        com.manacommunity.api.model.Community comm = com.manacommunity.api.model.Community.builder().id(1L).build();
+        BiometricTurnstile turnstile = BiometricTurnstile.builder()
+                .id(10L).turnstileIdentifier("TS-STAFF-1").turnstileName("Staff Gate").community(comm)
+                .relayUnlockMs(3000).status(BiometricEnums.TurnstileStatus.ONLINE).build();
+        when(turnstileRepository.findByTurnstileIdentifier("TS-STAFF-1")).thenReturn(java.util.Optional.of(turnstile));
+
+        var agency = com.manacommunity.api.hrm.entity.HrContractorAgency.builder()
+                .id(5L).organizationId(9L).communityId(1L).agencyName("Apex Housekeeping").build();
+        var leaver = com.manacommunity.api.hrm.entity.HrContractorWorker.builder()
+                .id(42L).agency(agency).organizationId(9L).workerCode("WRK-42").fullName("Ramesh Kumar")
+                .dpdpConsentSigned(true).status("INACTIVE").embeddingVectorB64("[0.5,0.5]").build();
+        var endedAgency = com.manacommunity.api.hrm.entity.HrContractorAgency.builder()
+                .id(6L).organizationId(9L).communityId(1L).agencyName("Old Co").isActive(false).build();
+        var endedWorker = com.manacommunity.api.hrm.entity.HrContractorWorker.builder()
+                .id(43L).agency(endedAgency).organizationId(9L).workerCode("WRK-43").fullName("Sunil")
+                .dpdpConsentSigned(true).status("ACTIVE").embeddingVectorB64("[0.4,0.6]").build();
+        when(enrollmentRepository.findByCommunityIdAndEnrollmentStatus(1L, BiometricEnums.EnrollmentStatus.ENROLLED))
+                .thenReturn(java.util.List.of());
+        when(contractorRepo.findBiometricEnrolledByCommunityId(1L)).thenReturn(java.util.List.of(leaver, endedWorker));
+        when(verifier.matchFace(eq("base64_worker"), eq("TS-STAFF-1"), anyList())).thenReturn(
+                new TrustedBiometricVerifier.MatchResult(
+                        false, true, null, null, null, "UNKNOWN", null,
+                        BigDecimal.ZERO, true, new BigDecimal("0.90"), false, false, "DENY", "Face not recognised."));
+
+        KioskAttendanceResult res = service.recordKioskAttendance(KioskAttendanceRequest.builder()
+                .turnstileIdentifier("TS-STAFF-1").faceImageBase64("base64_worker").punchType("CLOCK_IN").build());
+
+        org.mockito.ArgumentCaptor<java.util.List<TrustedBiometricVerifier.EnrolledCandidate>> sent =
+                org.mockito.ArgumentCaptor.forClass(java.util.List.class);
+        verify(verifier).matchFace(eq("base64_worker"), eq("TS-STAFF-1"), sent.capture());
+        assertTrue(sent.getValue().isEmpty(), "inactive workers and ended agencies must not be matched");
+        assertNotEquals(BiometricEnums.AccessDecision.GRANTED_OPEN, res.getDecision());
+    }
+
+    @Test
     @DisplayName("Offline punch replay skips duplicate punch UUIDs idempotently")
     void testOfflinePunchReplayIdempotent() throws Exception {
         TrustedBiometricVerifier verifier = mock(TrustedBiometricVerifier.class);
