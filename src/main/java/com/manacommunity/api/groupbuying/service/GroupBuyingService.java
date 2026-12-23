@@ -15,6 +15,8 @@ import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +34,8 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class GroupBuyingService {
 
+    @PersistenceContext
+    private EntityManager entityManager;
     private static final java.security.SecureRandom PIN_RANDOM = new java.security.SecureRandom();
 
 
@@ -869,7 +873,9 @@ public class GroupBuyingService {
             demand.setVendorOffers(new ArrayList<>());
         }
         demand.getVendorOffers().add(offer);
-        demandRepository.save(demand);
+        // Return the identity of this offer, not an unassigned transient child.
+        entityManager.persist(offer);
+        entityManager.flush();
 
         return mapToVendorOfferDto(offer);
     }
