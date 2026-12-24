@@ -137,7 +137,7 @@ public class TenancyWorkflowController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam String tower, @RequestParam String date, @RequestParam SlotType type) {
         ErpTenantGuard.requirePrincipal(principal);
-        return ResponseEntity.ok(slotService.checkAvailability(tower, LocalDate.parse(date), type));
+        return ResponseEntity.ok(slotService.checkAvailability(principal.getCommunityId(), tower, LocalDate.parse(date), type));
     }
 
     @PostMapping("/slots/book")

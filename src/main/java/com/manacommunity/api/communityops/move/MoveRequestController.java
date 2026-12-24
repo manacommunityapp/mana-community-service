@@ -3,6 +3,7 @@ package com.manacommunity.api.communityops.move;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -25,7 +26,7 @@ public class MoveRequestController {
     public ResponseEntity<List<MoveRequest>> list(
             @RequestParam(required = false) MoveStatus status,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getForCommunity(principal.getCommunityId(), status));
+        return ResponseEntity.ok(service.list(principal, status));
     }
 
     @GetMapping("/my")
@@ -34,6 +35,7 @@ public class MoveRequestController {
     }
 
     @PutMapping("/{id}/approve")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER')")
     public ResponseEntity<MoveRequest> approve(@PathVariable Long id,
             @RequestBody ReviewRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -41,6 +43,7 @@ public class MoveRequestController {
     }
 
     @PutMapping("/{id}/reject")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER')")
     public ResponseEntity<MoveRequest> reject(@PathVariable Long id,
             @RequestBody ReviewRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -48,6 +51,7 @@ public class MoveRequestController {
     }
 
     @PutMapping("/{id}/checklist/{itemId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER')")
     public ResponseEntity<MoveChecklistCompletion> updateChecklist(
             @PathVariable Long id,
             @PathVariable Long itemId,
@@ -62,6 +66,7 @@ public class MoveRequestController {
     }
 
     @PostMapping("/{id}/noc")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','MANAGER')")
     public ResponseEntity<MoveRequest> issueNoc(@PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(service.issueNoc(id, principal.getUserId()));
