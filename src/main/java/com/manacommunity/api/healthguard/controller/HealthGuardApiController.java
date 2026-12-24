@@ -220,17 +220,21 @@ public class HealthGuardApiController {
     // ── Admin Wearable Events ──
 
     @GetMapping("/admin/wearable-events")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
-    public ResponseEntity<List<WearableHealthEventDto>> getRecentWearableEventsAdmin() {
-        return ResponseEntity.ok(healthGuardService.getRecentWearableEventsAdmin());
+    @PreAuthorize("hasAnyRole('ADMIN', 'COMMUNITY_ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    public ResponseEntity<List<WearableHealthEventDto>> getRecentWearableEventsAdmin(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(healthGuardService.getRecentWearableEventsAdmin(
+                ErpTenantGuard.resolveScopedCommunityId(principal, null)));
     }
 
     // ── Admin / Responder endpoints ──
 
     @GetMapping("/admin/incidents")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
-    public ResponseEntity<List<EmergencyIncidentDto>> getActiveIncidentsAdmin() {
-        return ResponseEntity.ok(healthGuardService.getActiveIncidentsAdmin());
+    @PreAuthorize("hasAnyRole('ADMIN', 'COMMUNITY_ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    public ResponseEntity<List<EmergencyIncidentDto>> getActiveIncidentsAdmin(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(healthGuardService.getActiveIncidentsAdmin(
+                ErpTenantGuard.resolveScopedCommunityId(principal, null)));
     }
 
     @GetMapping("/ambulance/all")

@@ -303,6 +303,9 @@ public class SosIncidentService {
     // ── WebSocket Broadcaster ──────────────────────────────────────────────────
 
     private void broadcastEmergencyAlert(Long communityId, SosIncident incident) {
+        if (incident.getIdempotencyKey() != null) {
+            events.publishEvent(new SosStatusChanged(incident.getIdempotencyKey(), incident.getStatus()));
+        }
         try {
             String location = (incident.getBuildingBlock() != null ? incident.getBuildingBlock() + " - " : "") +
                     (incident.getFlatNumber() != null ? "Flat " + incident.getFlatNumber() : (incident.getLocationDetails() != null ? incident.getLocationDetails() : "Campus"));
