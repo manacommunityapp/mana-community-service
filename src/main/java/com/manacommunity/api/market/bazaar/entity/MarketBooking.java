@@ -31,6 +31,8 @@ public class MarketBooking {
     @Column(nullable = false, length = 24) @Builder.Default private String status = "PAYMENT_PENDING";
     @Column(name = "hold_expires_at", nullable = false) private LocalDateTime holdExpiresAt;
     @Column(name = "payment_order_id", length = 50) private String paymentOrderId;
+    /** Set when a payment arrives late or for the wrong amount; only these are refunded automatically. */
+    @Column(name = "refund_due_at") private LocalDateTime refundDueAt;
     @Column(name = "created_at", nullable = false, updatable = false) private LocalDateTime createdAt;
     @Column(name = "updated_at", nullable = false) private LocalDateTime updatedAt;
 

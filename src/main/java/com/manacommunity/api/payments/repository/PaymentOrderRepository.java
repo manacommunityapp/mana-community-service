@@ -167,8 +167,8 @@ public interface PaymentOrderRepository extends JpaRepository<PaymentOrder, Long
             @Param("from") OffsetDateTime from,
             @Param("to") OffsetDateTime to);
 
-    /** Refunds started but not yet sent to the provider, oldest first, for the retry job. */
-    @Query("SELECT o.id FROM PaymentOrder o WHERE o.status = :status AND o.refundRequestedAt IS NULL " +
+    /** Refunds started with a known amount but not yet sent to the provider, oldest first, for the retry job. */
+    @Query("SELECT o.id FROM PaymentOrder o WHERE o.status = :status AND o.refundRequestedAt IS NULL AND o.pendingRefundAmount IS NOT NULL " +
            "AND o.gateway IN :gateways AND o.refundAttempts < :maxAttempts AND o.updatedAt < :before ORDER BY o.updatedAt")
     List<Long> findUnsentRefunds(@Param("status") com.manacommunity.api.payments.model.PaymentOrderStatus status,
                                  @Param("gateways") java.util.Collection<com.manacommunity.api.payments.model.PaymentGateway> gateways,

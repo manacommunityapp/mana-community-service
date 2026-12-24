@@ -12,7 +12,7 @@ public interface MarketBookingRepository extends JpaRepository<MarketBooking, Lo
     Optional<MarketBooking> findByApplicationId(Long applicationId);
     List<MarketBooking> findByStatusAndHoldExpiresAtBefore(String status, LocalDateTime time);
 
-    List<MarketBooking> findTop50ByStatusOrderByUpdatedAtAsc(String status);
+    List<MarketBooking> findTop50ByStatusAndRefundDueAtIsNotNullOrderByUpdatedAtAsc(String status);
     long countByApplicationEventIdAndStatus(Long eventId, String status);
     @Query("select coalesce(sum(b.amount), 0) from MarketBooking b where b.application.event.id = :eventId and b.status = 'CONFIRMED'")
     java.math.BigDecimal sumConfirmedByEvent(@Param("eventId") Long eventId);

@@ -122,7 +122,7 @@ class BazaarVendorCancelTest {
     void lateRefunds() {
         booking.setStatus("REFUND_PENDING");
         MarketBooking unpaid = MarketBooking.builder().id(31L).status("REFUND_PENDING").paymentOrderId("MANA-ORD-2").build();
-        when(bookings.findTop50ByStatusOrderByUpdatedAtAsc("REFUND_PENDING")).thenReturn(java.util.List.of(booking, unpaid));
+        when(bookings.findTop50ByStatusAndRefundDueAtIsNotNullOrderByUpdatedAtAsc("REFUND_PENDING")).thenReturn(java.util.List.of(booking, unpaid));
         com.manacommunity.api.payments.entity.CashfreeOrder paid = new com.manacommunity.api.payments.entity.CashfreeOrder();
         paid.setManaOrderId("MANA-ORD-1"); paid.setStatus("PAID"); paid.setAmount(new BigDecimal("1500"));
         com.manacommunity.api.payments.entity.CashfreeOrder refunding = new com.manacommunity.api.payments.entity.CashfreeOrder();
@@ -133,5 +133,23 @@ class BazaarVendorCancelTest {
         assertThat(service.refundLatePayments()).isEqualTo(1);
         verify(payments).initiateRefund(eq("MANA-ORD-1"), eq(new BigDecimal("1500")), anyString());
         verify(payments, never()).initiateRefund(eq("MANA-ORD-2"), any(), any());
+    }
+
+    @Test
+    @DisplayName("A payment after the hold expired is marked due for an automatic refund; one in time is not")
+    void latePaymentIsMarkedDue() {
+        when(bookings.findById(30L)).thenReturn(Optional.of(booking));
+        booking.setStatus("PAYMENT_PENDING");
+        booking.setHoldExpiresAt(java.time.LocalDateTime.now().minusMinutes(1));
+        service.confirmPaidBooking(30L, 10L, new BigDecimal("1500"));
+        assertThat(booking.getStatus()).isEqualTo("REFUND_PENDING");
+        assertThat(booking.getRefundDueAt()).isNotNull();
+
+        booking.setRefundDueAt(null);
+        booking.setStatus("PAYMENT_PENDING");
+        booking.setHoldExpiresAt(java.time.LocalDateTime.now().plusMinutes(5));
+        service.confirmPaidBooking(30L, 10L, new BigDecimal("1500"));
+        assertThat(booking.getStatus()).isEqualTo("CONFIRMED");
+        assertThat(booking.getRefundDueAt()).isNull();
     }
 }
