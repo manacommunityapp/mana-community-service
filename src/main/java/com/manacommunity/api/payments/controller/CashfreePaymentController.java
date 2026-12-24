@@ -36,7 +36,7 @@ import java.util.Map;
  * <ul>
  *   <li>{@code POST /api/payments/cashfree/orders}                     — create a Cashfree order</li>
  *   <li>{@code POST /api/payments/cashfree/orders/{orderId}/verify}    — verify payment after checkout</li>
- *   <li>{@code POST /api/payments/cashfree/webhook}                    — Cashfree server-to-server webhook</li>
+ *   <li>{@code POST /api/payments/cashfree/webhook}                    — not public; Cashfree uses /api/payments/webhooks/cashfree</li>
  *   <li>{@code GET  /api/payments/cashfree/orders}                     — member's payment history</li>
  *   <li>{@code GET  /api/payments/cashfree/orders/community}           — all community orders (admin)</li>
  *   <li>{@code GET  /api/payments/cashfree/orders/{id}}                — single order by DB id</li>
