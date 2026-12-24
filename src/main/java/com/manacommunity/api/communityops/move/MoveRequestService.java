@@ -1,7 +1,9 @@
 package com.manacommunity.api.communityops.move;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.security.AccessRules;
+import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -100,7 +102,17 @@ public class MoveRequestService {
         return moveRepo.save(move);
     }
 
-    public List<MoveRequest> getForCommunity(Long communityId, MoveStatus status) {
+    /** Staff see the requests of their society; a resident sees only their own. */
+    public List<MoveRequest> list(UserPrincipal caller, MoveStatus status) {
+        if (ErpTenantGuard.isCommunityStaff(caller)) {
+            return getForCommunity(ErpTenantGuard.requireCommunityId(caller), status);
+        }
+        return getForResident(ErpTenantGuard.requireUserId(caller)).stream()
+                .filter(move -> status == null || move.getStatus() == status)
+                .toList();
+    }
+
+    private List<MoveRequest> getForCommunity(Long communityId, MoveStatus status) {
         return status != null ? moveRepo.findByCommunityIdAndStatus(communityId, status) : moveRepo.findByCommunityId(communityId);
     }
 

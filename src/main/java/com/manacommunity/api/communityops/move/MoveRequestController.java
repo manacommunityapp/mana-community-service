@@ -26,7 +26,7 @@ public class MoveRequestController {
     public ResponseEntity<List<MoveRequest>> list(
             @RequestParam(required = false) MoveStatus status,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.ok(service.getForCommunity(principal.getCommunityId(), status));
+        return ResponseEntity.ok(service.list(principal, status));
     }
 
     @GetMapping("/my")
