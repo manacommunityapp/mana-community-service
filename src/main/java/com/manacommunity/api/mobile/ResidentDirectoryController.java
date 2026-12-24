@@ -111,6 +111,7 @@ public class ResidentDirectoryController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id",           resident.getId());
         m.put("name",         resident.getFullName() != null ? resident.getFullName() : "");
+        m.put("flatId",       flat.getId());
         m.put("flatNumber",   flat.getFlatNumber());
         m.put("block",        flat.getTowerBlock());
         m.put("residentType", residentType);
