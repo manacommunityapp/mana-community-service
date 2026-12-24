@@ -21,8 +21,12 @@ public class SportsMatchStream {
     private Long id;
 
     /** References SportsTournamentMatch.id — stored as plain FK column for cross-package simplicity */
-    @Column(name = "match_id", nullable = false, unique = true)
+    @Column(name = "match_id", unique = true)
     private Long matchId;
+
+    /** References EventCommunity.id. A stream belongs to exactly one of a match or a community event. */
+    @Column(name = "event_id", unique = true)
+    private Long eventId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
