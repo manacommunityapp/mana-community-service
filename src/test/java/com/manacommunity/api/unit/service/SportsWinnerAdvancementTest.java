@@ -1,6 +1,8 @@
 package com.manacommunity.api.unit.service;
 
+import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.security.AuditService;
+import com.manacommunity.api.sports.dto.SportsMatchParticipantsUpdateRequest;
 import com.manacommunity.api.sports.dto.SportsMatchResponse;
 import com.manacommunity.api.sports.dto.SportsMatchResultRequest;
 import com.manacommunity.api.sports.model.MatchRound;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -130,5 +133,158 @@ class SportsWinnerAdvancementTest {
 
         assertThat(response.teamAName()).isEqualTo("Team Alpha");
         assertThat(response.teamBName()).isEqualTo("Round of 32 Match 7 (Winner)");
+    }
+
+    @Test
+    @DisplayName("updateKnockoutMatchParticipants assigns finalists on FINAL match and syncs matchNotes")
+    void testUpdateParticipantsOnFinalMatch() {
+        SportsTournamentConfig config = new SportsTournamentConfig();
+        config.setId(20L);
+
+        SportsAuctionTeam finalistA = SportsAuctionTeam.builder().id(201L).teamName("Ananya").build();
+        SportsAuctionTeam finalistB = SportsAuctionTeam.builder().id(202L).teamName("Diya").build();
+
+        SportsTournamentMatch finalMatch = SportsTournamentMatch.builder()
+                .id(501L)
+                .config(config)
+                .round(MatchRound.FINAL)
+                .matchNumber(7)
+                .placeholderTeamA("Semi-Final 1 (Winner)")
+                .placeholderTeamB("Semi-Final 2 (Winner)")
+                .matchNotes("{\"homeName\":\"Semi-Final 1 (Winner)\",\"awayName\":\"Semi-Final 2 (Winner)\",\"groupName\":\"FINAL\"}")
+                .scheduledAt(LocalDateTime.of(2026, 12, 24, 18, 0))
+                .status(MatchStatus.PUBLISHED)
+                .build();
+
+        when(matchRepo.findById(501L)).thenReturn(Optional.of(finalMatch));
+        when(configRepo.findById(20L)).thenReturn(Optional.of(config));
+        when(teamRepo.findByConfigIdOrderByTeamName(20L)).thenReturn(List.of(finalistA, finalistB));
+        when(teamRepo.findById(201L)).thenReturn(Optional.of(finalistA));
+        when(teamRepo.findById(202L)).thenReturn(Optional.of(finalistB));
+        when(groupRepo.findByConfigIdOrderByGroupOrder(20L)).thenReturn(List.of());
+        when(matchRepo.findByConfigId(20L)).thenReturn(List.of(finalMatch));
+        when(matchRepo.save(any(SportsTournamentMatch.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SportsMatchResponse updated = schedulerService.updateKnockoutMatchParticipants(
+                501L,
+                new SportsMatchParticipantsUpdateRequest(201L, 202L, null, false)
+        );
+
+        assertThat(updated.teamAId()).isEqualTo(201L);
+        assertThat(updated.teamAName()).isEqualTo("Ananya");
+        assertThat(updated.teamBId()).isEqualTo(202L);
+        assertThat(updated.teamBName()).isEqualTo("Diya");
+        assertThat(finalMatch.getPlaceholderTeamA()).isNull();
+        assertThat(finalMatch.getPlaceholderTeamB()).isNull();
+        assertThat(finalMatch.getMatchNotes()).contains("\"homeName\":\"Ananya\"").contains("\"awayName\":\"Diya\"");
+    }
+
+    @Test
+    @DisplayName("updateKnockoutMatchParticipants supports single-side update on pre-score LIVE match and rejects placeholder team")
+    void testSingleSideUpdateOnPreScoreLiveMatchAndRejectPlaceholder() {
+        SportsTournamentConfig config = new SportsTournamentConfig();
+        config.setId(21L);
+
+        SportsAuctionTeam sfWinner = SportsAuctionTeam.builder().id(301L).teamName("Rohan").build();
+        SportsAuctionTeam placeholderTeam = SportsAuctionTeam.builder().id(302L).teamName("Quarter Final 2 (Winner)").build();
+
+        SportsTournamentMatch sfMatch = SportsTournamentMatch.builder()
+                .id(601L)
+                .config(config)
+                .round(MatchRound.SEMI_FINAL)
+                .matchNumber(5)
+                .placeholderTeamA("Quarter Final 1 (Winner)")
+                .placeholderTeamB("Quarter Final 2 (Winner)")
+                .scheduledAt(LocalDateTime.of(2026, 12, 24, 17, 0))
+                .status(MatchStatus.LIVE)
+                .scoreTeamA("0")
+                .scoreTeamB("0")
+                .build();
+
+        when(matchRepo.findById(601L)).thenReturn(Optional.of(sfMatch));
+        when(configRepo.findById(21L)).thenReturn(Optional.of(config));
+        when(teamRepo.findByConfigIdOrderByTeamName(21L)).thenReturn(List.of(sfWinner, placeholderTeam));
+        when(teamRepo.findById(301L)).thenReturn(Optional.of(sfWinner));
+        when(teamRepo.findById(302L)).thenReturn(Optional.of(placeholderTeam));
+        when(groupRepo.findByConfigIdOrderByGroupOrder(21L)).thenReturn(List.of());
+        when(matchRepo.findByConfigId(21L)).thenReturn(List.of(sfMatch));
+        when(matchRepo.save(any(SportsTournamentMatch.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SportsMatchResponse singleSide = schedulerService.updateKnockoutMatchParticipants(
+                601L,
+                new SportsMatchParticipantsUpdateRequest(301L, null, null, false)
+        );
+        assertThat(singleSide.teamAId()).isEqualTo(301L);
+        assertThat(singleSide.teamAName()).isEqualTo("Rohan");
+        assertThat(singleSide.teamBId()).isNull();
+        assertThat(singleSide.teamBName()).isEqualTo("Quarter Final 2 (Winner)");
+
+        assertThatThrownBy(() -> schedulerService.updateKnockoutMatchParticipants(
+                601L,
+                new SportsMatchParticipantsUpdateRequest(null, 302L, null, false)
+        )).isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("placeholder");
+    }
+
+    @Test
+    @DisplayName("applyResult allows paper backfill for SF after Final is COMPLETED (opposite slot or preserveDownstream)")
+    void testBackfillSemiFinalAfterFinalCompleted() {
+        SportsTournamentConfig config = new SportsTournamentConfig();
+        config.setId(30L);
+
+        SportsAuctionTeam sfWinnerA = SportsAuctionTeam.builder().id(401L).teamName("Vikram").build();
+        SportsAuctionTeam sfLoserB = SportsAuctionTeam.builder().id(402L).teamName("Karthik").build();
+        SportsAuctionTeam otherFinalist = SportsAuctionTeam.builder().id(403L).teamName("Arjun").build();
+
+        SportsTournamentMatch sf1 = SportsTournamentMatch.builder()
+                .id(701L)
+                .config(config)
+                .round(MatchRound.SEMI_FINAL)
+                .matchNumber(1)
+                .teamA(sfWinnerA)
+                .teamB(sfLoserB)
+                .winnerAdvancesToMatchId(703L)
+                .scheduledAt(LocalDateTime.now().minusHours(2))
+                .status(MatchStatus.PUBLISHED)
+                .build();
+
+        // Final was manually assigned with Vikram on Side B (opposite of SF1 Side A feed) and already COMPLETED
+        SportsTournamentMatch finalMatch = SportsTournamentMatch.builder()
+                .id(703L)
+                .config(config)
+                .round(MatchRound.FINAL)
+                .matchNumber(3)
+                .winnerFeedFromMatchA(701L)
+                .teamA(otherFinalist)
+                .teamB(sfWinnerA)
+                .winner(sfWinnerA)
+                .winnerName("Vikram")
+                .status(MatchStatus.COMPLETED)
+                .scheduledAt(LocalDateTime.now())
+                .build();
+
+        when(matchRepo.findById(701L)).thenReturn(Optional.of(sf1));
+        when(teamRepo.findById(401L)).thenReturn(Optional.of(sfWinnerA));
+        when(teamRepo.findById(402L)).thenReturn(Optional.of(sfLoserB));
+        when(matchRepo.findById(703L)).thenReturn(Optional.of(finalMatch));
+        when(matchRepo.save(any(SportsTournamentMatch.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // 1) Even without preserveDownstream, Vikram is already competing in Final -> succeeds without throwing
+        bracketGenerator.applyResult(new SportsMatchResultRequest(
+                701L, 401L, "21-14,21-12", "14-21,12-21", "Paper scorecard", null, null, null, null, "Vikram", "A"
+        ));
+        assertThat(sf1.getStatus()).isEqualTo(MatchStatus.COMPLETED);
+        assertThat(finalMatch.getTeamA()).isEqualTo(otherFinalist);
+        assertThat(finalMatch.getTeamB()).isEqualTo(sfWinnerA);
+
+        // 2) Even if a different team won on paper and Final was played with a replacement, preserveDownstream=true preserves Final
+        sf1.setStatus(MatchStatus.PUBLISHED);
+        bracketGenerator.applyResult(new SportsMatchResultRequest(
+                701L, 402L, "19-21", "21-19", "Paper scorecard backfill", null, null, null, null,
+                "Karthik", "B", null, null, null, null, Boolean.TRUE
+        ));
+        assertThat(sf1.getStatus()).isEqualTo(MatchStatus.COMPLETED);
+        assertThat(sf1.getWinner()).isEqualTo(sfLoserB);
+        assertThat(finalMatch.getTeamA()).isEqualTo(otherFinalist);
     }
 }

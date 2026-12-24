@@ -204,7 +204,7 @@ public class SportsBracketGenerator {
                     "winnerTeamId=" + winner.getId() + ", score=" + req.scoreTeamA() + "-" + req.scoreTeamB());
 
                 // Advance winner to next round match
-                advanceWinnerToNextMatch(match, winner, winner.getTeamName());
+                advanceWinnerToNextMatch(match, winner, winner.getTeamName(), Boolean.TRUE.equals(req.preserveDownstream()));
 
                 // For double elimination: send loser to losers bracket
                 if (match.getLoserSentToMatchId() != null && loser != null) {
@@ -238,7 +238,7 @@ public class SportsBracketGenerator {
                 match.setWinnerName(winnerName);
                 match.setWinnerSide(req.winnerSide());
                 matchRepo.save(match);
-                advanceWinnerToNextMatch(match, null, winnerName);
+                advanceWinnerToNextMatch(match, null, winnerName, Boolean.TRUE.equals(req.preserveDownstream()));
             }
         } else if (req.winnerName() != null && !req.winnerName().isBlank()) {
             match.setWinner(null);
@@ -253,7 +253,7 @@ public class SportsBracketGenerator {
                 null,
                 "winnerName=" + req.winnerName() + ", side=" + req.winnerSide() + ", score=" + req.scoreTeamA() + "-" + req.scoreTeamB());
 
-            advanceWinnerToNextMatch(match, null, req.winnerName());
+            advanceWinnerToNextMatch(match, null, req.winnerName(), Boolean.TRUE.equals(req.preserveDownstream()));
         } else {
             String side = req.winnerSide();
             if (side == null && req.scoreTeamA() != null && req.scoreTeamB() != null) {
@@ -272,7 +272,7 @@ public class SportsBracketGenerator {
                 match.setWinnerName(winnerName);
                 match.setWinnerSide("A");
                 matchRepo.save(match);
-                advanceWinnerToNextMatch(match, winner, winnerName);
+                advanceWinnerToNextMatch(match, winner, winnerName, Boolean.TRUE.equals(req.preserveDownstream()));
             } else if ("B".equalsIgnoreCase(side)) {
                 SportsAuctionTeam winner = match.getTeamB();
                 String winnerName = winner != null ? winner.getTeamName() : extractNote(match.getMatchNotes(), "awayName", match.getPlaceholderTeamB());
@@ -280,7 +280,7 @@ public class SportsBracketGenerator {
                 match.setWinnerName(winnerName);
                 match.setWinnerSide("B");
                 matchRepo.save(match);
-                advanceWinnerToNextMatch(match, winner, winnerName);
+                advanceWinnerToNextMatch(match, winner, winnerName, Boolean.TRUE.equals(req.preserveDownstream()));
             } else {
                 match.setWinner(null);
                 match.setWinnerName(null);
@@ -511,10 +511,14 @@ public class SportsBracketGenerator {
     }
 
     private void advanceWinnerToNextMatch(SportsTournamentMatch match, String winnerName) {
-        advanceWinnerToNextMatch(match, null, winnerName);
+        advanceWinnerToNextMatch(match, null, winnerName, false);
     }
 
     private void advanceWinnerToNextMatch(SportsTournamentMatch match, SportsAuctionTeam winnerTeam, String winnerName) {
+        advanceWinnerToNextMatch(match, winnerTeam, winnerName, false);
+    }
+
+    private void advanceWinnerToNextMatch(SportsTournamentMatch match, SportsAuctionTeam winnerTeam, String winnerName, boolean preserveDownstream) {
         if (match == null || (winnerTeam == null && (winnerName == null || winnerName.isBlank()))) return;
         final String effectiveWinnerName = winnerTeam != null ? winnerTeam.getTeamName() : winnerName;
 
@@ -550,18 +554,34 @@ public class SportsBracketGenerator {
 
         boolean isSideA = resolveFeederSideA(next, match);
 
-        boolean nextAlreadyStarted = next.getStatus() == MatchStatus.LIVE || next.getStatus() == MatchStatus.COMPLETED;
+        boolean nextAlreadyStarted = next.getStatus() == MatchStatus.LIVE
+                || next.getStatus() == MatchStatus.IN_PROGRESS
+                || next.getStatus() == MatchStatus.COMPLETED;
         if (nextAlreadyStarted) {
-            SportsAuctionTeam existingTeam = isSideA ? next.getTeamA() : next.getTeamB();
-            String existingName = isSideA
-                    ? (existingTeam != null ? existingTeam.getTeamName() : (next.getPlaceholderTeamA() != null ? next.getPlaceholderTeamA() : extractNote(next.getMatchNotes(), "homeName", "")))
-                    : (existingTeam != null ? existingTeam.getTeamName() : (next.getPlaceholderTeamB() != null ? next.getPlaceholderTeamB() : extractNote(next.getMatchNotes(), "awayName", "")));
-            boolean sameTeamId = winnerTeam != null && existingTeam != null && Objects.equals(winnerTeam.getId(), existingTeam.getId());
-            boolean sameTeamName = effectiveWinnerName != null && existingName != null && effectiveWinnerName.trim().equalsIgnoreCase(existingName.trim());
-            if (sameTeamId || sameTeamName) {
+            SportsAuctionTeam existingTeamA = next.getTeamA();
+            SportsAuctionTeam existingTeamB = next.getTeamB();
+            String existingNameA = existingTeamA != null
+                    ? existingTeamA.getTeamName()
+                    : (next.getPlaceholderTeamA() != null ? next.getPlaceholderTeamA() : extractNote(next.getMatchNotes(), "homeName", ""));
+            String existingNameB = existingTeamB != null
+                    ? existingTeamB.getTeamName()
+                    : (next.getPlaceholderTeamB() != null ? next.getPlaceholderTeamB() : extractNote(next.getMatchNotes(), "awayName", ""));
+
+            // If the winner is already competing in the next match (even on the opposite side after manual selection),
+            // do not overwrite or reject historical paper-scorecard backfills.
+            boolean alreadyInSideA = (winnerTeam != null && existingTeamA != null && Objects.equals(winnerTeam.getId(), existingTeamA.getId()))
+                    || (effectiveWinnerName != null && existingNameA != null && effectiveWinnerName.trim().equalsIgnoreCase(existingNameA.trim()));
+            boolean alreadyInSideB = (winnerTeam != null && existingTeamB != null && Objects.equals(winnerTeam.getId(), existingTeamB.getId()))
+                    || (effectiveWinnerName != null && existingNameB != null && effectiveWinnerName.trim().equalsIgnoreCase(existingNameB.trim()));
+            if (alreadyInSideA || alreadyInSideB) {
                 return;
             }
-            boolean slotStillPlaceholder = existingName == null || existingName.isBlank() || isPlaceholder(existingName);
+
+            String targetSlotName = isSideA ? existingNameA : existingNameB;
+            boolean slotStillPlaceholder = targetSlotName == null || targetSlotName.isBlank() || isPlaceholder(targetSlotName);
+            if (preserveDownstream && !slotStillPlaceholder) {
+                return;
+            }
             if (!(next.getStatus() == MatchStatus.LIVE && slotStillPlaceholder)) {
                 throw new com.manacommunity.api.exception.InvalidInputException(
                         "Cannot change winner because next-round match #" + (next.getMatchNumber() != null ? next.getMatchNumber() : next.getId())
