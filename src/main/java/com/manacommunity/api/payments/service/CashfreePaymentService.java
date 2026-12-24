@@ -183,8 +183,7 @@ public class CashfreePaymentService {
         Map<String, Object> orderMeta = new HashMap<>();
         orderMeta.put("return_url",
                 "mana://payment/return?order_id=" + manaOrderId);
-        orderMeta.put("notify_url",
-                "https://api.manacommunityapp.com/api/payments/cashfree/webhook");
+        addNotifyUrl(orderMeta);
 
         Map<String, Object> body = new HashMap<>();
         body.put("order_id", manaOrderId);
@@ -268,7 +267,7 @@ public class CashfreePaymentService {
 
         Map<String, Object> orderMeta = new HashMap<>();
         orderMeta.put("return_url", "mana://payment/return?order_id=" + manaOrderId);
-        orderMeta.put("notify_url", "https://api.manacommunityapp.com/api/payments/cashfree/webhook");
+        addNotifyUrl(orderMeta);
 
         Map<String, Object> body = new HashMap<>();
         body.put("order_id", manaOrderId);
@@ -298,6 +297,11 @@ public class CashfreePaymentService {
             log.error("Failed to create Cashfree order for ledger order {}: {}", ledger.getId(), e.getMessage(), e);
             throw new PaymentGatewayException("Payment gateway error. Please try again.", e);
         }
+    }
+
+    private void addNotifyUrl(Map<String, Object> orderMeta) {
+        String url = properties.getNotifyUrl();
+        if (url != null && !url.isBlank()) orderMeta.put("notify_url", url.trim());
     }
 
     private void validateMobilityReference(CashfreeCreateOrderRequest req, AppUser user, Community community) {
