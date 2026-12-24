@@ -5,18 +5,23 @@ import com.manacommunity.api.health.dto.HealthDtos.*;
 import com.manacommunity.api.health.entity.*;
 import com.manacommunity.api.health.enums.HealthEnums.*;
 import com.manacommunity.api.health.repository.*;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 @Transactional
 public class HealthDomainService {
+
+    private static final int MAX_MEDICINES = 20;
 
     private final HealthProviderRepository providerRepository;
     private final HealthDoctorRepository doctorRepository;
@@ -457,20 +462,31 @@ public class HealthDomainService {
 
     public MedicineOrderDto placeMedicineOrder(Long tenantId, Long residentUserId,
                                                 PlaceMedicineOrderRequest req) {
+        List<MedicineOrderItemDto> wanted = req.getItems() == null ? List.of() : req.getItems();
+        if (wanted.isEmpty() || wanted.size() > MAX_MEDICINES) {
+            throw badRequest("Add between 1 and " + MAX_MEDICINES + " medicines.");
+        }
+        if (wanted.stream().anyMatch(i -> isBlank(i.getMedicineName()) || i.getQuantity() < 1 || i.getQuantity() > 100)) {
+            throw badRequest("Give each medicine a name and a quantity from 1 to 100.");
+        }
         HealthMedicineOrder order = HealthMedicineOrder.builder()
                 .tenantId(tenantId).residentUserId(residentUserId)
-                .patientId(req.getPatientId()).deliverySlot(req.getDeliverySlot())
-                .deliveryAddress(req.getDeliveryAddress()).build();
-        List<HealthMedicineOrderItem> items = req.getItems().stream().map(i ->
+                .patientId(req.getPatientId()).deliverySlot(MedicalRequestAlert.cut(req.getDeliverySlot(), 80))
+                .deliveryAddress(MedicalRequestAlert.cut(req.getDeliveryAddress(), 500))
+                // No pharmacy has priced it, and a price sent by the app is not one.
+                .total(null).build();
+        order.setItems(wanted.stream().map(i ->
                 HealthMedicineOrderItem.builder().order(order)
-                        .medicineId(i.getMedicineId()).medicineName(i.getMedicineName())
-                        .quantity(i.getQuantity()).unitPrice(i.getUnitPrice()).build()
-        ).collect(Collectors.toList());
-        order.setItems(items);
-        order.setTotal(items.stream()
-                .map(i -> i.getUnitPrice().multiply(BigDecimal.valueOf(i.getQuantity())))
-                .reduce(BigDecimal.ZERO, BigDecimal::add));
-        return mapToMedicineOrderDto(medicineOrderRepository.save(order));
+                        .medicineId(MedicalRequestAlert.cut(i.getMedicineId(), 80))
+                        .medicineName(MedicalRequestAlert.cut(i.getMedicineName().trim(), 200))
+                        .quantity(i.getQuantity()).build()
+        ).collect(Collectors.toList()));
+        HealthMedicineOrder saved = medicineOrderRepository.save(order);
+        staffAlert.tellOffice(residentUserId, "Medicine request",
+                "Medicines: " + saved.getItems().stream().map(i -> i.getMedicineName() + " x " + i.getQuantity())
+                        .collect(Collectors.joining(", ")) + "."
+                        + part("When", saved.getDeliverySlot()) + part("Deliver to", saved.getDeliveryAddress()));
+        return mapToMedicineOrderDto(saved);
     }
 
     @Transactional(readOnly = true)
@@ -545,6 +561,14 @@ public class HealthDomainService {
         return mapToCallbackDto(callback);
     }
 
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
     private static String part(String label, String value) {
         return value == null || value.isBlank() ? "" : " " + label + ": " + value.trim() + ".";
     }
@@ -566,17 +590,34 @@ public class HealthDomainService {
     }
 
     public IpdAdmissionDto bookIpdAdmission(Long tenantId, Long residentUserId, IpdAdmissionRequest req) {
+        if (isBlank(req.getPatientName()) || isBlank(req.getHospitalName()) || isBlank(req.getContactPhone())) {
+            throw badRequest("Patient name, hospital and contact phone are needed.");
+        }
+        if (req.getExpectedAdmissionDate() != null
+                && req.getExpectedAdmissionDate().isBefore(LocalDate.now(ZoneId.of("Asia/Kolkata")))) {
+            throw badRequest("The admission date has already passed.");
+        }
         HealthIpdAdmission admission = HealthIpdAdmission.builder()
                 .tenantId(tenantId).residentUserId(residentUserId)
-                .patientId(req.getPatientId()).patientName(req.getPatientName())
-                .hospitalName(req.getHospitalName()).department(req.getDepartment())
-                .admissionReason(req.getAdmissionReason())
+                .patientId(req.getPatientId()).patientName(MedicalRequestAlert.cut(req.getPatientName(), 120))
+                .hospitalName(MedicalRequestAlert.cut(req.getHospitalName(), 200))
+                .department(MedicalRequestAlert.cut(req.getDepartment(), 100))
+                .admissionReason(MedicalRequestAlert.cut(req.getAdmissionReason(), 1000))
                 .wardType(req.getWardPreference() != null ? req.getWardPreference() : WardType.GENERAL)
                 .expectedAdmissionDate(req.getExpectedAdmissionDate())
-                .attendingDoctorName(req.getAttendingDoctorName())
-                .contactPhone(req.getContactPhone())
+                .attendingDoctorName(MedicalRequestAlert.cut(req.getAttendingDoctorName(), 120))
+                .contactPhone(MedicalRequestAlert.cut(req.getContactPhone(), 20))
                 .status(IpdAdmissionStatus.REQUESTED).build();
-        return mapToIpdDto(ipdAdmissionRepository.save(admission));
+        admission = ipdAdmissionRepository.save(admission);
+        // The reason for admission is left out: the office can help without knowing the illness.
+        staffAlert.tellOffice(residentUserId, "Hospital admission help",
+                "Help needed with an admission. The hospital has not been contacted yet."
+                        + part("Patient", admission.getPatientName()) + part("Hospital", admission.getHospitalName())
+                        + part("Department", admission.getDepartment())
+                        + part("Ward", admission.getWardType().name().replace('_', ' ').toLowerCase())
+                        + part("Date", Objects.toString(admission.getExpectedAdmissionDate(), null))
+                        + part("Phone", admission.getContactPhone()));
+        return mapToIpdDto(admission);
     }
 
     @Transactional(readOnly = true)

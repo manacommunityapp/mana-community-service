@@ -8,6 +8,7 @@ import com.manacommunity.api.emergency.entity.SosIncident.EmergencyType;
 import com.manacommunity.api.emergency.entity.SosIncident.IncidentStatus;
 import com.manacommunity.api.emergency.entity.SosIncident.Severity;
 import com.manacommunity.api.emergency.repository.SosIncidentRepository;
+import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
 /**
  * Raises an ambulance request, callback request or HealthGuard SOS as a medical SOS, so the society's guards and admins are
  * alerted and see it in the live list they already work from. Saving the request alone reaches nobody.
@@ -24,6 +31,8 @@ import org.springframework.web.server.ResponseStatusException;
 @Component
 @RequiredArgsConstructor
 public class MedicalRequestAlert {
+
+    private static final List<String> OFFICE_ROLES = List.of("ADMIN", "COMMUNITY_ADMIN");
 
     private final SosIncidentService sosService;
     private final SosIncidentRepository incidents;
@@ -39,6 +48,27 @@ public class MedicalRequestAlert {
                     "Nobody was alerted because your account is not linked to a society. Call 108 for an ambulance now.");
         }
         send(resident, reference, Severity.CRITICAL, address, null, null, message);
+    }
+
+    /**
+     * Tells the society's admins, not the guards, about a health request that is not an emergency.
+     * Fails, and so undoes the request, when there is no admin to tell.
+     */
+    @Transactional
+    public void tellOffice(Long residentUserId, String title, String details) {
+        AppUser resident = users.findById(residentUserId).orElse(null);
+        Long communityId = resident == null || resident.getCommunity() == null ? null : resident.getCommunity().getId();
+        Set<Long> admins = communityId == null ? Set.of() : OFFICE_ROLES.stream()
+                .flatMap(role -> users.findActiveStaffToAlert(communityId, role).stream())
+                .map(AppUser::getId).collect(Collectors.toCollection(LinkedHashSet::new));
+        if (admins.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Your request was not sent because your society has no admin in the app to receive it.");
+        }
+        String from = Stream.of(resident.getFullName(), resident.getBlock(), resident.getFlatNo(), resident.getPhone())
+                .filter(part -> part != null && !part.isBlank()).collect(Collectors.joining(", "));
+        admins.forEach(id -> events.publishEvent(new ResidentNoticeRequested(
+                id, communityId, title, "From " + from + ". " + details, "/notifications")));
     }
 
     /**
