@@ -13,6 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ProjectsAnalyticsProviderTest extends AnalyticsProviderTestBase {
 
+    private int next = 1;
+
     @Override
     protected AnalyticsProvider provider(AnalyticsSql sql) {
         return new ProjectsAnalyticsProvider(sql);
@@ -38,6 +40,28 @@ class ProjectsAnalyticsProviderTest extends AnalyticsProviderTestBase {
         assertThat(spending.tables().get(0).rows()).hasSize(2);
 
         assertThat(kpi(report("milestones"), "delayed").value()).isEqualByComparingTo("2");
+    }
+
+    @Test
+    void handoverCountsOnlyThisSocietysDefects() {
+        LocalDateTime now = LocalDateTime.now();
+        snag(COMMUNITY, "ASSIGNED", now.minusDays(4), null, true);
+        snag(COMMUNITY, "RE_INSPECTION_PASSED", now.minusDays(4), now.minusDays(2), false);
+        snag(OTHER_COMMUNITY, "ASSIGNED", now.minusDays(4), null, true);
+
+        var report = report("handover");
+        assertThat(kpi(report, "logged").value()).isEqualByComparingTo("2");
+        assertThat(kpi(report, "open").value()).isEqualByComparingTo("1");
+        assertThat(kpi(report, "time").value()).isEqualByComparingTo("48");
+        assertThat(report.attention()).extracting(a -> a.key() + a.count()).containsExactly("blocking1");
+    }
+
+    private void snag(long community, String status, LocalDateTime reported, LocalDateTime inspected, boolean blocker) {
+        jdbc.update("INSERT INTO manacommunity.snag_items (community_id, project_id, flat_number, tower_name, floor_number,"
+                + " snag_code, category, severity, status, reported_at, re_inspection_date, rework_count, re_inspection_count,"
+                + " possession_blocker, buyer_acknowledged, created_at, updated_at)"
+                + " VALUES (?, 1, '101', 'A', 1, ?, 'PLUMBING', 'MAJOR', ?, ?, ?, 0, 0, ?, FALSE, ?, ?)",
+                community, "S-" + next++, status, reported, inspected, blocker, reported, reported);
     }
 
     private void project(long id, long community, String status, LocalDate target, int budget, int spent) {

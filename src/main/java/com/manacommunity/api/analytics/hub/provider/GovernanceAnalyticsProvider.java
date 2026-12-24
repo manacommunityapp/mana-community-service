@@ -121,10 +121,10 @@ public class GovernanceAnalyticsProvider implements AnalyticsProvider {
                 .chart("modes", "How flats attended", ChartType.DONUT, Unit.COUNT, "Flats",
                         sql.points(query, "SELECT a.attendance_mode, COUNT(*)" + CHECK_INS + "GROUP BY a.attendance_mode ORDER BY 2 DESC"))
                 .table("meeting-detail", "Attendance by meeting",
-                        List.of(Column.text("meeting", "Meeting"), Column.text("day", "Date"), Column.text("type", "Type"),
+                        List.of(Column.text("meeting", "Meeting"), Column.text("held_on", "Date"), Column.text("type", "Type"),
                                 new Column("flats", "Flats checked in", Unit.COUNT),
                                 new Column("proxies", "By proxy", Unit.COUNT), Column.text("quorum", "Quorum")),
-                        sql.rows(query, "SELECT m.title AS meeting, m.meeting_date AS day, m.type AS type, "
+                        sql.rows(query, "SELECT m.title AS meeting, m.meeting_date AS held_on, m.type AS type, "
                                 + attended + ") AS flats, " + attended + " AND a.attendee_role = 'PROXY') AS proxies,"
                                 + " CASE WHEN m.quorum_met = TRUE THEN 'Reached' WHEN " + attended + ") = 0 THEN 'No check-ins'"
                                 + " ELSE 'Not reached' END AS quorum" + HELD + "ORDER BY m.meeting_date DESC LIMIT 100"))

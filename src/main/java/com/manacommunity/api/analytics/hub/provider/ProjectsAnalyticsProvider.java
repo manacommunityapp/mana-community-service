@@ -17,20 +17,21 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 
-/** The society's own projects: progress, milestones and spending against the approved budget. */
+/** The society's own projects and the defects the builder must fix before handover. */
 @Component
 @RequiredArgsConstructor
 public class ProjectsAnalyticsProvider implements AnalyticsProvider {
 
     private static final AnalyticsModule MODULE = new AnalyticsModule(
-            "projects", "Community projects", "Community", "Progress, milestones and spending on society projects",
+            "projects", "Projects and handover", "Community", "Society projects and builder handover",
             AnalyticsModule.Scope.COMMUNITY,
             List.of(),
             List.of(PermissionConstants.MANAGE_COMMUNITIES),
             List.of(
                     new Page("overview", "Overview", "Projects under way, finished and running late"),
                     new Page("milestones", "Milestones", "Steps due, finished and delayed"),
-                    new Page("spending", "Spending", "Money spent against approved budgets")));
+                    new Page("spending", "Spending", "Money spent against approved budgets"),
+                    new Page("handover", "Builder handover", "Defects reported, fixed and holding up possession")));
 
     private static final String PROJECTS = " FROM manacommunity.cp_project p WHERE p.community_id = :communityId ";
     private static final String ACTIVE = PROJECTS + "AND p.status NOT IN ('PROPOSAL', 'VOTING', 'COMPLETED') ";
@@ -43,7 +44,13 @@ public class ProjectsAnalyticsProvider implements AnalyticsProvider {
             + " AND e.expense_date >= :from AND e.expense_date < :to ";
     private static final String SPENT =
             "(SELECT COALESCE(SUM(e.amount), 0) FROM manacommunity.cp_project_expense e WHERE e.project_id = p.id)";
+    private static final String SNAGS = " FROM manacommunity.snag_items s WHERE s.community_id = :communityId ";
+    private static final String SNAGS_LOGGED = SNAGS + "AND s.reported_at >= :from AND s.reported_at < :to ";
+    private static final String SNAGS_OPEN = SNAGS + "AND s.status NOT IN ('RE_INSPECTION_PASSED', 'CLOSED') ";
+    private static final String SNAGS_PASSED = SNAGS + "AND s.status IN ('RE_INSPECTION_PASSED', 'CLOSED')"
+            + " AND s.re_inspection_date >= :from AND s.re_inspection_date < :to ";
     private static final String LINK = "/projects";
+    private static final String HANDOVER_LINK = "/builder/handover";
 
     private final AnalyticsSql sql;
 
@@ -58,6 +65,7 @@ public class ProjectsAnalyticsProvider implements AnalyticsProvider {
             case "overview" -> overview(query, report);
             case "milestones" -> milestones(query, report);
             case "spending" -> spending(query, report);
+            case "handover" -> handover(query, report);
             default -> throw new IllegalArgumentException(page);
         }
     }
@@ -116,6 +124,35 @@ public class ProjectsAnalyticsProvider implements AnalyticsProvider {
                         sql.rows(query, "SELECT p.title AS project, p.approved_budget AS budget, " + SPENT + " AS spent, ROUND("
                                 + SPENT + " * 100.0 / NULLIF(p.approved_budget, 0), 1) AS used"
                                 + PROJECTS + "AND p.status NOT IN ('PROPOSAL', 'VOTING') ORDER BY spent DESC LIMIT 100"));
+    }
+
+    private void handover(AnalyticsQuery query, AnalyticsReport.Builder report) {
+        report.kpi("logged", "Defects reported", Unit.COUNT,
+                        sql.change(query, "SELECT COUNT(*)" + SNAGS_LOGGED), Better.DOWN, HANDOVER_LINK)
+                .kpi("passed", "Passed re-inspection", Unit.COUNT,
+                        sql.change(query, "SELECT COUNT(*)" + SNAGS_PASSED), Better.UP, HANDOVER_LINK)
+                .kpi("open", "Open now", Unit.COUNT, sql.number(query, "SELECT COUNT(*)" + SNAGS_OPEN), HANDOVER_LINK)
+                .kpi("time", "Average time from report to pass", Unit.HOURS, sql.change(query,
+                        "SELECT AVG(EXTRACT(EPOCH FROM (s.re_inspection_date - s.reported_at)) / 3600.0)" + SNAGS_PASSED),
+                        Better.DOWN, null)
+                .attention("blocking", "Open defects that hold up possession",
+                        sql.number(query, "SELECT COUNT(*)" + SNAGS_OPEN + "AND s.possession_blocker = TRUE"),
+                        Severity.CRITICAL, HANDOVER_LINK)
+                .attention("late", "Open defects past their target date",
+                        sql.number(query, "SELECT COUNT(*)" + SNAGS_OPEN + "AND s.target_resolution_date < CURRENT_DATE"),
+                        Severity.WARNING, HANDOVER_LINK)
+                .chart("severity", "Open defects by severity", ChartType.DONUT, Unit.COUNT, "Defects",
+                        sql.points(query, "SELECT s.severity, COUNT(*)" + SNAGS_OPEN + "GROUP BY s.severity ORDER BY 2 DESC"))
+                .chart("categories", "Defects reported by category", ChartType.BAR, Unit.COUNT, "Defects",
+                        sql.points(query, "SELECT s.category, COUNT(*)" + SNAGS_LOGGED + "GROUP BY s.category ORDER BY 2 DESC"))
+                .table("towers", "Defects by tower",
+                        List.of(Column.text("tower", "Tower"), new Column("total", "All defects", Unit.COUNT),
+                                new Column("unresolved", "Open", Unit.COUNT),
+                                new Column("rework", "Sent back for rework", Unit.COUNT)),
+                        sql.rows(query, "SELECT s.tower_name AS tower, COUNT(*) AS total,"
+                                + " SUM(CASE WHEN s.status NOT IN ('RE_INSPECTION_PASSED', 'CLOSED') THEN 1 ELSE 0 END) AS unresolved,"
+                                + " SUM(s.rework_count) AS rework"
+                                + SNAGS + "GROUP BY s.tower_name ORDER BY unresolved DESC, tower LIMIT 100"));
     }
 
     private java.math.BigDecimal overBudget(AnalyticsQuery query) {
