@@ -10,7 +10,9 @@ import com.manacommunity.api.sports.model.MatchStatus;
 import com.manacommunity.api.sports.model.SportsAuctionTeam;
 import com.manacommunity.api.sports.repository.*;
 import com.manacommunity.api.sports.scheduler.SportsBracketGenerator;
+import com.manacommunity.api.sports.scheduler.SportsGroupTeamStanding;
 import com.manacommunity.api.sports.scheduler.SportsTournamentConfig;
+import com.manacommunity.api.sports.scheduler.SportsTournamentGroup;
 import com.manacommunity.api.sports.scheduler.SportsTournamentMatch;
 import com.manacommunity.api.sports.scheduler.SportsTournamentSchedulerService;
 import org.junit.jupiter.api.DisplayName;
@@ -286,5 +288,39 @@ class SportsWinnerAdvancementTest {
         assertThat(sf1.getStatus()).isEqualTo(MatchStatus.COMPLETED);
         assertThat(sf1.getWinner()).isEqualTo(sfLoserB);
         assertThat(finalMatch.getTeamA()).isEqualTo(otherFinalist);
+    }
+
+    @Test
+    @DisplayName("getConfigTeams includes groupRank, groupPoints, and groupPlayed for group standings hints")
+    void testGetConfigTeamsIncludesGroupStandingsHints() {
+        SportsTournamentConfig config = new SportsTournamentConfig();
+        config.setId(40L);
+
+        SportsTournamentGroup groupA = new SportsTournamentGroup();
+        groupA.setId(1L);
+        groupA.setGroupName("Group A");
+
+        SportsAuctionTeam team1 = SportsAuctionTeam.builder().id(501L).teamName("Rising Stars").build();
+        SportsAuctionTeam team2 = SportsAuctionTeam.builder().id(502L).teamName("Spikers").build();
+
+        SportsGroupTeamStanding st1 = SportsGroupTeamStanding.builder().team(team1).group(groupA).played(3).points(6).build();
+        SportsGroupTeamStanding st2 = SportsGroupTeamStanding.builder().team(team2).group(groupA).played(3).points(4).build();
+
+        when(configRepo.findById(40L)).thenReturn(Optional.of(config));
+        when(teamRepo.findByConfigIdOrderByTeamName(40L)).thenReturn(List.of(team1, team2));
+        when(groupRepo.findByConfigIdOrderByGroupOrder(40L)).thenReturn(List.of(groupA));
+        when(standingRepo.findByGroupIdOrderByPointsDescNetRunRateDesc(1L)).thenReturn(List.of(st1, st2));
+
+        var teams = schedulerService.getConfigTeams(40L);
+        var rising = teams.stream().filter(m -> Long.valueOf(501L).equals(m.get("id"))).findFirst().orElseThrow();
+        var spikers = teams.stream().filter(m -> Long.valueOf(502L).equals(m.get("id"))).findFirst().orElseThrow();
+
+        assertThat(rising.get("group")).isEqualTo("Group A");
+        assertThat(rising.get("groupRank")).isEqualTo(1);
+        assertThat(rising.get("groupPoints")).isEqualTo(6);
+        assertThat(rising.get("groupPlayed")).isEqualTo(3);
+
+        assertThat(spikers.get("groupRank")).isEqualTo(2);
+        assertThat(spikers.get("groupPoints")).isEqualTo(4);
     }
 }

@@ -87,13 +87,21 @@ public class SportsTournamentSchedulerService {
         }
 
         java.util.Map<Long, String> teamGroupMap = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> teamRankMap = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> teamPointsMap = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> teamPlayedMap = new java.util.HashMap<>();
         if (config != null) {
             List<SportsTournamentGroup> groups = groupRepo.findByConfigIdOrderByGroupOrder(config.getId());
             for (SportsTournamentGroup g : groups) {
                 List<SportsGroupTeamStanding> standings = standingRepo.findByGroupIdOrderByPointsDescNetRunRateDesc(g.getId());
-                for (SportsGroupTeamStanding s : standings) {
-                    if (s.getTeam() != null) {
-                        teamGroupMap.put(s.getTeam().getId(), g.getGroupName());
+                for (int idx = 0; idx < standings.size(); idx++) {
+                    SportsGroupTeamStanding s = standings.get(idx);
+                    if (s.getTeam() != null && s.getTeam().getId() != null) {
+                        Long tid = s.getTeam().getId();
+                        teamGroupMap.put(tid, g.getGroupName());
+                        teamRankMap.put(tid, idx + 1);
+                        teamPointsMap.put(tid, s.getPoints());
+                        teamPlayedMap.put(tid, s.getPlayed());
                     }
                 }
             }
@@ -112,6 +120,9 @@ public class SportsTournamentSchedulerService {
             map.put("color", t.getColorHex() != null ? t.getColorHex() : "#3b82f6");
             map.put("colorHex", t.getColorHex() != null ? t.getColorHex() : "#3b82f6");
             map.put("group", teamGroupMap.getOrDefault(t.getId(), "UNASSIGNED"));
+            map.put("groupRank", teamRankMap.get(t.getId()));
+            map.put("groupPoints", teamPointsMap.get(t.getId()));
+            map.put("groupPlayed", teamPlayedMap.get(t.getId()));
             map.put("ownerName", t.getOwnerName() != null ? t.getOwnerName() : "");
             map.put("captainName", captainName != null ? captainName : "");
             map.put("captainUserId", t.getCaptainUser() != null ? t.getCaptainUser().getId() : null);
