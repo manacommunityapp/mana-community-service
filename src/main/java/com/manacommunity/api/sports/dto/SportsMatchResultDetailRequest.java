@@ -31,7 +31,8 @@ public record SportsMatchResultDetailRequest(
     // Scorecard (optional — can be submitted later)
     List<InningsRequest> innings,
     String winnerName,
-    String winnerSide
+    String winnerSide,
+    Boolean preserveDownstream
 ) {
     public SportsMatchResultDetailRequest(
         Long matchId,
@@ -58,7 +59,38 @@ public record SportsMatchResultDetailRequest(
             matchId, winnerTeamId, resultType, scoreTeamA, scoreTeamB,
             winMargin, matchNotes, matchSummary, tossWinnerTeamId, tossDecision,
             manOfMatchPlayerId, bestBatterPlayerId, bestBowlerPlayerId, umpires,
-            runsTeamA, runsTeamB, oversTeamA, oversTeamB, innings, null, null
+            runsTeamA, runsTeamB, oversTeamA, oversTeamB, innings, null, null, Boolean.FALSE
+        );
+    }
+
+    public SportsMatchResultDetailRequest(
+        Long matchId,
+        Long winnerTeamId,
+        String resultType,
+        String scoreTeamA,
+        String scoreTeamB,
+        String winMargin,
+        String matchNotes,
+        String matchSummary,
+        Long tossWinnerTeamId,
+        String tossDecision,
+        Long manOfMatchPlayerId,
+        Long bestBatterPlayerId,
+        Long bestBowlerPlayerId,
+        String umpires,
+        Integer runsTeamA,
+        Integer runsTeamB,
+        Integer oversTeamA,
+        Integer oversTeamB,
+        List<InningsRequest> innings,
+        String winnerName,
+        String winnerSide
+    ) {
+        this(
+            matchId, winnerTeamId, resultType, scoreTeamA, scoreTeamB,
+            winMargin, matchNotes, matchSummary, tossWinnerTeamId, tossDecision,
+            manOfMatchPlayerId, bestBatterPlayerId, bestBowlerPlayerId, umpires,
+            runsTeamA, runsTeamB, oversTeamA, oversTeamB, innings, winnerName, winnerSide, Boolean.FALSE
         );
     }
     public record InningsRequest(
