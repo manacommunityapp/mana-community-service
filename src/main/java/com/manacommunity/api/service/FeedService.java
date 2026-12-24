@@ -100,6 +100,25 @@ public class FeedService {
     }
 
     @Transactional(readOnly = true)
+    public Page<PostResponse> getInterCommunityFeed(
+            AppUser currentUser, Collection<Long> federatedPartnerIds, boolean includeAllPublic, int page, int size) {
+        Pageable pageable = PageRequest.of(page, size);
+        Page<Post> posts;
+        if (includeAllPublic || federatedPartnerIds == null || federatedPartnerIds.isEmpty()) {
+            posts = postRepository.findByVisibilityAndDeletedFalseOrderByPinnedDescCreatedAtDesc(
+                    PostVisibility.PUBLIC, pageable);
+        } else {
+            Set<Long> scope = new LinkedHashSet<>(federatedPartnerIds);
+            if (currentUser.getCommunity() != null) {
+                scope.add(currentUser.getCommunity().getId());
+            }
+            posts = postRepository.findByCommunityIdInAndVisibilityAndDeletedFalseOrderByPinnedDescCreatedAtDesc(
+                    scope, PostVisibility.PUBLIC, pageable);
+        }
+        return toPostResponsePage(posts, currentUser.getId());
+    }
+
+    @Transactional(readOnly = true)
     public Page<PostResponse> getMyPosts(AppUser currentUser, int page, int size) {
         Pageable pageable = PageRequest.of(page, size);
         Page<Post> posts = postRepository.findByUserIdAndDeletedFalseOrderByCreatedAtDesc(currentUser.getId(), pageable);

@@ -85,12 +85,14 @@ public class CommunityServiceImpl implements CommunityService {
     @org.springframework.transaction.annotation.Transactional
     public CommunityResponse createCommunity(CommunityResponse request) {
         Community community = toEntity(request);
+        if (community.getType() != null) {
+            community.setType(community.getType().trim().toUpperCase(java.util.Locale.ROOT));
+        }
         community.setActive(true);
         Community saved = communityRepository.save(community);
         communityRoleInitializer.initializeCommunityRoles(saved);
         communityModuleService.initializeModulesForCommunity(saved.getId());
-        // Save block layout for apartment communities (custom if provided, otherwise default A/B/C/D)
-        if ("APARTMENT".equalsIgnoreCase(saved.getType())) {
+        if (usesBlockHierarchy(saved.getType())) {
             if (request.getBlockConfigs() != null && !request.getBlockConfigs().isEmpty()) {
                 blockConfigService.saveAllBlockConfigs(saved.getId(), request.getBlockConfigs());
             } else {
@@ -106,15 +108,16 @@ public class CommunityServiceImpl implements CommunityService {
         Community community = communityRepository.findById(id)
                 .orElseThrow(() -> new com.manacommunity.api.exception.ResourceNotFoundException("Community", id));
         community.setName(request.getName());
-        community.setType(request.getType());
+        community.setType(request.getType() != null
+                ? request.getType().trim().toUpperCase(java.util.Locale.ROOT)
+                : community.getType());
         community.setCity(request.getCity());
         community.setState(request.getState());
         community.setArea(request.getArea());
         community.setSubtype(request.getSubtype());
         community.setInviteCode(request.getInviteCode());
         Community saved = communityRepository.save(community);
-        // Save / update block layout for apartment communities
-        if ("APARTMENT".equalsIgnoreCase(saved.getType())) {
+        if (usesBlockHierarchy(saved.getType())) {
             if (request.getBlockConfigs() != null && !request.getBlockConfigs().isEmpty()) {
                 blockConfigService.saveAllBlockConfigs(saved.getId(), request.getBlockConfigs());
             } else {
@@ -230,8 +233,14 @@ public class CommunityServiceImpl implements CommunityService {
      * Returns block configs for APARTMENT communities; null for other types
      * so the field is omitted from the JSON response.
      */
+    private static boolean usesBlockHierarchy(String type) {
+        return "APARTMENT".equalsIgnoreCase(type)
+                || "RESIDENTIAL_ASSOCIATION".equalsIgnoreCase(type)
+                || "RWA".equalsIgnoreCase(type);
+    }
+
     private List<BlockConfigResponse> resolveBlockConfigs(Community c) {
-        if (!"APARTMENT".equalsIgnoreCase(c.getType())) {
+        if (!usesBlockHierarchy(c.getType())) {
             return null;
         }
         List<BlockConfigResponse> configs = blockConfigService.getBlockConfigs(c.getId());
