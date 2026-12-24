@@ -76,6 +76,19 @@ class RefundDispatcherTest {
     }
 
     @Test
+    @DisplayName("A refund started without a recorded amount waits for the office")
+    void unknownAmountIsNotSent() {
+        order.setPendingRefundAmount(null);
+        for (PaymentGateway gateway : new PaymentGateway[] {PaymentGateway.CASHFREE, PaymentGateway.MANA_PAY}) {
+            order.setGateway(gateway);
+            assertThat(dispatcher.dispatch(4L)).as(gateway.name()).isFalse();
+        }
+        assertThat(order.getRefundAttempts()).isZero();
+        assertThat(order.getStatus()).isEqualTo(PaymentOrderStatus.REFUND_PENDING);
+        verifyNoInteractions(cashfree, unified);
+    }
+
+    @Test
     @DisplayName("Mana Pay refunds are credited straight away")
     void manaPayCredited() {
         order.setGateway(PaymentGateway.MANA_PAY);

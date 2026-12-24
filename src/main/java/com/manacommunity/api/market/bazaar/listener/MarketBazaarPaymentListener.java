@@ -13,7 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class MarketBazaarPaymentListener {
     private final MarketBazaarService marketBazaarService;
 
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    // Without the message queue the confirmation arrives after the payment has committed, with no transaction open.
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onPaymentSucceeded(CashfreePaymentSucceededEvent event) {
         if (!"MARKET_STALL_BOOKING".equals(event.referenceType()) || event.referenceId() == null) return;

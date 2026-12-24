@@ -300,18 +300,20 @@ public class MarketBazaarService {
     /**
      * Pays back stall payments that arrived too late (after the hold expired) or for the wrong amount.
      * Such bookings are left REFUND_PENDING; one is refunded only while its Cashfree order is still PAID,
-     * so a refund is never sent twice. Returns how many refunds were started.
+     * and its refund-due time is then cleared, so a refund is never sent twice. Bookings without a refund-due time were recorded by a server
+     * version that left refunds to the organiser, and are not touched. Returns how many refunds were started.
      */
     public int refundLatePayments() {
         CashfreePaymentService payments = cashfreePaymentService.getIfAvailable();
         if (payments == null) return 0;
         int started = 0;
-        for (MarketBooking booking : bookingRepository.findTop50ByStatusOrderByUpdatedAtAsc("REFUND_PENDING")) {
+        for (MarketBooking booking : bookingRepository.findTop50ByStatusAndRefundDueAtIsNotNullOrderByUpdatedAtAsc("REFUND_PENDING")) {
             if (booking.getPaymentOrderId() == null) continue;
             CashfreeOrder order = cashfreeRepository.findByManaOrderId(booking.getPaymentOrderId()).orElse(null);
             if (order == null || !"PAID".equals(order.getStatus())) continue;
             try {
                 payments.initiateRefund(order.getManaOrderId(), order.getAmount(), "Market stall payment not used");
+                bookingRepository.clearRefundDue(booking.getId());
                 started++;
             } catch (Exception e) {
                 log.warn("Refund for market booking {} could not start yet: {}", booking.getId(), e.getMessage());
@@ -326,6 +328,11 @@ public class MarketBazaarService {
         if (booking == null) return;
         if (!booking.getApplicant().getId().equals(payerId) || booking.getAmount().compareTo(paidAmount) != 0
                 || !"PAYMENT_PENDING".equals(booking.getStatus()) || booking.getHoldExpiresAt().isBefore(LocalDateTime.now())) {
+            // The same payment can be reported twice. Only its first late arrival is paid back automatically: a
+            // repeat must not refund a confirmed stall, or a refund already sent or settled by hand.
+            if (!List.of("CONFIRMED", "REFUND_PENDING").contains(booking.getStatus())) {
+                booking.setRefundDueAt(LocalDateTime.now());
+            }
             booking.setStatus("REFUND_PENDING");
             booking.getApplication().setStatus("REFUND_PENDING");
             return;
