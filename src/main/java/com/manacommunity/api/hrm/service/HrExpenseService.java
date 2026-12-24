@@ -100,10 +100,13 @@ public class HrExpenseService {
         claim.setApprovedBy(approvedBy);
         claim.setApprovedAt(LocalDateTime.now());
         HrExpenseClaim saved = claimRepository.save(claim);
-        if (eventPublisher != null && saved.getOrganizationId() != null
+        // Only the society's own staff claims belong in the society's books (an HR organisation id is not a
+        // society id; a salon or shop in the society keeps its own accounts).
+        Long societyId = societyCommunityId(saved);
+        if (eventPublisher != null && societyId != null
                 && saved.getApprovedAmount() != null && saved.getApprovedAmount().compareTo(BigDecimal.ZERO) > 0) {
             eventPublisher.publishEvent(new FinancialPostingEvent(FinancialPostingCommand.builder()
-                    .communityId(saved.getOrganizationId())
+                    .communityId(societyId)
                     .sourceModule(SourceModule.EXPENSE)
                     .sourceDocumentType("HR_EXPENSE_CLAIM")
                     .sourceDocumentId(saved.getId())
@@ -202,6 +205,13 @@ public class HrExpenseService {
                     "Your trip to " + saved.getDestination() + " was not approved." + HrNotices.remarks(reason), saved.getId());
         }
         return saved;
+    }
+
+    private static Long societyCommunityId(HrExpenseClaim claim) {
+        if (claim.getEmployee() == null || claim.getEmployee().getOrganization() == null) return null;
+        var org = claim.getEmployee().getOrganization();
+        return org.getOrganizationType() == com.manacommunity.api.hrm.enums.HrOrganizationType.APARTMENT_ASSOCIATION
+                ? org.getCommunityId() : null;
     }
 
     private void verifyNotSelfAction(HrEmployee owner, Long actorEmployeeId, String actionDescription) {

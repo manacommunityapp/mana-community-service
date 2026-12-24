@@ -42,6 +42,17 @@ public class HrPayrollService {
     private final IndianPayrollCalculator.Rates rates;
     @Autowired(required = false)
     private HrNotifier notifier;
+    @Autowired(required = false)
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    @Autowired(required = false)
+    private HrOrganizationRepository organizationRepository;
+    @Autowired(required = false)
+    private HrEmployeeRoleRepository roleRepository;
+    @Autowired(required = false)
+    private com.manacommunity.api.cfbos.accounting.repository.JournalEntryRepository journalEntryRepository;
+
+    static final String ACCRUAL_DOC = "HR_PAYROLL_ACCRUAL";
+    static final String PAYMENT_DOC = "HR_PAYROLL_PAYMENT";
 
     public HrPayrollService(
             HrPayrollRunRepository payrollRunRepository,
@@ -112,6 +123,17 @@ public class HrPayrollService {
             .payrollYear(year)
             .processedBy(createdBy)
             .build());
+    }
+
+    /** Processes the run and records who did it, so someone else can approve it. */
+    @Transactional
+    public HrPayrollRun processPayroll(Long orgId, Long runId, Long processedBy) {
+        HrPayrollRun run = payrollRunRepository.findById(runId)
+            .orElseThrow(() -> new EntityNotFoundException("Payroll run not found"));
+        if (processedBy != null && run.getOrganizationId().equals(orgId)) {
+            run.setProcessedBy(processedBy);
+        }
+        return processPayroll(orgId, runId);
     }
 
     @Transactional
@@ -447,10 +469,95 @@ public class HrPayrollService {
             .orElseThrow(() -> new EntityNotFoundException("Payroll run not found"));
         if (!run.getOrganizationId().equals(orgId)) throw new AccessDeniedException("Access denied");
         if (!"PROCESSED".equals(run.getStatus())) throw new IllegalStateException("Only PROCESSED runs can be approved");
+        boolean sameAsProcessor = approvedBy != null && Objects.equals(run.getProcessedBy(), approvedBy);
+        if (sameAsProcessor) {
+            if (otherHrApproverExists(orgId, approvedBy)) {
+                throw new AccessDeniedException(
+                        "You processed this payroll, so another HR admin or HR manager must approve it");
+            }
+            // One-person businesses: allowed, but recorded so it shows on the run.
+            run.setSelfApproved(true);
+        }
         run.setStatus("APPROVED");
         run.setApprovedBy(approvedBy);
         run.setApprovedAt(LocalDateTime.now());
-        return payrollRunRepository.save(run);
+        HrPayrollRun saved = payrollRunRepository.save(run);
+        postToSocietyLedger(run, false);
+        return saved;
+    }
+
+    /**
+     * Whether someone other than {@code employeeId} holds an active HR admin or HR manager role here.
+     * Unknown (no role repository) counts as yes, so the rule is strict by default.
+     */
+    private boolean otherHrApproverExists(Long orgId, Long employeeId) {
+        if (roleRepository == null) return true;
+        return roleRepository.findByOrganizationIdAndIsActiveTrue(orgId).stream()
+                .filter(r -> r.getRole() == com.manacommunity.api.hrm.enums.HrmRole.HR_ADMIN
+                        || r.getRole() == com.manacommunity.api.hrm.enums.HrmRole.HR_MANAGER)
+                .map(HrEmployeeRole::getEmployee)
+                .filter(Objects::nonNull)
+                .anyMatch(e -> !Objects.equals(e.getId(), employeeId));
+    }
+
+    /** The society whose books this organisation's payroll belongs in, or null if it isn't the society's own staff. */
+    private Long societyCommunityId(Long orgId) {
+        if (organizationRepository == null) return null;
+        return organizationRepository.findById(orgId)
+                .filter(o -> o.getOrganizationType() == com.manacommunity.api.hrm.enums.HrOrganizationType.APARTMENT_ASSOCIATION)
+                .map(HrOrganization::getCommunityId)
+                .orElse(null);
+    }
+
+    /**
+     * Posts the run to the society's ledger: the accrual when approved, the payment when paid out. Only an
+     * apartment association's own staff payroll belongs in the society's books; a salon or shop in the
+     * society keeps its own. Posting runs after commit and is idempotent per run.
+     */
+    private void postToSocietyLedger(HrPayrollRun run, boolean payment) {
+        Long communityId = societyCommunityId(run.getOrganizationId());
+        if (eventPublisher == null || communityId == null) {
+            return;
+        }
+        com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PayrollAmounts amounts = totals(run.getId());
+        if (amounts.salaryCost().signum() <= 0) {
+            return;
+        }
+        String period = HrNotices.period(run.getPayrollMonth(), run.getPayrollYear());
+        LocalDate periodEnd = LocalDate.of(run.getPayrollYear(), run.getPayrollMonth(), 1).plusMonths(1).minusDays(1);
+        eventPublisher.publishEvent(new com.manacommunity.api.cfbos.accounting.event.FinancialPostingEvent(
+                com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.builder()
+                        .communityId(communityId)
+                        .sourceModule(com.manacommunity.api.cfbos.shared.enums.SourceModule.PAYROLL)
+                        .sourceDocumentType(payment ? PAYMENT_DOC : ACCRUAL_DOC)
+                        .sourceDocumentId(run.getId())
+                        .postingType(payment
+                                ? com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYROLL_PAID
+                                : com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PostingType.PAYROLL_ACCRUED)
+                        .baseAmount(payment ? amounts.netPay() : amounts.salaryCost())
+                        .payroll(amounts)
+                        .entryDate(payment ? LocalDate.now() : periodEnd)
+                        .narration((payment ? "Salaries paid for " : "Payroll for ") + period)
+                        .build()));
+    }
+
+    /** Totals of a run's payslips. */
+    com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PayrollAmounts totals(Long runId) {
+        BigDecimal gross = BigDecimal.ZERO, pfEmr = BigDecimal.ZERO, esiEmr = BigDecimal.ZERO, pf = BigDecimal.ZERO,
+                esi = BigDecimal.ZERO, pt = BigDecimal.ZERO, tds = BigDecimal.ZERO, net = BigDecimal.ZERO, reimb = BigDecimal.ZERO;
+        for (HrPayslip p : payslipRepository.findByPayrollRunId(runId)) {
+            gross = gross.add(IndianPayrollCalculator.nz(p.getGrossSalary()));
+            pfEmr = pfEmr.add(IndianPayrollCalculator.nz(p.getPfEmployer()));
+            esiEmr = esiEmr.add(IndianPayrollCalculator.nz(p.getEsiEmployer()));
+            pf = pf.add(IndianPayrollCalculator.nz(p.getPfEmployee()));
+            esi = esi.add(IndianPayrollCalculator.nz(p.getEsiEmployee()));
+            pt = pt.add(IndianPayrollCalculator.nz(p.getProfessionalTax()));
+            tds = tds.add(IndianPayrollCalculator.nz(p.getTds()));
+            net = net.add(IndianPayrollCalculator.nz(p.getNetSalary()));
+            reimb = reimb.add(IndianPayrollCalculator.nz(p.getReimbursementsPaid()));
+        }
+        return new com.manacommunity.api.cfbos.accounting.dto.FinancialPostingCommand.PayrollAmounts(
+                gross, pfEmr, esiEmr, pf, esi, pt, tds, net, reimb);
     }
 
     @Transactional
@@ -478,10 +585,26 @@ public class HrPayrollService {
         }
         run.setStatus("PAID");
         payrollRunRepository.save(run);
+        postToSocietyLedger(run, true);
     }
 
     public List<HrPayrollRun> getRuns(Long orgId) {
-        return payrollRunRepository.findByOrganizationIdOrderByPayrollYearDescPayrollMonthDesc(orgId);
+        List<HrPayrollRun> runs = payrollRunRepository.findByOrganizationIdOrderByPayrollYearDescPayrollMonthDesc(orgId);
+        boolean society = societyCommunityId(orgId) != null;
+        for (HrPayrollRun r : runs) {
+            if (!society) {
+                r.setLedgerStatus("NOT_APPLICABLE");
+            } else if (!"APPROVED".equals(r.getStatus()) && !"PAID".equals(r.getStatus())) {
+                r.setLedgerStatus("WAITING");
+            } else if (journalEntryRepository == null) {
+                r.setLedgerStatus("PENDING");
+            } else {
+                boolean posted = journalEntryRepository.findBySourceModuleAndSourceDocumentTypeAndSourceDocumentId(
+                        com.manacommunity.api.cfbos.shared.enums.SourceModule.PAYROLL, ACCRUAL_DOC, r.getId()).isPresent();
+                r.setLedgerStatus(posted ? "POSTED" : "PENDING");
+            }
+        }
+        return runs;
     }
 
     public List<HrPayslip> getPayslips(Long runId) {

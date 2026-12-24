@@ -8,14 +8,14 @@ on:
       - "services/**"
   workflow_dispatch:
 
-concurrency:
-  group: deploy-backend-develop
-  cancel-in-progress: true
-
 jobs:
   quality-gate:
     name: Test & Package Dev Backend
     runs-on: ubuntu-latest
+    # A newer push makes older tests pointless, so stop them.
+    concurrency:
+      group: build-backend-develop
+      cancel-in-progress: true
 
     steps:
       - name: Checkout Source
@@ -46,6 +46,11 @@ jobs:
     name: Deploy Dev Application
     needs: quality-gate
     runs-on: ubuntu-latest
+    # Never stop a deploy that has begun: its health check and rollback would be lost while the
+    # server restarts. A newer deploy waits for it.
+    concurrency:
+      group: deploy-backend-develop
+      cancel-in-progress: false
 
     steps:
       - name: Download Verified Dev Bundle

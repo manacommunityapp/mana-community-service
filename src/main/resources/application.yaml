@@ -284,6 +284,8 @@ app:
     secret-key: ${CASHFREE_SECRET_KEY:TEST_SECRET_PLACEHOLDER}
     webhook-secret: ${CASHFREE_WEBHOOK_SECRET:TEST_WEBHOOK_SECRET_PLACEHOLDER}
     base-url: ${CASHFREE_BASE_URL:https://sandbox.cashfree.com/pg}
+    # Where Cashfree sends payment notices. Blank on local machines, which Cashfree cannot reach.
+    notify-url: ${CASHFREE_NOTIFY_URL:}
     api-version: ${CASHFREE_API_VERSION:2022-09-01}
     currency: ${CASHFREE_CURRENCY:INR}
 

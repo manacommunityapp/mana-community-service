@@ -12,6 +12,7 @@ import java.util.List;
 public class SportsStreamResponse {
 
     private Long matchId;
+    private Long eventId;
     private StreamStatus status;
     private String title;
     private LocalDateTime startedAt;

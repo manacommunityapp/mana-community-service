@@ -27,6 +27,38 @@ public class CpnController {
 
     private final CpnService cpnService;
     private final LoggedInUserService loggedInUserService;
+    private final com.manacommunity.api.cpn.service.CpnFeedService feedService;
+
+    // ── Feed (posts and likes within the society) ──
+
+    @GetMapping("/feed")
+    public ResponseEntity<ApiResponse<List<com.manacommunity.api.cpn.service.CpnFeedService.PostView>>> feed(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ApiResponse.ok(feedService.feed(user, principal.getCommunityId())));
+    }
+
+    @PostMapping("/feed")
+    public ResponseEntity<ApiResponse<com.manacommunity.api.cpn.service.CpnFeedService.PostView>> post(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody com.manacommunity.api.cpn.service.CpnFeedService.CreateRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(ApiResponse.ok(feedService.create(user, principal.getCommunityId(), request)));
+    }
+
+    @PostMapping("/feed/{postId}/like")
+    public ResponseEntity<ApiResponse<java.util.Map<String, Boolean>>> like(
+            @AuthenticationPrincipal UserPrincipal principal, @PathVariable Long postId) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(ApiResponse.ok(java.util.Map.of("liked", feedService.toggleLike(user, principal.getCommunityId(), postId))));
+    }
+
+    @DeleteMapping("/feed/{postId}")
+    public ResponseEntity<Void> remove(@AuthenticationPrincipal UserPrincipal principal, @PathVariable Long postId) {
+        feedService.delete(loggedInUserService.resolve(principal), principal.getCommunityId(), postId);
+        return ResponseEntity.noContent().build();
+    }
 
     @GetMapping("/directory")
     public ResponseEntity<ApiResponse<List<CpnMemberProfile>>> getDirectory(

@@ -43,6 +43,7 @@ import org.springframework.http.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
@@ -55,6 +56,7 @@ import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Central payment service for all Cashfree PG interactions.
@@ -181,8 +183,7 @@ public class CashfreePaymentService {
         Map<String, Object> orderMeta = new HashMap<>();
         orderMeta.put("return_url",
                 "mana://payment/return?order_id=" + manaOrderId);
-        orderMeta.put("notify_url",
-                "https://api.manacommunityapp.com/api/payments/cashfree/webhook");
+        addNotifyUrl(orderMeta);
 
         Map<String, Object> body = new HashMap<>();
         body.put("order_id", manaOrderId);
@@ -266,7 +267,7 @@ public class CashfreePaymentService {
 
         Map<String, Object> orderMeta = new HashMap<>();
         orderMeta.put("return_url", "mana://payment/return?order_id=" + manaOrderId);
-        orderMeta.put("notify_url", "https://api.manacommunityapp.com/api/payments/cashfree/webhook");
+        addNotifyUrl(orderMeta);
 
         Map<String, Object> body = new HashMap<>();
         body.put("order_id", manaOrderId);
@@ -296,6 +297,11 @@ public class CashfreePaymentService {
             log.error("Failed to create Cashfree order for ledger order {}: {}", ledger.getId(), e.getMessage(), e);
             throw new PaymentGatewayException("Payment gateway error. Please try again.", e);
         }
+    }
+
+    private void addNotifyUrl(Map<String, Object> orderMeta) {
+        String url = properties.getNotifyUrl();
+        if (url != null && !url.isBlank()) orderMeta.put("notify_url", url.trim());
     }
 
     private void validateMobilityReference(CashfreeCreateOrderRequest req, AppUser user, Community community) {
@@ -601,7 +607,7 @@ public class CashfreePaymentService {
             throw new PaymentGatewayException("Refund amount ₹" + refundAmount + " exceeds paid amount ₹" + maxRefund);
         }
 
-        String cfRefundId = "REFUND-" + manaOrderId + "-" + System.currentTimeMillis();
+        String cfRefundId = refundId(manaOrderId);
 
         Map<String, Object> body = new HashMap<>();
         body.put("refund_amount", refundAmount);
@@ -610,13 +616,21 @@ public class CashfreePaymentService {
             body.put("refund_note", reason);
         }
 
+        HttpHeaders headers = buildHeaders();
+        headers.set("x-idempotency-key", UUID.nameUUIDFromBytes(cfRefundId.getBytes(StandardCharsets.UTF_8)).toString());
+
         try {
-            restTemplate.exchange(
-                    properties.getBaseUrl() + "/orders/" + manaOrderId + "/refunds",
-                    HttpMethod.POST,
-                    new HttpEntity<>(body, buildHeaders()),
-                    Map.class
-            );
+            try {
+                restTemplate.exchange(
+                        properties.getBaseUrl() + "/orders/" + manaOrderId + "/refunds",
+                        HttpMethod.POST,
+                        new HttpEntity<>(body, headers),
+                        Map.class
+                );
+            } catch (HttpClientErrorException.Conflict | HttpClientErrorException.UnprocessableEntity e) {
+                // An earlier try may have reached Cashfree without us recording it.
+                requireSameRefund(manaOrderId, cfRefundId, refundAmount, e);
+            }
 
             order.setStatus("REFUND_PENDING");
             orderRepository.save(order);
@@ -630,6 +644,38 @@ public class CashfreePaymentService {
             log.error("Failed to initiate refund for order {}: {}", manaOrderId, e.getMessage(), e);
             throw new PaymentGatewayException("Refund request failed. Please try again or contact support.", e);
         }
+    }
+
+    /**
+     * An order is refunded once, so its refund always has the same id: a retry after a lost reply cannot
+     * pay twice. Cashfree allows at most 40 characters.
+     */
+    static String refundId(String manaOrderId) {
+        String id = "REFUND-" + manaOrderId;
+        return id.length() <= 40 ? id
+                : "REFUND-" + UUID.nameUUIDFromBytes(manaOrderId.getBytes(StandardCharsets.UTF_8)).toString().replace("-", "");
+    }
+
+    /** Returns when Cashfree already holds this refund for the same amount and has not turned it down. */
+    private void requireSameRefund(String manaOrderId, String refundId, BigDecimal amount, RestClientException rejected) {
+        Map<?, ?> existing;
+        try {
+            existing = restTemplate.exchange(
+                    properties.getBaseUrl() + "/orders/" + manaOrderId + "/refunds/" + refundId,
+                    HttpMethod.GET, new HttpEntity<>(buildHeaders()), Map.class).getBody();
+        } catch (HttpClientErrorException.NotFound e) {
+            throw rejected;
+        }
+        if (existing == null || existing.get("refund_amount") == null) throw rejected;
+        String status = String.valueOf(existing.get("refund_status"));
+        if ("CANCELLED".equals(status) || "REJECTED".equals(status)) {
+            throw new PaymentGatewayException("Cashfree did not complete this refund (" + status + "). Please settle it in the Cashfree dashboard.");
+        }
+        BigDecimal sent = new BigDecimal(String.valueOf(existing.get("refund_amount")));
+        if (sent.compareTo(amount) != 0) {
+            throw new PaymentGatewayException("A refund of ₹" + sent + " was already sent for this order.");
+        }
+        log.info("Refund {} is already with Cashfree; recording it", refundId);
     }
 
     // ─── Business Workflow Dispatch ───────────────────────────────────────────

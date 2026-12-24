@@ -29,6 +29,7 @@ public class TenancyWorkflowController {
     private final TenantRecordRepository tenantRepository;
     private final MoveSlotRepository slotRepository;
     private final com.manacommunity.api.user.service.LoggedInUserService loggedInUserService;
+    private final com.manacommunity.api.media.service.MediaService mediaService;
 
     // === Tenant Records ===
 
@@ -95,7 +96,14 @@ public class TenancyWorkflowController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody DocumentUploadRequest req) {
         ErpTenantGuard.requireSameCommunity(principal, sagaService.resolveTenantCommunityId(req.tenantRecordId()));
-        return ResponseEntity.ok(documentService.uploadDocument(req.tenantRecordId(), req.documentType(), req.fileName(), 256L * 1024, req.validUntil()));
+        if (req.mediaId() == null) {
+            throw new IllegalArgumentException("Upload the document file first; the committee reviews the actual document.");
+        }
+        // The file must be in this society's media library (getById throws otherwise).
+        var media = mediaService.getById(req.mediaId(), principal.getCommunityId());
+        long size = media.getFileSize() == null ? 256L * 1024 : media.getFileSize();
+        String name = media.getOriginalFileName() != null ? media.getOriginalFileName() : req.fileName();
+        return ResponseEntity.ok(documentService.uploadDocument(req.tenantRecordId(), req.documentType(), name, size, req.validUntil(), req.mediaId()));
     }
 
     @PostMapping("/documents/review/{documentId}")
@@ -249,7 +257,8 @@ public class TenancyWorkflowController {
         return name == null || name.isBlank() ? "Committee member" : name.trim();
     }
 
-    public record DocumentUploadRequest(Long tenantRecordId, DocumentType documentType, String fileName, java.time.LocalDate validUntil) {}
+    public record DocumentUploadRequest(Long tenantRecordId, DocumentType documentType, String fileName, java.time.LocalDate validUntil,
+                                        java.util.UUID mediaId) {}
     /** reviewerName is ignored: the review is recorded against the signed-in reviewer. */
     public record DocumentReviewRequest(boolean approved, String remarks, String reviewerName, java.time.LocalDate validUntil) {}
     public record SlotBookingRequest(Long communityId, String tower, String flatNumber, Long tenantRecordId,
