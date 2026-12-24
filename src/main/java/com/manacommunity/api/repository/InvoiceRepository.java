@@ -45,6 +45,8 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
     List<Invoice> findByCommunityId(Long communityId);
 
+    List<Invoice> findByCommunityIdAndStatusInAndDueDateLessThanEqual(Long communityId, java.util.Collection<String> statuses, java.time.LocalDate date);
+
     long countByCommunityId(Long communityId);
 
     @Query("SELECT COUNT(i) FROM Invoice i WHERE i.community.id = :cid " +

@@ -13,6 +13,9 @@ import java.util.List;
 import java.util.Optional;
 
 public interface VisitorPassRepository extends JpaRepository<VisitorPass, Long> {
+    List<com.manacommunity.api.visitor.entity.VisitorPass> findByCommunityIdAndStatusAndCheckedInAtBeforeAndCheckedOutAtIsNullAndOverstayAlertedAtIsNull(
+            Long communityId, com.manacommunity.api.visitor.entity.VisitorPass.PassStatus status, java.time.LocalDateTime before);
+
 
     Optional<VisitorPass> findByPassCode(String passCode);
 

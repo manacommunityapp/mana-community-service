@@ -46,7 +46,15 @@ public class FinancialPostingCommand {
         /** DR Social Circle Pool Clearing (1220) / CR Social Circle Member Pool Obligation (2520) */
         KITTY_CONTRIBUTION_RECORDED,
         /** DR Social Circle Member Pool Obligation (2520) / CR Social Circle Pool Clearing (1220) */
-        KITTY_PAYOUT_RECORDED
+        KITTY_PAYOUT_RECORDED,
+        /**
+         * Approved payroll run, from {@link #payroll}: DR Salaries and Wages (5100) for gross + employer PF/ESI;
+         * CR Salaries Payable (2200) net of reimbursements, PF Payable (2140), ESI Payable (2150),
+         * Professional Tax Payable (2160) and TDS Payable (2130).
+         */
+        PAYROLL_ACCRUED,
+        /** Salaries paid: DR Salaries Payable (2200) + DR Accounts Payable (reimbursements) / CR Bank. */
+        PAYROLL_PAID
     }
 
     /** Which asset settlement leg receives or pays the funds. Defaults to {@link #BANK}. */
@@ -81,4 +89,28 @@ public class FinancialPostingCommand {
      */
     @Builder.Default
     boolean clearReceivable = false;
+
+    /** Amounts for {@link PostingType#PAYROLL_ACCRUED} and {@link PostingType#PAYROLL_PAID}. */
+    PayrollAmounts payroll;
+
+    /**
+     * One payroll run's totals. {@code reimbursements} are expense claims paid with salary; they were
+     * expensed when approved, so they are paid from Accounts Payable, not accrued again as salary.
+     */
+    public record PayrollAmounts(BigDecimal gross, BigDecimal employerPf, BigDecimal employerEsi,
+                                 BigDecimal pf, BigDecimal esi, BigDecimal professionalTax, BigDecimal tds,
+                                 BigDecimal netPay, BigDecimal reimbursements) {
+        /** Net salary owed to employees, excluding reimbursements. */
+        public BigDecimal salaryPayable() {
+            return nz(netPay).subtract(nz(reimbursements));
+        }
+
+        public BigDecimal salaryCost() {
+            return nz(gross).add(nz(employerPf)).add(nz(employerEsi));
+        }
+
+        public static BigDecimal nz(BigDecimal v) {
+            return v == null ? BigDecimal.ZERO : v;
+        }
+    }
 }
