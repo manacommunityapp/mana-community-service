@@ -2,6 +2,7 @@ package com.manacommunity.api.repository;
 
 import com.manacommunity.api.model.Post;
 import com.manacommunity.api.model.PostType;
+import com.manacommunity.api.model.PostVisibility;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -29,6 +30,14 @@ public interface PostRepository extends JpaRepository<Post, Long> {
 
     @EntityGraph(attributePaths = {"user", "group"})
     Page<Post> findByGroupIdAndDeletedFalseOrderByPinnedDescCreatedAtDesc(Long groupId, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"user", "group", "community"})
+    Page<Post> findByCommunityIdInAndVisibilityAndDeletedFalseOrderByPinnedDescCreatedAtDesc(
+            java.util.Collection<Long> communityIds, PostVisibility visibility, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"user", "group", "community"})
+    Page<Post> findByVisibilityAndDeletedFalseOrderByPinnedDescCreatedAtDesc(
+            PostVisibility visibility, Pageable pageable);
 
     @EntityGraph(attributePaths = {"user", "group"})
     @Query("SELECT p FROM Post p JOIN PostBookmark b ON b.post.id = p.id WHERE b.user.id = :userId AND p.deleted = false ORDER BY b.createdAt DESC")

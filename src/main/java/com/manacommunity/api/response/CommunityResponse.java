@@ -19,7 +19,7 @@ import java.util.List;
 public class CommunityResponse {
     private Long id;
     private String name;
-    private String type;   // APARTMENT | COLLEGE | SCHOOL | OFFICE
+    private String type;   // APARTMENT | RESIDENTIAL_ASSOCIATION | RWA | COLLEGE | SCHOOL | SPORTS | VENDOR_HUB | OFFICE
     private String city;
     private String state;
     private String area;

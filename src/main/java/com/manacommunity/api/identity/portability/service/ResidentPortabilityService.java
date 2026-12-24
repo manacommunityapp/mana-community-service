@@ -36,7 +36,8 @@ import java.util.*;
 public class ResidentPortabilityService {
 
     private static final Set<String> VALID_LINK_TYPES = Set.of(
-            "IDENTITY_SHARE", "SPORTS_LEAGUE", "VENDOR_RATINGS", "FULL"
+            "IDENTITY_SHARE", "SPORTS_LEAGUE", "VENDOR_RATINGS",
+            "SOCIAL_NETWORK", "VENDOR_EXCHANGE", "EDUCATION_CLUSTER", "FULL"
     );
 
     private final ResidentPortabilityTokenRepository tokenRepo;

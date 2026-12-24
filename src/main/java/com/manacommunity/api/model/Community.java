@@ -38,8 +38,8 @@ public class Community extends BaseAuditEntity {
     @Column(nullable = false, length = 100)
     private String name;
 
-    @Column(nullable = false, length = 20)
-    private String type; // APARTMENT, COLLEGE, SCHOOL, OFFICE
+    @Column(nullable = false, length = 40)
+    private String type; // APARTMENT, RESIDENTIAL_ASSOCIATION, RWA, COLLEGE, SCHOOL, SPORTS, VENDOR_HUB, OFFICE
 
     @Column(length = 60)
     private String city;
