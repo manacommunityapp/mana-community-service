@@ -47,6 +47,10 @@ public class CfbosChartOfAccountsInitializer {
             new SeedAccount("2110", "Output CGST", AccountType.LIABILITY, false),
             new SeedAccount("2120", "Output SGST", AccountType.LIABILITY, false),
             new SeedAccount("2130", "TDS Payable", AccountType.LIABILITY, false),
+            new SeedAccount("2140", "PF Payable", AccountType.LIABILITY, false),
+            new SeedAccount("2150", "ESI Payable", AccountType.LIABILITY, false),
+            new SeedAccount("2160", "Professional Tax Payable", AccountType.LIABILITY, false),
+            new SeedAccount("2200", "Salaries Payable", AccountType.LIABILITY, false),
             new SeedAccount("2500", "Wallet Advance Liability", AccountType.LIABILITY, false),
             new SeedAccount("2520", "Social Circle Member Pool Obligation", AccountType.LIABILITY, false),
             new SeedAccount("3000", "Society Corpus & Equity", AccountType.EQUITY, false),
@@ -59,6 +63,7 @@ public class CfbosChartOfAccountsInitializer {
             new SeedAccount("4500", "Resource Booking Revenue", AccountType.INCOME, false),
             new SeedAccount("4600", "Social Circles Fee & Clearing Income", AccountType.INCOME, false),
             new SeedAccount("5000", "Operating & General Expenses", AccountType.EXPENSE, false),
+            new SeedAccount("5100", "Salaries and Wages", AccountType.EXPENSE, false),
             new SeedAccount("5200", "Events Expenses", AccountType.EXPENSE, false),
             new SeedAccount("5300", "Sports Expenses", AccountType.EXPENSE, false)
     );
