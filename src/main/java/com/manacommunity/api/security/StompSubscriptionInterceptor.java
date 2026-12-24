@@ -2,6 +2,7 @@ package com.manacommunity.api.security;
 
 import com.manacommunity.api.constants.PermissionConstants;
 import com.manacommunity.api.events.repository.EventAuctionItemRepository;
+import com.manacommunity.api.events.repository.EventCommunityRepository;
 import com.manacommunity.api.fulfillment.service.OrderTrackingAccess;
 import com.manacommunity.api.repository.ConversationParticipantRepository;
 import com.manacommunity.api.social.repository.SocialGroupMemberRepository;
@@ -53,6 +54,7 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
     private static final Pattern AUCTION_TOPIC      = Pattern.compile("^/topic/auction/(\\d+)$");
     private static final Pattern SPORTS_AUCTION_TOPIC = Pattern.compile("^/topic/sports-auction/(\\d+)$");
     private static final Pattern MATCH_TOPIC        = Pattern.compile("^/topic/match(?:es)?/(\\d+)(?:/.*)?$");
+    private static final Pattern EVENT_STREAM_TOPIC = Pattern.compile("^/topic/events/(\\d+)/stream$");
     private static final Pattern SPORTS_LIVE_TOPIC  = Pattern.compile("^/topic/sports/live(?:/.*)?$");
     private static final Pattern KITTY_GAME_TOPIC   = Pattern.compile("^/topic/kitty-games/(\\d+)$");
     private static final Pattern COMMUNITY_TOPIC    = Pattern.compile("^/topic/community/(\\d+)(?:/.*)?$");
@@ -94,6 +96,9 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
 
     @Autowired(required = false)
     private EventAuctionItemRepository eventAuctionItemRepository;
+
+    @Autowired(required = false)
+    private EventCommunityRepository eventCommunityRepository;
 
     @Autowired(required = false)
     private OrderTrackingAccess orderTrackingAccess;
@@ -290,6 +295,14 @@ public class StompSubscriptionInterceptor implements ChannelInterceptor {
         if (m.matches()) {
             long matchId = Long.parseLong(m.group(1));
             return isUserInResourceCommunity(userId, matchId, ResourceType.MATCH);
+        }
+
+        m = EVENT_STREAM_TOPIC.matcher(destination);
+        if (m.matches()) {
+            long eventId = Long.parseLong(m.group(1));
+            return eventCommunityRepository != null && eventCommunityRepository.findById(eventId)
+                    .map(e -> membershipService.isUserAuthorizedForCommunity(userId, e.getCommunity().getId()))
+                    .orElse(false);
         }
 
         if (SPORTS_LIVE_TOPIC.matcher(destination).matches()) {
