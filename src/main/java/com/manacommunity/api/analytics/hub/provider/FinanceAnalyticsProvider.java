@@ -210,7 +210,8 @@ public class FinanceAnalyticsProvider implements AnalyticsProvider {
                         List.of(Column.text("category", "Category"), new Column("items", "Expenses", Unit.COUNT),
                                 new Column("amount", "Spent", Unit.CURRENCY)), byCategory)
                 .note("Spent is the society's expenses that were approved or paid, by the date they were raised. Rejected ones and"
-                        + " ones waiting for approval are left out. Vendor bills have their own page and are not added in.");
+                        + " ones waiting for approval are left out. Vendor bills have their own page and are not added in."
+                        + " Salaries paid through payroll go straight to the ledger and are not included.");
     }
 
     private void budget(AnalyticsQuery query, AnalyticsReport.Builder report) {
@@ -256,7 +257,7 @@ public class FinanceAnalyticsProvider implements AnalyticsProvider {
                                 new Column("spent", "Spent", Unit.CURRENCY), new Column("remaining", "Left", Unit.CURRENCY),
                                 new Column("used", "Used", Unit.PERCENT)), rows)
                 .note("Covers the whole financial year from " + start + " to " + year.to() + ", the one the chosen period ends in."
-                        + " Spending is approved and paid expenses, with or without a budget for them.");
+                        + " Spending is approved and paid expenses, with or without a budget for them, but not payroll.");
     }
 
     private void vendors(AnalyticsQuery query, AnalyticsReport.Builder report) {
@@ -332,7 +333,7 @@ public class FinanceAnalyticsProvider implements AnalyticsProvider {
                                 + " FROM manacommunity.brs_session s LEFT JOIN manacommunity.brs_line l ON l.session_id = s.id"
                                 + " WHERE s.community_id = :communityId GROUP BY s.id, s.statement_month, s.status, s.created_at"
                                 + " ORDER BY s.created_at DESC LIMIT 50"))
-                .note("Only bank statements uploaded for matching are counted. Lines set aside count as not matched.");
+                .note("Only bank statements uploaded on the reconciliation screen are counted. Lines set aside count as not matched.");
     }
 
     /** Free-text expense categories fall under the same budget heads as in the budget report. */
