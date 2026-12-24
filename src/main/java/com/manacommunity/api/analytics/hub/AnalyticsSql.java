@@ -57,7 +57,11 @@ public class AnalyticsSql {
 
     /** One point per row: the first column is the label, the rest are the values. */
     public List<Point> points(AnalyticsQuery query, String sql) {
-        return jdbc.query(sql, params(query, Map.of()), (rs, row) -> {
+        return points(query, sql, Map.of());
+    }
+
+    public List<Point> points(AnalyticsQuery query, String sql, Map<String, ?> extra) {
+        return jdbc.query(sql, params(query, extra), (rs, row) -> {
             int columns = rs.getMetaData().getColumnCount();
             List<BigDecimal> values = new ArrayList<>();
             for (int column = 2; column <= columns; column++) {
@@ -73,14 +77,19 @@ public class AnalyticsSql {
      * a date and a number that can be added up (a count or a sum, not an average); each becomes one series.
      */
     public List<Point> trend(AnalyticsQuery query, String... seriesSql) {
+        return trend(query, Map.of(), seriesSql);
+    }
+
+    public List<Point> trend(AnalyticsQuery query, Map<String, ?> extra, String... seriesSql) {
         boolean daily = query.days() <= MAX_DAILY_POINTS;
         Map<String, BigDecimal[]> buckets = new LinkedHashMap<>();
         for (LocalDate day = query.from(); !day.isAfter(query.to()); day = day.plusDays(1)) {
             buckets.computeIfAbsent(bucket(day, daily), key -> zeros(seriesSql.length));
         }
+        MapSqlParameterSource params = params(query, extra);
         for (int i = 0; i < seriesSql.length; i++) {
             int series = i;
-            jdbc.query(seriesSql[i], params(query, Map.of()), rs -> {
+            jdbc.query(seriesSql[i], params, rs -> {
                 java.sql.Date day = rs.getDate(1);
                 BigDecimal value = rs.getBigDecimal(2);
                 BigDecimal[] bucket = day == null ? null : buckets.get(bucket(day.toLocalDate(), daily));
@@ -94,7 +103,11 @@ public class AnalyticsSql {
 
     /** Rows for a table, keyed by lower-case column name. Limit them in the query. */
     public List<Map<String, Object>> rows(AnalyticsQuery query, String sql) {
-        return jdbc.query(sql, params(query, Map.of()), (rs, row) -> {
+        return rows(query, sql, Map.of());
+    }
+
+    public List<Map<String, Object>> rows(AnalyticsQuery query, String sql, Map<String, ?> extra) {
+        return jdbc.query(sql, params(query, extra), (rs, row) -> {
             Map<String, Object> values = new TreeMap<>();
             for (int column = 1; column <= rs.getMetaData().getColumnCount(); column++) {
                 Object value = rs.getObject(column);

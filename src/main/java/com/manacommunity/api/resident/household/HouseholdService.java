@@ -9,6 +9,7 @@ import com.manacommunity.api.resident.model.FlatMembership;
 import com.manacommunity.api.resident.repository.CommunityFlatRepository;
 import com.manacommunity.api.resident.repository.FlatDependentMemberRepository;
 import com.manacommunity.api.resident.repository.FlatMembershipRepository;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -47,8 +48,9 @@ public class HouseholdService {
         CommunityFlat flat = flatRepo.findById(flatId)
                 .orElseThrow(() -> new ResourceNotFoundException("Flat not found: " + flatId));
 
-        boolean isAdmin = isAdminOrFM(requestingUser);
+        boolean isAdmin = isAdminOrFM(requestingUser, flat.getCommunity() != null ? flat.getCommunity().getId() : null);
         boolean isMember = membershipRepo.findByFlatId(flatId).stream()
+                .filter(m -> hasActiveFlatAccess(m.getAppAccessStatus()))
                 .anyMatch(m -> m.getUser() != null && m.getUser().getId().equals(requestingUser.getId()));
 
         if (!isAdmin && !isMember) {
@@ -200,7 +202,9 @@ public class HouseholdService {
     }
 
     private void assertVehicleAccess(VehicleProfile v, AppUser user) {
-        if (isAdminOrFM(user)) return;
+        Long vehicleCommunityId = v.getFlat() != null && v.getFlat().getCommunity() != null
+                ? v.getFlat().getCommunity().getId() : null;
+        if (isAdminOrFM(user, vehicleCommunityId)) return;
         if (v.getOwner() != null && v.getOwner().getId().equals(user.getId())) return;
         if (v.getFlat() != null) {
             assertFlatAccess(v.getFlat().getId(), user);
@@ -263,15 +267,29 @@ public class HouseholdService {
     }
 
     private void assertFlatAccess(Long flatId, AppUser user) {
-        if (isAdminOrFM(user)) return;
+        CommunityFlat flat = flatRepo.findById(flatId)
+                .orElseThrow(() -> new ResourceNotFoundException("Flat not found: " + flatId));
+        if (isAdminOrFM(user, flat.getCommunity() != null ? flat.getCommunity().getId() : null)) return;
         boolean isMember = membershipRepo.findByFlatId(flatId).stream()
+                .filter(m -> hasActiveFlatAccess(m.getAppAccessStatus()))
                 .anyMatch(m -> m.getUser() != null && m.getUser().getId().equals(user.getId()));
         if (!isMember) throw new ResourceNotFoundException("Flat not found: " + flatId);
     }
 
-    private boolean isAdminOrFM(AppUser user) {
-        String role = user.getRole();
-        return role != null && (role.contains("ADMIN") || role.contains("FM") || role.contains("MANAGER"));
+    private boolean isAdminOrFM(AppUser user, Long communityId) {
+        if (AccessRules.isPlatformAdmin(user)) {
+            return true;
+        }
+        String role = user != null ? user.getRole() : null;
+        boolean hasAdminRole = role != null && (role.contains("ADMIN") || role.contains("FM") || role.contains("MANAGER"));
+        return hasAdminRole && AccessRules.inSociety(user, communityId);
+    }
+
+    private static boolean hasActiveFlatAccess(String appAccessStatus) {
+        return appAccessStatus == null
+                || (!"REVOKED".equalsIgnoreCase(appAccessStatus)
+                        && !"PENDING_APPROVAL".equalsIgnoreCase(appAccessStatus)
+                        && !"INVITED".equalsIgnoreCase(appAccessStatus));
     }
 
     private HouseholdResponse.MemberDto toMemberDto(FlatMembership m) {

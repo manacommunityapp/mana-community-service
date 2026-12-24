@@ -41,7 +41,7 @@ public class FinanceAnalyticsProvider implements AnalyticsProvider {
             "finance", "Society finance", "Finance", "Bills, dues, spending, budget, vendor bills and bank matching",
             AnalyticsModule.Scope.COMMUNITY,
             List.of(ModuleConstants.MODULE_FINANCE_MGMT),
-            List.of(PermissionConstants.VIEW_ADMIN),
+            List.of(PermissionConstants.VIEW_FINANCE),
             List.of(
                     new Page("overview", "Billing", "What was billed to residents and what was collected"),
                     new Page("dues", "Dues", "What is still owed, for how long and in which blocks"),

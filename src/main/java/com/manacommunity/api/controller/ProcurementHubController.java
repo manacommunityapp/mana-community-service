@@ -2,6 +2,7 @@ package com.manacommunity.api.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.manacommunity.api.model.*;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.repository.*;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -456,9 +457,12 @@ public class ProcurementHubController {
 
     @PutMapping("/suppliers/{id}/verify")
     @PreAuthorize("hasAuthority('View Admin')")
-    public ResponseEntity<SupplierProfile> verifySupplier(@PathVariable Long id) {
+    public ResponseEntity<SupplierProfile> verifySupplier(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
         return supplierRepo.findById(id)
                 .map(s -> {
+                    ErpTenantGuard.requireSameCommunity(principal, s.getCommunityId());
                     s.setVerificationStatus(SupplierVerificationStatus.VERIFIED);
                     return ResponseEntity.ok(supplierRepo.save(s));
                 })
