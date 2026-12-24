@@ -591,6 +591,9 @@ public class SportsTournamentSchedulerController {
             @PathVariable Long matchId,
             @Valid @RequestBody SportsMatchParticipantsUpdateRequest request) {
         SportsMatchResponse updated = schedulerService.updateKnockoutMatchParticipants(matchId, request);
+        if (liveScoreCacheService != null) {
+            liveScoreCacheService.invalidate(matchId);
+        }
         if (feedService != null) {
             feedService.broadcastLiveFeedUpdate();
         }

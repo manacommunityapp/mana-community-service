@@ -12,6 +12,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Set;
 
@@ -19,6 +21,8 @@ import java.util.Set;
 @RequestMapping("/api/guard/handovers")
 @RequiredArgsConstructor
 public class ShiftHandoverController {
+
+    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     private final ShiftHandoverService service;
     private final LoggedInUserService loggedInUserService;
@@ -54,11 +58,21 @@ public class ShiftHandoverController {
                 .map(item -> new HandoverItemResponse(item.getId(), item.getCategory(), item.getDescription(),
                         item.getPriority(), Boolean.TRUE.equals(item.getResolvedBefore())))
                 .toList();
+        // Nothing changes a handover after it is accepted, so its last update is the acceptance.
+        LocalDateTime acknowledgedAt = "ACKNOWLEDGED".equals(handover.getStatus()) ? handover.getUpdatedAt() : null;
         return new ShiftHandoverResponse(handover.getId(), handover.getShiftDate(), handover.getShiftDate(),
-                handover.getShiftType(), handover.getStatus(), handover.getNotes(), items);
+                handover.getShiftType(), handover.getStatus(), handover.getNotes(), items,
+                nameOf(handover.getCreatedByUser()),
+                handover.getCreatedAt() == null ? null : handover.getCreatedAt().format(TIME),
+                nameOf(handover.getAcknowledgedBy()), acknowledgedAt);
+    }
+
+    private static String nameOf(AppUser user) {
+        return user == null ? null : user.getFullName();
     }
 
     public record HandoverItemResponse(Long id, String category, String description, String priority, boolean resolvedBefore) {}
-    public record ShiftHandoverResponse(Long id, java.time.LocalDate shiftDate, java.time.LocalDate date, String shiftType, String status, String notes, List<HandoverItemResponse> items) {}
+    public record ShiftHandoverResponse(Long id, java.time.LocalDate shiftDate, java.time.LocalDate date, String shiftType, String status, String notes, List<HandoverItemResponse> items,
+                                        String outgoingGuardName, String handoverTime, String incomingGuardName, LocalDateTime acknowledgedAt) {}
     public record AcknowledgeRequest(Set<Long> acknowledgedOpenItemIds) {}
 }

@@ -81,6 +81,11 @@ public class ShiftHandoverService {
             throw new UnauthorizedActionException("acknowledge a handover outside your community");
         }
 
+        // A second tap, or a second guard, must not replace who took over and when.
+        if ("ACKNOWLEDGED".equals(h.getStatus())) {
+            return h;
+        }
+
         Set<Long> ackIds = acknowledgedOpenItemIds != null ? acknowledgedOpenItemIds : Set.of();
         List<HandoverItem> unresolved = h.getItems() == null ? List.of() : h.getItems().stream()
                 .filter(item -> !Boolean.TRUE.equals(item.getResolvedBefore()))

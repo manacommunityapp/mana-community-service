@@ -54,6 +54,13 @@ public class DocumentVerificationService {
     @Transactional
     public TenantDocument uploadDocument(Long tenantRecordId, DocumentType type, String fileName, long fileSizeBytes,
                                          LocalDate validUntil) {
+        return uploadDocument(tenantRecordId, type, fileName, fileSizeBytes, validUntil, null);
+    }
+
+    /** {@code mediaId} is the uploaded file; reviewers open it from the review queue. */
+    @Transactional
+    public TenantDocument uploadDocument(Long tenantRecordId, DocumentType type, String fileName, long fileSizeBytes,
+                                         LocalDate validUntil, java.util.UUID mediaId) {
         if (fileName == null || fileName.isBlank()) {
             throw new IllegalArgumentException("Document filename is required");
         }
@@ -71,6 +78,7 @@ public class DocumentVerificationService {
                 .documentType(type)
                 .originalFileName(fileName)
                 .verificationStatus(VerificationStatus.UPLOADED)
+                .mediaId(mediaId)
                 .build();
 
         doc = documentRepository.save(doc);

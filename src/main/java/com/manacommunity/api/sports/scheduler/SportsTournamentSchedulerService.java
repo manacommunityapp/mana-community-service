@@ -87,13 +87,21 @@ public class SportsTournamentSchedulerService {
         }
 
         java.util.Map<Long, String> teamGroupMap = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> teamRankMap = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> teamPointsMap = new java.util.HashMap<>();
+        java.util.Map<Long, Integer> teamPlayedMap = new java.util.HashMap<>();
         if (config != null) {
             List<SportsTournamentGroup> groups = groupRepo.findByConfigIdOrderByGroupOrder(config.getId());
             for (SportsTournamentGroup g : groups) {
                 List<SportsGroupTeamStanding> standings = standingRepo.findByGroupIdOrderByPointsDescNetRunRateDesc(g.getId());
-                for (SportsGroupTeamStanding s : standings) {
-                    if (s.getTeam() != null) {
-                        teamGroupMap.put(s.getTeam().getId(), g.getGroupName());
+                for (int idx = 0; idx < standings.size(); idx++) {
+                    SportsGroupTeamStanding s = standings.get(idx);
+                    if (s.getTeam() != null && s.getTeam().getId() != null) {
+                        Long tid = s.getTeam().getId();
+                        teamGroupMap.put(tid, g.getGroupName());
+                        teamRankMap.put(tid, idx + 1);
+                        teamPointsMap.put(tid, s.getPoints());
+                        teamPlayedMap.put(tid, s.getPlayed());
                     }
                 }
             }
@@ -112,6 +120,9 @@ public class SportsTournamentSchedulerService {
             map.put("color", t.getColorHex() != null ? t.getColorHex() : "#3b82f6");
             map.put("colorHex", t.getColorHex() != null ? t.getColorHex() : "#3b82f6");
             map.put("group", teamGroupMap.getOrDefault(t.getId(), "UNASSIGNED"));
+            map.put("groupRank", teamRankMap.get(t.getId()));
+            map.put("groupPoints", teamPointsMap.get(t.getId()));
+            map.put("groupPlayed", teamPlayedMap.get(t.getId()));
             map.put("ownerName", t.getOwnerName() != null ? t.getOwnerName() : "");
             map.put("captainName", captainName != null ? captainName : "");
             map.put("captainUserId", t.getCaptainUser() != null ? t.getCaptainUser().getId() : null);
@@ -340,68 +351,152 @@ public class SportsTournamentSchedulerService {
         SportsTournamentMatch match = matchRepo.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("SportsTournamentMatch", matchId));
 
-        if (match.getRound() != MatchRound.QUARTER_FINAL && match.getRound() != MatchRound.SEMI_FINAL) {
+        if (request == null || (request.teamAId() == null && request.teamBId() == null)) {
             throw new com.manacommunity.api.exception.InvalidInputException(
-                    "Participants can only be changed for quarter-final or semi-final matches");
+                    "Select at least one team or player to assign");
         }
 
         MatchStatus status = match.getStatus();
-        if (status != MatchStatus.DRAFT && status != MatchStatus.PUBLISHED
-                && status != MatchStatus.SCHEDULED && status != MatchStatus.CONFIRMED
-                && status != MatchStatus.POSTPONED && status != MatchStatus.RESCHEDULED) {
+        boolean preMatchStatus = status == MatchStatus.DRAFT || status == MatchStatus.PUBLISHED
+                || status == MatchStatus.SCHEDULED || status == MatchStatus.CONFIRMED
+                || status == MatchStatus.POSTPONED || status == MatchStatus.RESCHEDULED;
+        boolean liveBeforeScoring = status == MatchStatus.LIVE && hasZeroRecordedScore(match);
+        if (!preMatchStatus && !liveBeforeScoring) {
             throw new com.manacommunity.api.exception.InvalidInputException(
-                    "Participants cannot be changed after a match has started or ended");
-        }
-        if (request.teamAId().equals(request.teamBId())) {
-            throw new com.manacommunity.api.exception.InvalidInputException(
-                    "A team or player cannot be assigned to both sides of a match");
+                    "Participants cannot be changed after scoring has started or the match has ended");
         }
 
-        Long configId = match.getConfig().getId();
+        Long configId = match.getConfig() != null ? match.getConfig().getId() : null;
         java.util.Set<Long> eligibleTeamIds = getConfigTeams(configId).stream()
                 .map(team -> team.get("id"))
                 .filter(Number.class::isInstance)
                 .map(Number.class::cast)
                 .map(Number::longValue)
                 .collect(java.util.stream.Collectors.toSet());
-        if (!eligibleTeamIds.contains(request.teamAId())) {
-            throw new com.manacommunity.api.exception.InvalidInputException(
-                    "First participant must belong to this tournament");
-        }
-        if (!eligibleTeamIds.contains(request.teamBId())) {
-            throw new com.manacommunity.api.exception.InvalidInputException(
-                    "Second participant must belong to this tournament");
-        }
-        SportsAuctionTeam teamA = teamRepo.findById(request.teamAId())
-                .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamAId()));
-        SportsAuctionTeam teamB = teamRepo.findById(request.teamBId())
-                .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamBId()));
 
-        Long currentMatchId = match.getId();
-        MatchRound currentMatchRound = match.getRound();
-        boolean participantAlreadyScheduledThisRound = matchRepo.findByConfigId(configId).stream()
-                .filter(other -> !currentMatchId.equals(other.getId()) && other.getRound() == currentMatchRound)
-                .filter(other -> other.getStatus() != MatchStatus.BYE && other.getStatus() != MatchStatus.AUTO_ADVANCED)
-                .anyMatch(other -> {
-                    Long otherA = other.getTeamA() != null ? other.getTeamA().getId() : null;
-                    Long otherB = other.getTeamB() != null ? other.getTeamB().getId() : null;
-                    return request.teamAId().equals(otherA) || request.teamAId().equals(otherB)
-                            || request.teamBId().equals(otherA) || request.teamBId().equals(otherB);
-                });
-        if (participantAlreadyScheduledThisRound) {
-            throw new com.manacommunity.api.exception.InvalidInputException(
-                    "A selected participant is already assigned to another match in this round");
+        SportsAuctionTeam resolvedTeamA = match.getTeamA();
+        if (request.teamAId() != null) {
+            if (!eligibleTeamIds.isEmpty() && !eligibleTeamIds.contains(request.teamAId())) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "First participant must belong to this tournament");
+            }
+            resolvedTeamA = teamRepo.findById(request.teamAId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamAId()));
+            validateAssignableTeam(resolvedTeamA, "First participant");
         }
 
-        LocalDateTime requestedSchedule = parseDateTime(request.scheduledAt());
-        if (!requestedSchedule.equals(match.getScheduledAt())) {
-            match = rescheduleMatch(matchId, request.scheduledAt(), null, null);
+        SportsAuctionTeam resolvedTeamB = match.getTeamB();
+        if (request.teamBId() != null) {
+            if (!eligibleTeamIds.isEmpty() && !eligibleTeamIds.contains(request.teamBId())) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "Second participant must belong to this tournament");
+            }
+            resolvedTeamB = teamRepo.findById(request.teamBId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Team", request.teamBId()));
+            validateAssignableTeam(resolvedTeamB, "Second participant");
         }
-        match.setTeamA(teamA);
-        match.setTeamB(teamB);
-        match.setPlaceholderTeamA(null);
-        match.setPlaceholderTeamB(null);
+
+        if (resolvedTeamA != null && resolvedTeamB != null
+                && Objects.equals(resolvedTeamA.getId(), resolvedTeamB.getId())) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    "A team or player cannot be assigned to both sides of a match");
+        }
+
+        if (!Boolean.TRUE.equals(request.allowDuplicateInRound()) && configId != null && match.getRound() != null) {
+            Long currentMatchId = match.getId();
+            MatchRound currentMatchRound = match.getRound();
+            Long checkTeamAId = request.teamAId();
+            Long checkTeamBId = request.teamBId();
+            boolean participantAlreadyScheduledThisRound = matchRepo.findByConfigId(configId).stream()
+                    .filter(other -> !currentMatchId.equals(other.getId()) && other.getRound() == currentMatchRound)
+                    .filter(other -> other.getStatus() != MatchStatus.BYE
+                            && other.getStatus() != MatchStatus.AUTO_ADVANCED
+                            && other.getStatus() != MatchStatus.CANCELLED)
+                    .anyMatch(other -> {
+                        Long otherA = other.getTeamA() != null ? other.getTeamA().getId() : null;
+                        Long otherB = other.getTeamB() != null ? other.getTeamB().getId() : null;
+                        return (checkTeamAId != null && (checkTeamAId.equals(otherA) || checkTeamAId.equals(otherB)))
+                                || (checkTeamBId != null && (checkTeamBId.equals(otherA) || checkTeamBId.equals(otherB)));
+                    });
+            if (participantAlreadyScheduledThisRound) {
+                throw new com.manacommunity.api.exception.InvalidInputException(
+                        "A selected participant is already assigned to another match in this round. Enable override if intentional.");
+            }
+        }
+
+        if (request.scheduledAt() != null && !request.scheduledAt().isBlank()) {
+            LocalDateTime requestedSchedule = parseDateTime(request.scheduledAt());
+            if (!Objects.equals(requestedSchedule, match.getScheduledAt())) {
+                match = rescheduleMatch(matchId, request.scheduledAt(), null, null);
+            }
+        }
+
+        if (request.teamAId() != null) {
+            match.setTeamA(resolvedTeamA);
+            match.setPlaceholderTeamA(null);
+        }
+        if (request.teamBId() != null) {
+            match.setTeamB(resolvedTeamB);
+            match.setPlaceholderTeamB(null);
+        }
+
+        // Clear stale toss if the previously tossed side was replaced with another team
+        if (match.getTossWinner() != null) {
+            Long tossId = match.getTossWinner().getId();
+            boolean stillInMatch = (resolvedTeamA != null && Objects.equals(tossId, resolvedTeamA.getId()))
+                    || (resolvedTeamB != null && Objects.equals(tossId, resolvedTeamB.getId()));
+            if (!stillInMatch) {
+                match.setTossWinner(null);
+                match.setTossDecision(null);
+            }
+        }
+
+        syncMatchNotesAfterParticipantUpdate(match, resolvedTeamA, resolvedTeamB, request.teamAId() != null, request.teamBId() != null);
         return toMatchResponse(matchRepo.save(match));
+    }
+
+    private void validateAssignableTeam(SportsAuctionTeam team, String label) {
+        String name = team != null && team.getTeamName() != null ? team.getTeamName().trim() : "";
+        if (name.isBlank() || isPlaceholder(name) || "BYE".equalsIgnoreCase(name)) {
+            throw new com.manacommunity.api.exception.InvalidInputException(
+                    label + " must be a real registered player or team, not a placeholder");
+        }
+    }
+
+    private boolean hasZeroRecordedScore(SportsTournamentMatch match) {
+        if (match.getWinner() != null || (match.getWinnerName() != null && !match.getWinnerName().isBlank())) {
+            return false;
+        }
+        return isEmptyOrZeroScore(match.getScoreTeamA()) && isEmptyOrZeroScore(match.getScoreTeamB());
+    }
+
+    private boolean isEmptyOrZeroScore(String score) {
+        if (score == null || score.isBlank()) return true;
+        String trimmed = score.trim();
+        return "0".equals(trimmed) || "0-0".equals(trimmed) || "0/0".equals(trimmed);
+    }
+
+    private void syncMatchNotesAfterParticipantUpdate(
+            SportsTournamentMatch match,
+            SportsAuctionTeam teamA,
+            SportsAuctionTeam teamB,
+            boolean updatedA,
+            boolean updatedB) {
+        String notes = match.getMatchNotes();
+        String home = updatedA && teamA != null
+                ? teamA.getTeamName()
+                : extractNote(notes, "homeName", match.getPlaceholderTeamA() != null ? match.getPlaceholderTeamA() : "");
+        String away = updatedB && teamB != null
+                ? teamB.getTeamName()
+                : extractNote(notes, "awayName", match.getPlaceholderTeamB() != null ? match.getPlaceholderTeamB() : "");
+        String homeFlat = updatedA ? "" : extractNote(notes, "homeFlat", "");
+        String awayFlat = updatedB ? "" : extractNote(notes, "awayFlat", "");
+        String group = extractNote(notes, "groupName", "");
+        match.setMatchNotes(String.format(
+                "{\"homeName\":\"%s\",\"homeFlat\":\"%s\",\"awayName\":\"%s\",\"awayFlat\":\"%s\",\"groupName\":\"%s\"}",
+                home.replace("\"", "'"), homeFlat.replace("\"", "'"),
+                away.replace("\"", "'"), awayFlat.replace("\"", "'"),
+                group.replace("\"", "'")));
     }
 
     @Transactional

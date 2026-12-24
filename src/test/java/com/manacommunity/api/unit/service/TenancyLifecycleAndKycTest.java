@@ -174,7 +174,7 @@ class TenancyLifecycleAndKycTest {
         LocalDate moveDay = LocalDate.now().plusDays(3);
 
         // 08:00 AM outside 10:00-17:00 window rejected
-        when(moveSlotRepository.findActiveSlotsByTowerAndDate("Tower A", moveDay, SlotType.MOVE_IN))
+        when(moveSlotRepository.findActiveSlotsByTowerAndDate(1L, "Tower A", moveDay, SlotType.MOVE_IN))
                 .thenReturn(List.of());
         assertThatThrownBy(() -> moveSlotThrottlingService.bookSlot(
                 1L, "Tower A", "A-101", 11L, moveDay, LocalTime.of(8, 0),
@@ -185,8 +185,8 @@ class TenancyLifecycleAndKycTest {
         // Overlap on both service elevators rejected cleanly
         MoveSlot existingSlot = MoveSlot.builder()
                 .startTime(LocalTime.of(10, 0)).endTime(LocalTime.of(12, 0)).build();
-        when(moveSlotRepository.findElevatorBookings("Tower A-SVC-1", moveDay)).thenReturn(List.of(existingSlot));
-        when(moveSlotRepository.findElevatorBookings("Tower A-SVC-2", moveDay)).thenReturn(List.of(existingSlot));
+        when(moveSlotRepository.findElevatorBookings(1L, "Tower A-SVC-1", moveDay)).thenReturn(List.of(existingSlot));
+        when(moveSlotRepository.findElevatorBookings(1L, "Tower A-SVC-2", moveDay)).thenReturn(List.of(existingSlot));
 
         assertThatThrownBy(() -> moveSlotThrottlingService.bookSlot(
                 1L, "Tower A", "A-101", 11L, moveDay, LocalTime.of(10, 0),
@@ -195,7 +195,7 @@ class TenancyLifecycleAndKycTest {
                 .hasMessageContaining("All freight elevators");
 
         // Tower already at max 2/day quota rejected
-        when(moveSlotRepository.findActiveSlotsByTowerAndDate("Tower A", moveDay, SlotType.MOVE_IN))
+        when(moveSlotRepository.findActiveSlotsByTowerAndDate(1L, "Tower A", moveDay, SlotType.MOVE_IN))
                 .thenReturn(List.of(existingSlot, existingSlot));
         assertThatThrownBy(() -> moveSlotThrottlingService.bookSlot(
                 1L, "Tower A", "A-202", 12L, moveDay, LocalTime.of(14, 0),

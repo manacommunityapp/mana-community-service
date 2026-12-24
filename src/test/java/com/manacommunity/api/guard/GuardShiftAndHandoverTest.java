@@ -114,6 +114,19 @@ class GuardShiftAndHandoverTest {
     }
 
     @Test
+    void aSecondAcceptanceDoesNotReplaceWhoTookOver() {
+        when(handoverRepo.findById(700L)).thenReturn(Optional.of(handoverWithOpenItems));
+        AppUser first = AppUser.builder().id(54L).fullName("Ramesh").role("GUARD").community(nightGuard.getCommunity()).build();
+        handoverWithOpenItems.setStatus("ACKNOWLEDGED");
+        handoverWithOpenItems.setAcknowledgedBy(first);
+
+        ShiftHandover result = handoverService.acknowledge(700L, nightGuard, Set.of(1L, 2L, 3L));
+
+        assertThat(result.getAcknowledgedBy()).isEqualTo(first);
+        verify(handoverRepo, never()).save(any());
+    }
+
+    @Test
     void rejectsHandoverAcknowledgmentFromAnotherCommunity() {
         when(handoverRepo.findById(700L)).thenReturn(Optional.of(handoverWithOpenItems));
         nightGuard.setCommunity(Community.builder().id(202L).name("Other community").type("APARTMENT").build());

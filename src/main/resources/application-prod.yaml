@@ -181,6 +181,7 @@ app:
     secret-key: ${CASHFREE_SECRET_KEY:}
     webhook-secret: ${CASHFREE_WEBHOOK_SECRET:}
     base-url: ${CASHFREE_BASE_URL:https://api.cashfree.com/pg}
+    notify-url: ${CASHFREE_NOTIFY_URL:https://manacommunityhub.com/api/payments/webhooks/cashfree}
     api-version: ${CASHFREE_API_VERSION:2022-09-01}
     currency: ${CASHFREE_CURRENCY:INR}
 

@@ -62,6 +62,10 @@ public class VisitorPass {
     @Column(name = "checked_out_at")
     private LocalDateTime checkedOutAt;
 
+    /** When the gate was told this visitor had stayed past the society's limit. */
+    @Column(name = "overstay_alerted_at")
+    private LocalDateTime overstayAlertedAt;
+
     @Column(name = "flat_number", length = 30)
     private String flatNumber;
 

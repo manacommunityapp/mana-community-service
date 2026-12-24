@@ -1,5 +1,9 @@
 package com.manacommunity.api.communityops.move;
 
+import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
+import com.manacommunity.api.security.AccessRules;
+import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,7 +49,7 @@ public class MoveRequestService {
 
     @Transactional
     public MoveRequest approve(Long moveId, Long adminId, String notes) {
-        MoveRequest move = getById(moveId);
+        MoveRequest move = requireInCallersSociety(moveId);
         move.setStatus(MoveStatus.APPROVED);
         move.setReviewedBy(adminId);
         move.setReviewedAt(Instant.now());
@@ -56,7 +60,7 @@ public class MoveRequestService {
 
     @Transactional
     public MoveRequest reject(Long moveId, Long adminId, String notes) {
-        MoveRequest move = getById(moveId);
+        MoveRequest move = requireInCallersSociety(moveId);
         move.setStatus(MoveStatus.REJECTED);
         move.setReviewedBy(adminId);
         move.setReviewedAt(Instant.now());
@@ -67,6 +71,7 @@ public class MoveRequestService {
 
     @Transactional
     public MoveChecklistCompletion updateChecklist(Long moveId, Long itemId, boolean completed, Long userId, String notes) {
+        requireInCallersSociety(moveId);
         MoveChecklistCompletion comp = completionRepo
             .findByMoveRequestIdAndChecklistItemId(moveId, itemId)
             .orElseGet(() -> MoveChecklistCompletion.builder()
@@ -80,7 +85,7 @@ public class MoveRequestService {
 
     @Transactional
     public MoveRequest issueNoc(Long moveId, Long adminId) {
-        MoveRequest move = getById(moveId);
+        MoveRequest move = requireInCallersSociety(moveId);
         List<MoveChecklistCompletion> completions = completionRepo.findByMoveRequestId(moveId);
         List<MoveChecklistItem> mandatoryItems = itemRepo
             .findByCommunityIdInAndMoveTypeOrderByDisplayOrderAsc(
@@ -97,7 +102,17 @@ public class MoveRequestService {
         return moveRepo.save(move);
     }
 
-    public List<MoveRequest> getForCommunity(Long communityId, MoveStatus status) {
+    /** Staff see the requests of their society; a resident sees only their own. */
+    public List<MoveRequest> list(UserPrincipal caller, MoveStatus status) {
+        if (ErpTenantGuard.isCommunityStaff(caller)) {
+            return getForCommunity(ErpTenantGuard.requireCommunityId(caller), status);
+        }
+        return getForResident(ErpTenantGuard.requireUserId(caller)).stream()
+                .filter(move -> status == null || move.getStatus() == status)
+                .toList();
+    }
+
+    private List<MoveRequest> getForCommunity(Long communityId, MoveStatus status) {
         return status != null ? moveRepo.findByCommunityIdAndStatus(communityId, status) : moveRepo.findByCommunityId(communityId);
     }
 
@@ -106,10 +121,18 @@ public class MoveRequestService {
     }
 
     public List<MoveChecklistCompletion> getChecklist(Long moveId) {
+        MoveRequest move = getById(moveId);
+        AccessRules.requireOwnerOrOffice(move.getResidentUserId(), move.getCommunityId(), "Move request");
         return completionRepo.findByMoveRequestId(moveId);
     }
 
+    private MoveRequest requireInCallersSociety(Long id) {
+        MoveRequest move = getById(id);
+        AccessRules.requireCallersSociety(move.getCommunityId(), "Move request");
+        return move;
+    }
+
     private MoveRequest getById(Long id) {
-        return moveRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Move request not found"));
+        return moveRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("Move request not found"));
     }
 }

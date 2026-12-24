@@ -157,7 +157,7 @@ public class SportsMatchResultService {
             req.matchNotes(),
             runsTeamA, runsTeamB, req.oversTeamA(), req.oversTeamB(),
             req.winnerName(), req.winnerSide(), req.tossWinnerTeamId(), req.tossDecision(),
-            oversTeamAStr, oversTeamBStr
+            oversTeamAStr, oversTeamBStr, req.preserveDownstream()
         );
 
         bracketGenerator.applyResult(basicReq);

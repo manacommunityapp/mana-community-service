@@ -40,6 +40,12 @@ public class CashfreeProperties {
     /** Cashfree PG API base URL. Sandbox: https://sandbox.cashfree.com/pg */
     private String baseUrl = "https://sandbox.cashfree.com/pg";
 
+    /**
+     * Public address Cashfree sends payment and refund notices to, given on every order.
+     * Blank leaves it out, so only the address set in the Cashfree dashboard is used.
+     */
+    private String notifyUrl = "";
+
     /** Cashfree API version header value. */
     private String apiVersion = "2022-09-01";
 

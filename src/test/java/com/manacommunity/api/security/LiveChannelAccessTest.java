@@ -1,6 +1,9 @@
 package com.manacommunity.api.security;
 
+import com.manacommunity.api.events.entity.EventCommunity;
+import com.manacommunity.api.events.repository.EventCommunityRepository;
 import com.manacommunity.api.fulfillment.service.OrderTrackingAccess;
+import com.manacommunity.api.model.Community;
 import com.manacommunity.api.repository.ConversationParticipantRepository;
 import com.manacommunity.api.socialcircle.repository.KittyPartyGameRoomRepository;
 import com.manacommunity.api.sports.repository.SportsTournamentConfigRepository;
@@ -62,6 +65,27 @@ class LiveChannelAccessTest {
     @Test
     void aGuardHearsOnlyTheirOwnSocietysVisitors() {
         assertThat(mayListen(2L, "/topic/community/8/visitors")).isFalse();
+    }
+
+    @Test
+    void anEventStreamIsForItsOwnSociety() {
+        EventCommunityRepository events = mock(EventCommunityRepository.class);
+        ReflectionTestUtils.setField(interceptor, "eventCommunityRepository", events);
+        when(events.findById(10L)).thenReturn(Optional.of(eventIn(SOCIETY)));
+        when(events.findById(11L)).thenReturn(Optional.of(eventIn(8L)));
+
+        assertThat(mayListen(1L, "/topic/events/10/stream")).isTrue();
+        assertThat(mayListen(1L, "/topic/events/11/stream")).isFalse();
+        assertThat(mayListen(1L, "/topic/events/12/stream")).isFalse();
+        assertThat(mayListen(1L, "/topic/events/10/anything")).isFalse();
+    }
+
+    private static EventCommunity eventIn(long societyId) {
+        Community society = new Community();
+        society.setId(societyId);
+        EventCommunity event = new EventCommunity();
+        event.setCommunity(society);
+        return event;
     }
 
     @Test

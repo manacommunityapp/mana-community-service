@@ -25,6 +25,14 @@ public class HrPayrollRun {
     @Column(name = "approved_by") private Long approvedBy;
     @Column(name = "approved_at") private LocalDateTime approvedAt;
     @Column(name = "remarks", length = 500) private String remarks;
+    /** True when the person who processed the run also approved it because the organisation had no other HR approver. */
+    @Column(name = "self_approved", nullable = false) @Builder.Default private Boolean selfApproved = false;
+    /**
+     * Where the run stands in the society's books, filled in when runs are listed: NOT_APPLICABLE (not the
+     * society's own staff), WAITING (not approved yet), POSTED, or PENDING (approved; the ledger hasn't
+     * recorded it, e.g. the society's accounts aren't set up).
+     */
+    @Transient private String ledgerStatus;
     @Column(name = "created_at", nullable = false, updatable = false) private LocalDateTime createdAt;
     @Column(name = "updated_at") private LocalDateTime updatedAt;
 
