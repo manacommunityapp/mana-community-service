@@ -1,6 +1,7 @@
 package com.manacommunity.api.service.impl;
 
 import com.manacommunity.api.dto.admin.*;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.*;
@@ -212,9 +213,7 @@ public class AdminServiceImpl implements AdminService {
     @Override
     @Transactional
     public void resolveReport(AppUser admin, Long reportId) {
-        ContentReport report = reportRepo.findById(reportId)
-                .orElseThrow(() -> new ResourceNotFoundException("Report", "id", String.valueOf(reportId)));
-        requireCommunityId(admin); // ensure admin belongs to a community
+        ContentReport report = requireReport(admin, reportId);
         report.setStatus("RESOLVED");
         report.setReviewedBy(admin);
         report.setReviewedAt(LocalDateTime.now());
@@ -224,13 +223,19 @@ public class AdminServiceImpl implements AdminService {
     @Override
     @Transactional
     public void dismissReport(AppUser admin, Long reportId) {
-        ContentReport report = reportRepo.findById(reportId)
-                .orElseThrow(() -> new ResourceNotFoundException("Report", "id", String.valueOf(reportId)));
-        requireCommunityId(admin);
+        ContentReport report = requireReport(admin, reportId);
         report.setStatus("DISMISSED");
         report.setReviewedBy(admin);
         report.setReviewedAt(LocalDateTime.now());
         reportRepo.save(report);
+    }
+
+    private ContentReport requireReport(AppUser admin, Long reportId) {
+        requireCommunityId(admin); // ensure admin belongs to a community
+        ContentReport report = reportRepo.findById(reportId)
+                .orElseThrow(() -> new ResourceNotFoundException("Report", "id", String.valueOf(reportId)));
+        AccessRules.requireSociety(admin, report.getCommunity() == null ? null : report.getCommunity().getId(), "Report");
+        return report;
     }
 
     // ── Announcements ─────────────────────────────────────────────────
