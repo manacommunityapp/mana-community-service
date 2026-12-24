@@ -49,6 +49,12 @@ public final class AccessRules {
         return user != null && Arrays.stream(GATE_AND_OFFICE_ROLES).anyMatch(user::hasRole);
     }
 
+    /** People who run the society's office, in the society the account is in now. */
+    public static boolean isOffice(AppUser user) {
+        return user != null && OFFICE_AUTHORITIES.stream()
+                .anyMatch(authority -> user.hasRole(authority.substring("ROLE_".length())));
+    }
+
     public static boolean isPlatformAdmin(AppUser user) {
         return user != null && (user.hasRole("SUPER_ADMIN") || user.hasRole("ROLE_SUPER_ADMIN"));
     }
