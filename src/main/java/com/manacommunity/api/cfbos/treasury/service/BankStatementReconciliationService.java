@@ -18,13 +18,21 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
 public class BankStatementReconciliationService {
+
+    /** A flat pays the same amount every month, so flat and amount only identify a payment near its own date. */
+    private static final int FLAT_MATCH_DAYS = 7;
 
     private final Mt940BankStatementParser mt940Parser;
     private final Camt053BankStatementParser camt053Parser;
@@ -47,24 +55,32 @@ public class BankStatementReconciliationService {
         } else {
             parsed = mt940Parser.parse(content, community);
         }
-        return reconcile(parsed, community);
+        return importNew(parsed, community);
     }
 
     /** Reads a bank's CSV by the columns the office chose; lines already imported before are skipped. */
     public BankStatementUploadResponse processCsv(String content, com.manacommunity.api.cfbos.treasury.parser.CsvBankStatementParser.Mapping mapping,
                                                   Community community) {
-        List<BankStatementTransaction> parsed = csvParser.parse(content, mapping, community);
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        if (community != null && community.getId() != null) {
-            for (BankStatementTransaction old : transactionRepository.findByCommunityId(community.getId())) {
-                seen.add(fingerprint(old));
-            }
-        }
-        List<BankStatementTransaction> fresh = new java.util.ArrayList<>();
+        return importNew(csvParser.parse(content, mapping, community), community);
+    }
+
+    /**
+     * Imports the lines not imported before. Lines are counted, not just looked up: two residents can pay
+     * the same amount on the same day with nothing to tell the lines apart, and both are real money.
+     */
+    private BankStatementUploadResponse importNew(List<BankStatementTransaction> parsed, Community community) {
+        List<BankStatementTransaction> earlier = community != null && community.getId() != null
+                ? transactionRepository.findByCommunityId(community.getId()) : List.of();
+        Map<String, Integer> imported = new HashMap<>();
+        for (BankStatementTransaction old : earlier) imported.merge(fingerprint(old), 1, Integer::sum);
+        List<BankStatementTransaction> fresh = new ArrayList<>();
         for (BankStatementTransaction tx : parsed) {
-            if (seen.add(fingerprint(tx))) fresh.add(tx);
+            String key = fingerprint(tx);
+            int left = imported.getOrDefault(key, 0);
+            if (left > 0) imported.put(key, left - 1);
+            else fresh.add(tx);
         }
-        BankStatementUploadResponse response = reconcile(fresh, community);
+        BankStatementUploadResponse response = reconcile(fresh, community, earlier);
         int skipped = parsed.size() - fresh.size();
         if (skipped > 0) {
             response.getParsingNotes().add(skipped + " lines were already imported earlier and were skipped.");
@@ -78,7 +94,17 @@ public class BankStatementReconciliationService {
                 + "|" + (tx.getNarration() == null ? "" : tx.getNarration().trim().toUpperCase());
     }
 
-    private BankStatementUploadResponse reconcile(List<BankStatementTransaction> parsed, Community community) {
+    /** Matches a credit only when exactly one unused cheque or paid invoice fits; anything else is left for a person. */
+    private BankStatementUploadResponse reconcile(List<BankStatementTransaction> parsed, Community community,
+                                                  List<BankStatementTransaction> earlier) {
+        Set<Long> usedInvoices = new HashSet<>();
+        Set<Long> usedCheques = new HashSet<>();
+        for (BankStatementTransaction old : earlier) {
+            if (old.getStatus() != ReconciliationStatus.MATCHED_AUTO && old.getStatus() != ReconciliationStatus.MATCHED_MANUAL) continue;
+            if (old.getMatchedInvoiceId() != null) usedInvoices.add(old.getMatchedInvoiceId());
+            if (old.getMatchedPaymentId() != null) usedCheques.add(old.getMatchedPaymentId());
+        }
+
         List<Invoice> communityInvoices = (invoiceRepository != null && community != null && community.getId() != null)
                 ? invoiceRepository.findByCommunityIdAndStatusOrderByGeneratedAtDesc(
                         community.getId(), "PAID", PageRequest.of(0, 1000)).getContent()
@@ -98,30 +124,43 @@ public class BankStatementReconciliationService {
                 totalDr = totalDr.add(tx.getAmount());
             }
 
-            if ("CR".equalsIgnoreCase(tx.getEntryType()) && tx.getAmount() != null) {
-                Optional<ChequePaymentRecord> chequeMatch = communityCheques.stream()
+            if ("CR".equalsIgnoreCase(tx.getEntryType()) && tx.getAmount() != null && tx.getAmount().signum() > 0) {
+                List<ChequePaymentRecord> cheques = communityCheques.stream()
+                        .filter(c -> !usedCheques.contains(c.getId()))
                         .filter(c -> c.getAmount() != null && c.getAmount().compareTo(tx.getAmount()) == 0)
                         .filter(c -> tx.getReferenceNumber() != null && c.getChequeNumber() != null
-                                && tx.getReferenceNumber().contains(c.getChequeNumber()))
-                        .findFirst();
-                if (chequeMatch.isPresent()) {
-                    tx.setMatchedPaymentId(chequeMatch.get().getId());
-                    tx.setMatchedInvoiceId(chequeMatch.get().getInvoiceId());
+                                && !c.getChequeNumber().isBlank() && tx.getReferenceNumber().contains(c.getChequeNumber()))
+                        .toList();
+                if (cheques.size() == 1) {
+                    ChequePaymentRecord cheque = cheques.get(0);
+                    usedCheques.add(cheque.getId());
+                    if (cheque.getInvoiceId() != null) usedInvoices.add(cheque.getInvoiceId());
+                    tx.setMatchedPaymentId(cheque.getId());
+                    tx.setMatchedInvoiceId(cheque.getInvoiceId());
                     tx.setStatus(ReconciliationStatus.MATCHED_AUTO);
                     tx.setConfidenceScore(0.98);
                     autoMatched++;
                     continue;
                 }
 
-                Optional<Invoice> invoiceMatch = communityInvoices.stream()
+                List<Invoice> sameAmount = cheques.isEmpty() ? communityInvoices.stream()
+                        .filter(inv -> !usedInvoices.contains(inv.getId()))
                         .filter(inv -> inv.getTotalAmount() != null && inv.getTotalAmount().compareTo(tx.getAmount()) == 0)
-                        .filter(inv -> (tx.getDetectedFlatNumber() != null && inv.getResident() != null
-                                && tx.getDetectedFlatNumber().equalsIgnoreCase(inv.getResident().getFlatNo()))
-                                || (tx.getReferenceNumber() != null && inv.getInvoiceNumber() != null
-                                && tx.getReferenceNumber().contains(inv.getInvoiceNumber())))
-                        .findFirst();
-                if (invoiceMatch.isPresent()) {
-                    tx.setMatchedInvoiceId(invoiceMatch.get().getId());
+                        .toList() : List.of();
+                List<Invoice> invoices = sameAmount.stream()
+                        .filter(inv -> tx.getReferenceNumber() != null && inv.getInvoiceNumber() != null
+                                && !inv.getInvoiceNumber().isBlank() && tx.getReferenceNumber().contains(inv.getInvoiceNumber()))
+                        .toList();
+                if (invoices.isEmpty()) {
+                    invoices = sameAmount.stream()
+                            .filter(inv -> tx.getDetectedFlatNumber() != null && inv.getResident() != null
+                                    && tx.getDetectedFlatNumber().equalsIgnoreCase(inv.getResident().getFlatNo()))
+                            .filter(inv -> inv.getPaidAt() != null && near(inv.getPaidAt().toLocalDate(), tx.getTransactionDate()))
+                            .toList();
+                }
+                if (invoices.size() == 1) {
+                    usedInvoices.add(invoices.get(0).getId());
+                    tx.setMatchedInvoiceId(invoices.get(0).getId());
                     tx.setStatus(ReconciliationStatus.MATCHED_AUTO);
                     tx.setConfidenceScore(0.95);
                     autoMatched++;
@@ -147,6 +186,10 @@ public class BankStatementReconciliationService {
                 .totalDebitAmount(totalDr)
                 .parsingNotes(notes)
                 .build();
+    }
+
+    private static boolean near(LocalDate paid, LocalDate credited) {
+        return credited != null && Math.abs(ChronoUnit.DAYS.between(paid, credited)) <= FLAT_MATCH_DAYS;
     }
 
     public List<BankStatementTransaction> getUnmatchedTransactions(Long communityId) {
