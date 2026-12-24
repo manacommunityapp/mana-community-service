@@ -64,7 +64,8 @@ public class HrPayrollController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         employeeService.verifyHrAccess(orgId, user.getId());
-        return ResponseEntity.ok(payrollService.processPayroll(orgId, runId));
+        HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
+        return ResponseEntity.ok(payrollService.processPayroll(orgId, runId, emp.getId()));
     }
 
     @PostMapping("/organizations/{orgId}/runs/{runId}/approve")

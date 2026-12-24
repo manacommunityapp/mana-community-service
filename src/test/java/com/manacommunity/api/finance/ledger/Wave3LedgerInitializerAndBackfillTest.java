@@ -114,7 +114,7 @@ class Wave3LedgerInitializerAndBackfillTest {
         CfbosChartOfAccountsInitializer.InitializationResult first = initializer.ensureInitialized(42L);
         assertThat(first.communityId()).isEqualTo(42L);
         assertThat(first.fiscalYearId()).isEqualTo(99L);
-        assertThat(first.accountsCreated()).isEqualTo(25);
+        assertThat(first.accountsCreated()).isEqualTo(30);
         assertThat(first.periodsCreated()).isEqualTo(12);
         verify(periodRepo, times(12)).save(any());
 
@@ -331,7 +331,11 @@ class Wave3LedgerInitializerAndBackfillTest {
         // 2. HR Expense Claim approval
         HrExpenseClaimRepository claimRepo = mock(HrExpenseClaimRepository.class);
         HrExpenseClaim claim = HrExpenseClaim.builder()
-                .id(202L).organizationId(22L).claimTitle("Generator diesel")
+                .id(202L).organizationId(22L).claimTitle("Generator diesel").status("SUBMITTED")
+                .employee(com.manacommunity.api.hrm.entity.HrEmployee.builder().id(9L)
+                        .organization(com.manacommunity.api.hrm.entity.HrOrganization.builder().id(22L).communityId(22L)
+                                .organizationType(com.manacommunity.api.hrm.enums.HrOrganizationType.APARTMENT_ASSOCIATION).build())
+                        .build())
                 .totalAmount(new BigDecimal("1400.00")).claimDate(LocalDate.of(2026, 4, 12)).build();
         when(claimRepo.findById(202L)).thenReturn(Optional.of(claim));
         when(claimRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
