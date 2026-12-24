@@ -1,5 +1,6 @@
 package com.manacommunity.api.health.service;
 
+import com.manacommunity.api.emergency.service.MedicalRequestAlert;
 import com.manacommunity.api.health.dto.HealthDtos.*;
 import com.manacommunity.api.health.entity.*;
 import com.manacommunity.api.health.enums.HealthEnums.*;
@@ -36,6 +37,7 @@ public class HealthDomainService {
     private final HealthAmbulanceBookingRepository ambulanceBookingRepository;
     private final HealthEmergencyCallbackRepository emergencyCallbackRepository;
     private final HealthIpdAdmissionRepository ipdAdmissionRepository;
+    private final MedicalRequestAlert staffAlert;
 
     /** Optional so the many hand-built test instances keep working. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -66,7 +68,8 @@ public class HealthDomainService {
             HealthMedicineOrderRepository medicineOrderRepository,
             HealthAmbulanceBookingRepository ambulanceBookingRepository,
             HealthEmergencyCallbackRepository emergencyCallbackRepository,
-            HealthIpdAdmissionRepository ipdAdmissionRepository) {
+            HealthIpdAdmissionRepository ipdAdmissionRepository,
+            MedicalRequestAlert staffAlert) {
         this.providerRepository = providerRepository;
         this.doctorRepository = doctorRepository;
         this.specialtyRepository = specialtyRepository;
@@ -86,6 +89,7 @@ public class HealthDomainService {
         this.ambulanceBookingRepository = ambulanceBookingRepository;
         this.emergencyCallbackRepository = emergencyCallbackRepository;
         this.ipdAdmissionRepository = ipdAdmissionRepository;
+        this.staffAlert = staffAlert;
     }
 
     @Transactional(readOnly = true)
@@ -491,13 +495,20 @@ public class HealthDomainService {
     public AmbulanceBookingDto bookAmbulance(Long tenantId, Long residentUserId, AmbulanceBookingRequest req) {
         HealthAmbulanceBooking booking = HealthAmbulanceBooking.builder()
                 .tenantId(tenantId).residentUserId(residentUserId)
-                .patientId(req.getPatientId()).patientName(req.getPatientName())
+                .patientId(req.getPatientId()).patientName(MedicalRequestAlert.cut(req.getPatientName(), 120))
                 .vehicleType(req.getVehicleType() != null ? req.getVehicleType() : AmbulanceVehicleType.BASIC)
-                .pickupAddress(req.getPickupAddress()).destinationAddress(req.getDestinationAddress())
-                .emergencyNote(req.getEmergencyNote()).contactPhone(req.getContactPhone())
+                .pickupAddress(MedicalRequestAlert.cut(req.getPickupAddress(), 500))
+                .destinationAddress(MedicalRequestAlert.cut(req.getDestinationAddress(), 500))
+                .emergencyNote(MedicalRequestAlert.cut(req.getEmergencyNote(), 1000))
+                .contactPhone(MedicalRequestAlert.cut(req.getContactPhone(), 20))
                 .status(AmbulanceStatus.REQUESTED)
                 .build();
-        return mapToAmbulanceDto(ambulanceBookingRepository.save(booking));
+        booking = ambulanceBookingRepository.save(booking);
+        staffAlert.raise(residentUserId, "health-ambulance:" + booking.getBookingUuid(), booking.getPickupAddress(),
+                "AMBULANCE REQUESTED. None has been called yet: phone 108."
+                        + part("Patient", req.getPatientName()) + part("Phone", req.getContactPhone())
+                        + part("Going to", req.getDestinationAddress()) + part("Details", req.getEmergencyNote()));
+        return mapToAmbulanceDto(booking);
     }
 
     @Transactional(readOnly = true)
@@ -522,10 +533,20 @@ public class HealthDomainService {
                                                           EmergencyCallbackRequest req) {
         HealthEmergencyCallback callback = HealthEmergencyCallback.builder()
                 .tenantId(tenantId).residentUserId(residentUserId)
-                .callerName(req.getCallerName()).callerPhone(req.getCallerPhone())
-                .emergencyDescription(req.getEmergencyDescription()).address(req.getAddress())
+                .callerName(MedicalRequestAlert.cut(req.getCallerName(), 120))
+                .callerPhone(MedicalRequestAlert.cut(req.getCallerPhone(), 20))
+                .emergencyDescription(MedicalRequestAlert.cut(req.getEmergencyDescription(), 1000))
+                .address(MedicalRequestAlert.cut(req.getAddress(), 500))
                 .status(EmergencyCallbackStatus.REQUESTED).build();
-        return mapToCallbackDto(emergencyCallbackRepository.save(callback));
+        callback = emergencyCallbackRepository.save(callback);
+        staffAlert.raise(residentUserId, "callback:" + callback.getCallbackUuid(), callback.getAddress(),
+                "CALL BACK NOW." + part("Name", req.getCallerName()) + part("Phone", req.getCallerPhone())
+                        + part("Details", req.getEmergencyDescription()));
+        return mapToCallbackDto(callback);
+    }
+
+    private static String part(String label, String value) {
+        return value == null || value.isBlank() ? "" : " " + label + ": " + value.trim() + ".";
     }
 
     @Transactional(readOnly = true)

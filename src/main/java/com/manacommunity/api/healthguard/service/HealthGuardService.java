@@ -1,5 +1,6 @@
 package com.manacommunity.api.healthguard.service;
 
+import com.manacommunity.api.emergency.service.MedicalRequestAlert;
 import com.manacommunity.api.healthguard.dto.*;
 import com.manacommunity.api.healthguard.entity.*;
 import com.manacommunity.api.healthguard.enums.HealthGuardEnums.*;
@@ -7,6 +8,7 @@ import com.manacommunity.api.healthguard.repository.*;
 import com.manacommunity.api.service.ExpoPushService;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +32,7 @@ public class HealthGuardService {
     private final WearableHealthEventRepository wearableEventRepository;
     private final AppUserRepository appUserRepository;
     private final ExpoPushService expoPushService;
+    private final MedicalRequestAlert staffAlert;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsMessagePublisher sqsMessagePublisher;
@@ -53,7 +56,8 @@ public class HealthGuardService {
             WearableDeviceRepository wearableDeviceRepository,
             WearableHealthEventRepository wearableEventRepository,
             AppUserRepository appUserRepository,
-            ExpoPushService expoPushService) {
+            ExpoPushService expoPushService,
+            MedicalRequestAlert staffAlert) {
         this.profileRepository = profileRepository;
         this.contactRepository = contactRepository;
         this.incidentRepository = incidentRepository;
@@ -64,6 +68,7 @@ public class HealthGuardService {
         this.wearableEventRepository = wearableEventRepository;
         this.appUserRepository = appUserRepository;
         this.expoPushService = expoPushService;
+        this.staffAlert = staffAlert;
     }
 
     // ── Health Profile ──
@@ -320,9 +325,16 @@ public class HealthGuardService {
         ).stream().map(this::toIncidentDto).collect(Collectors.toList());
     }
 
+    /** The society's latest ambulance requests, newest first, for the staff dispatch page. */
+    @Transactional(readOnly = true)
+    public List<AmbulanceBookingDto> getSocietyAmbulanceBookings(Long communityId) {
+        return ambulanceRepository.findForSociety(communityId, PageRequest.of(0, 100))
+                .stream().map(this::toAmbulanceDto).collect(Collectors.toList());
+    }
+
     @Transactional
-    public AmbulanceBookingDto updateAmbulanceStatus(Long bookingId, AmbulanceBookingStatus status) {
-        AmbulanceBooking booking = ambulanceRepository.findById(bookingId)
+    public AmbulanceBookingDto updateAmbulanceStatus(Long communityId, Long staffUserId, Long bookingId, AmbulanceBookingStatus status) {
+        AmbulanceBooking booking = ambulanceRepository.findInSociety(bookingId, communityId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found"));
         booking.setStatus(status);
         switch (status) {
@@ -332,7 +344,11 @@ public class HealthGuardService {
             case COMPLETED -> { /* completedAt not tracked in entity yet, skip */ }
             default -> {}
         }
-        return toAmbulanceDto(ambulanceRepository.save(booking));
+        booking = ambulanceRepository.save(booking);
+        if (status == AmbulanceBookingStatus.COMPLETED || status == AmbulanceBookingStatus.CANCELLED) {
+            staffAlert.close(staffUserId, alertReference(booking), "Ambulance request " + status.name().toLowerCase());
+        }
+        return toAmbulanceDto(booking);
     }
 
     // ── Community Responders ──
@@ -386,12 +402,14 @@ public class HealthGuardService {
                 .incidentId(request.getIncidentId())
                 .pickupAddress(request.getPickupAddress())
                 .destinationAddress(request.getDestinationAddress())
-                .patientName(request.getPatientName())
-                .patientPhone(request.getPatientPhone())
+                .patientName(MedicalRequestAlert.cut(request.getPatientName(), 200))
+                .patientPhone(MedicalRequestAlert.cut(request.getPatientPhone(), 20))
                 .emergencyDescription(request.getEmergencyDescription())
                 .status(AmbulanceBookingStatus.REQUESTED)
                 .build();
-        return toAmbulanceDto(ambulanceRepository.save(booking));
+        booking = ambulanceRepository.save(booking);
+        staffAlert.raise(userId, alertReference(booking), booking.getPickupAddress(), ambulanceMessage(request));
+        return toAmbulanceDto(booking);
     }
 
     public AmbulanceBookingDto getActiveAmbulanceBooking(Long userId) {
@@ -411,8 +429,25 @@ public class HealthGuardService {
         AmbulanceBooking booking = ambulanceRepository.findByIdAndUserId(bookingId, userId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found"));
         booking.setStatus(AmbulanceBookingStatus.CANCELLED);
-        return toAmbulanceDto(ambulanceRepository.save(booking));
+        booking = ambulanceRepository.save(booking);
+        staffAlert.close(userId, alertReference(booking), "Ambulance request cancelled by the resident");
+        return toAmbulanceDto(booking);
     }
+
+    private static String alertReference(AmbulanceBooking booking) {
+        return "ambulance:" + booking.getBookingUuid();
+    }
+
+    private static String ambulanceMessage(BookAmbulanceRequest b) {
+        StringBuilder text = new StringBuilder("AMBULANCE REQUESTED. None has been called yet: phone 108.");
+        if (hasText(b.getPatientName())) text.append(" Patient: ").append(b.getPatientName()).append('.');
+        if (hasText(b.getPatientPhone())) text.append(" Phone: ").append(b.getPatientPhone()).append('.');
+        if (hasText(b.getDestinationAddress())) text.append(" Going to: ").append(b.getDestinationAddress()).append('.');
+        if (hasText(b.getEmergencyDescription())) text.append(' ').append(b.getEmergencyDescription());
+        return text.toString();
+    }
+
+    private static boolean hasText(String s) { return s != null && !s.isBlank(); }
 
     /**
      * Wires paid health consultations and bookings to UnifiedPaymentOrderService.

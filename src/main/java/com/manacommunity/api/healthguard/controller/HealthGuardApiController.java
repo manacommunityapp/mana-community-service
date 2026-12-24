@@ -4,6 +4,7 @@ import com.manacommunity.api.healthguard.dto.*;
 import com.manacommunity.api.healthguard.enums.HealthGuardEnums.AmbulanceBookingStatus;
 import com.manacommunity.api.healthguard.enums.HealthGuardEnums.ResponderAvailability;
 import com.manacommunity.api.healthguard.service.HealthGuardService;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -232,12 +233,22 @@ public class HealthGuardApiController {
         return ResponseEntity.ok(healthGuardService.getActiveIncidentsAdmin());
     }
 
+    @GetMapping("/ambulance/all")
+    @PreAuthorize("hasAnyRole('ADMIN', 'COMMUNITY_ADMIN', 'SUPER_ADMIN')")
+    public ResponseEntity<List<AmbulanceBookingDto>> getSocietyAmbulanceBookings(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(healthGuardService.getSocietyAmbulanceBookings(
+                ErpTenantGuard.resolveScopedCommunityId(principal, null)));
+    }
+
     @PutMapping("/admin/ambulance/{id}/status")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'COMMUNITY_ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<AmbulanceBookingDto> updateAmbulanceStatus(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestBody Map<String, String> body) {
         AmbulanceBookingStatus status = AmbulanceBookingStatus.valueOf(body.get("status"));
-        return ResponseEntity.ok(healthGuardService.updateAmbulanceStatus(id, status));
+        return ResponseEntity.ok(healthGuardService.updateAmbulanceStatus(
+                ErpTenantGuard.resolveScopedCommunityId(principal, null), principal.getId(), id, status));
     }
 }
