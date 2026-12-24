@@ -32,8 +32,8 @@ public class MoveSlotThrottlingService {
                 .orElseThrow(() -> new IllegalArgumentException("MoveSlot not found: " + slotId));
     }
 
-    public SlotAvailability checkAvailability(String tower, LocalDate date, SlotType type) {
-        List<MoveSlot> existing = slotRepository.findActiveSlotsByTowerAndDate(tower, date, type);
+    public SlotAvailability checkAvailability(Long communityId, String tower, LocalDate date, SlotType type) {
+        List<MoveSlot> existing = slotRepository.findActiveSlotsByTowerAndDate(communityId, tower, date, type);
         int slotsUsed = existing.size();
         boolean available = slotsUsed < MAX_MOVES_PER_TOWER_PER_DAY;
 
@@ -52,7 +52,7 @@ public class MoveSlotThrottlingService {
             }
         }
 
-        List<String> elevators = getAvailableElevators(tower, date);
+        List<String> elevators = getAvailableElevators(communityId, tower, date);
 
         return new SlotAvailability(tower, date, type, slotsUsed, MAX_MOVES_PER_TOWER_PER_DAY,
                 available, availableWindows, elevators);
@@ -64,7 +64,7 @@ public class MoveSlotThrottlingService {
                               String vehicleNumber, String vehicleType, String driverName, String driverPhone) {
 
         // Validate throttle constraint
-        List<MoveSlot> existing = slotRepository.findActiveSlotsByTowerAndDate(tower, date, type);
+        List<MoveSlot> existing = slotRepository.findActiveSlotsByTowerAndDate(communityId, tower, date, type);
         if (existing.size() >= MAX_MOVES_PER_TOWER_PER_DAY) {
             throw new RuntimeException("Tower " + tower + " already has " + MAX_MOVES_PER_TOWER_PER_DAY +
                     " " + type + " slots on " + date + ". Try another date.");
@@ -76,7 +76,7 @@ public class MoveSlotThrottlingService {
         }
 
         // Check elevator availability
-        String elevatorId = assignElevator(tower, date, startTime);
+        String elevatorId = assignElevator(communityId, tower, date, startTime);
 
         MoveSlot slot = MoveSlot.builder()
                 .communityId(communityId)
@@ -162,10 +162,10 @@ public class MoveSlotThrottlingService {
         return new SlotScheduleSummary(date, slots.size(), towerCapacities, elevatorUtil, slots);
     }
 
-    private String assignElevator(String tower, LocalDate date, LocalTime startTime) {
+    private String assignElevator(Long communityId, String tower, LocalDate date, LocalTime startTime) {
         List<String> elevators = List.of(tower + "-SVC-1", tower + "-SVC-2");
         for (String elevator : elevators) {
-            List<MoveSlot> bookings = slotRepository.findElevatorBookings(elevator, date);
+            List<MoveSlot> bookings = slotRepository.findElevatorBookings(communityId, elevator, date);
             boolean conflict = bookings.stream().anyMatch(s ->
                     startTime.isBefore(s.getEndTime()) && startTime.plusHours(SLOT_DURATION_HOURS).isAfter(s.getStartTime()));
             if (!conflict) return elevator;
@@ -173,10 +173,10 @@ public class MoveSlotThrottlingService {
         throw new IllegalStateException("All freight elevators for " + tower + " are booked during " + startTime);
     }
 
-    private List<String> getAvailableElevators(String tower, LocalDate date) {
+    private List<String> getAvailableElevators(Long communityId, String tower, LocalDate date) {
         List<String> elevators = List.of(tower + "-SVC-1", tower + "-SVC-2");
         return elevators.stream()
-                .filter(e -> slotRepository.findElevatorBookings(e, date).size() < 3)
+                .filter(e -> slotRepository.findElevatorBookings(communityId, e, date).size() < 3)
                 .toList();
     }
 

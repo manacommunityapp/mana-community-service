@@ -46,6 +46,7 @@ public class MoveRequest {
     @Column(name = "contact_number")
     private String contactNumber;
 
+    @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private MoveStatus status = MoveStatus.REQUESTED;
@@ -65,9 +66,11 @@ public class MoveRequest {
     @Column(name = "noc_issued_at")
     private Instant nocIssuedAt;
 
+    @Builder.Default
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
+    @Builder.Default
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 }
