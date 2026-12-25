@@ -1,5 +1,8 @@
 package com.manacommunity.api.parking.service;
 
+import com.manacommunity.api.exception.InvalidInputException;
+import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
+import com.manacommunity.api.notification.resident.ResidentNotifier;
 import com.manacommunity.api.parking.entity.ParkingBay;
 import com.manacommunity.api.parking.entity.ParkingBooking;
 import com.manacommunity.api.parking.entity.VehicleSticker;
@@ -9,11 +12,7 @@ import com.manacommunity.api.parking.repository.VehicleStickerRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.security.MessageDigest;
-import java.time.Instant;
-import java.util.HexFormat;
 import java.util.List;
 
 @Service
@@ -24,29 +23,28 @@ public class WrongParkingService {
     private final ParkingBayRepository bayRepository;
     private final ParkingBookingRepository bookingRepository;
     private final VehicleStickerRepository stickerRepository;
+    private final ResidentNotifier notifier;
 
-    @Transactional
+    /**
+     * Marks the visitor's booking, if the vehicle has one, and tells the registered owner, if there is one.
+     * The answer claims only what was done, and never says whose vehicle it is.
+     *
+     * <p>Not one transaction: a notice that cannot be stored must not undo the report.</p>
+     */
     public ViolationResult reportViolation(Long communityId, String vehicleNumber,
                                             String violationType, Long scannedBayId,
                                             Long reportedByGuardId) {
+        if (vehicleNumber == null || vehicleNumber.isBlank()) {
+            throw new InvalidInputException("Enter the vehicle number.");
+        }
+        if (violationType == null || violationType.isBlank()) {
+            throw new InvalidInputException("Choose what is wrong with the parking.");
+        }
         VehicleSticker sticker = stickerRepository.findByVehicle(communityId, vehicleNumber).orElse(null);
-
         ParkingBooking booking = bookingRepository.findActiveByVehicle(communityId, vehicleNumber).orElse(null);
 
-        String ownerFlat = sticker != null ? sticker.getFlatNumber() : "UNKNOWN";
-        String assignedBayInfo = "NONE";
-
-        if (sticker != null && sticker.getAssignedBayId() != null) {
-            ParkingBay assignedBay = bayRepository.findById(sticker.getAssignedBayId()).orElse(null);
-            if (assignedBay != null) {
-                assignedBayInfo = assignedBay.getBasement() + "-" + assignedBay.getBayNumber();
-            }
-        }
-
-        boolean isWrongSlot = false;
-        if ("WRONG_SLOT".equals(violationType) && sticker != null && scannedBayId != null) {
-            isWrongSlot = !scannedBayId.equals(sticker.getAssignedBayId());
-        }
+        boolean isWrongSlot = "WRONG_SLOT".equals(violationType) && sticker != null && scannedBayId != null
+                && !scannedBayId.equals(sticker.getAssignedBayId());
 
         if (booking != null) {
             booking.setWrongParkDetected(true);
@@ -57,24 +55,39 @@ public class WrongParkingService {
             booking.setStatus("VIOLATION");
             bookingRepository.save(booking);
         }
+        boolean ownerNotified = sticker != null && notifier.notify(new ResidentNoticeRequested(
+                sticker.getOwnerUserId(), communityId, "Please move your vehicle",
+                "Your vehicle " + vehicleNumber + " was reported: " + describe(violationType) + ".", null));
 
-        // Privacy-preserving: generate notification token instead of exposing phone
-        String notificationToken = generateNotificationToken(communityId, vehicleNumber);
+        log.warn("Parking violation {} reported by {} for vehicle {} at bay {}: recorded={}, ownerNotified={}",
+                violationType, reportedByGuardId, vehicleNumber, scannedBayId, booking != null, ownerNotified);
 
-        log.warn("Parking violation: {} vehicle {} at bay {} (type: {}, owner flat: {})",
-                violationType, vehicleNumber, scannedBayId, violationType, ownerFlat);
+        return new ViolationResult(booking != null, ownerNotified, vehicleNumber, violationType, isWrongSlot,
+                outcome(booking != null, sticker != null, ownerNotified));
+    }
 
-        return new ViolationResult(
-                true,
-                vehicleNumber,
-                ownerFlat,
-                assignedBayInfo,
-                violationType,
-                isWrongSlot,
-                notificationToken,
-                "Violation recorded. Owner notified via push/IVR (privacy-preserved).",
-                generateNotificationActions(violationType, ownerFlat)
-        );
+    private static String outcome(boolean recorded, boolean registered, boolean ownerNotified) {
+        if (recorded) {
+            return "The report is recorded on the visitor's booking. " + (ownerNotified
+                    ? "The owner has been notified in the app." : "Nobody has been notified.");
+        }
+        if (!registered) {
+            return "This vehicle is not registered here and has no visitor booking, "
+                    + "so the report is not recorded and nobody has been notified.";
+        }
+        return ownerNotified
+                ? "The owner has been notified in the app. The report is not recorded: only a visitor's booking can hold one."
+                : "The owner could not be notified, and the report is not recorded.";
+    }
+
+    private static String describe(String violationType) {
+        return switch (violationType) {
+            case "FIRE_LANE" -> "it is blocking a fire lane";
+            case "WRONG_SLOT" -> "it is in somebody else's bay";
+            case "DOUBLE_PARK" -> "it is double-parked";
+            case "OVERSTAY" -> "it has stayed longer than allowed";
+            default -> "it is parked where it should not be";
+        };
     }
 
     public ViolationCheckResult checkVehicle(Long communityId, String vehicleNumber) {
@@ -103,48 +116,18 @@ public class WrongParkingService {
     }
 
     public List<ParkingBooking> getActiveViolations(Long communityId) {
-        return bookingRepository.findByCommunityIdAndWrongParkDetectedTrue(communityId);
+        return bookingRepository.findByCommunityIdAndWrongParkDetectedTrueAndCheckOutTimeIsNull(communityId);
     }
 
-    private String generateNotificationToken(Long communityId, String vehicleNumber) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            String input = communityId + ":" + vehicleNumber + ":" + Instant.now().getEpochSecond() / 300;
-            byte[] hash = md.digest(input.getBytes());
-            return "NTK-" + HexFormat.of().formatHex(hash).substring(0, 16).toUpperCase();
-        } catch (Exception e) {
-            return "NTK-" + System.currentTimeMillis();
-        }
-    }
-
-    private List<NotificationAction> generateNotificationActions(String violationType, String ownerFlat) {
-        return switch (violationType) {
-            case "FIRE_LANE" -> List.of(
-                    new NotificationAction("IVR_CALL", "Automated IVR call to flat " + ownerFlat + " (phone hidden)", "IMMEDIATE"),
-                    new NotificationAction("PUSH", "Push notification to flat " + ownerFlat + " residents", "IMMEDIATE"),
-                    new NotificationAction("ESCALATE", "Auto-escalate to security manager if not moved in 15min", "15_MINUTES")
-            );
-            case "WRONG_SLOT" -> List.of(
-                    new NotificationAction("PUSH", "Push notification to vehicle owner", "IMMEDIATE"),
-                    new NotificationAction("SMS", "SMS via gateway (number anonymized)", "5_MINUTES")
-            );
-            case "DOUBLE_PARK" -> List.of(
-                    new NotificationAction("IVR_CALL", "Automated IVR call to owner", "IMMEDIATE"),
-                    new NotificationAction("PUSH", "Push notification with photo evidence", "IMMEDIATE")
-            );
-            default -> List.of(
-                    new NotificationAction("PUSH", "Push notification to vehicle owner", "IMMEDIATE")
-            );
-        };
-    }
-
-    public record ViolationResult(boolean recorded, String vehicleNumber, String ownerFlat,
-                                    String assignedBay, String violationType, boolean isWrongSlot,
-                                    String notificationToken, String message,
-                                    List<NotificationAction> notificationActions) {}
+    public record ViolationResult(boolean recorded, boolean ownerNotified, String vehicleNumber,
+                                    String violationType, boolean isWrongSlot, String message) {}
 
     public record ViolationCheckResult(boolean registered, boolean inCorrectSpot, String vehicleNumber,
-                                         String flatNumber, String assignedBay, String message) {}
+                                         String flatNumber, String assignedBay, String message) {
 
-    public record NotificationAction(String channel, String description, String timing) {}
+        /** For people who may know whether a vehicle belongs here, but not whose it is. */
+        public ViolationCheckResult withoutOwner() {
+            return new ViolationCheckResult(registered, inCorrectSpot, vehicleNumber, null, null, message);
+        }
+    }
 }

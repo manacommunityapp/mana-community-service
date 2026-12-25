@@ -134,8 +134,11 @@ public class ParkingEvController {
 
     @GetMapping("/violation/check")
     public ResponseEntity<WrongParkingService.ViolationCheckResult> checkVehicle(
-            @RequestParam(required = false) Long communityId, @RequestParam String vehicleNumber) {
-        return ResponseEntity.ok(violationService.checkVehicle(AccessRules.callersSociety(communityId), vehicleNumber));
+            @RequestParam(required = false) Long communityId, @RequestParam String vehicleNumber,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        WrongParkingService.ViolationCheckResult result =
+                violationService.checkVehicle(AccessRules.callersSociety(communityId), vehicleNumber);
+        return ResponseEntity.ok(AccessRules.isGateOrOffice(principal.getUser()) ? result : result.withoutOwner());
     }
 
     @GetMapping("/violations")

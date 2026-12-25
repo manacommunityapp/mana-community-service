@@ -1,6 +1,10 @@
 package com.manacommunity.api.slice.controller;
 
 import com.manacommunity.api.security.AuditService;
+import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
+import com.manacommunity.api.notification.resident.ResidentNotifier;
+import com.manacommunity.api.parking.entity.ParkingBooking;
+import com.manacommunity.api.parking.entity.VehicleSticker;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.parking.controller.ParkingEvController;
 import com.manacommunity.api.parking.entity.EvCharger;
@@ -75,6 +79,7 @@ class ParkingEvAccessControllerTest extends BaseWebMvcTest {
     @MockitoBean EvChargerRepository chargers;
     @MockitoBean EvChargingSessionRepository sessions;
     @MockitoBean VehicleStickerRepository stickers;
+    @MockitoBean ResidentNotifier notifier;
 
     private final AppUser resident = user(11, "MEMBER", OWN, "A-1");
     private final AppUser guard = user(12, "GUARD", OWN, null);
@@ -120,6 +125,73 @@ class ParkingEvAccessControllerTest extends BaseWebMvcTest {
         }
         verify(bays).findAvailableVisitorBays(eq(OWN), anyString());
         verify(stickers).findByVehicle(OWN, "X");
+    }
+
+    @Test
+    void aReportOnAVisitorsVehicleIsRecordedAndSaysNobodyWasTold() throws Exception {
+        ParkingBooking booking = new ParkingBooking();
+        booking.setVehicleNumber("X");
+        when(bookings.findActiveByVehicle(OWN, "X")).thenReturn(Optional.of(booking));
+        report().andExpect(jsonPath("$.recorded").value(true)).andExpect(jsonPath("$.ownerNotified").value(false))
+                .andExpect(jsonPath("$.message").value("The report is recorded on the visitor's booking. Nobody has been notified."));
+        verify(bookings).save(booking);
+        assertThat(booking.getWrongParkDetected()).isTrue();
+        verify(notifier, never()).notify(any());
+    }
+
+    @Test
+    void aReportOnAResidentsVehicleNotifiesTheOwnerWithoutNamingThem() throws Exception {
+        when(stickers.findByVehicle(OWN, "X")).thenReturn(Optional.of(sticker()));
+        when(notifier.notify(any())).thenReturn(true);
+        report().andExpect(jsonPath("$.recorded").value(false)).andExpect(jsonPath("$.ownerNotified").value(true))
+                .andExpect(jsonPath("$.message").value("The owner has been notified in the app. The report is not recorded: only a visitor's booking can hold one."))
+                .andExpect(jsonPath("$.ownerFlat").doesNotExist()).andExpect(jsonPath("$.assignedBay").doesNotExist());
+        ArgumentCaptor<ResidentNoticeRequested> notice = ArgumentCaptor.forClass(ResidentNoticeRequested.class);
+        verify(notifier).notify(notice.capture());
+        assertThat(notice.getValue().userId()).isEqualTo(77L);
+        assertThat(notice.getValue().communityId()).isEqualTo(OWN);
+        assertThat(notice.getValue().body()).contains("X", "fire lane");
+    }
+
+    @Test
+    void aNoticeThatCouldNotBeSentIsNotClaimed() throws Exception {
+        when(stickers.findByVehicle(OWN, "X")).thenReturn(Optional.of(sticker()));
+        report().andExpect(jsonPath("$.recorded").value(false)).andExpect(jsonPath("$.ownerNotified").value(false))
+                .andExpect(jsonPath("$.message").value("The owner could not be notified, and the report is not recorded."));
+    }
+
+    @Test
+    void aReportOnAnUnknownVehicleClaimsNothing() throws Exception {
+        report().andExpect(jsonPath("$.recorded").value(false)).andExpect(jsonPath("$.ownerNotified").value(false))
+                .andExpect(jsonPath("$.message").value("This vehicle is not registered here and has no visitor booking, so the report is not recorded and nobody has been notified."));
+        verify(bookings, never()).save(any());
+        verify(notifier, never()).notify(any());
+        call(POST, EV + "/violation/report", guard, "{\"vehicleNumber\":\" \",\"violationType\":\"FIRE_LANE\"}", 400);
+        call(POST, EV + "/violation/report", guard, "{\"vehicleNumber\":\"X\"}", 400);
+    }
+
+    @Test
+    void onlyTheGateAndTheOfficeSeeWhichFlatAVehicleBelongsTo() throws Exception {
+        when(stickers.findByVehicle(OWN, "X")).thenReturn(Optional.of(sticker()));
+        String check = EV + "/violation/check?vehicleNumber=X";
+        call(GET, check, resident, null, 200).andExpect(jsonPath("$.registered").value(true))
+                .andExpect(jsonPath("$.flatNumber").isEmpty()).andExpect(jsonPath("$.assignedBay").isEmpty());
+        call(GET, check, guard, null, 200).andExpect(jsonPath("$.flatNumber").value("C-9"));
+        call(GET, check, manager, null, 200).andExpect(jsonPath("$.flatNumber").value("C-9"));
+    }
+
+    private ResultActions report() throws Exception {
+        return call(POST, EV + "/violation/report", guard, "{\"vehicleNumber\":\"X\",\"violationType\":\"FIRE_LANE\"}", 200)
+                .andExpect(jsonPath("$.notificationToken").doesNotExist())
+                .andExpect(jsonPath("$.notificationActions").doesNotExist());
+    }
+
+    private static VehicleSticker sticker() {
+        VehicleSticker sticker = new VehicleSticker();
+        sticker.setVehicleNumber("X");
+        sticker.setFlatNumber("C-9");
+        sticker.setOwnerUserId(77L);
+        return sticker;
     }
 
     @Test

@@ -14,10 +14,16 @@ public interface ParkingBookingRepository extends JpaRepository<ParkingBooking, 
 
     List<ParkingBooking> findByCommunityIdAndStatus(Long communityId, String status);
 
-    @Query("SELECT b FROM ParkingBooking b WHERE b.communityId = :communityId AND b.vehicleNumber = :vehicleNumber AND b.status = 'ACTIVE'")
-    Optional<ParkingBooking> findActiveByVehicle(@Param("communityId") Long communityId, @Param("vehicleNumber") String vehicleNumber);
+    /** The booking of a vehicle that is still here, also after a violation was reported on it. */
+    default Optional<ParkingBooking> findActiveByVehicle(Long communityId, String vehicleNumber) {
+        return findFirstByCommunityIdAndVehicleNumberAndStatusInAndCheckOutTimeIsNullOrderByIdDesc(
+                communityId, vehicleNumber, List.of("ACTIVE", "VIOLATION"));
+    }
 
-    List<ParkingBooking> findByCommunityIdAndWrongParkDetectedTrue(Long communityId);
+    Optional<ParkingBooking> findFirstByCommunityIdAndVehicleNumberAndStatusInAndCheckOutTimeIsNullOrderByIdDesc(
+            Long communityId, String vehicleNumber, List<String> statuses);
+
+    List<ParkingBooking> findByCommunityIdAndWrongParkDetectedTrueAndCheckOutTimeIsNull(Long communityId);
 
     @Query("SELECT COUNT(b) FROM ParkingBooking b WHERE b.communityId = :communityId AND b.status = 'ACTIVE'")
     long countActiveBookings(@Param("communityId") Long communityId);
