@@ -38,7 +38,9 @@ public class StatutoryAccountingController {
         return ResponseEntity.ok(taxRuleService.listRuleVersions(ruleFamily, fyCode));
     }
 
+    /** Tax rules apply to every community, so only the platform team may publish them. */
     @PostMapping("/tax-rules")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<TaxRuleVersionDto> publishTaxRule(@RequestBody PublishTaxRuleRequest request) {
         return ResponseEntity.ok(taxRuleService.publishRuleVersion(request));
     }
