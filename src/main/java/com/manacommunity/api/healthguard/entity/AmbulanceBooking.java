@@ -28,10 +28,15 @@ public class AmbulanceBooking {
     @Builder.Default
     private AmbulanceBookingStatus status = AmbulanceBookingStatus.REQUESTED;
 
+    @Column(columnDefinition = "TEXT")
     private String pickupAddress;
+    @Column(columnDefinition = "TEXT")
     private String destinationAddress;
+    @Column(length = 200)
     private String patientName;
+    @Column(length = 20)
     private String patientPhone;
+    @Column(columnDefinition = "TEXT")
     private String emergencyDescription;
 
     private String vehicleNumber;
@@ -46,6 +51,7 @@ public class AmbulanceBooking {
     private LocalDateTime dispatchedAt;
     private LocalDateTime arrivedAt;
     private LocalDateTime completedAt;
+    @Column(columnDefinition = "TEXT")
     private String notes;
 
     @PrePersist

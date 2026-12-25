@@ -51,9 +51,9 @@ class SosAlertNotifierTest {
     void alertsRespondersOnce() {
         AppUser guard = user(7L);
         AppUser caller = user(42L);
-        when(userRepository.findByCommunityIdAndUserRoleName(eq(5L), anyString())).thenReturn(List.of());
-        when(userRepository.findByCommunityIdAndUserRoleName(5L, "GUARD")).thenReturn(List.of(guard, caller));
-        when(userRepository.findByCommunityIdAndUserRoleName(5L, "SECURITY")).thenReturn(List.of(guard));
+        when(userRepository.findActiveStaffToAlert(eq(5L), anyString())).thenReturn(List.of());
+        when(userRepository.findActiveStaffToAlert(5L, "GUARD")).thenReturn(List.of(guard, caller));
+        when(userRepository.findActiveStaffToAlert(5L, "SECURITY")).thenReturn(List.of(guard));
         when(membershipRepository.findByUserIdWithFlatAndCommunity(42L)).thenReturn(List.of());
         when(contactRepository.findByUserIdAndNotifyOnSosTrueAndIsActiveTrueOrderByPriorityAsc(42L))
                 .thenReturn(List.of());
@@ -69,7 +69,7 @@ class SosAlertNotifierTest {
     void textsOutsideEmergencyContact() {
         EmergencyContact contact = mock(EmergencyContact.class);
         when(contact.getPhone()).thenReturn("9000000009");
-        when(userRepository.findByCommunityIdAndUserRoleName(eq(5L), anyString())).thenReturn(List.of());
+        when(userRepository.findActiveStaffToAlert(eq(5L), anyString())).thenReturn(List.of());
         when(membershipRepository.findByUserIdWithFlatAndCommunity(42L)).thenReturn(List.of());
         when(contactRepository.findByUserIdAndNotifyOnSosTrueAndIsActiveTrueOrderByPriorityAsc(42L))
                 .thenReturn(List.of(contact));

@@ -254,385 +254,11 @@ public class HealthDirectoryApiController {
         ));
     }
 
-    // ── Auto-Refill Subscriptions ─────────────────────────────────────────────
-
-    @GetMapping("/pharmacy/subscriptions/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<PharmacyRefillSubscriptionDto>> getMyRefillSubscriptions(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMyRefillSubscriptions(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @PostMapping("/pharmacy/subscriptions")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<PharmacyRefillSubscriptionDto> createRefillSubscription(
-            @RequestBody CreateRefillSubscriptionRequest request,
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.createRefillSubscription(resolveTenantId(principal, tenantId, false), userId, request));
-    }
-
-    @PatchMapping("/pharmacy/subscriptions/{id}/toggle")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<PharmacyRefillSubscriptionDto> toggleRefillSubscription(
-            @PathVariable Long id,
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.toggleRefillSubscription(resolveTenantId(principal, tenantId, false), userId, id));
-    }
-
-    // ── Appointment Reminders ─────────────────────────────────────────────────
-
-    @PostMapping("/appointments/{uuid}/reminder")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<AppointmentReminderDto> setAppointmentReminder(
-            @PathVariable UUID uuid,
-            @RequestBody SetAppointmentReminderRequest request,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.setAppointmentReminder(userId, uuid, request));
-    }
-
-    @DeleteMapping("/appointments/{uuid}/reminder")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Void> clearAppointmentReminder(
-            @PathVariable UUID uuid,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        Long userId = requireUserId(principal);
-        healthDomainService.clearAppointmentReminder(userId, uuid);
-        return ResponseEntity.noContent().build();
-    }
-
-    // ── IPD Bed Availability ──────────────────────────────────────────────────
-
-    @GetMapping("/ipd/bed-availability")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<BedAvailabilityDto> getBedAvailability(
-            @RequestParam String hospital) {
-        return ResponseEntity.ok(healthDomainService.getBedAvailability(hospital));
-    }
-
-    // ── Surgery Care ──────────────────────────────────────────────────────────
-
-    @PostMapping("/surgery/request")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<SurgeryRequestDto> createSurgeryRequest(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody CreateSurgeryRequestRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.createSurgeryRequest(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/surgery/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<SurgeryRequestDto>> getMySurgeryRequests(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMySurgeryRequests(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    // ── Dental ────────────────────────────────────────────────────────────────
-
-    @GetMapping("/dental/findings/{patientUuid}")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<DentalFindingDto>> getDentalFindings(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @PathVariable UUID patientUuid,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        Long resolvedTenant = resolveTenantId(principal, tenantId, false);
-        return ResponseEntity.ok(healthDomainService.getDentalFindings(resolvedTenant, userId, isAdmin(principal), patientUuid));
-    }
-
-    @PostMapping("/dental/packages/book")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<DentalPackageBookingDto> bookDentalPackage(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody Map<String, String> body) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.bookDentalPackage(resolveTenantId(principal, tenantId, false), userId, body));
-    }
-
-    // ── ABHA Health ID ────────────────────────────────────────────────────────
-
-    @GetMapping("/abha/profile")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<AbhaProfileDto> getAbhaProfile(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getAbhaProfile(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @PostMapping("/abha/link")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<AbhaProfileDto> linkAbhaId(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody Map<String, String> body) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.linkAbhaId(resolveTenantId(principal, tenantId, false), userId, body.get("abhaNumber")));
-    }
-
-    @GetMapping("/abha/consent-requests")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<AbhaConsentRequestDto>> getAbhaConsentRequests(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getAbhaConsentRequests(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @PatchMapping("/abha/consent-requests/{uuid}/approve")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<AbhaConsentRequestDto> approveAbhaConsent(
-            @PathVariable UUID uuid,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.updateAbhaConsent(userId, uuid, true));
-    }
-
-    @PatchMapping("/abha/consent-requests/{uuid}/revoke")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<AbhaConsentRequestDto> revokeAbhaConsent(
-            @PathVariable UUID uuid,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.updateAbhaConsent(userId, uuid, false));
-    }
-
-    // ── Second Opinion ────────────────────────────────────────────────────────
-
-    @PostMapping("/second-opinion/request")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<SecondOpinionRequestDto> requestSecondOpinion(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody CreateSecondOpinionRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.requestSecondOpinion(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/second-opinion/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<SecondOpinionRequestDto>> getMySecondOpinionRequests(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMySecondOpinionRequests(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    // ── Digital Prescription ──────────────────────────────────────────────────
-
-    @PostMapping("/prescriptions/generate")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<DigitalPrescriptionDto> generateDigitalPrescription(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody GeneratePrescriptionRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.generateDigitalPrescription(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/prescriptions/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<DigitalPrescriptionDto>> getMyPrescriptions(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMyPrescriptions(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    // ── Oncology Care Journey ─────────────────────────────────────────────────
-
-    @GetMapping("/oncology/journey/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<OncologyJourneyDto>> getMyOncologyJourneys(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMyOncologyJourneys(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    // ── Mental Health ─────────────────────────────────────────────────────────
-
-    @PostMapping("/mental-health/sessions/book")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<MentalHealthSessionDto> bookMentalHealthSession(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody BookMentalHealthSessionRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.bookMentalHealthSession(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/mental-health/sessions/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<MentalHealthSessionDto>> getMyMentalHealthSessions(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMyMentalHealthSessions(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @PostMapping("/mental-health/mood")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<MoodCheckInDto> logMood(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody LogMoodRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.logMood(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/mental-health/mood/history")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<MoodCheckInDto>> getMoodHistory(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMoodHistory(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    // ── Insurance Claims ──────────────────────────────────────────────────────
-
-    @PostMapping("/insurance/claims/intimate")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<InsuranceClaimDto> intimateClaim(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody IntimateInsuranceClaimRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.intimateClaim(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/insurance/claims/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<InsuranceClaimDto>> getMyClaims(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMyClaims(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @GetMapping("/insurance/claims/{uuid}")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<InsuranceClaimDto> getClaimByUuid(
-            @PathVariable UUID uuid,
-            @AuthenticationPrincipal UserPrincipal principal) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getClaimByUuid(userId, uuid));
-    }
-
-    // ── OPD Queue ─────────────────────────────────────────────────────────────
-
-    @PostMapping("/queue/join")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<OpdQueueEntryDto> joinOpdQueue(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody JoinOpdQueueRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.joinOpdQueue(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/queue/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<OpdQueueEntryDto> getMyQueueEntry(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMyQueueEntry(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @DeleteMapping("/queue/leave")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Void> leaveOpdQueue(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        healthDomainService.leaveOpdQueue(resolveTenantId(principal, tenantId, false), userId);
-        return ResponseEntity.noContent().build();
-    }
-
-    // ── Hospital Network ──────────────────────────────────────────────────────
-
-    @GetMapping("/hospitals/network")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<NetworkHospitalDto>> getNetworkHospitals(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestParam(required = false) String city,
-            @RequestParam(required = false) String specialty) {
-        return ResponseEntity.ok(healthDomainService.getNetworkHospitals(resolveTenantId(principal, tenantId, false), city, specialty));
-    }
-
-    // ── Mana Gold ─────────────────────────────────────────────────────────────
-
-    @PostMapping("/gold/subscribe")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<GoldMembershipDto> subscribeGold(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestBody SubscribeGoldRequest req) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.subscribeGold(resolveTenantId(principal, tenantId, false), userId, req));
-    }
-
-    @GetMapping("/gold/my")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<GoldMembershipDto> getMyGoldMembership(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getMyGoldMembership(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @DeleteMapping("/gold/cancel")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Void> cancelGoldMembership(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        healthDomainService.cancelGoldMembership(resolveTenantId(principal, tenantId, false), userId);
-        return ResponseEntity.noContent().build();
-    }
-
-    // ── Round 6: Condition Groups, Language Preference, Insurance Coverage ────
-
     @GetMapping("/specialties/condition-groups")
     public ResponseEntity<List<ConditionGroupDto>> getConditionGroups(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long tenantId) {
         return ResponseEntity.ok(healthDomainService.getConditionGroups(resolveTenantId(principal, tenantId, true)));
-    }
-
-    @PostMapping("/appointments/language-preference")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Void> setLanguagePreference(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestBody LanguagePreferenceRequest req,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        healthDomainService.setLanguagePreference(resolveTenantId(principal, tenantId, false), userId, req);
-        return ResponseEntity.ok().build();
-    }
-
-    @GetMapping("/surgery/insurance-coverage/{procedureId}")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<InsuranceCoverageDto> getSurgeryInsuranceCoverage(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @PathVariable String procedureId,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getSurgeryInsuranceCoverage(resolveTenantId(principal, tenantId, false), userId, procedureId));
     }
 
     @PostMapping("/triage")
@@ -652,8 +278,6 @@ public class HealthDirectoryApiController {
         ));
     }
 
-    // ── Round 7 Endpoints ─────────────────────────────────────────────────────
-
     @GetMapping("/labs/categories")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<LabCategoryDto>> getLabCategories(
@@ -661,16 +285,6 @@ public class HealthDirectoryApiController {
             @RequestParam(required = false) Long tenantId) {
         Long userId = requireUserId(principal);
         return ResponseEntity.ok(healthDomainService.getLabCategories(resolveTenantId(principal, tenantId, false), userId));
-    }
-
-    @GetMapping("/labs/individual-tests")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<IndividualLabTestDto>> getIndividualLabTests(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestParam(required = false) String category) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.getIndividualLabTests(resolveTenantId(principal, tenantId, false), userId, category));
     }
 
     @GetMapping("/surgery/condition-shortcuts")
@@ -682,33 +296,105 @@ public class HealthDirectoryApiController {
         return ResponseEntity.ok(healthDomainService.getSurgeryConditionShortcuts(resolveTenantId(principal, tenantId, false), userId));
     }
 
-    @PostMapping("/cancer/expert-opinion")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<ExpertOpinionStatusDto> submitExpertOpinionRequest(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestBody ExpertOpinionRequestDto req,
-            @RequestParam(required = false) Long tenantId) {
-        Long userId = requireUserId(principal);
-        return ResponseEntity.ok(healthDomainService.submitExpertOpinionRequest(resolveTenantId(principal, tenantId, false), userId, req));
-    }
+    // ── Not built yet ─────────────────────────────────────────────────────────
+    // Nothing is stored for these, so they say so. Never return sample records here:
+    // a resident can't tell an invented claim, booking or blood stock from a real one.
 
-    // ── Round 8 Endpoints ─────────────────────────────────────────────────────
-
-    @GetMapping("/radiology/centers")
+    @RequestMapping({"/pharmacy/subscriptions",
+            "/pharmacy/subscriptions/my",
+            "/pharmacy/subscriptions/{id}/toggle"})
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<RadiologyCenterDto>> getRadiologyCenters(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId,
-            @RequestParam(required = false) String modality) {
-        return ResponseEntity.ok(healthDomainService.getRadiologyCenters(resolveTenantId(principal, tenantId, false), modality));
-    }
+    public ResponseEntity<Void> refillSubscriptions() { throw notAvailable("Medicine refill subscriptions"); }
 
-    @GetMapping("/blood-bank/availability")
+    @RequestMapping("/appointments/{uuid}/reminder")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<List<BloodBankAvailabilityDto>> getBloodBankAvailability(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam(required = false) Long tenantId) {
-        return ResponseEntity.ok(healthDomainService.getBloodBankAvailability(resolveTenantId(principal, tenantId, false)));
+    public ResponseEntity<Void> appointmentReminders() { throw notAvailable("Appointment reminders"); }
+
+    @RequestMapping("/appointments/language-preference")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> languagePreference() { throw notAvailable("Language preferences for appointments"); }
+
+    @RequestMapping("/ipd/bed-availability")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> bedAvailability() { throw notAvailable("Live hospital bed availability"); }
+
+    @RequestMapping({"/surgery/request",
+            "/surgery/my",
+            "/surgery/insurance-coverage/{procedureId}"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> surgeryRequests() { throw notAvailable("Surgery requests and cover checks"); }
+
+    @RequestMapping({"/dental/findings/{patientUuid}",
+            "/dental/packages/book"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> dental() { throw notAvailable("Dental findings and packages"); }
+
+    @RequestMapping({"/abha/profile",
+            "/abha/link",
+            "/abha/consent-requests",
+            "/abha/consent-requests/{uuid}/approve",
+            "/abha/consent-requests/{uuid}/revoke"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> abha() { throw notAvailable("ABHA health ID"); }
+
+    @RequestMapping({"/second-opinion/request",
+            "/second-opinion/my",
+            "/cancer/expert-opinion"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> secondOpinions() { throw notAvailable("Second opinions"); }
+
+    @RequestMapping({"/prescriptions/generate",
+            "/prescriptions/my"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> digitalPrescriptions() { throw notAvailable("Digital prescriptions"); }
+
+    @RequestMapping("/oncology/journey/my")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> oncologyJourney() { throw notAvailable("Cancer care journeys"); }
+
+    @RequestMapping({"/mental-health/sessions/book",
+            "/mental-health/sessions/my",
+            "/mental-health/mood",
+            "/mental-health/mood/history"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> mentalHealth() { throw notAvailable("Therapy sessions and mood history"); }
+
+    @RequestMapping({"/insurance/claims/intimate",
+            "/insurance/claims/my",
+            "/insurance/claims/{uuid}"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> insuranceClaims() { throw notAvailable("Health insurance claims"); }
+
+    @RequestMapping({"/queue/join",
+            "/queue/my",
+            "/queue/leave"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> opdQueue() { throw notAvailable("Clinic queues"); }
+
+    @RequestMapping("/hospitals/network")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> hospitalNetwork() { throw notAvailable("The hospital network list"); }
+
+    @RequestMapping({"/gold/subscribe",
+            "/gold/my",
+            "/gold/cancel"})
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> goldMembership() { throw notAvailable("Mana Gold membership"); }
+
+    @RequestMapping("/labs/individual-tests")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> individualLabTests() { throw notAvailable("Individual lab tests"); }
+
+    @RequestMapping("/radiology/centers")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> radiologyCenters() { throw notAvailable("The radiology centre list"); }
+
+    @RequestMapping("/blood-bank/availability")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> bloodBank() { throw notAvailable("Blood bank stock"); }
+
+    private static ResponseStatusException notAvailable(String feature) {
+        return new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "Not available yet: " + feature);
     }
 
     private Long requireUserId(UserPrincipal principal) {

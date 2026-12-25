@@ -167,7 +167,8 @@ class AuditP0SecurityAndContractTest {
                 mock(HealthMedicineOrderRepository.class),
                 mock(HealthAmbulanceBookingRepository.class),
                 mock(HealthEmergencyCallbackRepository.class),
-                mock(HealthIpdAdmissionRepository.class)
+                mock(HealthIpdAdmissionRepository.class),
+                mock(com.manacommunity.api.emergency.service.MedicalRequestAlert.class)
         );
 
         UUID apptUuid = UUID.randomUUID();

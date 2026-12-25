@@ -28,6 +28,13 @@ public class EmergencyIncidentDto {
     private LocalDateTime acknowledgedAt;
     private LocalDateTime resolvedAt;
     private String notes;
+    /** Emergency contacts this SOS is sent to. */
     private Integer alertsSent;
+    /** Guards and admins this SOS is sent to. Set for the person who raised it. */
+    private Integer staffAlerted;
+    /** Who to reach. Set in the staff list only. */
+    private String residentName;
+    private String residentPhone;
+    private String residentFlat;
     private List<EmergencyNotificationDto> notifications;
 }

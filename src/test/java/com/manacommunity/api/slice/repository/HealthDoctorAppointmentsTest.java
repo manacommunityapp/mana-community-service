@@ -40,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Import({HealthDoctorService.class, HealthDomainService.class, com.manacommunity.api.health.service.HealthAppointmentRefund.class})
 class HealthDoctorAppointmentsTest extends BaseRepositoryTest {
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean private com.manacommunity.api.emergency.service.MedicalRequestAlert staffAlert;
     @Autowired private HealthDoctorService service;
     @Autowired private HealthDomainService health;
     @Autowired private HealthAppointmentRepository appointments;

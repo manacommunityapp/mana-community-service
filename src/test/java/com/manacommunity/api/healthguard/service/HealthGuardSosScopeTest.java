@@ -42,7 +42,8 @@ class HealthGuardSosScopeTest {
     void setUp() {
         service = new HealthGuardService(profileRepository, contactRepository, incidentRepository,
                 notificationRepository, responderRepository, ambulanceRepository, wearableDeviceRepository,
-                wearableEventRepository, appUserRepository, expoPushService);
+                wearableEventRepository, appUserRepository, expoPushService,
+                mock(com.manacommunity.api.emergency.service.MedicalRequestAlert.class));
     }
 
     private void incidentsSaveWithId() {

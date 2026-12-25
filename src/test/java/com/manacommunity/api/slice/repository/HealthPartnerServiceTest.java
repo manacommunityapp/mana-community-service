@@ -34,6 +34,7 @@ class HealthPartnerServiceTest extends BaseRepositoryTest {
     @Autowired private HealthDomainService healthDomainService;
     @Autowired private TestEntityManager em;
     @MockitoBean private com.manacommunity.api.notification.AppPush push;
+    @MockitoBean private com.manacommunity.api.emergency.service.MedicalRequestAlert staffAlert;
 
     private Long society;
     private Long otherSociety;
