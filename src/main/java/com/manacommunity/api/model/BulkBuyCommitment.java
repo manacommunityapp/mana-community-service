@@ -27,6 +27,9 @@ public class BulkBuyCommitment {
     @Column(name = "user_name", length = 120)
     private String userName;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
     @Column(nullable = false)
     private Integer quantity;
 
