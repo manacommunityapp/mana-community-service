@@ -13,6 +13,8 @@ public interface TenantDocumentRepository extends JpaRepository<TenantDocument, 
 
     List<TenantDocument> findByTenantRecordId(Long tenantRecordId);
 
+    List<TenantDocument> findByTenantRecordIdIn(List<Long> tenantRecordIds);
+
     List<TenantDocument> findByTenantRecordIdAndDocumentType(Long tenantRecordId, TenantDocument.DocumentType type);
 
     @Query("SELECT d FROM TenantDocument d WHERE d.documentExpiryDate <= :thresholdDate AND d.expiryReminderSent = false AND d.verificationStatus = 'APPROVED'")

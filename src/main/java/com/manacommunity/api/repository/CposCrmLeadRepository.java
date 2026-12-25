@@ -85,6 +85,9 @@ public interface CposCrmLeadRepository extends JpaRepository<CposCrmLead, Long> 
 
     boolean existsByCommunityIdAndPhoneAndDeletedFalse(Long communityId, String phone);
     boolean existsByCommunityIdAndEmailAndDeletedFalse(Long communityId, String email);
+    Optional<CposCrmLead> findFirstByCommunityIdAndPortalLeadIdAndDeletedFalse(Long communityId, String portalLeadId);
+    Optional<CposCrmLead> findFirstByCommunityIdAndPhoneAndDeletedFalse(Long communityId, String phone);
+    Optional<CposCrmLead> findFirstByCommunityIdAndEmailAndDeletedFalse(Long communityId, String email);
 
     @Query("SELECT l FROM CposCrmLead l WHERE l.community.id = :communityId " +
            "AND l.deleted = false AND l.updatedAt < :cutoff " +

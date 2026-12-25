@@ -31,6 +31,14 @@ public class CposCrmInboundConfig {
     @Builder.Default
     private int rrIndex = 0;
 
+    @Column(name = "auto_whatsapp_enabled", nullable = false)
+    @Builder.Default
+    private boolean autoWhatsappEnabled = false;
+
+    @Column(name = "auto_whatsapp_template", length = 120)
+    @Builder.Default
+    private String autoWhatsappTemplate = "crm_lead_welcome";
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

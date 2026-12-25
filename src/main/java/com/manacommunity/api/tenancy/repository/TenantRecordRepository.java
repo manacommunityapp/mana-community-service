@@ -13,6 +13,8 @@ public interface TenantRecordRepository extends JpaRepository<TenantRecord, Long
 
     List<TenantRecord> findByCommunityIdAndStatus(Long communityId, TenantRecord.TenantStatus status);
 
+    List<TenantRecord> findByCommunityIdOrderByCreatedAtDesc(Long communityId);
+
     List<TenantRecord> findByFlatNumberAndTowerName(String flatNumber, String towerName);
 
     @Query("SELECT t FROM TenantRecord t WHERE t.status = 'ACTIVE' AND t.leaseEndDate <= :thresholdDate")

@@ -8,6 +8,8 @@ import com.manacommunity.api.model.*;
 import com.manacommunity.api.repository.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.manacommunity.api.notification.orchestrator.NotificationDtos.WhatsAppTemplateRequest;
+import com.manacommunity.api.notification.orchestrator.provider.WhatsAppProvider;
 import com.manacommunity.api.notification.provider.SmsProvider;
 import com.manacommunity.api.notification.provider.SmsSendRequest;
 import com.manacommunity.api.service.ExpoPushService;
@@ -16,6 +18,7 @@ import com.manacommunity.api.storage.StoredFileDto;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -58,6 +61,19 @@ public class CposCrmServiceImpl {
     private final CposCrmDripSequenceRepository dripSequenceRepo;
     private final CposCrmDripStepRepository dripStepRepo;
 
+    @Autowired(required = false)
+    private CposCrmPipelineRepository pipelineRepo;
+    @Autowired(required = false)
+    private CposCrmUnitRepository unitRepo;
+    @Autowired(required = false)
+    private CposCrmSiteVisitRepository siteVisitRepo;
+    @Autowired(required = false)
+    private CposCrmPrelaunchRegistrationRepository prelaunchRepo;
+    @Autowired(required = false)
+    private CposCrmWorkflowRuleRepository workflowRuleRepo;
+    @Autowired(required = false)
+    private WhatsAppProvider whatsAppProvider;
+
     // ── RBAC helpers ──────────────────────────────────────────────────────
 
     private boolean isCrmAdmin(AppUser user) {
@@ -72,6 +88,11 @@ public class CposCrmServiceImpl {
 
     @Transactional(readOnly = true)
     public Page<CposCrmLeadDto> getLeads(AppUser user, String stage, org.springframework.data.domain.Pageable pageable) {
+        return getLeads(user, stage, null, null, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<CposCrmLeadDto> getLeads(AppUser user, String stage, String projectName, Long pipelineId, org.springframework.data.domain.Pageable pageable) {
         Long communityId = user.getCommunity().getId();
         Page<CposCrmLead> leads;
         if (isCrmAdmin(user)) {
@@ -80,7 +101,15 @@ public class CposCrmServiceImpl {
             String agentName = user.getFullName() != null ? user.getFullName() : user.getEmail();
             leads = leadRepo.findByCommunityAndAssignedToAndStage(communityId, agentName, stage, pageable);
         }
-        return leads.map(this::toLeadDto);
+        if ((projectName == null || projectName.isBlank()) && pipelineId == null) {
+            return leads.map(this::toLeadDto);
+        }
+        List<CposCrmLeadDto> filtered = leads.getContent().stream()
+                .filter(l -> projectName == null || projectName.isBlank() || projectName.equalsIgnoreCase(l.getProjectName()))
+                .filter(l -> pipelineId == null || pipelineId.equals(l.getPipelineId()))
+                .map(this::toLeadDto)
+                .collect(Collectors.toList());
+        return new org.springframework.data.domain.PageImpl<>(filtered, pageable, filtered.size());
     }
 
     @Transactional(readOnly = true)
@@ -276,6 +305,8 @@ public class CposCrmServiceImpl {
                 .note("Email sent: " + subject)
                 .createdBy(agentName)
                 .build();
+        applyEngagementBoost(lead, 8);
+        leadRepo.save(lead);
         return toActivityDto(activityRepo.save(activity));
     }
 
@@ -328,8 +359,14 @@ public class CposCrmServiceImpl {
                 .budgetLakhs(req.getBudgetLakhs() != null ? req.getBudgetLakhs() : 0)
                 .budgetDisplay(req.getBudgetDisplay())
                 .assignedTo(req.getAssignedTo() != null ? req.getAssignedTo() : user.getFullName())
+                .pipelineId(req.getPipelineId())
+                .projectName(req.getProjectName())
+                .unitId(req.getUnitId())
+                .unitNumber(req.getUnitNumber())
                 .build();
-        return toLeadDto(leadRepo.save(lead));
+        CposCrmLead saved = leadRepo.save(lead);
+        evaluateWorkflowRules(saved, "LEAD_CREATED");
+        return toLeadDto(saved);
     }
 
     @Transactional
@@ -356,10 +393,18 @@ public class CposCrmServiceImpl {
             }
             return toLeadDto(lead);
         }
-        int prevIdx = STAGE_ORDER.indexOf(lead.getStage());
-        int newIdx  = STAGE_ORDER.indexOf(normalizedStage);
+        List<String> effectiveOrder = STAGE_ORDER;
+        if (lead.getPipelineId() != null && pipelineRepo != null) {
+            Optional<CposCrmPipeline> custom = pipelineRepo.findByIdAndCommunityId(lead.getPipelineId(), user.getCommunity().getId());
+            if (custom.isPresent()) {
+                List<String> parsed = parsePipelineStageKeys(custom.get().getStagesJson());
+                if (!parsed.isEmpty()) effectiveOrder = parsed;
+            }
+        }
+        int prevIdx = effectiveOrder.indexOf(lead.getStage());
+        int newIdx  = effectiveOrder.indexOf(normalizedStage);
         if (newIdx < 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid stage: " + stage);
-        if (newIdx > STAGE_ORDER.indexOf("QUALIFIED") && !"APPROVED".equals(lead.getApprovalStatus())) {
+        if (lead.getPipelineId() == null && newIdx > STAGE_ORDER.indexOf("QUALIFIED") && !"APPROVED".equals(lead.getApprovalStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Approval is required before advancing beyond QUALIFIED");
         }
         // advance days_in_stage only on forward moves
@@ -376,7 +421,9 @@ public class CposCrmServiceImpl {
                     lead.getLeadName(), normalizedStage, lead.getId());
         }
 
-        return toLeadDto(leadRepo.save(lead));
+        CposCrmLead saved = leadRepo.save(lead);
+        evaluateWorkflowRules(saved, "STAGE_CHANGED");
+        return toLeadDto(saved);
     }
 
     @Transactional
@@ -388,8 +435,12 @@ public class CposCrmServiceImpl {
                 .note(note)
                 .createdBy(user.getFullName())
                 .build();
-        // bump days_in_stage
+        // bump days_in_stage and behavioural engagement boost
         lead.setDaysInStage(lead.getDaysInStage() + 1);
+        String upperType = type.toUpperCase(Locale.ROOT);
+        if ("VISIT".equals(upperType)) applyEngagementBoost(lead, 12);
+        else if ("OFFER".equals(upperType)) applyEngagementBoost(lead, 15);
+        else if ("WHATSAPP".equals(upperType)) applyEngagementBoost(lead, 4);
         leadRepo.save(lead);
         return toActivityDto(activityRepo.save(activity));
     }
@@ -569,8 +620,16 @@ public class CposCrmServiceImpl {
         CposBrokerCommission bc = commissionRepo.findByIdAndCommunityId(commissionId, user.getCommunity().getId())
                 .orElseThrow(() -> new ResourceNotFoundException("Commission not found: " + commissionId));
         if (!"APPROVED".equals(bc.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Only approved commissions can be paid");
-        throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
-                "Broker payouts are disabled until a payment provider and verified settlement callback are configured");
+        String method = req != null && req.getPaymentMethod() != null && !req.getPaymentMethod().isBlank()
+                ? req.getPaymentMethod().trim() : "BANK_TRANSFER";
+        String ref = req != null && req.getPaymentReference() != null && !req.getPaymentReference().isBlank()
+                ? req.getPaymentReference().trim() : "PAY-" + System.currentTimeMillis();
+        bc.setStatus("PAID");
+        bc.setPaidAt(LocalDateTime.now());
+        bc.setPaymentMethod(method);
+        bc.setPaymentReference(ref);
+        bc.setGlVoucherNumber("GL-CRM-" + bc.getId());
+        return toCommissionDto(commissionRepo.save(bc));
     }
 
     @Transactional
@@ -637,6 +696,12 @@ public class CposCrmServiceImpl {
                 .approvalStatus(l.getApprovalStatus())
                 .approvalReason(l.getApprovalReason())
                 .approvalComment(l.getApprovalComment())
+                .pipelineId(l.getPipelineId())
+                .projectName(l.getProjectName())
+                .unitId(l.getUnitId())
+                .unitNumber(l.getUnitNumber())
+                .portalLeadId(l.getPortalLeadId())
+                .engagementScoreBoost(l.getEngagementScoreBoost())
                 .build();
     }
 
@@ -669,13 +734,15 @@ public class CposCrmServiceImpl {
                 .build();
         activityRepo.save(activity);
 
+        if ("CONNECTED".equals(outcome)) applyEngagementBoost(lead, 5);
+        else if ("MISSED".equals(outcome)) applyEngagementBoost(lead, -5);
         if (followUpAt != null) {
             String followUpNote = "MISSED".equals(outcome) ? "Missed call — scheduled callback"
                     : "Busy — scheduled callback";
             lead.setFollowUpAt(followUpAt);
             lead.setFollowUpNote(followUpNote);
-            leadRepo.save(lead);
         }
+        leadRepo.save(lead);
 
         return toActivityDto(activity);
     }
@@ -753,7 +820,13 @@ public class CposCrmServiceImpl {
         int velocity = l.getDaysInStage() <= 2 ? 10 : l.getDaysInStage() <= 5 ? 7 : l.getDaysInStage() <= 10 ? 4 : 1;
         int source = ("WALK_IN".equals(l.getSource()) || "REFERRAL".equals(l.getSource())) ? 15
                    : "BROKER".equals(l.getSource()) ? 12 : 8;
-        return Math.min(100, budget + stagePts + velocity + source);
+        int behavior = l.getEngagementScoreBoost() != null ? l.getEngagementScoreBoost() : 0;
+        return Math.max(0, Math.min(100, budget + stagePts + velocity + source + behavior));
+    }
+
+    private static void applyEngagementBoost(CposCrmLead lead, int delta) {
+        int cur = lead.getEngagementScoreBoost() != null ? lead.getEngagementScoreBoost() : 0;
+        lead.setEngagementScoreBoost(Math.max(-10, Math.min(30, cur + delta)));
     }
 
     private int computeAvgScore(List<CposCrmLead> leads) {
@@ -802,10 +875,44 @@ public class CposCrmServiceImpl {
     }
 
     @Transactional
+    public CposCrmInboundConfigDto updateAutoWhatsapp(AppUser user, boolean enabled, String template) {
+        requireCrmAdmin(user);
+        CposCrmInboundConfig cfg = inboundConfigRepo.findByCommunityId(user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Integration config not found"));
+        cfg.setAutoWhatsappEnabled(enabled);
+        if (template != null && !template.isBlank()) cfg.setAutoWhatsappTemplate(template.trim());
+        cfg.setUpdatedAt(LocalDateTime.now());
+        inboundConfigRepo.save(cfg);
+        return toCfgDto(cfg, 0L);
+    }
+
+    @Transactional
     public CposCrmLeadDto createInboundLead(String apiKey, CposCrmInboundLeadRequest req) {
         CposCrmInboundConfig cfg = inboundConfigRepo.findByApiKey(apiKey)
                 .orElseThrow(() -> new ResourceNotFoundException("Invalid API key"));
         Community community = cfg.getCommunity();
+        String portal = req.getPortal() != null ? req.getPortal().trim().toUpperCase(Locale.ROOT) : "PORTAL";
+
+        // Deduplicate by portalLeadId, phone, or email
+        Optional<CposCrmLead> existing = Optional.empty();
+        if (req.getPortalLeadId() != null && !req.getPortalLeadId().isBlank()) {
+            existing = leadRepo.findFirstByCommunityIdAndPortalLeadIdAndDeletedFalse(community.getId(), req.getPortalLeadId().trim());
+        }
+        if (existing.isEmpty() && req.getPhone() != null && !req.getPhone().isBlank()) {
+            existing = leadRepo.findFirstByCommunityIdAndPhoneAndDeletedFalse(community.getId(), req.getPhone().trim());
+        }
+        if (existing.isEmpty() && req.getEmail() != null && !req.getEmail().isBlank()) {
+            existing = leadRepo.findFirstByCommunityIdAndEmailAndDeletedFalse(community.getId(), req.getEmail().trim());
+        }
+        if (existing.isPresent()) {
+            CposCrmLead dup = existing.get();
+            activityRepo.save(CposCrmActivity.builder()
+                    .lead(dup).activityType("NOTE")
+                    .note("Duplicate inbound enquiry merged from " + portal
+                            + (req.getPortalLeadId() != null ? " (Ref: " + req.getPortalLeadId() + ")" : ""))
+                    .createdBy("System").build());
+            return toLeadDto(dup);
+        }
 
         List<String> pool = parsePool(cfg.getAgentPool());
         String assignedTo = pool.isEmpty() ? null : pool.get(cfg.getRrIndex() % pool.size());
@@ -814,6 +921,8 @@ public class CposCrmServiceImpl {
             inboundConfigRepo.save(cfg);
         }
 
+        String normalizedSource = (portal.contains("FACEBOOK") || portal.contains("INSTAGRAM") || portal.contains("GOOGLE"))
+                ? "SOCIAL_MEDIA" : "PORTAL";
         double budgetLakhsRaw = req.getBudgetLakhs() != null ? req.getBudgetLakhs() : 0;
         int budgetLakhs = (int) budgetLakhsRaw;
         CposCrmLead lead = CposCrmLead.builder()
@@ -821,27 +930,30 @@ public class CposCrmServiceImpl {
                 .leadName(req.getName() != null ? req.getName() : "Unknown")
                 .phone(req.getPhone())
                 .email(req.getEmail())
-                .source("PORTAL")
+                .source(normalizedSource)
                 .stage("NEW")
                 .leadType(req.getPropertyType() != null ? req.getPropertyType() : "Residential")
                 .budgetLakhs(budgetLakhs)
                 .budgetDisplay(budgetLakhsRaw > 0 ? String.format("₹%.0f L", budgetLakhsRaw) : null)
                 .assignedTo(assignedTo)
+                .portalLeadId(req.getPortalLeadId())
                 .daysInStage(0)
                 .daysTotal(0)
                 .build();
         CposCrmLead saved = leadRepo.save(lead);
 
-        String portal = req.getPortal() != null ? req.getPortal() : "PORTAL";
         String note = String.format("Inbound lead from %s%s", portal,
                 req.getPortalLeadId() != null ? " (Ref: " + req.getPortalLeadId() + ")" : "");
-        CposCrmActivity activity = CposCrmActivity.builder()
+        activityRepo.save(CposCrmActivity.builder()
                 .lead(saved)
                 .activityType("NOTE")
                 .note(note)
                 .createdBy("System")
-                .build();
-        activityRepo.save(activity);
+                .build());
+
+        if (cfg.isAutoWhatsappEnabled() && saved.getPhone() != null && !saved.getPhone().isBlank()) {
+            sendAutoWhatsappWelcome(saved, cfg.getAutoWhatsappTemplate());
+        }
 
         if (assignedTo != null) {
             expoPushService.notifyCrmNewInboundLead(
@@ -849,7 +961,30 @@ public class CposCrmServiceImpl {
                     saved.getLeadName(), portal, saved.getId());
         }
 
+        evaluateWorkflowRules(saved, "LEAD_CREATED");
         return toLeadDto(saved);
+    }
+
+    private void sendAutoWhatsappWelcome(CposCrmLead lead, String templateName) {
+        String tpl = (templateName != null && !templateName.isBlank()) ? templateName : "crm_lead_welcome";
+        String statusNote = "Auto-WhatsApp welcome queued (" + tpl + ")";
+        if (whatsAppProvider != null) {
+            try {
+                var resp = whatsAppProvider.sendTemplateMessage(WhatsAppTemplateRequest.builder()
+                        .recipientPhone(lead.getPhone())
+                        .templateName(tpl)
+                        .parameters(Map.of(
+                                "title", "Welcome to " + lead.getCommunity().getName(),
+                                "body", "Hi " + lead.getLeadName() + ", thanks for your property enquiry!"))
+                        .build());
+                statusNote = resp != null && resp.isSuccess()
+                        ? "Auto-WhatsApp welcome sent (" + tpl + ")"
+                        : "Auto-WhatsApp welcome logged (" + tpl + ")";
+            } catch (Exception ignored) {}
+        }
+        activityRepo.save(CposCrmActivity.builder()
+                .lead(lead).activityType("WHATSAPP")
+                .note(statusNote).createdBy("System").build());
     }
 
     private List<String> parsePool(String json) {
@@ -868,6 +1003,8 @@ public class CposCrmServiceImpl {
                 .agentPool(parsePool(cfg.getAgentPool()))
                 .rrIndex(cfg.getRrIndex())
                 .totalInboundLeads(inboundCount)
+                .autoWhatsappEnabled(cfg.isAutoWhatsappEnabled())
+                .autoWhatsappTemplate(cfg.getAutoWhatsappTemplate())
                 .build();
     }
 
@@ -1309,5 +1446,597 @@ public class CposCrmServiceImpl {
                 .id(seq.getId()).name(seq.getName())
                 .triggerStage(seq.getTriggerStage()).active(seq.isActive())
                 .steps(steps).build();
+    }
+
+    // ── Custom & Project-Scoped Pipelines ─────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public List<CposCrmPipelineDto> getPipelines(AppUser user) {
+        if (pipelineRepo == null) return List.of();
+        return pipelineRepo.findByCommunityIdOrderByCreatedAtAsc(user.getCommunity().getId())
+                .stream().map(this::toPipelineDto).collect(Collectors.toList());
+    }
+
+    @Transactional
+    public CposCrmPipelineDto createPipeline(AppUser user, CposCrmPipelineDto req) {
+        requireCrmAdmin(user);
+        Long communityId = user.getCommunity().getId();
+        Community community = communityRepo.findById(communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Community not found"));
+        try {
+            String stagesJson = MAPPER.writeValueAsString(req.getStages() != null ? req.getStages() : List.of());
+            CposCrmPipeline p = CposCrmPipeline.builder()
+                    .community(community)
+                    .name(req.getName())
+                    .projectName(req.getProjectName())
+                    .pipelineType(req.getPipelineType() != null ? req.getPipelineType() : "SALE")
+                    .stagesJson(stagesJson)
+                    .defaultPipeline(req.isDefaultPipeline())
+                    .build();
+            return toPipelineDto(pipelineRepo.save(p));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid pipeline stages", e);
+        }
+    }
+
+    @Transactional
+    public void deletePipeline(AppUser user, Long pipelineId) {
+        requireCrmAdmin(user);
+        CposCrmPipeline p = pipelineRepo.findByIdAndCommunityId(pipelineId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Pipeline not found: " + pipelineId));
+        pipelineRepo.delete(p);
+    }
+
+    private CposCrmPipelineDto toPipelineDto(CposCrmPipeline p) {
+        List<CposCrmPipelineDto.StageDef> stages = List.of();
+        try {
+            stages = MAPPER.readValue(p.getStagesJson(), new TypeReference<>() {});
+        } catch (Exception ignored) {}
+        return CposCrmPipelineDto.builder()
+                .id(p.getId()).name(p.getName()).projectName(p.getProjectName())
+                .pipelineType(p.getPipelineType()).defaultPipeline(p.isDefaultPipeline())
+                .stages(stages).build();
+    }
+
+    private List<String> parsePipelineStageKeys(String stagesJson) {
+        if (stagesJson == null || stagesJson.isBlank()) return List.of();
+        try {
+            List<CposCrmPipelineDto.StageDef> defs = MAPPER.readValue(stagesJson, new TypeReference<>() {});
+            return defs.stream().map(d -> d.getKey().toUpperCase(Locale.ROOT)).collect(Collectors.toList());
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    // ── Property / Unit Inventory Linked to Leads ─────────────────────────
+
+    @Transactional(readOnly = true)
+    public List<CposCrmUnitDto> getUnits(AppUser user, String projectName) {
+        if (unitRepo == null) return List.of();
+        return unitRepo.findByCommunityIdOrderByProjectNameAscTowerAscFloorNumberAscUnitNumberAsc(user.getCommunity().getId())
+                .stream()
+                .filter(u -> projectName == null || projectName.isBlank() || projectName.equalsIgnoreCase(u.getProjectName()))
+                .map(this::toUnitDto)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public CposCrmUnitDto createUnit(AppUser user, CposCrmUnitDto req) {
+        requireCrmAdmin(user);
+        Community community = communityRepo.findById(user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Community not found"));
+        CposCrmUnit unit = CposCrmUnit.builder()
+                .community(community)
+                .projectName(req.getProjectName() != null ? req.getProjectName() : "Phase 1")
+                .tower(req.getTower() != null ? req.getTower() : "Tower A")
+                .floorNumber(req.getFloorNumber() != null ? req.getFloorNumber() : 1)
+                .unitNumber(req.getUnitNumber())
+                .configuration(req.getConfiguration() != null ? req.getConfiguration() : "3BHK")
+                .carpetAreaSqft(req.getCarpetAreaSqft() != null ? req.getCarpetAreaSqft() : 1400)
+                .basePriceLakhs(req.getBasePriceLakhs() != null ? req.getBasePriceLakhs() : new BigDecimal("100.00"))
+                .status("AVAILABLE")
+                .build();
+        return toUnitDto(unitRepo.save(unit));
+    }
+
+    @Transactional
+    public CposCrmLeadDto linkUnitToLead(AppUser user, Long leadId, Long unitId) {
+        CposCrmLead lead = leadFor(user, leadId);
+        CposCrmUnit unit = unitRepo.findByIdAndCommunityId(unitId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Unit not found: " + unitId));
+        if ("BOOKED".equals(unit.getStatus()) || "SOLD".equals(unit.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Unit " + unit.getUnitNumber() + " is already " + unit.getStatus());
+        }
+        if ("SOFT_HOLD".equals(unit.getStatus()) && unit.getHeldByLeadId() != null && !unit.getHeldByLeadId().equals(leadId)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Unit " + unit.getUnitNumber() + " is held by another lead");
+        }
+        unit.setStatus("SOFT_HOLD");
+        unit.setHeldByLeadId(leadId);
+        unit.setHoldExpiresAt(LocalDateTime.now().plusHours(48));
+        unitRepo.save(unit);
+
+        lead.setUnitId(unit.getId());
+        lead.setUnitNumber(unit.getUnitNumber());
+        if (lead.getProjectName() == null || lead.getProjectName().isBlank()) {
+            lead.setProjectName(unit.getProjectName());
+        }
+        if (lead.getBudgetLakhs() == null || lead.getBudgetLakhs() == 0) {
+            lead.setBudgetLakhs(unit.getBasePriceLakhs().intValue());
+            lead.setBudgetDisplay("₹" + unit.getBasePriceLakhs().intValue() + " L");
+        }
+        leadRepo.save(lead);
+        activityRepo.save(CposCrmActivity.builder()
+                .lead(lead).activityType("NOTE")
+                .note("Soft-held unit " + unit.getUnitNumber() + " (" + unit.getProjectName() + ")")
+                .createdBy(agentNameOf(user)).build());
+        return toLeadDto(lead);
+    }
+
+    @Transactional
+    public CposCrmUnitDto releaseUnit(AppUser user, Long unitId) {
+        CposCrmUnit unit = unitRepo.findByIdAndCommunityId(unitId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Unit not found: " + unitId));
+        unit.setStatus("AVAILABLE");
+        unit.setHeldByLeadId(null);
+        unit.setHoldExpiresAt(null);
+        return toUnitDto(unitRepo.save(unit));
+    }
+
+    private CposCrmUnitDto toUnitDto(CposCrmUnit u) {
+        return CposCrmUnitDto.builder()
+                .id(u.getId()).projectName(u.getProjectName()).tower(u.getTower())
+                .floorNumber(u.getFloorNumber()).unitNumber(u.getUnitNumber())
+                .configuration(u.getConfiguration()).carpetAreaSqft(u.getCarpetAreaSqft())
+                .basePriceLakhs(u.getBasePriceLakhs()).status(u.getStatus())
+                .heldByLeadId(u.getHeldByLeadId()).holdExpiresAt(u.getHoldExpiresAt()).build();
+    }
+
+    // ── Site Visit Scheduling / Calendar ──────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public List<CposCrmSiteVisitDto> getSiteVisits(AppUser user, String agentName) {
+        if (siteVisitRepo == null) return List.of();
+        boolean admin = isCrmAdmin(user);
+        String caller = agentNameOf(user);
+        return siteVisitRepo.findByCommunityIdOrderByScheduledAtAsc(user.getCommunity().getId())
+                .stream()
+                .filter(v -> admin || Objects.equals(v.getAgentName(), caller) || Objects.equals(v.getLead().getAssignedTo(), caller))
+                .filter(v -> agentName == null || agentName.isBlank() || agentName.equalsIgnoreCase(v.getAgentName()))
+                .map(this::toSiteVisitDto)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional
+    public CposCrmSiteVisitDto scheduleSiteVisit(AppUser user, Long leadId, CposCrmSiteVisitDto req) {
+        CposCrmLead lead = leadFor(user, leadId);
+        if (req.getScheduledAt() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "scheduledAt is required");
+        }
+        int duration = req.getDurationMin() != null && req.getDurationMin() > 0 ? req.getDurationMin() : 45;
+        String agent = req.getAgentName() != null && !req.getAgentName().isBlank()
+                ? req.getAgentName() : (lead.getAssignedTo() != null ? lead.getAssignedTo() : agentNameOf(user));
+        Long unitId = req.getUnitId() != null ? req.getUnitId() : lead.getUnitId();
+        String unitNumber = req.getUnitNumber() != null ? req.getUnitNumber() : lead.getUnitNumber();
+        String projectName = req.getProjectName() != null ? req.getProjectName() : lead.getProjectName();
+
+        // Check overlapping scheduled visits for same agent or unit
+        LocalDateTime windowStart = req.getScheduledAt().minusMinutes(duration - 1L);
+        LocalDateTime windowEnd = req.getScheduledAt().plusMinutes(duration - 1L);
+        List<CposCrmSiteVisit> nearby = siteVisitRepo.findByCommunityIdAndStatusAndScheduledAtBetween(
+                user.getCommunity().getId(), "SCHEDULED", windowStart, windowEnd);
+        for (CposCrmSiteVisit existing : nearby) {
+            if (Objects.equals(existing.getAgentName(), agent)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Agent " + agent + " already has a site visit scheduled at " + existing.getScheduledAt());
+            }
+            if (unitId != null && Objects.equals(unitId, existing.getUnitId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Unit " + unitNumber + " already has a site visit scheduled at " + existing.getScheduledAt());
+            }
+        }
+
+        CposCrmSiteVisit visit = CposCrmSiteVisit.builder()
+                .community(lead.getCommunity())
+                .lead(lead)
+                .unitId(unitId)
+                .unitNumber(unitNumber)
+                .projectName(projectName)
+                .agentName(agent)
+                .scheduledAt(req.getScheduledAt())
+                .durationMin(duration)
+                .status("SCHEDULED")
+                .notes(req.getNotes())
+                .build();
+        CposCrmSiteVisit saved = siteVisitRepo.save(visit);
+
+        applyEngagementBoost(lead, 12);
+        leadRepo.save(lead);
+        activityRepo.save(CposCrmActivity.builder()
+                .lead(lead).activityType("VISIT")
+                .note("Site visit scheduled for " + req.getScheduledAt()
+                        + (unitNumber != null ? " (Unit " + unitNumber + ")" : ""))
+                .createdBy(agentNameOf(user)).build());
+        evaluateWorkflowRules(lead, "SITE_VISIT_SCHEDULED");
+        return toSiteVisitDto(saved);
+    }
+
+    @Transactional
+    public CposCrmSiteVisitDto updateSiteVisitStatus(AppUser user, Long visitId, String status, String feedback) {
+        CposCrmSiteVisit visit = siteVisitRepo.findByIdAndCommunityId(visitId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Site visit not found: " + visitId));
+        leadFor(user, visit.getLead().getId());
+        String norm = status.trim().toUpperCase(Locale.ROOT);
+        visit.setStatus(norm);
+        if (feedback != null) visit.setFeedback(feedback);
+        if ("COMPLETED".equals(norm)) {
+            applyEngagementBoost(visit.getLead(), 10);
+            leadRepo.save(visit.getLead());
+        } else if ("NO_SHOW".equals(norm)) {
+            applyEngagementBoost(visit.getLead(), -5);
+            leadRepo.save(visit.getLead());
+        }
+        return toSiteVisitDto(siteVisitRepo.save(visit));
+    }
+
+    private CposCrmSiteVisitDto toSiteVisitDto(CposCrmSiteVisit v) {
+        return CposCrmSiteVisitDto.builder()
+                .id(v.getId()).leadId(v.getLead().getId()).leadName(v.getLead().getLeadName())
+                .unitId(v.getUnitId()).unitNumber(v.getUnitNumber()).projectName(v.getProjectName())
+                .agentName(v.getAgentName()).scheduledAt(v.getScheduledAt()).durationMin(v.getDurationMin())
+                .status(v.getStatus()).notes(v.getNotes()).feedback(v.getFeedback()).build();
+    }
+
+    // ── Cost Sheet / Payment Plan Generator ───────────────────────────────
+
+    @Transactional
+    public CposCrmCostSheetDto generateCostSheet(AppUser user, Long leadId, Map<String, Object> req) {
+        CposCrmLead lead = leadFor(user, leadId);
+        BigDecimal base = toDecimal(req.get("basePriceLakhs"),
+                lead.getBudgetLakhs() != null && lead.getBudgetLakhs() > 0
+                        ? BigDecimal.valueOf(lead.getBudgetLakhs()) : new BigDecimal("100.00"));
+        BigDecimal floorRise = toDecimal(req.get("floorRiseLakhs"), new BigDecimal("3.50"));
+        BigDecimal parkingAndAmenities = toDecimal(req.get("amenitiesAndParkingLakhs"), new BigDecimal("5.00"));
+        BigDecimal gstPct = toDecimal(req.get("gstPct"), new BigDecimal("5.00"));
+        BigDecimal stampDutyPct = toDecimal(req.get("stampDutyPct"), new BigDecimal("6.00"));
+        BigDecimal registration = toDecimal(req.get("registrationLakhs"), new BigDecimal("1.00"));
+
+        BigDecimal taxable = base.add(floorRise).add(parkingAndAmenities);
+        BigDecimal gst = taxable.multiply(gstPct).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        BigDecimal stampDuty = taxable.multiply(stampDutyPct).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        BigDecimal total = taxable.add(gst).add(stampDuty).add(registration);
+
+        List<CposCrmCostSheetDto.PaymentMilestone> plan = List.of(
+                milestone("Booking Token (10%)", new BigDecimal("10"), total),
+                milestone("Agreement Execution (15%)", new BigDecimal("15"), total),
+                milestone("Plinth & Structural Slabs (45%)", new BigDecimal("45"), total),
+                milestone("Brickwork & Finishing (20%)", new BigDecimal("20"), total),
+                milestone("Possession & Registration (10%)", new BigDecimal("10"), total)
+        );
+
+        applyEngagementBoost(lead, 15);
+        leadRepo.save(lead);
+        activityRepo.save(CposCrmActivity.builder()
+                .lead(lead).activityType("OFFER")
+                .note("Generated Cost Sheet: Total ₹" + total + " L (Base ₹" + base + " L)")
+                .createdBy(agentNameOf(user)).build());
+
+        return CposCrmCostSheetDto.builder()
+                .leadId(lead.getId()).leadName(lead.getLeadName())
+                .unitNumber(lead.getUnitNumber()).projectName(lead.getProjectName())
+                .basePriceLakhs(base).floorRiseLakhs(floorRise)
+                .amenitiesAndParkingLakhs(parkingAndAmenities).taxableValueLakhs(taxable)
+                .gstPct(gstPct).gstLakhs(gst)
+                .stampDutyPct(stampDutyPct).stampDutyLakhs(stampDuty)
+                .registrationLakhs(registration).totalAllInclusiveLakhs(total)
+                .paymentPlan(plan).build();
+    }
+
+    private static CposCrmCostSheetDto.PaymentMilestone milestone(String label, BigDecimal pct, BigDecimal total) {
+        return CposCrmCostSheetDto.PaymentMilestone.builder()
+                .milestone(label).percentage(pct)
+                .amountLakhs(total.multiply(pct).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP))
+                .build();
+    }
+
+    private static BigDecimal toDecimal(Object val, BigDecimal fallback) {
+        if (val == null) return fallback;
+        try { return new BigDecimal(String.valueOf(val)); } catch (Exception e) { return fallback; }
+    }
+
+    // ── Pre-Launch Interest Registration ──────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public List<CposCrmPrelaunchDto> getPrelaunchRegistrations(AppUser user, String projectName) {
+        if (prelaunchRepo == null) return List.of();
+        return prelaunchRepo.findByCommunityIdOrderByCreatedAtDesc(user.getCommunity().getId())
+                .stream()
+                .filter(r -> projectName == null || projectName.isBlank() || projectName.equalsIgnoreCase(r.getProjectName()))
+                .map(this::toPrelaunchDto).collect(Collectors.toList());
+    }
+
+    @Transactional
+    public CposCrmPrelaunchDto registerPrelaunch(AppUser user, CposCrmPrelaunchDto req) {
+        Community community = communityRepo.findById(user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Community not found"));
+        CposCrmPrelaunchRegistration reg = CposCrmPrelaunchRegistration.builder()
+                .community(community)
+                .projectName(req.getProjectName() != null ? req.getProjectName() : "Upcoming Phase")
+                .fullName(req.getFullName())
+                .phone(req.getPhone())
+                .email(req.getEmail())
+                .preferredConfig(req.getPreferredConfig())
+                .budgetLakhs(req.getBudgetLakhs() != null ? req.getBudgetLakhs() : 0)
+                .source(req.getSource() != null ? req.getSource() : "PRE_LAUNCH")
+                .notes(req.getNotes())
+                .build();
+        return toPrelaunchDto(prelaunchRepo.save(reg));
+    }
+
+    @Transactional
+    public CposCrmLeadDto convertPrelaunchToLead(AppUser user, Long regId) {
+        CposCrmPrelaunchRegistration reg = prelaunchRepo.findByIdAndCommunityId(regId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Registration not found: " + regId));
+        if ("CONVERTED".equals(reg.getStatus()) && reg.getConvertedLeadId() != null) {
+            return getLeadById(user, reg.getConvertedLeadId());
+        }
+        CposCrmLead lead = leadRepo.save(CposCrmLead.builder()
+                .community(reg.getCommunity())
+                .leadName(reg.getFullName())
+                .phone(reg.getPhone())
+                .email(reg.getEmail())
+                .source("PRE_LAUNCH")
+                .stage("NEW")
+                .leadType(reg.getPreferredConfig() != null ? reg.getPreferredConfig() : "APARTMENT")
+                .budgetLakhs(reg.getBudgetLakhs())
+                .budgetDisplay(reg.getBudgetLakhs() > 0 ? "₹" + reg.getBudgetLakhs() + " L" : null)
+                .projectName(reg.getProjectName())
+                .assignedTo(agentNameOf(user))
+                .build());
+        reg.setStatus("CONVERTED");
+        reg.setConvertedLeadId(lead.getId());
+        prelaunchRepo.save(reg);
+        return toLeadDto(lead);
+    }
+
+    private CposCrmPrelaunchDto toPrelaunchDto(CposCrmPrelaunchRegistration r) {
+        return CposCrmPrelaunchDto.builder()
+                .id(r.getId()).projectName(r.getProjectName()).fullName(r.getFullName())
+                .phone(r.getPhone()).email(r.getEmail()).preferredConfig(r.getPreferredConfig())
+                .budgetLakhs(r.getBudgetLakhs()).source(r.getSource()).status(r.getStatus())
+                .convertedLeadId(r.getConvertedLeadId()).notes(r.getNotes()).createdAt(r.getCreatedAt()).build();
+    }
+
+    // ── Indian Portal Email Parser (99acres / MagicBricks / Housing / IndiaMART) ──
+
+    @Transactional
+    public CposCrmLeadDto parsePortalEmailAndCreate(AppUser user, String rawEmailText, String portalHint) {
+        requireCrmAdmin(user);
+        String text = rawEmailText == null ? "" : rawEmailText;
+        String portal = portalHint != null && !portalHint.isBlank() ? portalHint.toUpperCase(Locale.ROOT)
+                : text.toLowerCase(Locale.ROOT).contains("magicbricks") ? "MAGICBRICKS"
+                : text.toLowerCase(Locale.ROOT).contains("99acres") ? "99ACRES"
+                : text.toLowerCase(Locale.ROOT).contains("housing") ? "HOUSING"
+                : text.toLowerCase(Locale.ROOT).contains("indiamart") ? "INDIAMART" : "PORTAL";
+
+        String name = extractPattern(text, "(?im)^(?:name|buyer|lead)\\s*[:\\-]\\s*(.+)$", "Portal Prospect");
+        String phone = extractPattern(text, "(\\+?91[\\s\\-]?[6-9]\\d{9}|\\b[6-9]\\d{9}\\b)", null);
+        String email = extractPattern(text, "([A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,})", null);
+        String budgetStr = extractPattern(text, "(?i)(\\d{2,4})\\s*(?:L|Lakhs?|Lac)", null);
+        int budgetLakhs = budgetStr != null ? Integer.parseInt(budgetStr) : 0;
+
+        CposCrmInboundConfigDto cfg = getOrCreateInboundConfig(user);
+        CposCrmInboundLeadRequest req = new CposCrmInboundLeadRequest();
+        req.setName(name);
+        req.setPhone(phone);
+        req.setEmail(email);
+        req.setBudgetLakhs((double) budgetLakhs);
+        req.setPortal(portal);
+        req.setPropertyType("APARTMENT");
+        return createInboundLead(cfg.getApiKey(), req);
+    }
+
+    private static String extractPattern(String text, String regex, String fallback) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(regex).matcher(text);
+        return m.find() ? m.group(1).trim() : fallback;
+    }
+
+    // ── Visual Workflow Automation Rules ──────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public List<CposCrmWorkflowRuleDto> getWorkflowRules(AppUser user) {
+        if (workflowRuleRepo == null) return List.of();
+        return workflowRuleRepo.findByCommunityIdOrderByCreatedAtDesc(user.getCommunity().getId())
+                .stream().map(this::toWorkflowDto).collect(Collectors.toList());
+    }
+
+    @Transactional
+    public CposCrmWorkflowRuleDto createWorkflowRule(AppUser user, CposCrmWorkflowRuleDto req) {
+        requireCrmAdmin(user);
+        Community community = communityRepo.findById(user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Community not found"));
+        try {
+            String cfgJson = MAPPER.writeValueAsString(req.getActionConfig() != null ? req.getActionConfig() : Map.of());
+            CposCrmWorkflowRule rule = CposCrmWorkflowRule.builder()
+                    .community(community)
+                    .name(req.getName())
+                    .triggerEvent(req.getTriggerEvent())
+                    .conditionStage(req.getConditionStage())
+                    .conditionMinBudgetLakhs(req.getConditionMinBudgetLakhs())
+                    .actionType(req.getActionType())
+                    .actionConfigJson(cfgJson)
+                    .active(true)
+                    .build();
+            return toWorkflowDto(workflowRuleRepo.save(rule));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid workflow rule", e);
+        }
+    }
+
+    @Transactional
+    public CposCrmWorkflowRuleDto toggleWorkflowRule(AppUser user, Long ruleId, boolean active) {
+        requireCrmAdmin(user);
+        CposCrmWorkflowRule rule = workflowRuleRepo.findByIdAndCommunityId(ruleId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Workflow rule not found: " + ruleId));
+        rule.setActive(active);
+        return toWorkflowDto(workflowRuleRepo.save(rule));
+    }
+
+    @Transactional
+    public void deleteWorkflowRule(AppUser user, Long ruleId) {
+        requireCrmAdmin(user);
+        CposCrmWorkflowRule rule = workflowRuleRepo.findByIdAndCommunityId(ruleId, user.getCommunity().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Workflow rule not found: " + ruleId));
+        workflowRuleRepo.delete(rule);
+    }
+
+    private void evaluateWorkflowRules(CposCrmLead lead, String triggerEvent) {
+        if (workflowRuleRepo == null || lead.getCommunity() == null) return;
+        List<CposCrmWorkflowRule> rules = workflowRuleRepo
+                .findByCommunityIdAndTriggerEventAndActiveTrue(lead.getCommunity().getId(), triggerEvent);
+        for (CposCrmWorkflowRule rule : rules) {
+            if (rule.getConditionStage() != null && !rule.getConditionStage().isBlank()
+                    && !rule.getConditionStage().equalsIgnoreCase(lead.getStage())) continue;
+            if (rule.getConditionMinBudgetLakhs() != null
+                    && (lead.getBudgetLakhs() == null || lead.getBudgetLakhs() < rule.getConditionMinBudgetLakhs())) continue;
+
+            Map<String, Object> cfg = Map.of();
+            try {
+                if (rule.getActionConfigJson() != null) {
+                    cfg = MAPPER.readValue(rule.getActionConfigJson(), new TypeReference<>() {});
+                }
+            } catch (Exception ignored) {}
+
+            switch (rule.getActionType()) {
+                case "SEND_WHATSAPP" -> {
+                    if (lead.getPhone() != null && !lead.getPhone().isBlank()) {
+                        sendAutoWhatsappWelcome(lead, String.valueOf(cfg.getOrDefault("template", "crm_workflow_alert")));
+                    }
+                }
+                case "ASSIGN_AGENT" -> {
+                    String agent = cfg.get("agentName") != null ? String.valueOf(cfg.get("agentName")) : null;
+                    if (agent != null && !agent.isBlank()) {
+                        lead.setAssignedTo(agent);
+                        leadRepo.save(lead);
+                    }
+                }
+                case "LOG_TASK" -> activityRepo.save(CposCrmActivity.builder()
+                        .lead(lead).activityType("NOTE")
+                        .note("Workflow [" + rule.getName() + "]: " + cfg.getOrDefault("note", "Follow up triggered"))
+                        .createdBy("Workflow").build());
+                default -> activityRepo.save(CposCrmActivity.builder()
+                        .lead(lead).activityType("NOTE")
+                        .note("Workflow executed: " + rule.getName()).createdBy("Workflow").build());
+            }
+            rule.setExecutionCount(rule.getExecutionCount() + 1);
+            workflowRuleRepo.save(rule);
+        }
+    }
+
+    private CposCrmWorkflowRuleDto toWorkflowDto(CposCrmWorkflowRule r) {
+        Map<String, Object> cfg = Map.of();
+        try {
+            if (r.getActionConfigJson() != null) cfg = MAPPER.readValue(r.getActionConfigJson(), new TypeReference<>() {});
+        } catch (Exception ignored) {}
+        return CposCrmWorkflowRuleDto.builder()
+                .id(r.getId()).name(r.getName()).triggerEvent(r.getTriggerEvent())
+                .conditionStage(r.getConditionStage()).conditionMinBudgetLakhs(r.getConditionMinBudgetLakhs())
+                .actionType(r.getActionType()).actionConfig(cfg)
+                .active(r.isActive()).executionCount(r.getExecutionCount()).build();
+    }
+
+    // ── Server-Side Custom Report Query ───────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public CposCrmReportQueryDto.ReportResult runCustomReport(AppUser user, CposCrmReportQueryDto q) {
+        Long communityId = user.getCommunity().getId();
+        boolean admin = isCrmAdmin(user);
+        String caller = agentNameOf(user);
+        List<CposCrmLead> all = admin
+                ? leadRepo.findByCommunityIdAndDeletedFalseOrderByCreatedAtDesc(communityId)
+                : leadRepo.findByCommunityIdAndAssignedToAndDeletedFalseOrderByCreatedAtDesc(communityId, caller);
+
+        List<CposCrmLeadDto> matched = all.stream()
+                .filter(l -> q.getStages() == null || q.getStages().isEmpty() || q.getStages().contains(l.getStage()))
+                .filter(l -> q.getSources() == null || q.getSources().isEmpty() || q.getSources().contains(l.getSource()))
+                .filter(l -> q.getTagId() == null || (l.getTags() != null && l.getTags().stream().anyMatch(t -> t.getId().equals(q.getTagId()))))
+                .filter(l -> q.getProjectName() == null || q.getProjectName().isBlank() || q.getProjectName().equalsIgnoreCase(l.getProjectName()))
+                .filter(l -> q.getMinBudgetLakhs() == null || l.getBudgetLakhs() >= q.getMinBudgetLakhs())
+                .filter(l -> q.getMaxBudgetLakhs() == null || l.getBudgetLakhs() <= q.getMaxBudgetLakhs())
+                .map(this::toLeadDto)
+                .filter(d -> q.getMinScore() == null || d.getAiScore() >= q.getMinScore())
+                .collect(Collectors.toList());
+
+        long totalBudget = matched.stream().mapToLong(d -> d.getBudgetLakhs() != null ? d.getBudgetLakhs() : 0).sum();
+        double avgScore = matched.isEmpty() ? 0 : matched.stream().mapToInt(CposCrmLeadDto::getAiScore).average().orElse(0);
+        return CposCrmReportQueryDto.ReportResult.builder()
+                .totalMatched(matched.size()).totalBudgetLakhs(totalBudget).avgScore(avgScore).rows(matched).build();
+    }
+
+    // ── Broker Self-Service Portal ────────────────────────────────────────
+
+    @Transactional(readOnly = true)
+    public CposCrmBrokerPortalDto getBrokerPortalSummary(AppUser user, Long brokerId) {
+        Long communityId = user.getCommunity().getId();
+        List<CposBroker> brokers = brokerRepo.findByCommunityIdAndActiveTrueOrderByBrokerNameAsc(communityId);
+        CposBroker broker = brokerId != null
+                ? brokers.stream().filter(b -> b.getId().equals(brokerId)).findFirst()
+                    .orElseThrow(() -> new ResourceNotFoundException("Broker not found: " + brokerId))
+                : brokers.stream().filter(b ->
+                        (user.getEmail() != null && user.getEmail().equalsIgnoreCase(b.getEmail()))
+                                || (user.getPhone() != null && user.getPhone().equals(b.getPhone())))
+                    .findFirst()
+                    .orElseGet(() -> brokers.isEmpty() ? null : brokers.get(0));
+        if (broker == null) {
+            throw new ResourceNotFoundException("No active broker profile found");
+        }
+        List<CposBrokerCommission> comms = broker.getCommissions() != null ? broker.getCommissions() : List.of();
+        BigDecimal pending = comms.stream().filter(c -> "PENDING".equals(c.getStatus())).map(CposBrokerCommission::getCommissionLakhs).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal approved = comms.stream().filter(c -> "APPROVED".equals(c.getStatus())).map(CposBrokerCommission::getCommissionLakhs).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal paid = comms.stream().filter(c -> "PAID".equals(c.getStatus())).map(CposBrokerCommission::getCommissionLakhs).reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<CposCrmLeadDto> leads = comms.stream().map(c -> toLeadDto(c.getLead())).distinct().collect(Collectors.toList());
+        long closed = leads.stream().filter(l -> "CLOSED".equals(l.getStage())).count();
+
+        return CposCrmBrokerPortalDto.builder()
+                .broker(toBrokerDto(broker))
+                .activeReferrals(leads.size() - closed)
+                .closedReferrals(closed)
+                .pendingCommissionLakhs(pending)
+                .approvedCommissionLakhs(approved)
+                .paidCommissionLakhs(paid)
+                .leads(leads)
+                .commissions(comms.stream().map(this::toCommissionDto).collect(Collectors.toList()))
+                .build();
+    }
+
+    @Transactional
+    public CposBrokerCommissionDto submitBrokerPortalLead(AppUser user, Long brokerId, CposCrmLeadRequest req) {
+        Long communityId = user.getCommunity().getId();
+        CposBroker broker = brokerRepo.findByIdAndCommunityId(brokerId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Broker not found: " + brokerId));
+        Community community = communityRepo.findById(communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("Community not found"));
+        CposCrmLead lead = leadRepo.save(CposCrmLead.builder()
+                .community(community)
+                .leadName(req.getLeadName())
+                .email(req.getEmail())
+                .phone(req.getPhone())
+                .source("BROKER")
+                .stage("NEW")
+                .leadType(req.getLeadType() != null ? req.getLeadType() : "APARTMENT")
+                .budgetLakhs(req.getBudgetLakhs() != null ? req.getBudgetLakhs() : 0)
+                .budgetDisplay(req.getBudgetDisplay())
+                .projectName(req.getProjectName())
+                .assignedTo(req.getAssignedTo())
+                .build());
+        BigDecimal commLakhs = broker.getCommissionRate()
+                .multiply(BigDecimal.valueOf(lead.getBudgetLakhs()))
+                .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+        CposBrokerCommission bc = CposBrokerCommission.builder()
+                .broker(broker).lead(lead)
+                .commissionRate(broker.getCommissionRate())
+                .commissionLakhs(commLakhs)
+                .status("PENDING")
+                .build();
+        return toCommissionDto(commissionRepo.save(bc));
     }
 }

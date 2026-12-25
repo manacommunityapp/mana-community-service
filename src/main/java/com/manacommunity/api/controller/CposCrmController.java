@@ -42,7 +42,7 @@ public class CposCrmController {
     private final CposCrmServiceImpl crmService;
     private final LoggedInUserService loggedInUserService;
 
-    public record StageRequest(@NotBlank @Pattern(regexp = "(?i)NEW|CONTACTED|QUALIFIED|SITE_VISIT|NEGOTIATION|CLOSED|LOST") String stage,
+    public record StageRequest(@NotBlank String stage,
                                @Size(max = 1000) String reason) {}
     public record ActivityRequest(@NotBlank @Size(max = 40) String type, @NotBlank @Size(max = 4000) String note) {}
     public record FollowUpRequest(@NotNull LocalDateTime followUpAt, @Size(max = 4000) String note) {}
@@ -58,6 +58,10 @@ public class CposCrmController {
     public record SmsRequest(@NotBlank @Size(max = 1600) String message) {}
     public record ApprovalRequest(@NotBlank @Size(max = 2000) String reason) {}
     public record ApprovalDecisionRequest(@NotNull Boolean approve, @Size(max = 2000) String comment) {}
+    public record AutoWhatsappRequest(boolean enabled, @Size(max = 120) String template) {}
+    public record PortalEmailParseRequest(@NotBlank @Size(max = 20000) String rawEmailText, @Size(max = 40) String portalHint) {}
+    public record VisitStatusRequest(@NotBlank @Pattern(regexp = "(?i)SCHEDULED|COMPLETED|CANCELLED|NO_SHOW") String status, @Size(max = 1000) String feedback) {}
+    public record ToggleActiveRequest(boolean active) {}
 
     private static Map<String, String> asStringMap(String... keyValues) {
         Map<String, String> values = new LinkedHashMap<>();
@@ -77,17 +81,19 @@ public class CposCrmController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Page<CposCrmLeadDto>> getLeads(
             @RequestParam(required = false) String stage,
+            @RequestParam(required = false) String projectName,
+            @RequestParam(required = false) Long pipelineId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         if (page < 0 || size < 1) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "page must be non-negative and size must be positive");
         String normalizedStage = stage != null && !stage.isBlank() ? stage.trim().toUpperCase(java.util.Locale.ROOT) : null;
-        if (normalizedStage != null && !List.of("NEW", "CONTACTED", "QUALIFIED", "SITE_VISIT", "NEGOTIATION", "CLOSED").contains(normalizedStage)) {
+        if (pipelineId == null && normalizedStage != null && !List.of("NEW", "CONTACTED", "QUALIFIED", "SITE_VISIT", "NEGOTIATION", "CLOSED", "LOST").contains(normalizedStage)) {
             throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid CRM lead stage");
         }
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(crmService.getLeads(user, normalizedStage, PageRequest.of(page, Math.min(size, 100))));
+        return ResponseEntity.ok(crmService.getLeads(user, normalizedStage, projectName, pipelineId, PageRequest.of(page, Math.min(size, 100))));
     }
 
     @GetMapping("/leads/{id}")
@@ -637,5 +643,212 @@ public class CposCrmController {
         } catch (com.manacommunity.api.exception.ResourceNotFoundException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+    }
+
+    @PutMapping("/integrations/whatsapp")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmInboundConfigDto> updateAutoWhatsapp(
+            @Valid @RequestBody AutoWhatsappRequest body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.updateAutoWhatsapp(loggedInUserService.resolve(principal), body.enabled(), body.template()));
+    }
+
+    @PostMapping("/leads/inbound/parse-email")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmLeadDto> parsePortalEmail(
+            @Valid @RequestBody PortalEmailParseRequest body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.parsePortalEmailAndCreate(
+                loggedInUserService.resolve(principal), body.rawEmailText(), body.portalHint()));
+    }
+
+    // ── Custom & Project-Scoped Pipelines ─────────────────────────────────
+
+    @GetMapping("/pipelines")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<CposCrmPipelineDto>> getPipelines(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.getPipelines(loggedInUserService.resolve(principal)));
+    }
+
+    @PostMapping("/pipelines")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmPipelineDto> createPipeline(
+            @RequestBody CposCrmPipelineDto req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(crmService.createPipeline(loggedInUserService.resolve(principal), req));
+    }
+
+    @DeleteMapping("/pipelines/{id}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> deletePipeline(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
+        crmService.deletePipeline(loggedInUserService.resolve(principal), id);
+        return ResponseEntity.noContent().build();
+    }
+
+    // ── Unit Inventory Linked to Leads ────────────────────────────────────
+
+    @GetMapping("/units")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<CposCrmUnitDto>> getUnits(
+            @RequestParam(required = false) String projectName,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.getUnits(loggedInUserService.resolve(principal), projectName));
+    }
+
+    @PostMapping("/units")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmUnitDto> createUnit(
+            @RequestBody CposCrmUnitDto req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(crmService.createUnit(loggedInUserService.resolve(principal), req));
+    }
+
+    @PostMapping("/leads/{leadId}/link-unit/{unitId}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmLeadDto> linkUnitToLead(
+            @PathVariable Long leadId,
+            @PathVariable Long unitId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.linkUnitToLead(loggedInUserService.resolve(principal), leadId, unitId));
+    }
+
+    @PostMapping("/units/{unitId}/release")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmUnitDto> releaseUnit(
+            @PathVariable Long unitId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.releaseUnit(loggedInUserService.resolve(principal), unitId));
+    }
+
+    // ── Site Visit Scheduling / Calendar ──────────────────────────────────
+
+    @GetMapping("/site-visits")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<CposCrmSiteVisitDto>> getSiteVisits(
+            @RequestParam(required = false) String agentName,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.getSiteVisits(loggedInUserService.resolve(principal), agentName));
+    }
+
+    @PostMapping("/leads/{leadId}/site-visits")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmSiteVisitDto> scheduleSiteVisit(
+            @PathVariable Long leadId,
+            @RequestBody CposCrmSiteVisitDto req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(crmService.scheduleSiteVisit(loggedInUserService.resolve(principal), leadId, req));
+    }
+
+    @PutMapping("/site-visits/{visitId}/status")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmSiteVisitDto> updateSiteVisitStatus(
+            @PathVariable Long visitId,
+            @Valid @RequestBody VisitStatusRequest body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.updateSiteVisitStatus(
+                loggedInUserService.resolve(principal), visitId, body.status(), body.feedback()));
+    }
+
+    // ── Cost Sheet / Payment Plan Generator ───────────────────────────────
+
+    @PostMapping("/leads/{leadId}/cost-sheet")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmCostSheetDto> generateCostSheet(
+            @PathVariable Long leadId,
+            @RequestBody(required = false) Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.generateCostSheet(
+                loggedInUserService.resolve(principal), leadId, body != null ? body : Map.of()));
+    }
+
+    // ── Pre-Launch Interest Registration ──────────────────────────────────
+
+    @GetMapping("/prelaunch")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<CposCrmPrelaunchDto>> getPrelaunch(
+            @RequestParam(required = false) String projectName,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.getPrelaunchRegistrations(loggedInUserService.resolve(principal), projectName));
+    }
+
+    @PostMapping("/prelaunch")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmPrelaunchDto> registerPrelaunch(
+            @RequestBody CposCrmPrelaunchDto req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(crmService.registerPrelaunch(loggedInUserService.resolve(principal), req));
+    }
+
+    @PostMapping("/prelaunch/{regId}/convert")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmLeadDto> convertPrelaunch(
+            @PathVariable Long regId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.convertPrelaunchToLead(loggedInUserService.resolve(principal), regId));
+    }
+
+    // ── Visual Workflow Rules ─────────────────────────────────────────────
+
+    @GetMapping("/workflows")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<List<CposCrmWorkflowRuleDto>> getWorkflows(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.getWorkflowRules(loggedInUserService.resolve(principal)));
+    }
+
+    @PostMapping("/workflows")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmWorkflowRuleDto> createWorkflow(
+            @RequestBody CposCrmWorkflowRuleDto req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(crmService.createWorkflowRule(loggedInUserService.resolve(principal), req));
+    }
+
+    @PutMapping("/workflows/{ruleId}/toggle")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmWorkflowRuleDto> toggleWorkflow(
+            @PathVariable Long ruleId,
+            @RequestBody ToggleActiveRequest body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.toggleWorkflowRule(loggedInUserService.resolve(principal), ruleId, body.active()));
+    }
+
+    @DeleteMapping("/workflows/{ruleId}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Void> deleteWorkflow(@PathVariable Long ruleId, @AuthenticationPrincipal UserPrincipal principal) {
+        crmService.deleteWorkflowRule(loggedInUserService.resolve(principal), ruleId);
+        return ResponseEntity.noContent().build();
+    }
+
+    // ── Server-Side Custom Report Query ───────────────────────────────────
+
+    @PostMapping("/reports/query")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmReportQueryDto.ReportResult> runCustomReport(
+            @RequestBody CposCrmReportQueryDto query,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.runCustomReport(loggedInUserService.resolve(principal), query));
+    }
+
+    // ── Broker Self-Service Portal ────────────────────────────────────────
+
+    @GetMapping("/broker-portal/summary")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposCrmBrokerPortalDto> getBrokerPortalSummary(
+            @RequestParam(required = false) Long brokerId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(crmService.getBrokerPortalSummary(loggedInUserService.resolve(principal), brokerId));
+    }
+
+    @PostMapping("/broker-portal/{brokerId}/submit-lead")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<CposBrokerCommissionDto> submitBrokerPortalLead(
+            @PathVariable Long brokerId,
+            @Valid @RequestBody CposCrmLeadRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(crmService.submitBrokerPortalLead(loggedInUserService.resolve(principal), brokerId, req));
     }
 }

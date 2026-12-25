@@ -103,6 +103,25 @@ public class CposCrmLead {
     @Column(name = "approval_comment", length = 500)
     private String approvalComment;
 
+    @Column(name = "pipeline_id")
+    private Long pipelineId;
+
+    @Column(name = "project_name", length = 160)
+    private String projectName;
+
+    @Column(name = "unit_id")
+    private Long unitId;
+
+    @Column(name = "unit_number", length = 80)
+    private String unitNumber;
+
+    @Column(name = "portal_lead_id", length = 120)
+    private String portalLeadId;
+
+    @Column(name = "engagement_score_boost")
+    @Builder.Default
+    private Integer engagementScoreBoost = 0;
+
     @OneToMany(mappedBy = "lead", cascade = CascadeType.ALL, fetch = FetchType.LAZY, orphanRemoval = true)
     @Builder.Default
     private List<CposCrmActivity> activities = new ArrayList<>();

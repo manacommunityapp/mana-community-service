@@ -37,4 +37,10 @@ public class CposCrmLeadDto {
     private String approvalStatus;
     private String approvalReason;
     private String approvalComment;
+    private Long pipelineId;
+    private String projectName;
+    private Long unitId;
+    private String unitNumber;
+    private String portalLeadId;
+    private Integer engagementScoreBoost;
 }

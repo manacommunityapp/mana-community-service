@@ -12,4 +12,6 @@ public class CposCrmInboundConfigDto {
     private List<String> agentPool;
     private int rrIndex;
     private long totalInboundLeads;
+    private boolean autoWhatsappEnabled;
+    private String autoWhatsappTemplate;
 }

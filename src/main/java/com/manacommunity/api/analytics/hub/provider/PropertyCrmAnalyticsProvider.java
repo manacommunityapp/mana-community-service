@@ -84,7 +84,7 @@ public class PropertyCrmAnalyticsProvider implements AnalyticsProvider {
                 .kpi("active-brokers", "Active brokers", Unit.COUNT,
                         sql.number(query, "SELECT COUNT(*)" + BROKERS + "AND b.is_active = TRUE"), BROKERS_LINK)
                 .attention("pending-approvals", "CRM deal approvals waiting review",
-                        sql.number(query, "SELECT COUNT(*)" + LEADS + "AND l.approval_status = 'PENDING'"),
+                        sql.number(query, "SELECT COUNT(*)" + LEADS + "AND l.approval_status IN ('PENDING', 'PENDING_APPROVAL')"),
                         Severity.WARNING, "/cpos/crm/approvals")
                 .chart("trend", "New listings and CRM leads", ChartType.LINE, Unit.COUNT,
                         List.of("Listings", "CRM leads"),

@@ -24,4 +24,10 @@ public class CposCrmLeadRequest {
     private String budgetDisplay;
     @Size(max = 120)
     private String assignedTo;
+    private Long pipelineId;
+    @Size(max = 160)
+    private String projectName;
+    private Long unitId;
+    @Size(max = 80)
+    private String unitNumber;
 }
