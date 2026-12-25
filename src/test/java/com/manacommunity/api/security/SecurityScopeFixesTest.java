@@ -9,6 +9,15 @@ import com.manacommunity.api.constants.PermissionConstants;
 import com.manacommunity.api.controller.ProcurementHubController;
 import com.manacommunity.api.dto.InventoryWarehouseResponse;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.fresh.city.model.FreshFulfilmentLocation;
+import com.manacommunity.api.fresh.inventory.controller.FreshWarehouseStockController;
+import com.manacommunity.api.fresh.inventory.model.FreshProductStock;
+import com.manacommunity.api.fresh.inventory.model.FreshReplenishmentSuggestion;
+import com.manacommunity.api.fresh.inventory.model.FreshStockTransfer;
+import com.manacommunity.api.fresh.inventory.service.FreshProductStockService;
+import com.manacommunity.api.fresh.security.FreshSecurityEvaluator;
+import com.manacommunity.api.vendor.commerce.model.VendorProduct;
+import com.manacommunity.api.vendor.commerce.repository.VendorProductRepository;
 import com.manacommunity.api.kyc.controller.KycController;
 import com.manacommunity.api.kyc.dto.AadhaarInitiateRequest;
 import com.manacommunity.api.kyc.service.KycIdNumberProtector;
@@ -220,6 +229,64 @@ class SecurityScopeFixesTest {
 
         assertThatThrownBy(() -> tripService.getManifest("TRP-2"))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void freshWarehouseStockScopesBySocietyVendorAndPlatformAdmin() {
+        FreshProductStockService stockService = mock(FreshProductStockService.class);
+        AppUserRepository userRepo = mock(AppUserRepository.class);
+        VendorProductRepository vpRepo = mock(VendorProductRepository.class);
+        FreshSecurityEvaluator freshSecurity = mock(FreshSecurityEvaluator.class);
+        FreshWarehouseStockController controller = new FreshWarehouseStockController(
+                stockService, userRepo, vpRepo, freshSecurity);
+
+        Community c1 = Community.builder().id(1L).name("Alpha").type("APARTMENT").active(true).build();
+        Community c2 = Community.builder().id(2L).name("Beta").type("APARTMENT").active(true).build();
+        VendorProduct vp1 = VendorProduct.builder().id(101L).community(c1).vendorUser(user(20L, c1, "VENDOR")).build();
+        VendorProduct vp2 = VendorProduct.builder().id(102L).community(c2).vendorUser(user(21L, c2, "VENDOR")).build();
+        FreshFulfilmentLocation loc1 = FreshFulfilmentLocation.builder().id(5L).name("Hub-1").build();
+
+        FreshProductStock ownStock = FreshProductStock.builder().id(1L).skuId("SKU-1").location(loc1).vendorProduct(vp1).build();
+        FreshProductStock otherStock = FreshProductStock.builder().id(2L).skuId("SKU-2").location(loc1).vendorProduct(vp2).build();
+        FreshProductStock firstParty = FreshProductStock.builder().id(3L).skuId("SKU-1P").location(loc1).vendorProduct(null).build();
+
+        when(stockService.getStockByLocation(5L)).thenReturn(List.of(ownStock, otherStock, firstParty));
+        when(vpRepo.findById(102L)).thenReturn(Optional.of(vp2));
+
+        UserPrincipal adminC1 = principal(11L, 1L, "ROLE_ADMIN");
+        assertThat(controller.getStockByLocation(5L, adminC1).getBody())
+                .extracting(FreshProductStock::getId).containsExactly(1L);
+
+        assertThatThrownBy(() -> controller.upsertStock(
+                java.util.Map.of("skuId", "SKU-2", "locationId", 5L), adminC1))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> controller.upsertStock(
+                java.util.Map.of("skuId", "SKU-2", "vendorProductId", 102L, "locationId", 5L), adminC1))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> controller.runReplenishment(adminC1))
+                .isInstanceOf(AccessDeniedException.class);
+
+        FreshReplenishmentSuggestion sug1 = FreshReplenishmentSuggestion.builder().id(11L).community(c1).skuId("SKU-1").build();
+        FreshReplenishmentSuggestion sug2 = FreshReplenishmentSuggestion.builder().id(12L).community(c2).skuId("SKU-2").build();
+        when(stockService.getOpenReplenishments()).thenReturn(List.of(sug1, sug2));
+        assertThat(controller.getReplenishments(adminC1).getBody())
+                .extracting(FreshReplenishmentSuggestion::getId).containsExactly(11L);
+
+        FreshStockTransfer t1 = FreshStockTransfer.builder().id(21L).vendorProduct(vp1).build();
+        FreshStockTransfer t2 = FreshStockTransfer.builder().id(22L).vendorProduct(vp2).build();
+        when(stockService.getAllTransfers()).thenReturn(List.of(t1, t2));
+        assertThat(controller.getTransfers(adminC1).getBody())
+                .extracting(FreshStockTransfer::getId).containsExactly(21L);
+
+        UserPrincipal vendor20 = principal(20L, 1L, "ROLE_VENDOR");
+        assertThat(controller.getStockByLocation(5L, vendor20).getBody())
+                .extracting(FreshProductStock::getId).containsExactly(1L);
+
+        UserPrincipal superAdmin = principal(1L, 1L, "ROLE_SUPER_ADMIN");
+        assertThat(controller.getStockByLocation(5L, superAdmin).getBody())
+                .extracting(FreshProductStock::getId).containsExactly(1L, 2L, 3L);
+        assertThat(controller.getReplenishments(superAdmin).getBody())
+                .extracting(FreshReplenishmentSuggestion::getId).containsExactly(11L, 12L);
     }
 
     private static AppUser user(long id, Community community, String role) {
