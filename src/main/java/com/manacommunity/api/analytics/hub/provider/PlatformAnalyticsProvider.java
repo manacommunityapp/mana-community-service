@@ -35,7 +35,8 @@ public class PlatformAnalyticsProvider implements AnalyticsProvider {
                     new Page("overview", "Overview", "Active societies, users, join requests and gateway volume"),
                     new Page("revenue", "SaaS and module revenue", "Community subscriptions and daily module commission"),
                     new Page("reliability", "Reliability and deploys", "Outbox events, platform alerts and deployments"),
-                    new Page("privacy", "Privacy and data rights", "DPDP data rights and account deletion SLAs")));
+                    new Page("privacy", "Privacy and data rights", "DPDP data rights and account deletion SLAs"),
+                    new Page("education", "Education SaaS", "Multi-school institutions, groups/trusts, students and plan adoption")));
 
     private static final String COMMUNITIES = " FROM manacommunity.community c ";
     private static final String USERS = " FROM manacommunity.app_user u ";
@@ -67,6 +68,7 @@ public class PlatformAnalyticsProvider implements AnalyticsProvider {
             case "revenue" -> revenue(query, report);
             case "reliability" -> reliability(query, report);
             case "privacy" -> privacy(query, report);
+            case "education" -> education(query, report);
             default -> throw new IllegalArgumentException(page);
         }
     }
@@ -164,5 +166,20 @@ public class PlatformAnalyticsProvider implements AnalyticsProvider {
                                 + "GROUP BY r.right_type ORDER BY 2 DESC"))
                 .chart("deletion-status", "Deletion request status", ChartType.DONUT, Unit.COUNT, "Requests",
                         sql.points(query, "SELECT d.status, COUNT(*)" + DELETIONS + "GROUP BY d.status ORDER BY 2 DESC"));
+    }
+
+    private void education(AnalyticsQuery query, AnalyticsReport.Builder report) {
+        report.kpi("edu-institutions", "Registered institutions", Unit.COUNT,
+                        sql.number(query, "SELECT COUNT(*) FROM manacommunity.education_institutions"), "/education")
+                .kpi("edu-verified", "Verified institutions", Unit.COUNT,
+                        sql.number(query, "SELECT COUNT(*) FROM manacommunity.education_institutions WHERE status = 'VERIFIED'"), "/education")
+                .kpi("edu-groups", "Active education groups", Unit.COUNT,
+                        sql.number(query, "SELECT COUNT(*) FROM manacommunity.education_groups WHERE status = 'ACTIVE'"), "/education")
+                .kpi("edu-subs", "Active school SaaS plans", Unit.COUNT,
+                        sql.number(query, "SELECT COUNT(*) FROM manacommunity.education_institution_subscriptions WHERE status = 'ACTIVE'"), "/education")
+                .chart("edu-types", "Institutions by type", ChartType.DONUT, Unit.COUNT, "Institutions",
+                        sql.points(query, "SELECT institution_type, COUNT(*) FROM manacommunity.education_institutions GROUP BY institution_type ORDER BY 2 DESC"))
+                .chart("edu-plans", "Education subscriptions by plan", ChartType.BAR, Unit.COUNT, "Schools",
+                        sql.points(query, "SELECT plan_code, COUNT(*) FROM manacommunity.education_institution_subscriptions WHERE status = 'ACTIVE' GROUP BY plan_code ORDER BY 2 DESC"));
     }
 }

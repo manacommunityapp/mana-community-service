@@ -26,6 +26,8 @@ public record AnalyticsModule(
         COMMUNITY,
         /** Records across societies, for super administrators only. */
         PLATFORM,
+        /** Domain-scoped operator analytics (schools, vendors, clinics, service providers, sports, HR). */
+        WORKSPACE,
         /** The signed-in person's own records. */
         PERSONAL
     }

@@ -45,8 +45,8 @@ public class AnalyticsHubService {
         AppUser user = loggedInUserService.resolve(principal);
         Collection<String> enabled = enabledModules(user);
         return providers.values().stream()
+                .filter(provider -> mayOpen(provider, principal, user, enabled))
                 .map(AnalyticsProvider::module)
-                .filter(module -> mayOpen(module, principal, user, enabled))
                 .sorted(Comparator.comparing(AnalyticsModule::group).thenComparing(AnalyticsModule::label))
                 .toList();
     }
@@ -60,7 +60,7 @@ public class AnalyticsHubService {
         }
         AppUser user = loggedInUserService.resolve(principal);
         AnalyticsModule module = provider.module();
-        if (!mayOpen(module, principal, user, enabledModules(user))) {
+        if (!mayOpen(provider, principal, user, enabledModules(user))) {
             throw new AccessDeniedException("You do not have access to these analytics");
         }
         Long communityId = module.scope() == AnalyticsModule.Scope.PLATFORM ? null : communityOf(user);
@@ -70,18 +70,27 @@ public class AnalyticsHubService {
         return report.build(moduleKey, page, query);
     }
 
-    private boolean mayOpen(AnalyticsModule module, UserPrincipal principal, AppUser user,
+    private boolean mayOpen(AnalyticsProvider provider, UserPrincipal principal, AppUser user,
                             Collection<String> enabled) {
+        AnalyticsModule module = provider.module();
         if (module.scope() == AnalyticsModule.Scope.PLATFORM) {
             return user.hasRole("SUPER_ADMIN");
+        }
+        if (module.scope() == AnalyticsModule.Scope.WORKSPACE) {
+            return provider.canAccess(principal, user);
+        }
+        if (module.scope() == AnalyticsModule.Scope.PERSONAL) {
+            boolean moduleOn = module.moduleKeys().isEmpty()
+                    || (communityOf(user) != null && module.moduleKeys().stream()
+                    .map(ModuleConstants::resolveCanonicalKey).anyMatch(enabled::contains));
+            return user.getId() != null && moduleOn;
         }
         if (communityOf(user) == null) {
             return false;
         }
         boolean moduleOn = module.moduleKeys().isEmpty() || module.moduleKeys().stream()
                 .map(ModuleConstants::resolveCanonicalKey).anyMatch(enabled::contains);
-        return moduleOn && (module.scope() == AnalyticsModule.Scope.PERSONAL
-                || permissions.hasAnyPermission(principal, module.permissions().toArray(String[]::new)));
+        return moduleOn && permissions.hasAnyPermission(principal, module.permissions().toArray(String[]::new));
     }
 
     private Collection<String> enabledModules(AppUser user) {
