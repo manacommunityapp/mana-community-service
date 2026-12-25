@@ -113,4 +113,8 @@ public class FinancialPostingCommand {
             return v == null ? BigDecimal.ZERO : v;
         }
     }
+
+    /** PAYMENT_CAPTURED: credit the wallet advance liability (a resident topping up their wallet), not income. */
+    @Builder.Default
+    boolean creditWalletLiability = false;
 }
