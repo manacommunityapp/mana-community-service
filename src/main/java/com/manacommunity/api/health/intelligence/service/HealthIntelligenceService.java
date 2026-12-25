@@ -22,6 +22,7 @@ import com.manacommunity.platform.privacy.HealthDataAccess;
 import com.manacommunity.platform.privacy.HealthDataAccessLogRepository;
 import com.manacommunity.platform.privacy.HealthDataAccessLogger;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -30,6 +31,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -63,6 +69,16 @@ public class HealthIntelligenceService {
 
     @Autowired(required = false)
     private HealthDataAccessLogRepository accessLogRepo;
+
+    @Value("${mana.ai-concierge.url:}")
+    private String aiConciergeUrl = "";
+
+    @Value("${mana.ai-concierge.secret:}")
+    private String aiConciergeSecret = "";
+
+    private final HttpClient aiHttpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3))
+            .build();
 
     public HealthIntelligenceService(
             BiomarkerDefinitionRepository definitionRepo,
@@ -770,7 +786,8 @@ public class HealthIntelligenceService {
         List<HealthAppointment> appts = appointmentRepo
                 .findByTenantIdAndBookedByUserIdOrderBySlotDateDescSlotStartTimeDesc(tenantId, patient.getResidentUserId());
 
-        AiSynthesisResult synthesis = synthesizeGroundedReply(req.getMessage(), patient, obs, recs, meds, appts);
+        AiSynthesisResult synthesis = tryRemoteAiConcierge(req.getMessage(), patient, obs, recs, meds)
+                .orElseGet(() -> synthesizeGroundedReply(req.getMessage(), patient, obs, recs, meds, appts));
         String sourcesJson;
         try {
             sourcesJson = objectMapper.writeValueAsString(synthesis.sources());
@@ -793,6 +810,79 @@ public class HealthIntelligenceService {
     }
 
     private record AiSynthesisResult(String reply, List<AiSourceCitationDto> sources, String missingDataNotes) {}
+
+    public void configureAiConciergeEndpoint(String url, String secret) {
+        this.aiConciergeUrl = url != null ? url : "";
+        this.aiConciergeSecret = secret != null ? secret : "";
+    }
+
+    private Optional<AiSynthesisResult> tryRemoteAiConcierge(
+            String question,
+            HealthPatient patient,
+            List<HealthBiomarkerObservation> obs,
+            List<HealthMedicalRecord> recs,
+            List<HealthMedicationSupplement> meds) {
+        if (aiConciergeUrl == null || aiConciergeUrl.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("resident_id", patient.getResidentUserId());
+            payload.put("patient_id", patient.getPatientUuid().toString());
+            payload.put("patient_name", patient.getFullName());
+            payload.put("ai_consent_acked", true);
+            payload.put("question", question);
+            payload.put("biomarkers", obs.stream().map(o -> Map.of(
+                    "biomarker_code", o.getBiomarkerCode(),
+                    "biomarker_name", o.getBiomarkerName(),
+                    "numeric_value", o.getNumericValue(),
+                    "unit", o.getUnit(),
+                    "observed_date", o.getObservedDate().toString(),
+                    "lab_name", o.getLabName() != null ? o.getLabName() : "",
+                    "reference_text", o.getLabReferenceText() != null ? o.getLabReferenceText() : "",
+                    "status_flag", o.getStatusFlag() != null ? o.getStatusFlag() : "UNSPECIFIED"
+            )).toList());
+            payload.put("records", recs.stream().map(r -> Map.of(
+                    "record_type", r.getRecordType().name(),
+                    "title", r.getTitle(),
+                    "record_date", r.getRecordDate().toString(),
+                    "notes", r.getClinicalNotes() != null ? r.getClinicalNotes() : ""
+            )).toList());
+            payload.put("medications", meds.stream().map(m -> Map.of(
+                    "item_type", m.getItemType(),
+                    "name", m.getName(),
+                    "dosage", m.getDosage() != null ? m.getDosage() : "",
+                    "frequency", m.getFrequency() != null ? m.getFrequency() : "",
+                    "start_date", m.getStartDate().toString()
+            )).toList());
+
+            String baseUrl = aiConciergeUrl.replaceAll("/+$", "");
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
+                    .uri(URI.create(baseUrl + "/api/v1/ai/health/assist"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)));
+            if (aiConciergeSecret != null && !aiConciergeSecret.isBlank()) {
+                reqBuilder.header("X-Service-Secret", aiConciergeSecret);
+            }
+
+            HttpResponse<String> response = aiHttpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+                Map<String, Object> body = objectMapper.readValue(response.body(), new TypeReference<>() {});
+                String reply = Objects.toString(body.get("reply"), "");
+                if (!reply.isBlank()) {
+                    List<AiSourceCitationDto> citations = objectMapper.convertValue(
+                            body.getOrDefault("sources", List.of()),
+                            new TypeReference<List<AiSourceCitationDto>>() {});
+                    String missing = body.get("missing_data_notes") != null ? String.valueOf(body.get("missing_data_notes")) : null;
+                    return Optional.of(new AiSynthesisResult(reply, citations, missing));
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to deterministic grounded synthesis when AI concierge is unavailable
+        }
+        return Optional.empty();
+    }
 
     private AiSynthesisResult synthesizeGroundedReply(
             String question,

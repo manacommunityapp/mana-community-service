@@ -221,4 +221,27 @@ class HealthIntelligenceTest {
         assertThat(msg.getSources()).hasSize(2);
         assertThat(msg.getSafetyNotice()).contains("does not diagnose");
     }
+
+    @Test
+    void aiAssistantFallsBackCleanlyWhenRemoteConciergeUnavailable() {
+        UUID sessionUuid = UUID.randomUUID();
+        service.configureAiConciergeEndpoint("http://127.0.0.1:1", "secret");
+        when(aiSessionRepo.findBySessionUuid(sessionUuid)).thenReturn(Optional.of(
+                HealthAiSession.builder().id(6L).sessionUuid(sessionUuid).tenantId(1L)
+                        .residentUserId(7L).patientId(patientUuid).aiConsentAcked(true).build()));
+        when(patientRepo.findByPatientUuid(patientUuid)).thenReturn(Optional.of(patient));
+        when(definitionRepo.findByIsActiveTrueOrderByCategoryAscNameAsc()).thenReturn(catalog);
+        when(observationRepo.findByTenantIdAndPatientIdOrderByObservedDateDescCreatedAtDesc(1L, patientUuid)).thenReturn(List.of());
+        when(medicalRecordRepo.findByTenantIdAndPatientIdOrderByRecordDateDesc(1L, patientUuid)).thenReturn(List.of());
+        when(medicationRepo.findByTenantIdAndPatientIdOrderByIsActiveDescStartDateDesc(1L, patientUuid)).thenReturn(List.of());
+        when(appointmentRepo.findByTenantIdAndBookedByUserIdOrderBySlotDateDescSlotStartTimeDesc(1L, 7L)).thenReturn(List.of());
+        when(aiMessageRepo.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(aiSessionRepo.save(any())).thenAnswer(i -> i.getArgument(0));
+
+        AiMessageDto msg = service.askAiAssistant(1L, 7L, false, sessionUuid,
+                AskAiRequest.builder().message("Summarize my records").build());
+
+        assertThat(msg.getContent()).contains("Ananya Rao");
+        assertThat(msg.getSafetyNotice()).contains("does not diagnose");
+    }
 }

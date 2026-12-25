@@ -23,13 +23,13 @@ import java.util.*;
 public class EducationModuleGateService {
     public static final List<String> ALL_MODULES = List.of(
             "ADMIN", "STUDENTS", "ATTENDANCE", "TIMETABLE", "FEES", "DASHBOARDS", "NOTIFICATIONS",
-            "DIARY", "MICROSITE", "EXAMS", "LMS", "OBE", "REPORT_CARDS", "CERTIFICATES",
-            "LIBRARY", "HOSTEL", "TRANSPORT", "PARENT_GROUPS", "EVENTS_BRIDGE", "SPORTS_BRIDGE",
-            "GALLERY", "PAYROLL", "RFID_DEVICES", "ANALYTICS", "MANA_BUDDY",
+            "DIARY", "MICROSITE", "BRANDING", "EXAMS", "LMS", "OBE", "REPORT_CARDS", "HOLISTIC_PROGRESS", "CERTIFICATES",
+            "LIBRARY", "HOSTEL", "TRANSPORT", "PARENT_GROUPS", "SURVEYS", "EVENTS_BRIDGE", "SPORTS_BRIDGE",
+            "GALLERY", "PAYROLL", "RFID_DEVICES", "CCTV_BRIDGE", "ANALYTICS", "MANA_BUDDY",
             "ALUMNI", "PLACEMENTS", "SPORTS_LEAGUES", "MARKETPLACE", "SCHOLARSHIPS", "NETWORK",
             "DISCIPLINE", "PTM", "COMPLAINTS", "REPORTS", "ATTENDANCE_APPROVALS",
             "LIBRARY_PLUS", "HOSTEL_PLUS", "TRANSPORT_PLUS", "HEALTH", "ADMISSIONS_PLUS", "PROCUREMENT", "ASSETS",
-            "HOUSES", "DOCUMENTS_PLUS", "HR_BRIDGE"
+            "HOUSES", "DOCUMENTS_PLUS", "HR_BRIDGE", "RECOVERY_CENTRE"
     );
 
     private static final List<String> FREE_PILOT_DEFAULTS = List.of(
@@ -78,6 +78,11 @@ public class EducationModuleGateService {
             }
         }
 
+        // Tier 1: Platform-wide module availability catalog (graceful fallback when table not seeded in lightweight test DBs)
+        Set<String> platformDisabled = loadPlatformDisabledModules();
+        Set<String> planIncluded = new LinkedHashSet<>(enabled);
+        enabled.removeAll(platformDisabled);
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("institutionId", institutionId);
         out.put("planCode", planCode);
@@ -85,9 +90,26 @@ public class EducationModuleGateService {
         out.put("status", status);
         out.put("strictGating", strictGating);
         out.put("enabledModules", new ArrayList<>(enabled));
+        out.put("planModules", new ArrayList<>(planIncluded));
+        out.put("platformDisabledModules", new ArrayList<>(platformDisabled));
         out.put("allModules", ALL_MODULES);
         out.put("moduleOverrides", overrides);
         return out;
+    }
+
+    private Set<String> loadPlatformDisabledModules() {
+        try {
+            List<String> disabled = jdbc.queryForList(
+                    "SELECT module_code FROM manacommunity.education_platform_module_catalog WHERE platform_enabled = FALSE",
+                    String.class);
+            Set<String> out = new LinkedHashSet<>();
+            for (String code : disabled) {
+                if (code != null && !code.isBlank()) out.add(code.trim().toUpperCase(Locale.ROOT));
+            }
+            return out;
+        } catch (Exception ignored) {
+            return Set.of();
+        }
     }
 
     @Transactional(readOnly = true)
@@ -99,11 +121,17 @@ public class EducationModuleGateService {
         return enabled != null && enabled.contains(moduleCode.toUpperCase(Locale.ROOT));
     }
 
-    /** Enforces module-level SaaS entitlement (402 Payment Required when strict gating or explicit disable override applies). */
+    /** Enforces 3-tier module-level SaaS entitlement: Platform -> Plan -> Institution override. */
     @Transactional(readOnly = true)
     public void requireModule(long institutionId, long communityId, String moduleCode) {
         String code = moduleCode.toUpperCase(Locale.ROOT);
         Map<String, Object> state = resolvedModules(institutionId, communityId);
+        @SuppressWarnings("unchecked")
+        List<String> platformDisabled = (List<String>) state.get("platformDisabledModules");
+        if (platformDisabled != null && platformDisabled.contains(code)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Education module " + code + " is disabled at the platform level.");
+        }
         @SuppressWarnings("unchecked")
         Map<String, Boolean> overrides = (Map<String, Boolean>) state.get("moduleOverrides");
         if (overrides != null && Boolean.FALSE.equals(overrides.get(code))) {
