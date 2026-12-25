@@ -48,6 +48,21 @@ public class ProcurementHubController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MsmeFinanceApplicationRepository financeAppRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.finance.repository.SocietyVendorBillRepository societyVendorBillRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private InventoryProductRepository inventoryProductRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private InventoryLocationRepository inventoryLocationRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private InventoryStockQuantRepository inventoryStockQuantRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CommunityRepository communityRepo;
+
     /** Tells suppliers in Mana Partner about new requests for quotes and purchase orders. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @org.springframework.context.annotation.Lazy
@@ -2055,6 +2070,10 @@ public class ProcurementHubController {
             } catch (IllegalArgumentException ignored) {}
         }
 
+        if (receivedQty > 0) {
+            syncInventoryStockOnGrn(po, communityId, receivedQty);
+        }
+
         return ResponseEntity.ok(toGrnDto(saved));
     }
 
@@ -2104,7 +2123,9 @@ public class ProcurementHubController {
                 .notes(req.notes())
                 .submittedBy(user.getFullName() != null ? user.getFullName() : user.getEmail())
                 .build();
-        return ResponseEntity.ok(toInvoiceDto(invoiceRepo.save(invoice)));
+        ProcurementSupplierInvoice savedInv = invoiceRepo.save(invoice);
+        syncFinanceVendorBill(savedInv, po, user, "RECEIVED");
+        return ResponseEntity.ok(toInvoiceDto(savedInv));
     }
 
     @PostMapping("/invoices/{invoiceId}/status")
@@ -2126,9 +2147,115 @@ public class ProcurementHubController {
                     }
                     if (req.paymentVoucherRef() != null) inv.setPaymentVoucherRef(req.paymentVoucherRef());
                     if (req.notes() != null) inv.setNotes(req.notes());
-                    return ResponseEntity.ok(toInvoiceDto(invoiceRepo.save(inv)));
+                    ProcurementSupplierInvoice updated = invoiceRepo.save(inv);
+                    syncFinanceVendorBillStatus(updated, user, actor);
+                    return ResponseEntity.ok(toInvoiceDto(updated));
                 })
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    private void syncInventoryStockOnGrn(ProcurementPO po, Long communityId, int receivedQty) {
+        if (inventoryLocationRepo == null || inventoryProductRepo == null || inventoryStockQuantRepo == null) return;
+        try {
+            List<InventoryLocation> internalLocs = inventoryLocationRepo
+                    .findByUsageAndIsActiveTrueOrderByCompleteNameAsc(InventoryLocation.LocationUsage.INTERNAL);
+            if (internalLocs.isEmpty()) return;
+            InventoryLocation targetLoc = internalLocs.get(0);
+
+            String itemName = po.getItems() != null && !po.getItems().isEmpty()
+                    ? po.getItems().get(0).getProductName()
+                    : "Procurement PO " + po.getPoNumber();
+            BigDecimal unitPrice = po.getItems() != null && !po.getItems().isEmpty()
+                    && po.getItems().get(0).getPricePerUnit() != null
+                    ? po.getItems().get(0).getPricePerUnit()
+                    : BigDecimal.ZERO;
+
+            InventoryProduct product = inventoryProductRepo
+                    .findByCommunityIdAndIsActiveTrueOrderByNameAsc(communityId)
+                    .stream()
+                    .filter(p -> itemName.equalsIgnoreCase(p.getName()))
+                    .findFirst()
+                    .orElseGet(() -> {
+                        Community comm = communityRepo != null ? communityRepo.findById(communityId).orElse(null) : null;
+                        return inventoryProductRepo.save(InventoryProduct.builder()
+                                .name(itemName.length() > 200 ? itemName.substring(0, 200) : itemName)
+                                .standardPrice(unitPrice)
+                                .listPrice(unitPrice)
+                                .community(comm)
+                                .isActive(true)
+                                .build());
+                    });
+
+            InventoryStockQuant quant = inventoryStockQuantRepo
+                    .findByProductIdAndLocationId(product.getId(), targetLoc.getId())
+                    .orElseGet(() -> InventoryStockQuant.builder()
+                            .product(product)
+                            .location(targetLoc)
+                            .quantity(BigDecimal.ZERO)
+                            .reservedQty(BigDecimal.ZERO)
+                            .build());
+            quant.setQuantity(quant.getQuantity().add(BigDecimal.valueOf(receivedQty)));
+            inventoryStockQuantRepo.save(quant);
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(ProcurementHubController.class)
+                    .warn("Inventory sync skipped for PO {}: {}", po.getPoNumber(), e.getMessage());
+        }
+    }
+
+    private void syncFinanceVendorBill(ProcurementSupplierInvoice inv, ProcurementPO po, AppUser user, String statusName) {
+        if (societyVendorBillRepo == null) return;
+        try {
+            var bill = com.manacommunity.api.finance.entity.SocietyVendorBill.builder()
+                    .communityId(inv.getCommunityId())
+                    .billNumber(inv.getInvoiceNumber())
+                    .vendorId(String.valueOf(inv.getSupplierId()))
+                    .vendorName(po.getSupplier() != null ? po.getSupplier().getBusinessName() : "Supplier")
+                    .billDate(inv.getInvoiceDate())
+                    .description("Procurement PO " + po.getPoNumber())
+                    .grossAmount(inv.getSubTotal())
+                    .gstAmount(inv.getGstAmount())
+                    .netPayable(inv.getTotalAmount())
+                    .balanceDue(inv.getTotalAmount())
+                    .glVoucherNumber(inv.getPaymentVoucherRef())
+                    .status(com.manacommunity.api.finance.entity.SocietyVendorBill.BillStatus.valueOf(statusName))
+                    .createdByUserId(user.getId())
+                    .createdByName(user.getFullName() != null ? user.getFullName() : user.getEmail())
+                    .build();
+            societyVendorBillRepo.save(bill);
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(ProcurementHubController.class)
+                    .warn("Finance vendor bill sync skipped for invoice {}: {}", inv.getInvoiceNumber(), e.getMessage());
+        }
+    }
+
+    private void syncFinanceVendorBillStatus(ProcurementSupplierInvoice inv, AppUser user, String actor) {
+        if (societyVendorBillRepo == null) return;
+        try {
+            societyVendorBillRepo.findByCommunityIdOrderByCreatedAtDesc(inv.getCommunityId()).stream()
+                    .filter(b -> inv.getInvoiceNumber().equals(b.getBillNumber()))
+                    .findFirst()
+                    .ifPresent(b -> {
+                        if ("APPROVED".equals(inv.getStatus())) {
+                            b.setStatus(com.manacommunity.api.finance.entity.SocietyVendorBill.BillStatus.APPROVED);
+                            b.setApprovedByUserId(user.getId());
+                            b.setApprovedByName(actor);
+                            b.setApprovedDate(java.time.LocalDate.now());
+                        } else if ("PAID".equals(inv.getStatus())) {
+                            b.setStatus(com.manacommunity.api.finance.entity.SocietyVendorBill.BillStatus.PAID);
+                            b.setPaidAmount(b.getNetPayable());
+                            b.setBalanceDue(BigDecimal.ZERO);
+                            b.setPaidDate(java.time.LocalDate.now());
+                            if (inv.getPaymentVoucherRef() != null) b.setUtrReference(inv.getPaymentVoucherRef());
+                        } else if ("DISPUTED".equals(inv.getStatus())) {
+                            b.setStatus(com.manacommunity.api.finance.entity.SocietyVendorBill.BillStatus.DISPUTED);
+                        }
+                        if (inv.getPaymentVoucherRef() != null) b.setGlVoucherNumber(inv.getPaymentVoucherRef());
+                        societyVendorBillRepo.save(b);
+                    });
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(ProcurementHubController.class)
+                    .warn("Finance vendor bill status sync skipped for invoice {}: {}", inv.getInvoiceNumber(), e.getMessage());
+        }
     }
 
     // ── MSME Finance Connect (Referral & Application Tracking) ───────────
