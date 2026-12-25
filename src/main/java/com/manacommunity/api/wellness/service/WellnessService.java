@@ -15,8 +15,10 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Objects;
+import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Service
 @RequiredArgsConstructor
@@ -42,9 +44,6 @@ public class WellnessService {
     private final MealLogRepository mealLogRepository;
     private final WaterLogRepository waterLogRepository;
     private final FoodCatalogRepository foodCatalogRepository;
-    private final WellnessChallengeRepository challengeRepository;
-    private final ChallengeParticipantRepository participantRepository;
-    private final WellnessProviderRepository providerRepository;
     private final AccountabilityPartnerRepository partnerRepository;
     private final AccountabilityAlertRepository alertRepository;
     private final WorkoutLogRepository workoutLogRepository;
@@ -101,19 +100,21 @@ public class WellnessService {
 
     @Transactional
     public MealLogDto logMeal(Long userId, MealLogDto dto) {
+        checkMeal(dto);
+        List<MealItemDto> foods = dto.getItems();
         MealLog mealLog = MealLog.builder()
                 .userId(userId)
                 .mealType(dto.getMealType())
-                .mealDate(dto.getMealDate() != null ? dto.getMealDate() : LocalDate.now())
-                .mealTime(dto.getMealTime() != null ? dto.getMealTime() : LocalTime.now())
+                .mealDate(dto.getMealDate() != null ? dto.getMealDate() : LocalDate.now(WellnessPlanService.IST))
+                .mealTime(dto.getMealTime() != null ? dto.getMealTime() : LocalTime.now(WellnessPlanService.IST))
                 .sourceType(dto.getSourceType())
                 .originalInput(dto.getOriginalInput())
                 .photoUrl(dto.getPhotoUrl())
-                .totalCalories(dto.getTotalCalories())
-                .totalProtein(dto.getTotalProtein())
-                .totalCarbs(dto.getTotalCarbs())
-                .totalFat(dto.getTotalFat())
-                .totalFiber(dto.getTotalFiber())
+                .totalCalories(foods.stream().mapToInt(MealItemDto::getCalories).sum())
+                .totalProtein(sum(foods, MealItemDto::getProtein))
+                .totalCarbs(sum(foods, MealItemDto::getCarbs))
+                .totalFat(sum(foods, MealItemDto::getFat))
+                .totalFiber(sum(foods, MealItemDto::getFiber))
                 .aiConfidence(dto.getAiConfidence())
                 .status(dto.getStatus() != null ? dto.getStatus() : MealLogStatus.CONFIRMED)
                 .notes(dto.getNotes())
@@ -123,23 +124,21 @@ public class WellnessService {
         mealLog.setJunkFoodScore(junkScore);
         mealLog.setIsJunkFood(junkScore.compareTo(JUNK_THRESHOLD) >= 0);
 
-        if (dto.getItems() != null) {
-            for (MealItemDto itemDto : dto.getItems()) {
-                MealItem item = MealItem.builder()
-                        .mealLog(mealLog)
-                        .foodName(itemDto.getFoodName())
-                        .foodNameLocal(itemDto.getFoodNameLocal())
-                        .quantity(itemDto.getQuantity())
-                        .unit(itemDto.getUnit())
-                        .calories(itemDto.getCalories())
-                        .protein(itemDto.getProtein())
-                        .carbs(itemDto.getCarbs())
-                        .fat(itemDto.getFat())
-                        .fiber(itemDto.getFiber())
-                        .foodCatalogId(itemDto.getFoodCatalogId())
-                        .build();
-                mealLog.getItems().add(item);
-            }
+        for (MealItemDto itemDto : foods) {
+            MealItem item = MealItem.builder()
+                    .mealLog(mealLog)
+                    .foodName(itemDto.getFoodName())
+                    .foodNameLocal(itemDto.getFoodNameLocal())
+                    .quantity(itemDto.getQuantity())
+                    .unit(itemDto.getUnit())
+                    .calories(itemDto.getCalories())
+                    .protein(itemDto.getProtein())
+                    .carbs(itemDto.getCarbs())
+                    .fat(itemDto.getFat())
+                    .fiber(itemDto.getFiber())
+                    .foodCatalogId(itemDto.getFoodCatalogId())
+                    .build();
+            mealLog.getItems().add(item);
         }
 
         MealLogDto saved = toMealLogDto(mealLogRepository.save(mealLog));
@@ -176,7 +175,7 @@ public class WellnessService {
         return DailyNutritionSummaryDto.builder()
                 .date(date)
                 .totalCalories(totalCalories)
-                .calorieTarget(profile != null ? profile.getDailyCalorieTarget() : 2000)
+                .calorieTarget(profile != null && profile.getDailyCalorieTarget() != null ? profile.getDailyCalorieTarget() : 2000)
                 .totalProtein(totalProtein)
                 .totalCarbs(totalCarbs)
                 .totalFat(totalFat)
@@ -217,54 +216,6 @@ public class WellnessService {
 
     public List<FoodCatalog> searchFood(String query) {
         return foodCatalogRepository.searchByName(query);
-    }
-
-    // ── Challenges ──
-
-    public List<WellnessChallengeDto> getChallenges(ChallengeStatus status) {
-        List<WellnessChallenge> challenges = status != null
-                ? challengeRepository.findByStatus(status)
-                : challengeRepository.findAll();
-        return challenges.stream().map(this::toChallengeDto).collect(Collectors.toList());
-    }
-
-    @Transactional
-    public ChallengeParticipantDto joinChallenge(Long userId, Long challengeId) {
-        if (participantRepository.findByChallengeIdAndUserId(challengeId, userId).isPresent()) {
-            throw new IllegalStateException("Already joined this challenge");
-        }
-        ChallengeParticipant participant = ChallengeParticipant.builder()
-                .challenge(challengeRepository.findById(challengeId).orElseThrow(() -> new IllegalArgumentException("Challenge not found")))
-                .userId(userId)
-                .currentProgress(0)
-                .joinedDate(LocalDate.now())
-                .completed(false)
-                .badgeEarned(false)
-                .build();
-        return toParticipantDto(participantRepository.save(participant));
-    }
-
-    @Transactional
-    public ChallengeParticipantDto updateProgress(Long userId, Long challengeId, Integer progress) {
-        ChallengeParticipant participant = participantRepository.findByChallengeIdAndUserId(challengeId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Not a participant"));
-        participant.setCurrentProgress(progress);
-        WellnessChallenge challenge = participant.getChallenge();
-        if (challenge.getTargetValue() != null && progress >= challenge.getTargetValue()) {
-            participant.setCompleted(true);
-            participant.setCompletedDate(LocalDate.now());
-            participant.setBadgeEarned(true);
-        }
-        return toParticipantDto(participantRepository.save(participant));
-    }
-
-    // ── Providers ──
-
-    public List<WellnessProviderDto> getProviders(WellnessProviderType type) {
-        List<WellnessProvider> providers = type != null
-                ? providerRepository.findByProviderTypeAndActiveTrue(type)
-                : providerRepository.findByActiveTrue();
-        return providers.stream().map(this::toProviderDto).collect(Collectors.toList());
     }
 
     // ── Mappers ──
@@ -310,39 +261,6 @@ public class WellnessService {
                 .id(w.getId()).userId(w.getUserId())
                 .logDate(w.getLogDate()).logTime(w.getLogTime())
                 .amountMl(w.getAmountMl()).notes(w.getNotes())
-                .build();
-    }
-
-    private WellnessChallengeDto toChallengeDto(WellnessChallenge c) {
-        return WellnessChallengeDto.builder()
-                .id(c.getId()).title(c.getTitle()).description(c.getDescription())
-                .challengeType(c.getChallengeType()).status(c.getStatus())
-                .startDate(c.getStartDate()).endDate(c.getEndDate())
-                .targetValue(c.getTargetValue()).targetUnit(c.getTargetUnit())
-                .maxParticipants(c.getMaxParticipants()).communityId(c.getCommunityId())
-                .createdByUserId(c.getCreatedByUserId())
-                .badgeName(c.getBadgeName()).badgeIcon(c.getBadgeIcon())
-                .participantCount(c.getParticipants() != null ? c.getParticipants().size() : 0)
-                .build();
-    }
-
-    private ChallengeParticipantDto toParticipantDto(ChallengeParticipant p) {
-        return ChallengeParticipantDto.builder()
-                .id(p.getId()).userId(p.getUserId())
-                .currentProgress(p.getCurrentProgress()).joinedDate(p.getJoinedDate())
-                .completed(p.getCompleted()).completedDate(p.getCompletedDate()).badgeEarned(p.getBadgeEarned())
-                .build();
-    }
-
-    private WellnessProviderDto toProviderDto(WellnessProvider p) {
-        return WellnessProviderDto.builder()
-                .id(p.getId()).name(p.getName()).providerType(p.getProviderType())
-                .specialty(p.getSpecialty()).description(p.getDescription())
-                .experienceYears(p.getExperienceYears()).rating(p.getRating()).totalReviews(p.getTotalReviews())
-                .consultationFee(p.getConsultationFee())
-                .availableOnline(p.getAvailableOnline()).availableInPerson(p.getAvailableInPerson())
-                .location(p.getLocation()).phone(p.getPhone()).email(p.getEmail()).photoUrl(p.getPhotoUrl())
-                .communityId(p.getCommunityId()).verified(p.getVerified()).active(p.getActive())
                 .build();
     }
 
@@ -424,72 +342,55 @@ public class WellnessService {
         return toAlertDto(alertRepository.save(alert));
     }
 
+    /** Looks the typed foods up in the food list. Foods that are not there come back as not found, with no numbers. */
     public AiMealAnalysisResponse analyzeMeal(AiMealAnalysisRequest req) {
-        String text = req.getText() != null ? req.getText() : "";
-        List<FoodCatalog> matches = text.isBlank() ? List.of() : foodCatalogRepository.searchByName(text);
-
-        List<MealItemDto> items;
-        int calories = 0;
-        BigDecimal protein = BigDecimal.ZERO;
-        BigDecimal carbs = BigDecimal.ZERO;
-        BigDecimal fat = BigDecimal.ZERO;
-        BigDecimal fiber = BigDecimal.ZERO;
-
-        if (!matches.isEmpty()) {
-            items = matches.stream().map(f -> MealItemDto.builder()
-                    .foodName(f.getName())
-                    .foodNameLocal(f.getNameLocal())
-                    .quantity(BigDecimal.ONE)
-                    .unit(f.getServingUnit() != null ? f.getServingUnit() : "serving")
-                    .calories(f.getCaloriesPerServing())
-                    .protein(f.getProteinPerServing())
-                    .carbs(f.getCarbsPerServing())
-                    .fat(f.getFatPerServing())
-                    .fiber(f.getFiberPerServing())
-                    .foodCatalogId(f.getId())
-                    .build()).toList();
-
-            for (FoodCatalog f : matches) {
-                if (f.getCaloriesPerServing() != null) calories += f.getCaloriesPerServing();
-                if (f.getProteinPerServing() != null) protein = protein.add(f.getProteinPerServing());
-                if (f.getCarbsPerServing() != null) carbs = carbs.add(f.getCarbsPerServing());
-                if (f.getFatPerServing() != null) fat = fat.add(f.getFatPerServing());
-                if (f.getFiberPerServing() != null) fiber = fiber.add(f.getFiberPerServing());
-            }
-        } else {
-            String name = text.isBlank() ? "Logged Meal" : text;
-            calories = 350;
-            protein = new BigDecimal("12.0");
-            carbs = new BigDecimal("45.0");
-            fat = new BigDecimal("10.0");
-            fiber = new BigDecimal("4.0");
-            items = List.of(MealItemDto.builder()
-                    .foodName(name)
-                    .quantity(BigDecimal.ONE)
-                    .unit("serving")
-                    .calories(calories)
-                    .protein(protein)
-                    .carbs(carbs)
-                    .fat(fat)
-                    .fiber(fiber)
-                    .build());
+        String text = req.getText() == null ? "" : req.getText().trim();
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException(req.getPhotoBase64() == null || req.getPhotoBase64().isBlank()
+                    ? "Type what you ate." : "Photos can't be read yet. Please type what you ate.");
         }
-
+        if (text.length() > 1000) throw new IllegalArgumentException("Please keep the description under 1000 characters.");
+        MealTextReader.Reading reading = MealTextReader.read(text, foodCatalogRepository.findAll());
+        List<MealItemDto> items = reading.items();
         BigDecimal junkScore = detectJunkFoodScore(items, text);
         boolean isJunk = junkScore.compareTo(JUNK_THRESHOLD) >= 0;
-
         return AiMealAnalysisResponse.builder()
                 .items(items)
-                .totalCalories(calories)
-                .totalProtein(protein)
-                .totalCarbs(carbs)
-                .totalFat(fat)
-                .totalFiber(fiber)
-                .confidence(new BigDecimal("0.85"))
-                .suggestions(isJunk ? "Consider balancing with fresh salads or higher fiber foods." : "Balanced meal! Keep it up.")
+                .notFound(reading.notFound())
+                .totalCalories(items.stream().mapToInt(MealItemDto::getCalories).sum())
+                .totalProtein(sum(items, MealItemDto::getProtein))
+                .totalCarbs(sum(items, MealItemDto::getCarbs))
+                .totalFat(sum(items, MealItemDto::getFat))
+                .totalFiber(sum(items, MealItemDto::getFiber))
+                .suggestions(isJunk ? "Consider balancing with fresh salads or higher fiber foods." : null)
                 .junkFoodScore(junkScore)
                 .isJunkFood(isJunk)
                 .build();
+    }
+
+    private static BigDecimal sum(List<MealItemDto> items, Function<MealItemDto, BigDecimal> value) {
+        return items.stream().map(value).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** Names and amounts are required: a food saved without them would show as a blank line in the journal. */
+    private static void checkMeal(MealLogDto dto) {
+        if (dto.getMealType() == null) throw new IllegalArgumentException("Choose breakfast, lunch, dinner or snack.");
+        if (dto.getItems() == null || dto.getItems().isEmpty()) throw new IllegalArgumentException("Add at least one food.");
+        if (dto.getOriginalInput() != null && dto.getOriginalInput().length() > 1000) {
+            throw new IllegalArgumentException("Please keep the description under 1000 characters.");
+        }
+        for (MealItemDto item : dto.getItems()) {
+            if (item.getFoodName() == null || item.getFoodName().isBlank() || item.getFoodName().length() > 255) {
+                throw new IllegalArgumentException("Each food needs a name.");
+            }
+            if (item.getCalories() == null || item.getCalories() < 0 || item.getCalories() > 10000) {
+                throw new IllegalArgumentException("Enter calories between 0 and 10000 for " + item.getFoodName() + ".");
+            }
+            if (Stream.of(item.getProtein(), item.getCarbs(), item.getFat(), item.getFiber()).filter(Objects::nonNull)
+                    .anyMatch(g -> g.signum() < 0 || g.compareTo(BigDecimal.valueOf(1000)) > 0)) {
+                throw new IllegalArgumentException("Enter protein, carbs, fat and fiber between 0 and 1000 g for " + item.getFoodName() + ".");
+            }
+        }
     }
 
     private AccountabilityAlertDto toAlertDto(AccountabilityAlert a) {

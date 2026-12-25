@@ -52,7 +52,8 @@ public class PayablePricing {
             PaymentReferenceType.MARKETPLACE_ORDER, PaymentReferenceType.MARKET_LISTING_ORDER,
             PaymentReferenceType.TRIP_SETTLEMENT,
             PaymentReferenceType.KITTY_VENDOR_BOOKING, PaymentReferenceType.KITTY_EXPENSE_SHARE,
-            PaymentReferenceType.VEHICLE_CARE_BOOKING, PaymentReferenceType.VEHICLE_CARE_PLAN);
+            PaymentReferenceType.VEHICLE_CARE_BOOKING, PaymentReferenceType.VEHICLE_CARE_PLAN,
+            PaymentReferenceType.MANA_PAY_TOPUP);
 
     private final EventBookingRegistrationRepository eventRegistrations;
     private final ResourceBookingRepository resourceBookings;
@@ -68,6 +69,9 @@ public class PayablePricing {
     // Field-injected like the kitty repositories, so the constructor other code builds this with is unchanged.
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.marketplace.repository.MarketOrderRepository marketOrders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.cfbos.wallet.repository.ManaPayTopupRepository manaPayTopups;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.socialcircle.repository.KittyPartyVendorBookingRepository kittyVendorBookings;
@@ -198,6 +202,13 @@ public class PayablePricing {
                                     p.getPlanCatalog() == null ? null : p.getPlanCatalog().getPrice(),
                                     !"PENDING_PAYMENT".equals(p.getStatus()) && !"EXPIRED".equals(p.getStatus()),
                                     "CANCELLED".equals(p.getStatus())));
+            // The amount the resident asked to add, fixed when the top-up was created; only they may pay it.
+            case MANA_PAY_TOPUP -> manaPayTopups == null ? Optional.empty()
+                    : manaPayTopups.findById(referenceId)
+                            .filter(t -> communityId.equals(t.getCommunityId()))
+                            .map(t -> new Payable(t.getUserId(), t.getAmount(),
+                                    t.getStatus() == com.manacommunity.api.cfbos.wallet.entity.ManaPayTopup.Status.CREDITED,
+                                    false));
             default -> Optional.empty();
         };
     }

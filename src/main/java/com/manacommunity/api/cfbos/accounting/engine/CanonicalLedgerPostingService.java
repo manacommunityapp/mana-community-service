@@ -128,6 +128,7 @@ public class CanonicalLedgerPostingService {
             case TRIP_SETTLEMENT -> SourceModule.TRIPS;
             case KITTY_VENDOR_BOOKING, KITTY_EXPENSE_SHARE -> SourceModule.SOCIAL_CIRCLES;
             case HEALTH_BOOKING, BBPS_BILL, MANUAL -> SourceModule.PAYMENT;
+            case MANA_PAY_TOPUP -> SourceModule.TREASURY;
         };
     }
 
@@ -161,7 +162,10 @@ public class CanonicalLedgerPostingService {
             }
             case PAYMENT_CAPTURED -> {
                 Optional<String> bank = resolveSettlementAccount(cmd);
-                Optional<String> creditTarget = cmd.isClearReceivable()
+                // Money added to a resident's wallet is held for them: a liability, never income.
+                Optional<String> creditTarget = cmd.isCreditWalletLiability()
+                        ? resolveAccount(communityId, "2500")
+                        : cmd.isClearReceivable()
                         ? resolveAccount(communityId, "1200", "1100")
                                 .or(() -> resolveRevenueAccount(communityId, cmd.getSourceModule()))
                         : resolveRevenueAccount(communityId, cmd.getSourceModule());
@@ -191,6 +195,47 @@ public class CanonicalLedgerPostingService {
                     lines.add(debit(inTax.get(), tax, "Input tax: " + narration, cmd));
                 }
                 lines.add(credit(ap.get(), base.add(tax), narration, cmd));
+            }
+            case PAYROLL_ACCRUED -> {
+                FinancialPostingCommand.PayrollAmounts p = cmd.getPayroll();
+                if (p == null) {
+                    logMissingAccounts(cmd, "payroll amounts");
+                    return Optional.empty();
+                }
+                Optional<String> wages = resolveAccount(communityId, "5100", "5000", "6000");
+                Optional<String> salaryPayable = resolveAccount(communityId, "2200", "2000", "2100");
+                Optional<String> pfPayable = resolveAccount(communityId, "2140", "2000", "2100");
+                Optional<String> esiPayable = resolveAccount(communityId, "2150", "2000", "2100");
+                Optional<String> ptPayable = resolveAccount(communityId, "2160", "2000", "2100");
+                Optional<String> tdsPayable = resolveAccount(communityId, "2130", "2000", "2100");
+                if (wages.isEmpty() || salaryPayable.isEmpty() || pfPayable.isEmpty() || esiPayable.isEmpty()
+                        || ptPayable.isEmpty() || tdsPayable.isEmpty()) {
+                    logMissingAccounts(cmd, "Payroll(Wages/Payables)");
+                    return Optional.empty();
+                }
+                lines.add(debit(wages.get(), p.salaryCost(), "Salaries and employer contributions: " + narration, cmd));
+                addCredit(lines, salaryPayable.get(), p.salaryPayable(), "Net salaries payable: " + narration, cmd);
+                addCredit(lines, pfPayable.get(), PayrollSum.of(p.pf(), p.employerPf()), "PF payable: " + narration, cmd);
+                addCredit(lines, esiPayable.get(), PayrollSum.of(p.esi(), p.employerEsi()), "ESI payable: " + narration, cmd);
+                addCredit(lines, ptPayable.get(), FinancialPostingCommand.PayrollAmounts.nz(p.professionalTax()),
+                        "Professional tax payable: " + narration, cmd);
+                addCredit(lines, tdsPayable.get(), FinancialPostingCommand.PayrollAmounts.nz(p.tds()),
+                        "TDS on salaries payable: " + narration, cmd);
+            }
+            case PAYROLL_PAID -> {
+                FinancialPostingCommand.PayrollAmounts p = cmd.getPayroll();
+                Optional<String> salaryPayable = resolveAccount(communityId, "2200", "2000", "2100");
+                Optional<String> ap = resolveAccount(communityId, "2000", "2100");
+                Optional<String> bank = resolveSettlementAccount(cmd);
+                if (p == null || salaryPayable.isEmpty() || ap.isEmpty() || bank.isEmpty()) {
+                    logMissingAccounts(cmd, "Payroll(SalariesPayable/AP/Settlement)");
+                    return Optional.empty();
+                }
+                lines.add(debit(salaryPayable.get(), p.salaryPayable(), "Salaries paid: " + narration, cmd));
+                if (FinancialPostingCommand.PayrollAmounts.nz(p.reimbursements()).signum() > 0) {
+                    lines.add(debit(ap.get(), p.reimbursements(), "Reimbursements paid with salary: " + narration, cmd));
+                }
+                lines.add(credit(bank.get(), FinancialPostingCommand.PayrollAmounts.nz(p.netPay()), narration, cmd));
             }
             case PAYABLE_INVOICE_PAID, EXPENSE_PAID -> {
                 Optional<String> ap = resolveAccount(communityId, "2000", "2100");
@@ -359,6 +404,20 @@ public class CanonicalLedgerPostingService {
             case SOCIAL_CIRCLES -> resolveAccount(communityId, "4600", configuredIncomeAccountCode, "4001", "4100", "4000");
             default -> resolveAccount(communityId, configuredIncomeAccountCode, "4001", "4100", "4000");
         };
+    }
+
+    /** Adds a credit line only when the amount is positive (payroll runs often have no ESI or TDS). */
+    private void addCredit(List<JournalEntryRequest.LineRequest> lines, String account, BigDecimal amount,
+                           String narration, FinancialPostingCommand cmd) {
+        if (amount != null && amount.signum() > 0) {
+            lines.add(credit(account, amount, narration, cmd));
+        }
+    }
+
+    private static final class PayrollSum {
+        static BigDecimal of(BigDecimal a, BigDecimal b) {
+            return FinancialPostingCommand.PayrollAmounts.nz(a).add(FinancialPostingCommand.PayrollAmounts.nz(b));
+        }
     }
 
     private Optional<String> resolveExpenseAccount(Long communityId, SourceModule module) {

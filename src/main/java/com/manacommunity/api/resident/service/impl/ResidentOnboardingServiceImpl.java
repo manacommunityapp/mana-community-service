@@ -10,6 +10,7 @@ import com.manacommunity.api.resident.repository.CommunityFlatRepository;
 import com.manacommunity.api.resident.repository.FlatDependentMemberRepository;
 import com.manacommunity.api.resident.repository.FlatMembershipRepository;
 import com.manacommunity.api.resident.service.ResidentOnboardingService;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.service.FieldEncryptionService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.model.FamilyMember;
@@ -50,6 +51,12 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
         Community community = communityRepository.findById(request.getCommunityId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Community not found with ID: " + request.getCommunityId()));
 
+        if (!AccessRules.inSociety(currentUser, community.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Your account must belong to this society before onboarding to a flat.");
+        }
+        boolean isSocietyAdmin = AccessRules.isOffice(currentUser);
+
         String tower = request.getTowerBlock().trim();
         String flatNo = request.getFlatNumber().trim();
 
@@ -62,17 +69,19 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
                             .towerBlock(tower)
                             .flatNumber(flatNo)
                             .floorNumber(request.getFloorNumber())
-                            .verificationStatus("PENDING")
+                            .verificationStatus(isSocietyAdmin ? "VERIFIED" : "PENDING")
                             .build();
                     return communityFlatRepository.save(newFlat);
                 });
 
-        // 2. Update user profile information
+        // 2. Update user profile information without granting unverified flat claims
         currentUser.setFullName(request.getFullName().trim());
-        currentUser.setCommunity(community);
-        currentUser.setFlatNo(flatNo);
-        currentUser.setBlock(tower);
-        currentUser.setTower(tower);
+        if (isSocietyAdmin) {
+            currentUser.setCommunity(community);
+            currentUser.setFlatNo(flatNo);
+            currentUser.setBlock(tower);
+            currentUser.setTower(tower);
+        }
         if (request.getEmail() != null && !request.getEmail().isBlank()) {
             currentUser.setEmail(request.getEmail().trim());
         }
@@ -111,15 +120,15 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
                 membership.setIsPrimaryResident(request.getIsPrimaryResident());
             }
         } else {
-            // Check if this is the first member of the flat
             boolean isFirstMember = flatMembershipRepository.findByFlatId(flat.getId()).isEmpty();
+            boolean grantedImmediately = isSocietyAdmin && "VERIFIED".equalsIgnoreCase(flat.getVerificationStatus());
             membership = FlatMembership.builder()
                     .user(currentUser)
                     .flat(flat)
                     .residentType(request.getResidentType() != null ? request.getResidentType().toUpperCase() : "OWNER")
                     .relationshipToFlat(request.getRelationshipToFlat() != null ? request.getRelationshipToFlat() : "SELF")
-                    .isPrimaryResident(Boolean.TRUE.equals(request.getIsPrimaryResident()) || isFirstMember)
-                    .appAccessStatus("FULL_ACCESS")
+                    .isPrimaryResident(grantedImmediately && (Boolean.TRUE.equals(request.getIsPrimaryResident()) || isFirstMember))
+                    .appAccessStatus(grantedImmediately ? "FULL_ACCESS" : "PENDING_APPROVAL")
                     .build();
         }
         flatMembershipRepository.save(membership);
@@ -150,11 +159,7 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
         CommunityFlat flat = communityFlatRepository.findById(flatId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Flat not found with ID: " + flatId));
 
-        // Security check: currentUser must belong to this flat or be admin
-        boolean isMember = flatMembershipRepository.findByUserIdAndFlatId(currentUser.getId(), flatId).isPresent();
-        if (!isMember && !currentUser.hasRole("ADMIN") && !currentUser.hasRole("SUPER_ADMIN")) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not have access to this household roster.");
-        }
+        requireHouseholdAccess(flat, currentUser);
 
         List<FlatMembership> memberships = flatMembershipRepository.findByFlatIdWithUser(flatId);
         List<FamilyRosterResponse.AdultMemberDto> adults = memberships.stream()
@@ -211,6 +216,7 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
     public FamilyRosterResponse addAdultMember(AddAdultMemberRequest request, AppUser currentUser) {
         CommunityFlat flat = communityFlatRepository.findById(request.getFlatId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Flat not found with ID: " + request.getFlatId()));
+        requireHouseholdAccess(flat, currentUser);
 
         String normalizedPhone = request.getPhone().trim();
 
@@ -266,6 +272,7 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
     public FamilyRosterResponse addChildDependent(AddChildMemberRequest request, AppUser currentUser) {
         CommunityFlat flat = communityFlatRepository.findById(request.getFlatId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Flat not found with ID: " + request.getFlatId()));
+        requireHouseholdAccess(flat, currentUser);
 
         FlatDependentMember dependent = FlatDependentMember.builder()
                 .flat(flat)
@@ -345,6 +352,7 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
         FlatDependentMember member = flatDependentMemberRepository.findById(dependentId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Dependent not found with ID: " + dependentId));
 
+        requireHouseholdAccess(member.getFlat(), currentUser);
         member.setStatus("INACTIVE");
         flatDependentMemberRepository.save(member);
         log.info("[Household] Deactivated dependentId={} by userId={}", dependentId, currentUser.getId());
@@ -355,6 +363,7 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
     public void removeAdultMember(Long membershipId, AppUser currentUser) {
         FlatMembership membership = flatMembershipRepository.findById(membershipId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Membership not found with ID: " + membershipId));
+        requireHouseholdAccess(membership.getFlat(), currentUser);
 
         if (Boolean.TRUE.equals(membership.getIsPrimaryResident()) && membership.getUser().getId().equals(currentUser.getId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Primary resident cannot remove their own membership directly. Reassign primary status first.");
@@ -363,5 +372,24 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
         membership.setAppAccessStatus("REVOKED");
         flatMembershipRepository.save(membership);
         log.info("[Household] Revoked membershipId={} by userId={}", membershipId, currentUser.getId());
+    }
+
+    /** A household is open to the people linked to its flat, and to the administrators of the flat's society. */
+    private void requireHouseholdAccess(CommunityFlat flat, AppUser currentUser) {
+        boolean admin = AccessRules.isPlatformAdmin(currentUser)
+                || (currentUser.hasRole("ADMIN") && AccessRules.inSociety(currentUser, flat.getCommunity().getId()));
+        boolean member = flatMembershipRepository.findByUserIdAndFlatId(currentUser.getId(), flat.getId())
+                .filter(membership -> hasActiveFlatAccess(membership.getAppAccessStatus()))
+                .isPresent();
+        if (!admin && !member) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not have access to this household.");
+        }
+    }
+
+    private static boolean hasActiveFlatAccess(String appAccessStatus) {
+        return appAccessStatus == null
+                || (!"REVOKED".equalsIgnoreCase(appAccessStatus)
+                        && !"PENDING_APPROVAL".equalsIgnoreCase(appAccessStatus)
+                        && !"INVITED".equalsIgnoreCase(appAccessStatus));
     }
 }

@@ -86,10 +86,74 @@ public class WellnessSubscriptionService {
         );
     }
 
+    /**
+     * Subscribes to the wellness plan. The box is added to the resident's daily basket (Mon-Sat), so each
+     * delivery is paid like any basket order: taken from the wallet at the 10 PM run, or, if the wallet is
+     * short, paid in the app before 6 AM, or cancelled without charge. No standing card mandate is taken.
+     */
     @Transactional
     public WellnessSubscriberDto subscribe(Long userId, WellnessSubscribeRequest request) {
-        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                "Wellness subscriptions are unavailable until Cashfree subscription creation and payment verification are configured.");
+        AppUser user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("AppUser", userId));
+        Community community = user.getCommunity();
+        if (community == null) {
+            throw new InvalidInputException("You need to be part of a society to subscribe.");
+        }
+        String plan = request.getPlanType() != null ? request.getPlanType().trim().toUpperCase() : "BASIC";
+        if (!"BASIC".equals(plan) && !"PREMIUM".equals(plan)) {
+            throw new InvalidInputException("Choose the BASIC or PREMIUM plan.");
+        }
+
+        // The cluster is the resident's own society, never a request-supplied or default name.
+        WellnessCommunityCluster cluster = clusterService.getOrCreateCluster(
+                community.getName(), community.getCity(), request.getBlock());
+
+        Optional<WellnessSubscriberPreference> existingOpt = subscriberPrefRepository.findByUserId(userId);
+        boolean isNew = existingOpt.isEmpty() || !"ACTIVE".equalsIgnoreCase(existingOpt.get().getSubscriptionStatus());
+        WellnessSubscriberPreference pref = existingOpt.orElseGet(() -> {
+            WellnessSubscriberPreference p = new WellnessSubscriberPreference();
+            p.setUserId(userId);
+            return p;
+        });
+        pref.setPlanType(plan);
+        pref.setPortionSize(request.getPortionSize() != null ? request.getPortionSize().toUpperCase() : "STANDARD");
+        pref.setGoalType(request.getGoalType());
+        if (request.getDislikedIngredients() != null) {
+            pref.setDislikedIngredients(request.getDislikedIngredients().toArray(new String[0]));
+        }
+        pref.setExtraNotes(request.getExtraNotes());
+        pref.setSubscriptionStatus("ACTIVE");
+        pref.setPauseFrom(null);
+        pref.setPauseUntil(null);
+        pref.setCluster(cluster);
+        pref.setCashfreeSubscriptionId(null); // paid per delivery through the daily basket
+        WellnessSubscriberPreference saved = subscriberPrefRepository.save(pref);
+        if (isNew) {
+            clusterService.incrementSubscriberCount(cluster.getId());
+        }
+
+        DailyBasket basket = basketRepository.findByUserIdAndCommunityId(userId, community.getId())
+                .orElseGet(() -> {
+                    DailyBasket b = new DailyBasket();
+                    b.setUser(user);
+                    b.setCommunity(community);
+                    b.setIsActive(true);
+                    b.setIsPaused(false);
+                    b.setDeliverySlot("MORNING_06_00_08_00");
+                    String addr = (user.getFlatNo() != null ? "Flat " + user.getFlatNo() : "")
+                            + (user.getTower() != null ? ", " + user.getTower() : "")
+                            + (user.getBlock() != null ? ", " + user.getBlock() : "");
+                    b.setDeliveryAddress(addr.isBlank() ? community.getName() : addr);
+                    return basketRepository.save(b);
+                });
+        if (!Boolean.TRUE.equals(basket.getIsActive())) {
+            basket.setIsActive(true);
+            basketRepository.save(basket);
+        }
+        syncWellnessItemsIntoDailyBasket(basket, saved.getPlanType());
+
+        log.info("User {} subscribed to wellness plan {} in cluster {}", userId, saved.getPlanType(), cluster.getSocietyName());
+        return toSubscriberDto(saved);
     }
 
     private void syncWellnessItemsIntoDailyBasket(DailyBasket basket, String planType) {

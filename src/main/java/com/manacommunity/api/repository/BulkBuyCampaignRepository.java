@@ -16,4 +16,8 @@ public interface BulkBuyCampaignRepository extends JpaRepository<BulkBuyCampaign
     List<BulkBuyCampaign> findByCommunityIdAndStatusOrderByDeadlineDateAsc(Long communityId, BulkBuyCampaignStatus status);
 
     Optional<BulkBuyCampaign> findByIdAndCommunityId(Long id, Long communityId);
+
+    List<BulkBuyCampaign> findByCrossCommunityTrueAndStatusInOrderByDeadlineDateAsc(List<BulkBuyCampaignStatus> statuses);
+
+    List<BulkBuyCampaign> findByCrossCommunityTrueOrderByDeadlineDateAsc();
 }

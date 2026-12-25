@@ -44,6 +44,7 @@ import com.manacommunity.api.parking.repository.ParkingBayRepository;
 import com.manacommunity.api.parking.service.EvChargerQueueService;
 import com.manacommunity.api.parking.service.VisitorParkingService;
 import com.manacommunity.api.parking.service.WrongParkingService;
+import com.manacommunity.api.platform.tenant.TenantRateLimitService;
 import com.manacommunity.api.release.controller.ReleaseSafetyAndChaosController;
 import com.manacommunity.api.release.service.GateChaosGameDayService;
 import com.manacommunity.api.release.service.TenantCanaryRolloutService;
@@ -57,6 +58,7 @@ import com.manacommunity.api.serviceplatform.scheduling.controller.SchedulingCon
 import com.manacommunity.api.serviceplatform.scheduling.service.SchedulingService;
 import com.manacommunity.api.support.BaseWebMvcTest;
 import com.manacommunity.api.support.WithMockUserPrincipal;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -102,6 +104,12 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
     @TestConfiguration
     @EnableMethodSecurity(prePostEnabled = true)
     static class MethodSecurityTestConfig {
+    }
+
+    @BeforeEach
+    void nobodyIsRateLimited() {
+        when(tenantRateLimitService.checkTenant(anyLong()))
+                .thenReturn(new TenantRateLimitService.TenantRateLimitResult(true, 600, 599, 9_999_999_999L));
     }
 
     @MockitoBean private OrganizationRepository organizationRepository;
@@ -194,7 +202,7 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
     }
 
     @Test
-    @WithMockUserPrincipal(id = 42L, role = "USER")
+    @WithMockUserPrincipal(id = 42L, role = "USER", communityId = 1L)
     void residentRetainsAccessToResidentFacingEndpoints() throws Exception {
         when(adServingService.selectAd(any())).thenReturn(Optional.empty());
         when(parkingBayRepository.findByCommunityId(anyLong())).thenReturn(List.of());
@@ -244,7 +252,7 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
     }
 
     @Test
-    @WithMockUserPrincipal(id = 88L, role = "GUARD")
+    @WithMockUserPrincipal(id = 88L, role = "GUARD", communityId = 1L)
     void guardCanInvokeEdgeHardwareAndParkingViolationsButNotFinOps() throws Exception {
         when(wrongParkingService.getActiveViolations(anyLong())).thenReturn(List.of());
         when(federationRoutingService.listPrewarmedForInnerGate(anyLong(), any())).thenReturn(List.of());

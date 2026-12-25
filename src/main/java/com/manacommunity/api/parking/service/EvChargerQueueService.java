@@ -32,6 +32,7 @@ public class EvChargerQueueService {
 
         if (preferredChargerId != null) {
             charger = chargerRepository.findByIdWithLock(preferredChargerId)
+                    .filter(c -> communityId.equals(c.getCommunityId()))
                     .filter(c -> "AVAILABLE".equals(c.getStatus()))
                     .orElse(null);
         }

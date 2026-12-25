@@ -145,7 +145,7 @@ public class ParkingController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_PARKING);
-        return ResponseEntity.ok(parkingSlotService.releaseSlot(id));
+        return ResponseEntity.ok(parkingSlotService.releaseSlot(loggedInUserService.resolve(principal), id));
     }
 
     @DeleteMapping("/slots/{id}")
@@ -153,7 +153,7 @@ public class ParkingController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         permissionCheckService.requireAnyPermission(principal, MANAGE_PARKING);
-        parkingSlotService.deleteSlot(id);
+        parkingSlotService.deleteSlot(loggedInUserService.resolve(principal), id);
         return ResponseEntity.noContent().build();
     }
 
@@ -188,7 +188,8 @@ public class ParkingController {
             @PathVariable Long id,
             @Valid @RequestBody ResidentVehicleRequest request) {
         AppUser caller = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(parkingSlotService.updateVehicle(caller, id, request));
+        boolean managesParking = permissionCheckService.hasAnyPermission(principal, MANAGE_PARKING);
+        return ResponseEntity.ok(parkingSlotService.updateVehicle(caller, managesParking, id, request));
     }
 
     @DeleteMapping("/vehicles/{id}")
@@ -196,7 +197,8 @@ public class ParkingController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         AppUser caller = loggedInUserService.resolve(principal);
-        parkingSlotService.deleteVehicle(id);
+        boolean managesParking = permissionCheckService.hasAnyPermission(principal, MANAGE_PARKING);
+        parkingSlotService.deleteVehicle(caller, managesParking, id);
         return ResponseEntity.noContent().build();
     }
 

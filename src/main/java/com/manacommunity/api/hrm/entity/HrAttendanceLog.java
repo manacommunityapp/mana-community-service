@@ -51,6 +51,14 @@ public class HrAttendanceLog {
     @Column(name = "ip_address", length = 45)
     private String ipAddress;
 
+    /** Set when someone else recorded this punch (supervisor punch); null for the employee's own. */
+    @Column(name = "recorded_by_user_id")
+    private Long recordedByUserId;
+
+    /** The phone's id for a punch recorded offline and synced later; unique, so a replay is recorded once. */
+    @Column(name = "offline_punch_id", length = 64, unique = true)
+    private String offlinePunchId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

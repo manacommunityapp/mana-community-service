@@ -2,6 +2,7 @@ package com.manacommunity.api.kyc.service;
 
 import com.manacommunity.api.kyc.entity.KycVerificationRequest;
 import com.manacommunity.api.kyc.repository.KycVerificationRequestRepository;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -106,8 +107,7 @@ public class KycVerificationService {
 
     @Transactional
     public KycVerificationRequest approveManualKyc(Long requestId, Long approvedBy) {
-        KycVerificationRequest req = repo.findById(requestId)
-                .orElseThrow(() -> new IllegalArgumentException("KYC request not found: " + requestId));
+        KycVerificationRequest req = requireInCallersSociety(requestId);
         req.setStatus("VERIFIED");
         req.setVerifiedBy(approvedBy);
         req.setVerifiedAt(Instant.now());
@@ -118,8 +118,7 @@ public class KycVerificationService {
 
     @Transactional
     public KycVerificationRequest rejectKyc(Long requestId, Long rejectedBy, String reason) {
-        KycVerificationRequest req = repo.findById(requestId)
-                .orElseThrow(() -> new IllegalArgumentException("KYC request not found: " + requestId));
+        KycVerificationRequest req = requireInCallersSociety(requestId);
         req.setStatus("REJECTED");
         req.setVerifiedBy(rejectedBy);
         req.setRejectionReason(reason);
@@ -134,6 +133,13 @@ public class KycVerificationService {
     @Transactional(readOnly = true)
     public List<KycVerificationRequest> getPendingReviews(Long communityId) {
         return repo.findByCommunityIdAndStatusOrderByCreatedAtDesc(communityId, "PENDING");
+    }
+
+    private KycVerificationRequest requireInCallersSociety(Long requestId) {
+        KycVerificationRequest req = repo.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("KYC request not found: " + requestId));
+        AccessRules.requireCallersSociety(req.getCommunityId(), "Verification request");
+        return req;
     }
 
     private void syncVerifiedFlag(Long residentId) {

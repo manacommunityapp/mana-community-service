@@ -16,4 +16,6 @@ public interface SupplierPerformanceEventRepository extends JpaRepository<Suppli
 
     long countBySupplierIdAndCommunityIdAndEventType(
             Long supplierId, Long communityId, PerformanceEventType type);
+
+    List<SupplierPerformanceEvent> findBySupplierIdInOrderByCreatedAtDesc(List<Long> supplierIds);
 }

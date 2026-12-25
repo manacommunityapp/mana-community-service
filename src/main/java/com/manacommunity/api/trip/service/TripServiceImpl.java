@@ -73,16 +73,22 @@ public class TripServiceImpl implements TripService {
 
     @Override
     public List<Trip> getTrips(String category) {
-        if (category != null && !category.isBlank() && !category.equalsIgnoreCase("ALL")) {
-            return tripRepository.findByCategoryIgnoreCaseOrderByDepartureDateAsc(category);
-        }
-        return tripRepository.findAllByOrderByCreatedAtDesc();
+        List<Trip> list = (category != null && !category.isBlank() && !category.equalsIgnoreCase("ALL"))
+                ? tripRepository.findByCategoryIgnoreCaseOrderByDepartureDateAsc(category)
+                : tripRepository.findAllByOrderByCreatedAtDesc();
+        return list.stream()
+                .filter(t -> t.getCommunityId() == null || AccessRules.isCallersSociety(t.getCommunityId()))
+                .toList();
     }
 
     @Override
     public Trip getTrip(String id) {
-        return tripRepository.findById(id)
+        Trip trip = tripRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Trip not found: " + id));
+        if (trip.getCommunityId() != null) {
+            AccessRules.requireCallersSociety(trip.getCommunityId(), "Trip");
+        }
+        return trip;
     }
 
     @Override
@@ -170,6 +176,10 @@ public class TripServiceImpl implements TripService {
 
     @Override
     public List<TripBooking> getManifest(String tripId) {
+        Trip trip = getTrip(tripId);
+        if (!AccessRules.isCaller(trip.getOrganizerUserId())) {
+            AccessRules.requireOwnerOrOffice(trip.getOrganizerUserId(), trip.getCommunityId(), "Trip manifest");
+        }
         return bookingRepository.findByTripIdOrderByBookedAtDesc(tripId);
     }
 

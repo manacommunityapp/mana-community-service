@@ -5,9 +5,11 @@ import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.InventoryCategory;
 import com.manacommunity.api.model.InventoryLocation;
 import com.manacommunity.api.model.InventoryWarehouse;
+import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.repository.InventoryCategoryRepository;
 import com.manacommunity.api.repository.InventoryLocationRepository;
 import com.manacommunity.api.repository.InventoryWarehouseRepository;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.security.AuditAction;
 import com.manacommunity.api.security.AuditModule;
 import com.manacommunity.api.security.AuditService;
@@ -26,6 +28,7 @@ public class InventoryWarehouseService {
     private final InventoryWarehouseRepository warehouseRepo;
     private final InventoryLocationRepository locationRepo;
     private final InventoryCategoryRepository categoryRepo;
+    private final CommunityRepository communityRepo;
     private final AuditService auditService;
 
     // ─── Categories ──────────────────────────────────────────────────────
@@ -42,12 +45,14 @@ public class InventoryWarehouseService {
     @Transactional(readOnly = true)
     public List<InventoryLocationResponse> getAllLocations() {
         return locationRepo.findByIsActiveTrueOrderByCompleteNameAsc().stream()
+                .filter(loc -> isVisibleWarehouse(loc.getWarehouse()))
                 .map(this::toResponse)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<InventoryLocationResponse> getLocationsByWarehouse(Long warehouseId) {
+        findOrThrow(warehouseId);
         return locationRepo.findByWarehouseIdAndIsActiveTrueOrderByCompleteNameAsc(warehouseId).stream()
                 .map(this::toResponse)
                 .toList();
@@ -57,8 +62,9 @@ public class InventoryWarehouseService {
     public InventoryLocationResponse createLocation(InventoryLocationRequest req) {
         InventoryWarehouse wh = null;
         if (req.warehouseId() != null) {
-            wh = warehouseRepo.findById(req.warehouseId())
-                    .orElseThrow(() -> new ResourceNotFoundException("InventoryWarehouse", req.warehouseId()));
+            wh = findOrThrow(req.warehouseId());
+        } else {
+            AccessRules.requirePlatformAdminWithoutSociety("Inventory location");
         }
 
         InventoryLocation loc = InventoryLocation.builder()
@@ -83,6 +89,7 @@ public class InventoryWarehouseService {
     @Transactional(readOnly = true)
     public List<InventoryWarehouseResponse> getAllWarehouses() {
         return warehouseRepo.findByIsActiveTrueOrderByNameAsc().stream()
+                .filter(this::isVisibleWarehouse)
                 .map(this::toResponse)
                 .toList();
     }
@@ -94,9 +101,18 @@ public class InventoryWarehouseService {
 
     @Transactional
     public InventoryWarehouseResponse createWarehouse(InventoryWarehouseRequest req) {
+        return createWarehouse(req, null);
+    }
+
+    @Transactional
+    public InventoryWarehouseResponse createWarehouse(InventoryWarehouseRequest req, Long communityId) {
+        if (communityId == null) {
+            AccessRules.requirePlatformAdminWithoutSociety("InventoryWarehouse");
+        }
         InventoryWarehouse wh = InventoryWarehouse.builder()
                 .name(req.name())
                 .code(req.code())
+                .community(communityId != null ? communityRepo.getReferenceById(communityId) : null)
                 .receptionSteps(req.receptionSteps() != null ? InventoryWarehouse.StepType.valueOf(req.receptionSteps()) : InventoryWarehouse.StepType.ONE_STEP)
                 .deliverySteps(req.deliverySteps() != null ? InventoryWarehouse.StepType.valueOf(req.deliverySteps()) : InventoryWarehouse.StepType.ONE_STEP)
                 .build();
@@ -157,8 +173,22 @@ public class InventoryWarehouseService {
     }
 
     private InventoryWarehouse findOrThrow(Long id) {
-        return warehouseRepo.findById(id)
+        InventoryWarehouse wh = warehouseRepo.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("InventoryWarehouse", id));
+        Long cid = wh.getCommunity() != null ? wh.getCommunity().getId() : null;
+        if (cid != null) {
+            AccessRules.requireCallersSociety(cid, "InventoryWarehouse");
+        } else {
+            AccessRules.requirePlatformAdminWithoutSociety("InventoryWarehouse");
+        }
+        return wh;
+    }
+
+    private boolean isVisibleWarehouse(InventoryWarehouse wh) {
+        if (wh == null || wh.getCommunity() == null) {
+            return false;
+        }
+        return AccessRules.isCallersSociety(wh.getCommunity().getId());
     }
 
     private InventoryWarehouseResponse toResponse(InventoryWarehouse w) {

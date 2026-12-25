@@ -5,12 +5,15 @@ import com.manacommunity.api.wellness.dto.DailyNutritionSummaryDto;
 import com.manacommunity.api.wellness.entity.WellnessAppointment;
 import com.manacommunity.api.wellness.entity.WellnessProfile;
 import com.manacommunity.api.wellness.entity.WellnessProvider;
+import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.wellness.repository.AccountabilityPartnerRepository;
 import com.manacommunity.api.wellness.repository.WellnessAppointmentRepository;
 import com.manacommunity.api.wellness.repository.WellnessProfileRepository;
 import com.manacommunity.api.wellness.repository.WellnessProviderRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,7 +21,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Wellness goals, the weekly trend and booking a wellness provider. Goals come from the member's
@@ -38,6 +44,7 @@ public class WellnessPlanService {
     private final WellnessService wellnessService;
     private final AccountabilityPartnerRepository partnerRepo;
     private final AppUserRepository userRepo;
+    private final ApplicationEventPublisher events;
 
     public record Goals(LocalDate effectiveDate, int calorieTarget, int proteinTarget, int carbsTarget, int fatTarget, int waterTarget) {}
 
@@ -48,8 +55,13 @@ public class WellnessPlanService {
 
     public record BookingRequest(Long providerId, String date, String timeSlot, String sessionMode) {}
 
+    /**
+     * A request, not a confirmed appointment: providers have no login here, so the society office passes it on.
+     * When {@code officeTold} is false nobody has seen it, and the member must phone the provider.
+     */
     public record Booking(Long id, Long providerId, String providerName, LocalDate date, String timeSlot,
-                          String sessionMode, BigDecimal fee, String status, String bookingRef) {}
+                          String sessionMode, BigDecimal fee, String status, String bookingRef,
+                          String providerPhone, boolean officeTold) {}
 
     /** Only the partner's name is shared; their phone stays private. */
     public record Partner(Long id, Long memberId, String partnerName, String partnerContact, String consentStatus,
@@ -124,7 +136,7 @@ public class WellnessPlanService {
         return HOURS.stream().map(h -> {
             LocalTime t = LocalTime.parse(h);
             boolean past = !LocalDateTime.of(date, t).isAfter(now);
-            return new Slot(h, t.format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)), !past && !taken.contains(h));
+            return new Slot(h, t.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)), !past && !taken.contains(h));
         }).toList();
     }
 
@@ -149,7 +161,7 @@ public class WellnessPlanService {
         if (taken) throw new IllegalStateException("That time was just booked. Please pick another.");
         WellnessAppointment a = WellnessAppointment.builder()
                 .providerId(p.getId()).userId(userId).communityId(communityId)
-                .apptDate(date).timeSlot(slot).sessionMode(mode).fee(p.getConsultationFee())
+                .apptDate(date).timeSlot(slot).sessionMode(mode).fee(p.getConsultationFee()).status("REQUESTED")
                 .bookingRef("WEL-" + Long.toString(System.currentTimeMillis(), 36).toUpperCase(Locale.ROOT))
                 .build();
         try {
@@ -158,6 +170,22 @@ public class WellnessPlanService {
             throw new IllegalStateException("That time was just booked. Please pick another.");
         }
         return new Booking(a.getId(), p.getId(), p.getName(), a.getApptDate(), a.getTimeSlot(), a.getSessionMode(),
-                a.getFee(), a.getStatus(), a.getBookingRef());
+                a.getFee(), a.getStatus(), a.getBookingRef(), p.getPhone(), tellOffice(userId, communityId, p, a));
+    }
+
+    private boolean tellOffice(Long userId, Long communityId, WellnessProvider p, WellnessAppointment a) {
+        if (communityId == null) return false;
+        List<Long> admins = Stream.of("ADMIN", "COMMUNITY_ADMIN")
+                .flatMap(role -> userRepo.findByCommunityIdAndUserRoleName(communityId, role).stream())
+                .filter(u -> !Boolean.FALSE.equals(u.getIsActive()))
+                .map(AppUser::getId).distinct().toList();
+        String from = userRepo.findById(userId).map(u -> Stream.of(u.getName(), u.getBlock(), u.getFlatNo(), u.getPhone())
+                .filter(part -> part != null && !part.isBlank()).collect(Collectors.joining(", "))).orElse("A member");
+        String message = "From " + from + ". Wants " + p.getName() + (p.getPhone() == null ? "" : " (" + p.getPhone() + ")")
+                + " on " + a.getApptDate().format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)) + " at " + a.getTimeSlot()
+                + ", " + ("ONLINE".equals(a.getSessionMode()) ? "online" : "in person") + ". Please confirm with both of them.";
+        admins.forEach(id -> events.publishEvent(new ResidentNoticeRequested(
+                id, communityId, "Wellness appointment request", message, "/notifications")));
+        return !admins.isEmpty();
     }
 }

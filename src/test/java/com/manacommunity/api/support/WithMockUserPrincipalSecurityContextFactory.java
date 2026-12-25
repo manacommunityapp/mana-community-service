@@ -21,7 +21,8 @@ public class WithMockUserPrincipalSecurityContextFactory
             authorities.add(new SimpleGrantedAuthority(perm));
         }
         UserPrincipal principal = new UserPrincipal(
-                annotation.id(), annotation.email(), "password", authorities);
+                annotation.id(), annotation.email(), "password", authorities, null,
+                annotation.communityId() == 0 ? null : annotation.communityId());
         var auth = new UsernamePasswordAuthenticationToken(principal, null, authorities);
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
         ctx.setAuthentication(auth);

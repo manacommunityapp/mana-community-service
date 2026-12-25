@@ -5,6 +5,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.config.tenant.TenantContext;
+import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.user.model.AppUser;
@@ -92,6 +93,22 @@ public final class AccessRules {
         }
         Long active = TenantContext.getCommunityId();
         return communityId != null && (communityId.equals(caller.getCommunityId()) || communityId.equals(active));
+    }
+
+    /**
+     * The society a request is about: the one it names, which has to be the caller's, or else the caller's own.
+     */
+    public static Long callersSociety(Long requested) {
+        if (requested != null) {
+            requireCallersSociety(requested, "Society");
+            return requested;
+        }
+        UserPrincipal caller = signedIn();
+        Long own = caller != null && caller.getCommunityId() != null ? caller.getCommunityId() : TenantContext.getCommunityId();
+        if (own == null) {
+            throw new InvalidInputException("Choose a society.");
+        }
+        return own;
     }
 
     /**

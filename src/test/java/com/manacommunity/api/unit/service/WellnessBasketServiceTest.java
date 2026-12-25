@@ -143,19 +143,64 @@ class WellnessBasketServiceTest {
     }
 
     @Test
-    void testSubscribe_IsRefusedUntilPaymentCanBeVerified() {
+    void testSubscribe_UsesTheResidentsOwnSocietyAndAddsTheBoxToTheirDailyBasket() {
+        Community society = new Community();
+        society.setId(7L);
+        society.setName("Lake View Towers");
+        society.setCity("Pune");
+        testUser.setCommunity(society);
+        WellnessCommunityCluster lakeView = new WellnessCommunityCluster();
+        lakeView.setId(2L);
+        lakeView.setSocietyName("Lake View Towers");
+        lakeView.setStatus("PENDING");
+        lakeView.setCurrentSubscriberCount(0);
+        lakeView.setActivationThreshold(15);
+        FreshFoodProductConfig premiumBox = new FreshFoodProductConfig();
+        premiumBox.setProductId("WB-PREMIUM-BOX");
+        premiumBox.setName("Premium Wellness Basket");
+        premiumBox.setUnitPrice(new BigDecimal("108.00"));
+
+        when(userRepository.findById(101L)).thenReturn(Optional.of(testUser));
+        when(clusterRepository.findBySocietyNameIgnoreCase("Lake View Towers")).thenReturn(Optional.of(lakeView));
+        when(clusterRepository.findById(2L)).thenReturn(Optional.of(lakeView));
+        when(subscriberPrefRepository.findByUserId(101L)).thenReturn(Optional.empty());
+        when(subscriberPrefRepository.save(any(WellnessSubscriberPreference.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(basketRepository.findByUserIdAndCommunityId(101L, 7L)).thenReturn(Optional.empty());
+        when(basketRepository.save(any(DailyBasket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(basketItemRepository.findByBasketId(any())).thenReturn(List.of());
+        when(productConfigRepository.findByProductId("WB-PREMIUM-BOX")).thenReturn(Optional.of(premiumBox));
+
+        // The request names another society; the resident's own society is used.
         WellnessSubscribeRequest request = WellnessSubscribeRequest.builder()
-                .planType("PREMIUM")
-                .portionSize("STANDARD")
-                .goalType("WEIGHT_LOSS")
-                .societyName("Mana Premiere Residences")
-                .build();
+                .planType("premium").portionSize("STANDARD").goalType("WEIGHT_LOSS")
+                .societyName("Mana Premiere Residences").build();
 
-        org.springframework.web.server.ResponseStatusException refused = assertThrows(
-                org.springframework.web.server.ResponseStatusException.class,
-                () -> subscriptionService.subscribe(101L, request));
+        var dto = subscriptionService.subscribe(101L, request);
 
-        assertEquals(503, refused.getStatusCode().value());
+        assertEquals("Lake View Towers", dto.getClusterSocietyName());
+        assertEquals("PREMIUM", dto.getPlanType());
+        assertEquals("ACTIVE", dto.getSubscriptionStatus());
+        assertNull(dto.getCashfreeSubscriptionId(), "paid per delivery, no mandate and no placeholder id");
+        assertEquals(1, lakeView.getCurrentSubscriberCount());
+        verify(basketItemRepository).save(org.mockito.ArgumentMatchers.argThat(item ->
+                "WB-PREMIUM-BOX".equals(item.getProductId())
+                        && new BigDecimal("108.00").compareTo(item.getUnitPrice()) == 0));
+    }
+
+    @Test
+    void testSubscribe_RefusesAnUnknownPlanOrSomeoneWithoutASociety() {
+        when(userRepository.findById(101L)).thenReturn(Optional.of(testUser));
+        WellnessSubscribeRequest noSociety = WellnessSubscribeRequest.builder().planType("BASIC").build();
+        assertThrows(com.manacommunity.api.exception.InvalidInputException.class,
+                () -> subscriptionService.subscribe(101L, noSociety));
+
+        Community society = new Community();
+        society.setId(7L);
+        society.setName("Lake View Towers");
+        testUser.setCommunity(society);
+        WellnessSubscribeRequest gold = WellnessSubscribeRequest.builder().planType("GOLD").build();
+        assertThrows(com.manacommunity.api.exception.InvalidInputException.class,
+                () -> subscriptionService.subscribe(101L, gold));
         verify(subscriberPrefRepository, never()).save(any(WellnessSubscriberPreference.class));
     }
 

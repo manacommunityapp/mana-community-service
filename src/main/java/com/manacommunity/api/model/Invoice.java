@@ -51,6 +51,10 @@ public class Invoice {
     @Column(name = "due_date", nullable = false)
     private LocalDate dueDate;
 
+    /** Last overdue reminder sent to the resident (society automation). */
+    @jakarta.persistence.Column(name = "last_reminder_at")
+    private java.time.LocalDateTime lastReminderAt;
+
     @Column(nullable = false, length = 20)
     @Builder.Default
     private String status = "UNPAID"; // PAID, UNPAID, OVERDUE, PARTIAL

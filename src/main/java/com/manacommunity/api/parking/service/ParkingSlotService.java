@@ -3,17 +3,20 @@ package com.manacommunity.api.parking.service;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.parking.dto.*;
 import com.manacommunity.api.parking.entity.ParkingSlot;
 import com.manacommunity.api.parking.entity.ResidentVehicle;
 import com.manacommunity.api.parking.repository.ParkingSlotRepository;
 import com.manacommunity.api.parking.repository.ResidentVehicleRepository;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -59,8 +62,7 @@ public class ParkingSlotService {
 
     @Transactional
     public ParkingSlotResponse updateSlot(AppUser caller, Long slotId, ParkingSlotRequest req) {
-        ParkingSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", slotId));
+        ParkingSlot slot = requireSlot(caller, slotId);
 
         slot.setSlotNumber(req.slotNumber());
         slot.setZone(req.zone());
@@ -109,9 +111,8 @@ public class ParkingSlotService {
     }
 
     @Transactional
-    public ParkingSlotResponse releaseSlot(Long slotId) {
-        ParkingSlot slot = slotRepository.findById(slotId)
-                .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", slotId));
+    public ParkingSlotResponse releaseSlot(AppUser caller, Long slotId) {
+        ParkingSlot slot = requireSlot(caller, slotId);
 
         slot.setAssignedTo(null);
         slot.setVehicleId(null);
@@ -120,10 +121,8 @@ public class ParkingSlotService {
     }
 
     @Transactional
-    public void deleteSlot(Long slotId) {
-        if (!slotRepository.existsById(slotId)) {
-            throw new ResourceNotFoundException("ParkingSlot", slotId);
-        }
+    public void deleteSlot(AppUser caller, Long slotId) {
+        requireSlot(caller, slotId);
         List<ResidentVehicle> linked = vehicleRepository.findByParkingSlotId(slotId);
         for (ResidentVehicle v : linked) {
             v.setParkingSlot(null);
@@ -154,13 +153,7 @@ public class ParkingSlotService {
             throw new InvalidInputException("Vehicle " + req.numberPlate() + " is already registered in this community.");
         }
 
-        ParkingSlot slot = null;
-        if (req.parkingSlotId() != null) {
-            slot = requireSlot(req.parkingSlotId(), communityId);
-            if (slot.getAssignedTo() != null && !slot.getAssignedTo().getId().equals(caller.getId())) {
-                throw new InvalidInputException("Slot " + slot.getSlotNumber() + " is assigned to another resident.");
-            }
-        }
+        ParkingSlot slot = req.parkingSlotId() == null ? null : requireSlotFor(caller, req.parkingSlotId(), communityId);
 
         ResidentVehicle vehicle = ResidentVehicle.builder()
                 .community(caller.getCommunity())
@@ -177,20 +170,15 @@ public class ParkingSlotService {
 
         ResidentVehicle saved = vehicleRepository.save(vehicle);
 
-        if (slot != null && slot.getStatus() == ParkingSlot.SlotStatus.AVAILABLE) {
-            slot.setStatus(ParkingSlot.SlotStatus.OCCUPIED);
-            slot.setAssignedTo(caller);
-            slot.setVehicleId(saved.getId());
-            slotRepository.save(slot);
-        }
+        takeIfFree(slot, saved);
 
         return toVehicleResponse(saved);
     }
 
     @Transactional
-    public ResidentVehicleResponse updateVehicle(AppUser caller, Long vehicleId, ResidentVehicleRequest req) {
-        ResidentVehicle vehicle = vehicleRepository.findById(vehicleId)
-                .orElseThrow(() -> new ResourceNotFoundException("ResidentVehicle", vehicleId));
+    public ResidentVehicleResponse updateVehicle(AppUser caller, boolean managesParking, Long vehicleId,
+                                                 ResidentVehicleRequest req) {
+        ResidentVehicle vehicle = requireVehicle(caller, managesParking, vehicleId);
 
         vehicle.setVehicleType(parseVehicleType(req.vehicleType()));
         vehicle.setMake(req.make());
@@ -200,24 +188,28 @@ public class ParkingSlotService {
         vehicle.setStickerNumber(req.stickerNumber());
         vehicle.setPrimary(req.primary());
 
-        if (req.parkingSlotId() != null) {
-            ParkingSlot slot = slotRepository.findById(req.parkingSlotId())
-                    .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", req.parkingSlotId()));
-            vehicle.setParkingSlot(slot);
-        } else {
-            vehicle.setParkingSlot(null);
+        ParkingSlot current = vehicle.getParkingSlot();
+        if (!Objects.equals(current == null ? null : current.getId(), req.parkingSlotId())) {
+            ParkingSlot next = req.parkingSlotId() == null ? null
+                    : requireSlotFor(vehicle.getOwner(), req.parkingSlotId(), vehicle.getCommunity().getId());
+            // The slot stays with its holder; only the vehicle leaves it.
+            unlink(current, vehicle);
+            vehicle.setParkingSlot(next);
+            takeIfFree(next, vehicle);
         }
 
         return toVehicleResponse(vehicleRepository.save(vehicle));
     }
 
     @Transactional
-    public void deleteVehicle(Long vehicleId) {
-        ResidentVehicle vehicle = vehicleRepository.findById(vehicleId)
-                .orElseThrow(() -> new ResourceNotFoundException("ResidentVehicle", vehicleId));
+    public void deleteVehicle(AppUser caller, boolean managesParking, Long vehicleId) {
+        ResidentVehicle vehicle = requireVehicle(caller, managesParking, vehicleId);
 
-        if (vehicle.getParkingSlot() != null) {
-            ParkingSlot slot = vehicle.getParkingSlot();
+        ParkingSlot slot = vehicle.getParkingSlot();
+        if (slot != null && slot.getAssignedTo() != null
+                && !slot.getAssignedTo().getId().equals(vehicle.getOwner().getId())) {
+            unlink(slot, vehicle);
+        } else if (slot != null) {
             slot.setStatus(ParkingSlot.SlotStatus.AVAILABLE);
             slot.setAssignedTo(null);
             slot.setVehicleId(null);
@@ -234,6 +226,63 @@ public class ParkingSlotService {
         return slotRepository.findById(slotId)
                 .filter(s -> s.getCommunity() != null && communityId.equals(s.getCommunity().getId()))
                 .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", slotId));
+    }
+
+    /** For managing a slot: one of the caller's own society, or any for the platform administrator. */
+    private ParkingSlot requireSlot(AppUser caller, Long slotId) {
+        return slotRepository.findById(slotId)
+                .filter(s -> s.getCommunity() != null && AccessRules.inSociety(caller, s.getCommunity().getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("ParkingSlot", slotId));
+    }
+
+    /** For parking a resident's vehicle: a slot they hold, or a free one their flat may still take. */
+    private ParkingSlot requireSlotFor(AppUser owner, Long slotId, Long communityId) {
+        ParkingSlot slot = requireSlot(slotId, communityId);
+        if (slot.getAssignedTo() != null) {
+            if (!slot.getAssignedTo().getId().equals(owner.getId())) {
+                throw new InvalidInputException("Slot " + slot.getSlotNumber() + " is assigned to another resident.");
+            }
+            return slot;
+        }
+        if (slot.getStatus() != ParkingSlot.SlotStatus.AVAILABLE) {
+            throw new InvalidInputException("Slot " + slot.getSlotNumber() + " is not available.");
+        }
+        assertWithinFlatLimit(slot.getCommunity().getParkingLimitPerFlat(),
+                slotRepository.findByCommunityIdAndStatusOrderBySlotNumberAsc(communityId, ParkingSlot.SlotStatus.OCCUPIED),
+                owner);
+        return slot;
+    }
+
+    private void takeIfFree(ParkingSlot slot, ResidentVehicle vehicle) {
+        if (slot != null && slot.getStatus() == ParkingSlot.SlotStatus.AVAILABLE) {
+            slot.setStatus(ParkingSlot.SlotStatus.OCCUPIED);
+            slot.setAssignedTo(vehicle.getOwner());
+            slot.setVehicleId(vehicle.getId());
+            slotRepository.save(slot);
+        }
+    }
+
+    private void unlink(ParkingSlot slot, ResidentVehicle vehicle) {
+        if (slot != null && vehicle.getId().equals(slot.getVehicleId())) {
+            slot.setVehicleId(null);
+            slotRepository.save(slot);
+        }
+    }
+
+    /** A vehicle its owner may change, and so may whoever manages parking in its society. */
+    private ResidentVehicle requireVehicle(AppUser caller, boolean managesParking, Long vehicleId) {
+        ResidentVehicle vehicle = vehicleRepository.findById(vehicleId)
+                .orElseThrow(() -> new ResourceNotFoundException("ResidentVehicle", vehicleId));
+        if (vehicle.getOwner().getId().equals(caller.getId())) {
+            return vehicle;
+        }
+        if (!AccessRules.inSociety(caller, vehicle.getCommunity().getId())) {
+            throw new ResourceNotFoundException("ResidentVehicle", vehicleId);
+        }
+        if (!managesParking) {
+            throw new UnauthorizedActionException("Only the vehicle's owner or a parking manager can change it.");
+        }
+        return vehicle;
     }
 
     private Long requireCommunity(AppUser caller) {

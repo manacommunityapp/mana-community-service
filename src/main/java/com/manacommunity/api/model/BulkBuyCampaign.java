@@ -78,6 +78,13 @@ public class BulkBuyCampaign {
     @Column(name = "community_id", nullable = false)
     private Long communityId;
 
+    @Column(name = "cross_community", nullable = false)
+    @Builder.Default
+    private Boolean crossCommunity = false;
+
+    @Column(name = "participating_community_ids", length = 500)
+    private String participatingCommunityIds;
+
     @Column(name = "created_by", length = 120)
     private String createdBy;
 

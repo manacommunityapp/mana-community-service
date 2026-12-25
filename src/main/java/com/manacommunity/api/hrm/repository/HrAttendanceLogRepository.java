@@ -17,4 +17,6 @@ public interface HrAttendanceLogRepository extends JpaRepository<HrAttendanceLog
     Optional<HrAttendanceLog> findTopByEmployeeIdAndEventTypeOrderByEventTimeDesc(Long employeeId, AttendanceEventType eventType);
 
     Optional<HrAttendanceLog> findTopByEmployeeIdOrderByEventTimeDesc(Long employeeId);
+
+    Optional<HrAttendanceLog> findByOfflinePunchId(String offlinePunchId);
 }

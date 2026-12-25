@@ -58,6 +58,9 @@ public class TripController {
             @AuthenticationPrincipal UserPrincipal principal) {
         if (principal != null && principal.getId() != null) {
             trip.setOrganizerUserId(principal.getId());
+            if (!com.manacommunity.api.rbac.service.ErpTenantGuard.isSuperAdmin(principal)) {
+                trip.setCommunityId(com.manacommunity.api.rbac.service.ErpTenantGuard.requireCommunityId(principal));
+            }
         }
         return ResponseEntity.ok(tripService.createTrip(trip));
     }

@@ -237,6 +237,7 @@ public final class PermissionConstants {
     public static final String MANAGE_ROLES        = AdminPermissions.MANAGE_ROLES;
     public static final String EDIT_VENUE_TIMING   = AdminPermissions.EDIT_VENUE_TIMING;
     public static final String VIEW_USER_DASHBOARD  = AdminPermissions.VIEW_USER_DASHBOARD;
+    public static final String VIEW_FINANCE         = AdminPermissions.VIEW_FINANCE;
 
     // ──── SPORTS PERMISSION GROUPS (delegates) ──────────────────────
     public static final List<String> ALL_SPORTS_VIEW_PERMISSIONS = SportsPermissions.VIEW_ALL;
@@ -297,7 +298,7 @@ public final class PermissionConstants {
                     JobsPermissions.ALL,
                     List.of(AdminPermissions.VIEW_ADMIN, AdminPermissions.VERIFY_KYC,
                             AdminPermissions.BULK_UPLOAD, AdminPermissions.MANAGE_ROLES,
-                            AdminPermissions.EDIT_VENUE_TIMING),
+                            AdminPermissions.EDIT_VENUE_TIMING, AdminPermissions.VIEW_FINANCE),
                     ServicePlatformPermissions.ALL,
                     VendorPermissions.ALL,
                     FoodPermissions.ALL
@@ -426,6 +427,7 @@ public final class PermissionConstants {
                     COMMON_MODULE_ADMIN_BASE_PERMISSIONS,
                     SportsPermissions.VIEW_ALL,
                     List.of(AdminPermissions.VIEW_ADMIN,
+                            AdminPermissions.VIEW_FINANCE,
                             AdminPermissions.VIEW_ADMIN_DASHBOARD,
                             AdminPermissions.VIEW_USER_DASHBOARD,
                             EventPermissions.VIEW_EVENTS,
@@ -577,6 +579,7 @@ public final class PermissionConstants {
             Stream.of(
                     COMMON_MODULE_ADMIN_BASE_PERMISSIONS,
                     List.of(AdminPermissions.VIEW_ADMIN,
+                            AdminPermissions.VIEW_FINANCE,
                             AdminPermissions.VIEW_USER_DASHBOARD,
                             VendorPermissions.VIEW_VENDOR_MANAGEMENT,
                             EventPermissions.VIEW_EVENT_REPORTS),
