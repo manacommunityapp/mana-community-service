@@ -7,11 +7,13 @@ import com.manacommunity.api.kyc.service.KycIdNumberProtector;
 import com.manacommunity.api.kyc.service.KycService;
 import com.manacommunity.api.kyc.service.KycVerificationService;
 import com.manacommunity.api.platform.web.ApiResponse;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -46,8 +48,9 @@ public class KycController {
             @RequestBody AadhaarInitiateRequest req) {
         AppUser user = loggedInUserService.resolve(principal);
         idNumberProtector.rejectRawIdNumber(req.getAadhaarNumber(), "aadhaarNumber", "'aadhaarHash'");
+        Long communityId = resolveCallerCommunityId(principal, user, req.getCommunityId());
         KycVerificationRequest result = kycService.initiateAadhaarOtp(
-                user.getId(), req.getCommunityId(), req.getAadhaarHash(), req.getAadhaarLast4());
+                user.getId(), communityId, req.getAadhaarHash(), req.getAadhaarLast4());
         return ResponseEntity.ok(ApiResponse.ok(result, "OTP sent to registered Aadhaar mobile"));
     }
 
@@ -80,10 +83,27 @@ public class KycController {
         AppUser user = loggedInUserService.resolve(principal);
         idNumberProtector.rejectRawIdNumber(req.getIdNumber(), "idNumber",
                 "'idNumberHash' and 'idNumberLast4'");
+        Long communityId = resolveCallerCommunityId(principal, user, req.getCommunityId());
         KycVerificationRequest result = kycService.submitDocumentForReview(
-                user.getId(), req.getCommunityId(), req.getIdType(),
+                user.getId(), communityId, req.getIdType(),
                 req.getIdNumberHash(), req.getIdNumberLast4(), req.getDocumentUrl());
         return ResponseEntity.ok(ApiResponse.ok(result, "Document submitted for review"));
+    }
+
+    private static Long resolveCallerCommunityId(UserPrincipal principal, AppUser user, Long requestedCommunityId) {
+        Long callerCommunityId = principal != null && principal.getCommunityId() != null
+                ? principal.getCommunityId()
+                : (user.getCommunity() != null ? user.getCommunity().getId() : null);
+        if (AccessRules.isPlatformAdmin(user)) {
+            return requestedCommunityId != null ? requestedCommunityId : callerCommunityId;
+        }
+        if (callerCommunityId == null) {
+            throw new AccessDeniedException("User does not belong to a community");
+        }
+        if (requestedCommunityId != null && !requestedCommunityId.equals(callerCommunityId)) {
+            throw new AccessDeniedException("Cannot submit KYC verification for another community");
+        }
+        return callerCommunityId;
     }
 
     @PostMapping(value = "/document/upload", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)

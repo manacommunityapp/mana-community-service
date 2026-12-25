@@ -1,12 +1,15 @@
 package com.manacommunity.api.controller;
 
 import com.manacommunity.api.dto.*;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.service.InventoryWarehouseService;
+import com.manacommunity.api.user.security.UserPrincipal;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -59,8 +62,12 @@ public class InventoryWarehouseController {
 
     @PostMapping("/warehouses")
     public ResponseEntity<InventoryWarehouseResponse> createWarehouse(
-            @Valid @RequestBody InventoryWarehouseRequest req) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(warehouseService.createWarehouse(req));
+            @Valid @RequestBody InventoryWarehouseRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = ErpTenantGuard.isSuperAdmin(principal)
+                ? (principal != null ? principal.getCommunityId() : null)
+                : ErpTenantGuard.requireCommunityId(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(warehouseService.createWarehouse(req, communityId));
     }
 
     @PutMapping("/warehouses/{id}")

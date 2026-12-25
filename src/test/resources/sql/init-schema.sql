@@ -1,6 +1,7 @@
--- Creates the manacommunity schema in H2 before Hibernate DDL runs.
+-- Creates the schemas in H2 before Hibernate DDL runs.
 -- Hibernate's default_schema=manacommunity relies on this schema existing.
 CREATE SCHEMA IF NOT EXISTS manacommunity;
+CREATE SCHEMA IF NOT EXISTS adtech;
 
 -- H2 has no native enum type, so entities whose @Column(columnDefinition = "...")
 -- names a real Postgres enum type (created via a Flyway CREATE TYPE ... AS ENUM)

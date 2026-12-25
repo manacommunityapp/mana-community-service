@@ -51,6 +51,12 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
         Community community = communityRepository.findById(request.getCommunityId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Community not found with ID: " + request.getCommunityId()));
 
+        if (!AccessRules.inSociety(currentUser, community.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Your account must belong to this society before onboarding to a flat.");
+        }
+        boolean isSocietyAdmin = AccessRules.isOffice(currentUser);
+
         String tower = request.getTowerBlock().trim();
         String flatNo = request.getFlatNumber().trim();
 
@@ -63,17 +69,19 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
                             .towerBlock(tower)
                             .flatNumber(flatNo)
                             .floorNumber(request.getFloorNumber())
-                            .verificationStatus("PENDING")
+                            .verificationStatus(isSocietyAdmin ? "VERIFIED" : "PENDING")
                             .build();
                     return communityFlatRepository.save(newFlat);
                 });
 
-        // 2. Update user profile information
+        // 2. Update user profile information without granting unverified flat claims
         currentUser.setFullName(request.getFullName().trim());
-        currentUser.setCommunity(community);
-        currentUser.setFlatNo(flatNo);
-        currentUser.setBlock(tower);
-        currentUser.setTower(tower);
+        if (isSocietyAdmin) {
+            currentUser.setCommunity(community);
+            currentUser.setFlatNo(flatNo);
+            currentUser.setBlock(tower);
+            currentUser.setTower(tower);
+        }
         if (request.getEmail() != null && !request.getEmail().isBlank()) {
             currentUser.setEmail(request.getEmail().trim());
         }
@@ -112,15 +120,15 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
                 membership.setIsPrimaryResident(request.getIsPrimaryResident());
             }
         } else {
-            // Check if this is the first member of the flat
             boolean isFirstMember = flatMembershipRepository.findByFlatId(flat.getId()).isEmpty();
+            boolean grantedImmediately = isSocietyAdmin && "VERIFIED".equalsIgnoreCase(flat.getVerificationStatus());
             membership = FlatMembership.builder()
                     .user(currentUser)
                     .flat(flat)
                     .residentType(request.getResidentType() != null ? request.getResidentType().toUpperCase() : "OWNER")
                     .relationshipToFlat(request.getRelationshipToFlat() != null ? request.getRelationshipToFlat() : "SELF")
-                    .isPrimaryResident(Boolean.TRUE.equals(request.getIsPrimaryResident()) || isFirstMember)
-                    .appAccessStatus("FULL_ACCESS")
+                    .isPrimaryResident(grantedImmediately && (Boolean.TRUE.equals(request.getIsPrimaryResident()) || isFirstMember))
+                    .appAccessStatus(grantedImmediately ? "FULL_ACCESS" : "PENDING_APPROVAL")
                     .build();
         }
         flatMembershipRepository.save(membership);
@@ -371,10 +379,17 @@ public class ResidentOnboardingServiceImpl implements ResidentOnboardingService 
         boolean admin = AccessRules.isPlatformAdmin(currentUser)
                 || (currentUser.hasRole("ADMIN") && AccessRules.inSociety(currentUser, flat.getCommunity().getId()));
         boolean member = flatMembershipRepository.findByUserIdAndFlatId(currentUser.getId(), flat.getId())
-                .filter(membership -> !"REVOKED".equals(membership.getAppAccessStatus()))
+                .filter(membership -> hasActiveFlatAccess(membership.getAppAccessStatus()))
                 .isPresent();
         if (!admin && !member) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not have access to this household.");
         }
+    }
+
+    private static boolean hasActiveFlatAccess(String appAccessStatus) {
+        return appAccessStatus == null
+                || (!"REVOKED".equalsIgnoreCase(appAccessStatus)
+                        && !"PENDING_APPROVAL".equalsIgnoreCase(appAccessStatus)
+                        && !"INVITED".equalsIgnoreCase(appAccessStatus));
     }
 }

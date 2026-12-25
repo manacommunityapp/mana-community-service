@@ -31,7 +31,7 @@ public class PaymentsAnalyticsProvider implements AnalyticsProvider {
             "payments", "Payments", "Finance", "Payments, failures, refunds, settlements and resident wallets",
             AnalyticsModule.Scope.COMMUNITY,
             List.of(ModuleConstants.MODULE_PAYMENTS, ModuleConstants.MODULE_FINANCE_MGMT),
-            List.of(PermissionConstants.MANAGE_VENDOR_PAYMENTS),
+            List.of(PermissionConstants.VIEW_FINANCE),
             List.of(
                     new Page("overview", "Overview", "Payments started, completed and refunded"),
                     new Page("failures", "Failures", "Payments that failed, expired or were never finished"),
