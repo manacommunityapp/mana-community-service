@@ -490,6 +490,9 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
                     <excludedGroups>integration</excludedGroups>
+                    <!-- The server runs on India time (ManaCommunityServiceApplication). H2 keeps the clock it first sees,
+                         so on a UTC machine the tests that ran before Spring started left times 5.5 hours out. -->
+                    <argLine>-Duser.timezone=Asia/Kolkata</argLine>
                     <!-- Karate requires a live server; file-level exclude blocks accidental discovery.
                          Run Karate: ./mvnw test -Dtest=KarateRunner (bypasses the exclude below) -->
                     <excludes>
