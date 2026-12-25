@@ -39,6 +39,8 @@ public class SecurityCameraController {
                         .lastSnapshotAt(c.getLastSnapshotAt())
                         .installDate(c.getInstallDate())
                         .ipAddress(c.getIpAddress())
+                        .communityId(c.getCommunityId())
+                        .createdAt(c.getCreatedAt())
                         .build())
                 .collect(Collectors.toList());
 
@@ -65,7 +67,9 @@ public class SecurityCameraController {
 
         return ResponseEntity.ok(SnapshotResponse.builder()
                 .cameraId(id)
+                .cameraName(camera.getName())
                 .snapshotUrl(snapshotUrl)
+                .capturedAt(camera.getLastSnapshotAt())
                 .takenAt(camera.getLastSnapshotAt())
                 .build());
     }

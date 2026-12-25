@@ -5,9 +5,11 @@ import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
 import com.manacommunity.api.notification.resident.ResidentNotifier;
 import com.manacommunity.api.parking.entity.ParkingBay;
 import com.manacommunity.api.parking.entity.ParkingBooking;
+import com.manacommunity.api.parking.entity.ParkingViolationRecord;
 import com.manacommunity.api.parking.entity.VehicleSticker;
 import com.manacommunity.api.parking.repository.ParkingBayRepository;
 import com.manacommunity.api.parking.repository.ParkingBookingRepository;
+import com.manacommunity.api.parking.repository.ParkingViolationRecordRepository;
 import com.manacommunity.api.parking.repository.VehicleStickerRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,6 +25,7 @@ public class WrongParkingService {
     private final ParkingBayRepository bayRepository;
     private final ParkingBookingRepository bookingRepository;
     private final VehicleStickerRepository stickerRepository;
+    private final ParkingViolationRecordRepository violationRecordRepository;
     private final ResidentNotifier notifier;
 
     /**
@@ -46,7 +49,8 @@ public class WrongParkingService {
         boolean isWrongSlot = "WRONG_SLOT".equals(violationType) && sticker != null && scannedBayId != null
                 && !scannedBayId.equals(sticker.getAssignedBayId());
 
-        if (booking != null) {
+        boolean storedOnBooking = booking != null;
+        if (storedOnBooking) {
             booking.setWrongParkDetected(true);
             booking.setViolationType(violationType);
             if (scannedBayId != null) {
@@ -55,19 +59,34 @@ public class WrongParkingService {
             booking.setStatus("VIOLATION");
             bookingRepository.save(booking);
         }
+        boolean recorded = storedOnBooking || sticker != null;
+        if (recorded) {
+            violationRecordRepository.save(ParkingViolationRecord.builder()
+                    .communityId(communityId)
+                    .bayId(scannedBayId)
+                    .offendingVehicleNumber(vehicleNumber)
+                    .offenderUserId(sticker != null ? sticker.getOwnerUserId() : null)
+                    .offenderFlat(sticker != null ? sticker.getFlatNumber() : booking.getHostFlat())
+                    .reporterUserId(reportedByGuardId != null ? reportedByGuardId : 0L)
+                    .violationType(violationType)
+                    .severity("MODERATE")
+                    .status("REPORTED")
+                    .remarks(describe(violationType))
+                    .build());
+        }
         boolean ownerNotified = sticker != null && notifier.notify(new ResidentNoticeRequested(
                 sticker.getOwnerUserId(), communityId, "Please move your vehicle",
                 "Your vehicle " + vehicleNumber + " was reported: " + describe(violationType) + ".", null));
 
         log.warn("Parking violation {} reported by {} for vehicle {} at bay {}: recorded={}, ownerNotified={}",
-                violationType, reportedByGuardId, vehicleNumber, scannedBayId, booking != null, ownerNotified);
+                violationType, reportedByGuardId, vehicleNumber, scannedBayId, recorded, ownerNotified);
 
-        return new ViolationResult(booking != null, ownerNotified, vehicleNumber, violationType, isWrongSlot,
-                outcome(booking != null, sticker != null, ownerNotified));
+        return new ViolationResult(recorded, ownerNotified, vehicleNumber, violationType, isWrongSlot,
+                outcome(storedOnBooking, recorded, sticker != null, ownerNotified));
     }
 
-    private static String outcome(boolean recorded, boolean registered, boolean ownerNotified) {
-        if (recorded) {
+    private static String outcome(boolean storedOnBooking, boolean recorded, boolean registered, boolean ownerNotified) {
+        if (storedOnBooking) {
             return "The report is recorded on the visitor's booking. " + (ownerNotified
                     ? "The owner has been notified in the app." : "Nobody has been notified.");
         }
@@ -75,8 +94,13 @@ public class WrongParkingService {
             return "This vehicle is not registered here and has no visitor booking, "
                     + "so the report is not recorded and nobody has been notified.";
         }
+        if (recorded) {
+            return ownerNotified
+                    ? "The owner has been notified in the app and the report has been recorded."
+                    : "The report has been recorded, though the owner could not be notified.";
+        }
         return ownerNotified
-                ? "The owner has been notified in the app. The report is not recorded: only a visitor's booking can hold one."
+                ? "The owner has been notified in the app."
                 : "The owner could not be notified, and the report is not recorded.";
     }
 

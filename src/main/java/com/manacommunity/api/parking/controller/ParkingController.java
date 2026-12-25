@@ -3,6 +3,7 @@ package com.manacommunity.api.parking.controller;
 import com.manacommunity.api.parking.dto.*;
 import com.manacommunity.api.parking.entity.ParkingVisitorPass;
 import com.manacommunity.api.parking.repository.ParkingVisitorPassRepository;
+import com.manacommunity.api.parking.service.ParkingCommunityOperationsService;
 import com.manacommunity.api.parking.service.ParkingService;
 import com.manacommunity.api.parking.service.ParkingSlotService;
 import com.manacommunity.api.service.PermissionCheckService;
@@ -32,6 +33,7 @@ public class ParkingController {
     private final ParkingService parkingService;
     private final ParkingSlotService parkingSlotService;
     private final ParkingVisitorPassRepository visitorPassRepo;
+    private final ParkingCommunityOperationsService operationsService;
     private final LoggedInUserService loggedInUserService;
     private final PermissionCheckService permissionCheckService;
 
@@ -206,111 +208,144 @@ public class ParkingController {
 
     @PostMapping("/slots/reserve")
     public ResponseEntity<Map<String, Object>> reserveSlotFlat(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body) {
-        throw unavailable("Flat slot reservation is not backed by a reservation service");
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(operationsService.reserveSlot(caller, body));
     }
 
     @GetMapping("/occupancy")
     public ResponseEntity<Map<String, Object>> getOccupancy(
-            @RequestParam(required = false) Long communityId) {
-        throw unavailable("Parking occupancy analytics are not configured");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_PARKING);
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.getOccupancy(caller.getCommunity().getId()));
     }
 
     @GetMapping("/analytics")
     public ResponseEntity<Map<String, Object>> getAnalytics(
-            @RequestParam(required = false) Long communityId,
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String period) {
-        throw unavailable("Parking analytics are not configured");
+        permissionCheckService.requireAnyPermission(principal, VIEW_PARKING);
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.getAnalytics(caller.getCommunity().getId(), period));
     }
 
     // ── Marketplace (peer-to-peer slot rental) ────────────────────────────────
 
     @GetMapping("/marketplace/listings")
     public ResponseEntity<List<Map<String, Object>>> getMarketplaceListings(
-            @RequestParam(required = false) Long communityId) {
-        throw unavailable("Parking marketplace storage is not configured");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.getMarketplaceListings(caller.getCommunity().getId()));
     }
 
     @PostMapping("/marketplace/listings")
-    public ResponseEntity<Map<String, Object>> createListing(@RequestBody Map<String, Object> body) {
-        throw unavailable("Parking marketplace storage is not configured");
+    public ResponseEntity<Map<String, Object>> createListing(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(operationsService.createMarketplaceListing(caller, body));
     }
 
     @PostMapping({"/marketplace/book", "/marketplace/bookings"})
-    public ResponseEntity<Map<String, Object>> bookMarketplaceListing(@RequestBody Map<String, Object> body) {
-        throw unavailable("Parking marketplace booking is not configured");
+    public ResponseEntity<Map<String, Object>> bookMarketplaceListing(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(operationsService.bookMarketplaceListing(caller, body));
     }
 
     @GetMapping({"/marketplace/my-bookings", "/marketplace/bookings/my"})
     public ResponseEntity<List<Map<String, Object>>> myMarketplaceBookings(
-            @RequestParam(required = false) Long userId) {
-        throw unavailable("Parking marketplace storage is not configured");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.myMarketplaceBookings(caller));
     }
 
     // ── Violations ────────────────────────────────────────────────────────────
 
     @GetMapping("/violations")
     public ResponseEntity<List<Map<String, Object>>> getViolations(
-            @RequestParam(required = false) Long communityId) {
-        throw unavailable("Parking violation records are not configured");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.getViolations(caller.getCommunity().getId()));
     }
 
     @PostMapping("/violations")
-    public ResponseEntity<Map<String, Object>> reportViolation(@RequestBody Map<String, Object> body) {
-        throw unavailable("Parking violation records are not configured");
+    public ResponseEntity<Map<String, Object>> reportViolation(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(operationsService.reportViolation(caller, body));
     }
 
     // ── Whitelist ─────────────────────────────────────────────────────────────
 
     @GetMapping("/whitelist")
     public ResponseEntity<List<Map<String, Object>>> getWhitelist(
-            @RequestParam(required = false) Long communityId) {
-        throw unavailable("Parking whitelist storage is not configured");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.getWhitelist(caller.getCommunity().getId()));
     }
 
     @PostMapping("/whitelist")
-    public ResponseEntity<Map<String, Object>> addToWhitelist(@RequestBody Map<String, Object> body) {
-        throw unavailable("Parking whitelist storage is not configured");
+    public ResponseEntity<Map<String, Object>> addToWhitelist(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(operationsService.addToWhitelist(caller, body));
     }
 
     // ── Waitlist ──────────────────────────────────────────────────────────────
 
     @GetMapping("/waitlist")
     public ResponseEntity<List<Map<String, Object>>> getWaitlist(
-            @RequestParam(required = false) Long communityId) {
-        throw unavailable("Parking waitlist storage is not configured");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.getWaitlist(caller.getCommunity().getId()));
     }
 
     @PostMapping("/waitlist")
-    public ResponseEntity<Map<String, Object>> joinWaitlist(@RequestBody Map<String, Object> body) {
-        throw unavailable("Parking waitlist storage is not configured");
+    public ResponseEntity<Map<String, Object>> joinWaitlist(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(operationsService.joinWaitlist(caller, body));
     }
 
     @DeleteMapping("/waitlist/{id}")
-    public ResponseEntity<Map<String, Object>> leaveWaitlist(@PathVariable Long id) {
-        throw unavailable("Parking waitlist storage is not configured");
+    public ResponseEntity<Map<String, Object>> leaveWaitlist(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        boolean managesParking = permissionCheckService.hasAnyPermission(principal, MANAGE_PARKING);
+        return ResponseEntity.ok(operationsService.leaveWaitlist(caller, managesParking, id));
     }
 
     // ── Slot swaps ────────────────────────────────────────────────────────────
 
     @GetMapping("/swaps")
     public ResponseEntity<List<Map<String, Object>>> getSwapRequests(
-            @RequestParam(required = false) Long communityId) {
-        throw unavailable("Parking swap storage is not configured");
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(operationsService.getSwapRequests(caller.getCommunity().getId()));
     }
 
     @PostMapping("/swaps")
-    public ResponseEntity<Map<String, Object>> requestSwap(@RequestBody Map<String, Object> body) {
-        throw unavailable("Parking swap storage is not configured");
+    public ResponseEntity<Map<String, Object>> requestSwap(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody Map<String, Object> body) {
+        AppUser caller = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(operationsService.requestSwap(caller, body));
     }
 
     @PostMapping("/swaps/{id}/respond")
     public ResponseEntity<Map<String, Object>> respondToSwap(
+            @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id, @RequestBody Map<String, Object> body) {
-        throw unavailable("Parking swap storage is not configured");
-    }
-
-    private static org.springframework.web.server.ResponseStatusException unavailable(String message) {
-        return new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, message);
+        AppUser caller = loggedInUserService.resolve(principal);
+        boolean managesParking = permissionCheckService.hasAnyPermission(principal, MANAGE_PARKING);
+        return ResponseEntity.ok(operationsService.respondToSwap(caller, managesParking, id, body));
     }
 }

@@ -18,6 +18,7 @@ import com.manacommunity.api.parking.repository.ParkingBookingRepository;
 import com.manacommunity.api.parking.repository.ParkingSessionRepository;
 import com.manacommunity.api.parking.repository.ParkingSlotBookingRepository;
 import com.manacommunity.api.parking.repository.ParkingSlotRepository;
+import com.manacommunity.api.parking.repository.ParkingViolationRecordRepository;
 import com.manacommunity.api.parking.repository.VehicleStickerRepository;
 import com.manacommunity.api.parking.service.EvChargerQueueService;
 import com.manacommunity.api.parking.service.ParkingSessionService;
@@ -79,6 +80,7 @@ class ParkingEvAccessControllerTest extends BaseWebMvcTest {
     @MockitoBean EvChargerRepository chargers;
     @MockitoBean EvChargingSessionRepository sessions;
     @MockitoBean VehicleStickerRepository stickers;
+    @MockitoBean ParkingViolationRecordRepository violationRecords;
     @MockitoBean ResidentNotifier notifier;
 
     private final AppUser resident = user(11, "MEMBER", OWN, "A-1");
@@ -91,6 +93,7 @@ class ParkingEvAccessControllerTest extends BaseWebMvcTest {
         when(bays.save(any())).thenAnswer(i -> i.getArgument(0));
         when(chargers.save(any())).thenAnswer(i -> i.getArgument(0));
         when(sessions.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(violationRecords.save(any())).thenAnswer(i -> i.getArgument(0));
     }
 
     @AfterEach
@@ -140,12 +143,13 @@ class ParkingEvAccessControllerTest extends BaseWebMvcTest {
     }
 
     @Test
-    void aReportOnAResidentsVehicleNotifiesTheOwnerWithoutNamingThem() throws Exception {
+    void aReportOnAResidentsVehicleNotifiesTheOwnerAndRecordsWithoutNamingThem() throws Exception {
         when(stickers.findByVehicle(OWN, "X")).thenReturn(Optional.of(sticker()));
         when(notifier.notify(any())).thenReturn(true);
-        report().andExpect(jsonPath("$.recorded").value(false)).andExpect(jsonPath("$.ownerNotified").value(true))
-                .andExpect(jsonPath("$.message").value("The owner has been notified in the app. The report is not recorded: only a visitor's booking can hold one."))
+        report().andExpect(jsonPath("$.recorded").value(true)).andExpect(jsonPath("$.ownerNotified").value(true))
+                .andExpect(jsonPath("$.message").value("The owner has been notified in the app and the report has been recorded."))
                 .andExpect(jsonPath("$.ownerFlat").doesNotExist()).andExpect(jsonPath("$.assignedBay").doesNotExist());
+        verify(violationRecords).save(any());
         ArgumentCaptor<ResidentNoticeRequested> notice = ArgumentCaptor.forClass(ResidentNoticeRequested.class);
         verify(notifier).notify(notice.capture());
         assertThat(notice.getValue().userId()).isEqualTo(77L);
@@ -154,10 +158,11 @@ class ParkingEvAccessControllerTest extends BaseWebMvcTest {
     }
 
     @Test
-    void aNoticeThatCouldNotBeSentIsNotClaimed() throws Exception {
+    void aNoticeThatCouldNotBeSentStillRecordsOnRegisteredVehicle() throws Exception {
         when(stickers.findByVehicle(OWN, "X")).thenReturn(Optional.of(sticker()));
-        report().andExpect(jsonPath("$.recorded").value(false)).andExpect(jsonPath("$.ownerNotified").value(false))
-                .andExpect(jsonPath("$.message").value("The owner could not be notified, and the report is not recorded."));
+        report().andExpect(jsonPath("$.recorded").value(true)).andExpect(jsonPath("$.ownerNotified").value(false))
+                .andExpect(jsonPath("$.message").value("The report has been recorded, though the owner could not be notified."));
+        verify(violationRecords).save(any());
     }
 
     @Test

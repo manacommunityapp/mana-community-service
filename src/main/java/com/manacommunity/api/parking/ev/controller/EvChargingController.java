@@ -44,8 +44,8 @@ public class EvChargingController {
     public ResponseEntity<EvChargingSessionResponse> startSession(
             @Valid @RequestBody StartChargingRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
-        throw integrationUnavailable("EV charging cannot start until charger telemetry is authenticated and configured");
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(evChargingService.startSession(loggedInUserService.resolve(principal), request));
     }
 
     /**
@@ -57,8 +57,8 @@ public class EvChargingController {
             @PathVariable Long sessionId,
             @Valid @RequestBody StopChargingRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
-        throw integrationUnavailable("EV charging settlement requires a verified charger meter reading");
+        return ResponseEntity.ok(evChargingService.stopSession(
+                loggedInUserService.resolve(principal), sessionId, request));
     }
 
     /**
@@ -115,8 +115,8 @@ public class EvChargingController {
     public ResponseEntity<EvChargingSessionResponse> startSessionFlat(
             @Valid @RequestBody StartChargingRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
-        throw integrationUnavailable("EV charging cannot start until charger telemetry is authenticated and configured");
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(evChargingService.startSession(loggedInUserService.resolve(principal), request));
     }
 
     @PostMapping("/stop")
@@ -125,14 +125,33 @@ public class EvChargingController {
             @RequestParam Long sessionId,
             @Valid @RequestBody StopChargingRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
-        throw integrationUnavailable("EV charging settlement requires a verified charger meter reading");
+        return ResponseEntity.ok(evChargingService.stopSession(
+                loggedInUserService.resolve(principal), sessionId, request));
     }
 
     @PostMapping("/book")
-    public ResponseEntity<?> bookSlot(@RequestBody(required = false) Object request) {
-        throw new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_IMPLEMENTED,
-                "EV slot booking is unavailable because no reservation service is configured");
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> bookSlot(
+            @RequestBody Map<String, Object> request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser resident = loggedInUserService.resolve(principal);
+        Long chargerId = request != null && request.get("chargerId") != null
+                ? Long.valueOf(String.valueOf(request.get("chargerId")))
+                : null;
+        String vehicleNumber = request != null && request.get("vehicleNumber") != null
+                ? String.valueOf(request.get("vehicleNumber"))
+                : null;
+        java.time.LocalDate date = request != null && request.get("date") != null
+                ? java.time.LocalDate.parse(String.valueOf(request.get("date")))
+                : null;
+        java.time.LocalTime startTime = request != null && request.get("startTime") != null
+                ? java.time.LocalTime.parse(String.valueOf(request.get("startTime")))
+                : null;
+        Integer durationHours = request != null && request.get("durationHours") != null
+                ? Integer.valueOf(String.valueOf(request.get("durationHours")))
+                : 1;
+        return ResponseEntity.status(HttpStatus.CREATED).body(
+                evChargingService.bookChargerSlot(resident, chargerId, vehicleNumber, date, startTime, durationHours));
     }
 
     @GetMapping("/active-session")

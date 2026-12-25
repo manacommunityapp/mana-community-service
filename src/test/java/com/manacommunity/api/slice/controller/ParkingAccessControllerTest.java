@@ -7,6 +7,7 @@ import com.manacommunity.api.parking.entity.ResidentVehicle;
 import com.manacommunity.api.parking.repository.ParkingSlotRepository;
 import com.manacommunity.api.parking.repository.ParkingVisitorPassRepository;
 import com.manacommunity.api.parking.repository.ResidentVehicleRepository;
+import com.manacommunity.api.parking.service.ParkingCommunityOperationsService;
 import com.manacommunity.api.parking.service.ParkingService;
 import com.manacommunity.api.parking.service.ParkingSlotService;
 import com.manacommunity.api.service.PermissionCheckService;
@@ -64,6 +65,7 @@ class ParkingAccessControllerTest extends BaseWebMvcTest {
     @MockitoBean ResidentVehicleRepository vehicleRepo;
     @MockitoBean ParkingService parkingService;
     @MockitoBean ParkingVisitorPassRepository visitorPasses;
+    @MockitoBean ParkingCommunityOperationsService operationsService;
     @MockitoBean LoggedInUserService loggedInUserService;
 
     private final Map<Long, ParkingSlot> slots = new TreeMap<>();

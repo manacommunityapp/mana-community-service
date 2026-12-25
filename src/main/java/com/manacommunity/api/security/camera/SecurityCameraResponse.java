@@ -18,4 +18,6 @@ public class SecurityCameraResponse {
     private LocalDateTime lastSnapshotAt;
     private LocalDate installDate;
     private String ipAddress;
+    private Long communityId;
+    private LocalDateTime createdAt;
 }

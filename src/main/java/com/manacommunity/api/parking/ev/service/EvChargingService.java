@@ -11,9 +11,11 @@ import com.manacommunity.api.parking.entity.ResidentVehicle;
 import com.manacommunity.api.parking.ev.dto.*;
 import com.manacommunity.api.parking.ev.engine.EvBillingEngine;
 import com.manacommunity.api.parking.ev.entity.EvCharger;
+import com.manacommunity.api.parking.ev.entity.EvChargerBooking;
 import com.manacommunity.api.parking.ev.entity.EvChargingRate;
 import com.manacommunity.api.parking.ev.entity.EvChargingSession;
 import com.manacommunity.api.parking.ev.entity.EvTelemetryHeartbeat;
+import com.manacommunity.api.parking.ev.repository.EvChargerBookingRepository;
 import com.manacommunity.api.parking.ev.repository.EvChargerRepository;
 import com.manacommunity.api.parking.ev.repository.EvChargingRateRepository;
 import com.manacommunity.api.parking.ev.repository.EvChargingSessionRepository;
@@ -40,12 +42,77 @@ import java.util.Optional;
 public class EvChargingService {
 
     private final EvChargerRepository chargerRepository;
+    private final EvChargerBookingRepository chargerBookingRepository;
     private final EvChargingRateRepository rateRepository;
     private final EvChargingSessionRepository sessionRepository;
     private final EvTelemetryHeartbeatRepository heartbeatRepository;
     private final ResidentVehicleRepository vehicleRepository;
     private final WalletEngine walletEngine;
     private final EvBillingEngine billingEngine;
+
+    @Transactional
+    public java.util.Map<String, Object> bookChargerSlot(
+            AppUser resident,
+            Long chargerId,
+            String vehicleNumber,
+            java.time.LocalDate date,
+            java.time.LocalTime startTime,
+            Integer durationHours) {
+        Long communityId = resident != null && resident.getCommunity() != null ? resident.getCommunity().getId() : null;
+        if (communityId == null) {
+            throw new InvalidInputException("Resident community is required");
+        }
+        if (chargerId == null || chargerId <= 0) {
+            throw new InvalidInputException("chargerId is required");
+        }
+        if (vehicleNumber == null || vehicleNumber.isBlank()) {
+            throw new InvalidInputException("vehicleNumber is required");
+        }
+        if (date == null || startTime == null) {
+            throw new InvalidInputException("date and startTime are required");
+        }
+        int hours = durationHours != null ? durationHours : 1;
+        if (hours < 1 || hours > 24) {
+            throw new InvalidInputException("durationHours must be between 1 and 24");
+        }
+        EvCharger charger = chargerRepository.findByIdAndCommunityId(chargerId, communityId)
+                .orElseThrow(() -> new ResourceNotFoundException("EvCharger", chargerId));
+
+        java.time.LocalTime endTime = startTime.plusHours(hours);
+        boolean conflict = chargerBookingRepository
+                .findByCommunityIdAndChargerIdAndBookingDateAndStatus(communityId, chargerId, date, "CONFIRMED")
+                .stream()
+                .anyMatch(existing -> {
+                    java.time.LocalTime existingStart = existing.getStartTime();
+                    java.time.LocalTime existingEnd = existingStart.plusHours(
+                            existing.getDurationHours() != null ? existing.getDurationHours() : 1);
+                    return startTime.isBefore(existingEnd) && endTime.isAfter(existingStart);
+                });
+        if (conflict) {
+            throw new InvalidInputException("Selected EV charger is already reserved for that time window");
+        }
+
+        EvChargerBooking saved = chargerBookingRepository.save(EvChargerBooking.builder()
+                .communityId(communityId)
+                .chargerId(charger.getId())
+                .residentId(resident.getId())
+                .vehicleNumber(vehicleNumber.trim().toUpperCase(java.util.Locale.ROOT))
+                .bookingDate(date)
+                .startTime(startTime)
+                .durationHours(hours)
+                .status("CONFIRMED")
+                .build());
+
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("bookingId", saved.getId());
+        out.put("chargerId", saved.getChargerId());
+        out.put("vehicleNumber", saved.getVehicleNumber());
+        out.put("date", saved.getBookingDate().toString());
+        out.put("startTime", saved.getStartTime().toString());
+        out.put("durationHours", saved.getDurationHours());
+        out.put("status", saved.getStatus());
+        return out;
+    }
 
     // ── Session Lifecycle ─────────────────────────────────────────────────────
 

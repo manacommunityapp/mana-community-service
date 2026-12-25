@@ -8,6 +8,8 @@ import java.time.LocalDateTime;
 @Builder
 public class SnapshotResponse {
     private Long cameraId;
+    private String cameraName;
     private String snapshotUrl;
+    private LocalDateTime capturedAt;
     private LocalDateTime takenAt;
 }

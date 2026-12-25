@@ -12,6 +12,7 @@ import com.manacommunity.api.parking.dto.ReserveSpotRequest;
 import com.manacommunity.api.parking.dto.VisitorPassDto;
 import com.manacommunity.api.parking.dto.VisitorPassRequest;
 import com.manacommunity.api.parking.repository.ParkingVisitorPassRepository;
+import com.manacommunity.api.parking.service.ParkingCommunityOperationsService;
 import com.manacommunity.api.parking.service.ParkingService;
 import com.manacommunity.api.parking.service.ParkingSlotService;
 import com.manacommunity.api.service.PermissionCheckService;
@@ -52,6 +53,9 @@ class ParkingControllerTest extends BaseWebMvcTest {
 
     @MockitoBean
     private ParkingVisitorPassRepository visitorPassRepo;
+
+    @MockitoBean
+    private ParkingCommunityOperationsService operationsService;
 
     @MockitoBean
     private PermissionCheckService permissionCheckService;
