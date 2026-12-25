@@ -108,7 +108,7 @@ class PermissionCheckServiceTest {
             AppUser member = TestDataBuilder.memberUser();
             when(loggedInUserService.resolve(any())).thenReturn(member);
             when(rolePermissionRepository.findByUserId(member.getId())).thenReturn(List.of());
-            when(rolePermissionRepository.findByRoleIgnoreCase("MEMBER")).thenReturn(List.of());
+            when(rolePermissionRepository.findPermissionKeysForRole("MEMBER", 1L)).thenReturn(List.of());
 
             assertThat(permissionCheckService.hasAnyPermission(
                     principal(member), "CREATE_EDIT_SPORTS_MAIN")).isFalse();
@@ -123,7 +123,7 @@ class PermissionCheckServiceTest {
 
             when(loggedInUserService.resolve(any())).thenReturn(member);
             when(rolePermissionRepository.findByUserId(member.getId())).thenReturn(List.of());
-            when(rolePermissionRepository.findByRoleIgnoreCase("MEMBER")).thenReturn(List.of(rp));
+            when(rolePermissionRepository.findPermissionKeysForRole("MEMBER", 1L)).thenReturn(List.of(rp.getPermissionKey()));
 
             assertThat(permissionCheckService.hasAnyPermission(
                     principal(member), "VIEW_SPORTS_MAIN")).isTrue();
@@ -139,8 +139,8 @@ class PermissionCheckServiceTest {
 
             when(loggedInUserService.resolve(any())).thenReturn(user);
             when(rolePermissionRepository.findByUserId(user.getId())).thenReturn(List.of());
-            when(rolePermissionRepository.findByRoleIgnoreCase("RESIDENT")).thenReturn(List.of());
-            when(rolePermissionRepository.findByRoleIgnoreCase("VOLUNTEER")).thenReturn(List.of(rp));
+            when(rolePermissionRepository.findPermissionKeysForRole("RESIDENT", 1L)).thenReturn(List.of());
+            when(rolePermissionRepository.findPermissionKeysForRole("VOLUNTEER", 1L)).thenReturn(List.of(rp.getPermissionKey()));
 
             assertThat(permissionCheckService.hasAnyPermission(
                     principal(user), "VIEW_SPORTS_MAIN")).isTrue();
@@ -157,7 +157,7 @@ class PermissionCheckServiceTest {
             AppUser member = TestDataBuilder.memberUser();
             when(loggedInUserService.resolve(any())).thenReturn(member);
             when(rolePermissionRepository.findByUserId(anyLong())).thenReturn(List.of());
-            when(rolePermissionRepository.findByRoleIgnoreCase(anyString())).thenReturn(List.of());
+            when(rolePermissionRepository.findPermissionKeysForRole(anyString(), any())).thenReturn(List.of());
 
             assertThatThrownBy(() ->
                     permissionCheckService.requireAnyPermission(

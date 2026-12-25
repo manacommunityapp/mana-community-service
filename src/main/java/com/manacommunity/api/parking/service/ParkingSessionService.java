@@ -118,6 +118,9 @@ public class ParkingSessionService {
         ParkingSlot slot = slotRepo.findById(slotId)
                 .filter(s -> s.getCommunity().getId().equals(communityId))
                 .orElseThrow(() -> new IllegalArgumentException("Slot not found in community"));
+        if (slot.getAssignedTo() != null && !slot.getAssignedTo().getId().equals(residentId)) {
+            throw new InvalidInputException("Slot " + slot.getSlotNumber() + " is assigned to another resident.");
+        }
         Community community = em.getReference(Community.class, communityId);
         ParkingSlotBooking booking = ParkingSlotBooking.builder()
                 .community(community)

@@ -19,6 +19,8 @@ import java.lang.annotation.*;
 public @interface WithMockUserPrincipal {
     long id() default 1L;
     String email() default "admin@test.com";
+    /** The society the person is signed in to; 0 for none. */
+    long communityId() default 0L;
     String role() default "ADMIN";
     String[] permissions() default {};
 }

@@ -2,6 +2,8 @@ package com.manacommunity.api.parking.service.impl;
 
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.exception.UnauthorizedActionException;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.parking.dto.ParkingSpotDto;
 import com.manacommunity.api.parking.dto.ReserveSpotRequest;
@@ -150,6 +152,9 @@ public class ParkingServiceImpl implements ParkingService {
     private Community resolveCommunity(AppUser user) {
         if (user.getCommunity() != null) {
             return user.getCommunity();
+        }
+        if (!AccessRules.isPlatformAdmin(user)) {
+            throw new UnauthorizedActionException("You are not linked to a community");
         }
         return communityRepository.findAll().stream()
                 .findFirst()

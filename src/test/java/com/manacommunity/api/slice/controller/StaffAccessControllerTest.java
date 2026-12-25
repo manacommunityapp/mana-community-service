@@ -3,7 +3,6 @@ package com.manacommunity.api.slice.controller;
 import com.manacommunity.api.dailyhelp.entity.SocietyStaffAffiliation;
 import com.manacommunity.api.dailyhelp.repository.SocietyStaffAffiliationRepository;
 import com.manacommunity.api.model.Community;
-import com.manacommunity.api.model.RolePermission;
 import com.manacommunity.api.service.PermissionCheckService;
 import com.manacommunity.api.staff.controller.StaffAccessRuleController;
 import com.manacommunity.api.staff.controller.StaffLeaveController;
@@ -84,8 +83,7 @@ class StaffAccessControllerTest extends BaseWebMvcTest {
         when(loggedInUserService.resolve(any())).thenAnswer(i -> ((UserPrincipal) i.getArgument(0)).getUser());
         when(affiliations.findById(COOK)).thenReturn(Optional.of(affiliation(COOK, OWN)));
         when(affiliations.findById(OUTSIDER)).thenReturn(Optional.of(affiliation(OUTSIDER, OTHER)));
-        when(rolePermissionRepository.findByRoleIgnoreCase("SECURITY_HEAD"))
-                .thenReturn(List.of(RolePermission.builder().permissionKey("Manage Guards").build()));
+        when(rolePermissionRepository.findPermissionKeysForRole("SECURITY_HEAD", OWN)).thenReturn(List.of("Manage Guards"));
         when(communityModuleRepository.isModuleEnabled(anyLong(), anyString())).thenReturn(true);
 
         when(ruleRepo.save(any())).thenAnswer(i -> {

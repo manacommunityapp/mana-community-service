@@ -138,7 +138,7 @@ class ParkingSlotServiceTest {
         when(slotRepository.findById(100L)).thenReturn(Optional.of(testSlot));
         when(slotRepository.save(any(ParkingSlot.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        ParkingSlotResponse res = parkingSlotService.releaseSlot(100L);
+        ParkingSlotResponse res = parkingSlotService.releaseSlot(testUser, 100L);
         assertNotNull(res);
         assertEquals("AVAILABLE", res.status());
         assertNull(res.assignedToId());
