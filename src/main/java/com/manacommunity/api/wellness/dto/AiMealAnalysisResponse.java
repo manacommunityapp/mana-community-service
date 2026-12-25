@@ -11,6 +11,8 @@ import java.util.List;
 @AllArgsConstructor
 public class AiMealAnalysisResponse {
     private List<MealItemDto> items;
+    /** What the member typed that is not in the food list. Nothing is guessed for these. */
+    private List<UnknownFoodDto> notFound;
     private Integer totalCalories;
     private BigDecimal totalProtein;
     private BigDecimal totalCarbs;

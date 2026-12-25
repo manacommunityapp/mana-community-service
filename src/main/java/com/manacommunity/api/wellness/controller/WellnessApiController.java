@@ -8,19 +8,26 @@ import com.manacommunity.api.wellness.service.FitnessGoalService;
 import com.manacommunity.api.wellness.service.FitnessSummaryService;
 import com.manacommunity.api.wellness.service.StepService;
 import com.manacommunity.api.wellness.service.TrainerProgramService;
+import com.manacommunity.api.wellness.service.WellnessCommunityService;
 import com.manacommunity.api.wellness.service.WellnessService;
 import com.manacommunity.api.wellness.service.WorkoutService;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/wellness")
 public class WellnessApiController {
+
+    /** "Today" is the member's day, not the server's. */
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
 
     private final WellnessService wellnessService;
     private final WorkoutService workoutService;
@@ -28,17 +35,20 @@ public class WellnessApiController {
     private final StepService stepService;
     private final FitnessSummaryService fitnessSummaryService;
     private final TrainerProgramService trainerProgramService;
+    private final WellnessCommunityService communityService;
 
     public WellnessApiController(WellnessService wellnessService, WorkoutService workoutService,
                                   FitnessGoalService fitnessGoalService, StepService stepService,
                                   FitnessSummaryService fitnessSummaryService,
-                                  TrainerProgramService trainerProgramService) {
+                                  TrainerProgramService trainerProgramService,
+                                  WellnessCommunityService communityService) {
         this.wellnessService = wellnessService;
         this.workoutService = workoutService;
         this.fitnessGoalService = fitnessGoalService;
         this.stepService = stepService;
         this.fitnessSummaryService = fitnessSummaryService;
         this.trainerProgramService = trainerProgramService;
+        this.communityService = communityService;
     }
 
     // ── Profile ──
@@ -60,8 +70,8 @@ public class WellnessApiController {
     @GetMapping("/meals")
     public ResponseEntity<List<MealLogDto>> getMeals(
             @AuthenticationPrincipal UserPrincipal principal,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return ResponseEntity.ok(wellnessService.getMealsForDate(principal.getId(), date));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return ResponseEntity.ok(wellnessService.getMealsForDate(principal.getId(), date != null ? date : LocalDate.now(IST)));
     }
 
     @GetMapping("/meals/range")
@@ -100,7 +110,7 @@ public class WellnessApiController {
     public ResponseEntity<DailyNutritionSummaryDto> getDailySummary(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return ResponseEntity.ok(wellnessService.getDailySummary(principal.getId(), date != null ? date : LocalDate.now()));
+        return ResponseEntity.ok(wellnessService.getDailySummary(principal.getId(), date != null ? date : LocalDate.now(IST)));
     }
 
     // ── Water ──
@@ -130,15 +140,34 @@ public class WellnessApiController {
 
     @GetMapping("/challenges")
     public ResponseEntity<List<WellnessChallengeDto>> getChallenges(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) ChallengeStatus status) {
-        return ResponseEntity.ok(wellnessService.getChallenges(status));
+        return ResponseEntity.ok(communityService.challenges(principal.getId(), principal.getCommunityId(), status));
+    }
+
+    @PostMapping("/challenges")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    public ResponseEntity<WellnessChallengeDto> createChallenge(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody WellnessChallengeDto dto) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(communityService.create(principal.getId(), principal.getCommunityId(), dto));
+    }
+
+    @PostMapping("/challenges/{id}/cancel")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    public ResponseEntity<Void> cancelChallenge(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        communityService.cancel(principal.getCommunityId(), id);
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/challenges/{id}/join")
     public ResponseEntity<ChallengeParticipantDto> joinChallenge(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
-        return ResponseEntity.ok(wellnessService.joinChallenge(principal.getId(), id));
+        return ResponseEntity.ok(communityService.join(principal.getId(), principal.getCommunityId(), id));
     }
 
     @PutMapping("/challenges/{id}/progress")
@@ -146,15 +175,33 @@ public class WellnessApiController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestParam Integer progress) {
-        return ResponseEntity.ok(wellnessService.updateProgress(principal.getId(), id, progress));
+        return ResponseEntity.ok(communityService.updateProgress(principal.getId(), principal.getCommunityId(), id, progress));
     }
 
     // ── Providers ──
 
     @GetMapping("/providers")
     public ResponseEntity<List<WellnessProviderDto>> getProviders(
+            @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) WellnessProviderType type) {
-        return ResponseEntity.ok(wellnessService.getProviders(type));
+        return ResponseEntity.ok(communityService.providers(principal.getCommunityId(), type));
+    }
+
+    @PostMapping("/providers")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    public ResponseEntity<WellnessProviderDto> addProvider(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody WellnessProviderDto dto) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(communityService.addProvider(principal.getCommunityId(), dto));
+    }
+
+    @DeleteMapping("/providers/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    public ResponseEntity<Void> removeProvider(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id) {
+        communityService.removeProvider(principal.getCommunityId(), id);
+        return ResponseEntity.noContent().build();
     }
 
     // ── Alerts ──

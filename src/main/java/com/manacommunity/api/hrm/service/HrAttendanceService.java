@@ -48,6 +48,29 @@ public class HrAttendanceService {
 
     @Transactional
     public AttendanceResponse checkIn(HrEmployee employee, CheckInRequest request) {
+        return checkIn(employee, request, null);
+    }
+
+    /** Supervisor punch: loads the worker inside this transaction (no open session outside it). */
+    @Transactional
+    public AttendanceResponse checkInFor(Long orgId, Long employeeId, CheckInRequest request, Long recordedByUserId) {
+        return checkIn(employeeInOrg(orgId, employeeId), request, recordedByUserId);
+    }
+
+    @Transactional
+    public AttendanceResponse checkOutFor(Long orgId, Long employeeId, CheckOutRequest request, Long recordedByUserId) {
+        return checkOut(employeeInOrg(orgId, employeeId), request, recordedByUserId);
+    }
+
+    private HrEmployee employeeInOrg(Long orgId, Long employeeId) {
+        return employeeRepository.findById(employeeId)
+                .filter(e -> e.getOrganization() != null && orgId.equals(e.getOrganization().getId()))
+                .orElseThrow(() -> new IllegalStateException("Employee not found in this organisation"));
+    }
+
+    /** recordedByUserId: who recorded the punch when it was not the employee (supervisor punch). */
+    @Transactional
+    public AttendanceResponse checkIn(HrEmployee employee, CheckInRequest request, Long recordedByUserId) {
         requireSelfie(request.getSource(), request.getSelfieMediaId());
         verifyFieldSelfieIfEnabled(employee, request.getSource(), request.getSelfieBase64(), request.getLatitude(), request.getLongitude());
         requireOnGrounds(employee, request.getSource(), request.getLatitude(), request.getLongitude());
@@ -55,7 +78,9 @@ public class HrAttendanceService {
         employeeRepository.findByIdAndOrganizationIdWithLock(employee.getId(), employee.getOrganization().getId())
                 .orElseThrow(() -> new IllegalStateException("Employee not found"));
 
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = punchTime(request.getCapturedAt());
+        Optional<AttendanceResponse> replay = alreadySynced(employee, request.getOfflinePunchId(), now.toLocalDate());
+        if (replay.isPresent()) return replay.get();
         LocalDate today = now.toLocalDate();
 
         if (timeGuardEvaluator != null) {
@@ -82,6 +107,8 @@ public class HrAttendanceService {
                 .longitude(request.getLongitude())
                 .deviceId(request.getDeviceId())
                 .selfieMediaId(request.getSelfieMediaId())
+                .recordedByUserId(recordedByUserId)
+                .offlinePunchId(blankToNull(request.getOfflinePunchId()))
                 .build();
         attendanceLogRepository.save(log);
 
@@ -125,10 +152,17 @@ public class HrAttendanceService {
 
     @Transactional
     public AttendanceResponse checkOut(HrEmployee employee, CheckOutRequest request) {
+        return checkOut(employee, request, null);
+    }
+
+    @Transactional
+    public AttendanceResponse checkOut(HrEmployee employee, CheckOutRequest request, Long recordedByUserId) {
         requireSelfie(request.getSource(), request.getSelfieMediaId());
         verifyFieldSelfieIfEnabled(employee, request.getSource(), request.getSelfieBase64(), request.getLatitude(), request.getLongitude());
         requireOnGrounds(employee, request.getSource(), request.getLatitude(), request.getLongitude());
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = punchTime(request.getCapturedAt());
+        Optional<AttendanceResponse> replay = alreadySynced(employee, request.getOfflinePunchId(), now.toLocalDate());
+        if (replay.isPresent()) return replay.get();
         LocalDate today = now.toLocalDate();
 
         if (timeGuardEvaluator != null) {
@@ -142,6 +176,9 @@ public class HrAttendanceService {
 
         HrAttendance attendance = attendanceRepository.findByEmployeeIdAndAttendanceDate(employee.getId(), today)
                 .orElseThrow(() -> new IllegalStateException("No check-in found for today. Please check in first."));
+        if (attendance.getFirstCheckIn() != null && now.toLocalTime().isBefore(attendance.getFirstCheckIn())) {
+            throw new IllegalStateException("This check-out is earlier than the day's check-in.");
+        }
 
         HrAttendanceLog log = HrAttendanceLog.builder()
                 .organizationId(employee.getOrganization().getId())
@@ -153,6 +190,8 @@ public class HrAttendanceService {
                 .longitude(request.getLongitude())
                 .deviceId(request.getDeviceId())
                 .selfieMediaId(request.getSelfieMediaId())
+                .recordedByUserId(recordedByUserId)
+                .offlinePunchId(blankToNull(request.getOfflinePunchId()))
                 .build();
         attendanceLogRepository.save(log);
 
@@ -539,6 +578,39 @@ public class HrAttendanceService {
         } catch (Exception ex) {
             throw new IllegalStateException("Unable to verify selfie biometric right now");
         }
+    }
+
+    /** Offline punches may arrive late, but not from the future or after more than a day. */
+    static final java.time.Duration OFFLINE_PUNCH_MAX_AGE = java.time.Duration.ofHours(24);
+
+    static LocalDateTime punchTime(LocalDateTime capturedAt) {
+        LocalDateTime now = LocalDateTime.now();
+        if (capturedAt == null) return now;
+        if (capturedAt.isAfter(now.plusMinutes(5))) {
+            throw new IllegalStateException("The punch time is in the future. Check the phone's clock.");
+        }
+        if (capturedAt.isBefore(now.minus(OFFLINE_PUNCH_MAX_AGE))) {
+            throw new IllegalStateException("This offline punch is more than a day old. Ask HR to correct your attendance.");
+        }
+        return capturedAt;
+    }
+
+    /** A punch synced again from the phone is answered with what was recorded the first time. */
+    private Optional<AttendanceResponse> alreadySynced(HrEmployee employee, String offlinePunchId, LocalDate day) {
+        if (offlinePunchId == null || offlinePunchId.isBlank()) return Optional.empty();
+        return attendanceLogRepository.findByOfflinePunchId(offlinePunchId.trim())
+                .map(log -> {
+                    if (log.getEmployee() == null || !employee.getId().equals(log.getEmployee().getId())) {
+                        throw new IllegalStateException("That offline punch id belongs to someone else.");
+                    }
+                    return attendanceRepository.findByEmployeeIdAndAttendanceDate(employee.getId(), log.getEventTime().toLocalDate())
+                            .map(this::toResponse)
+                            .orElseThrow(() -> new IllegalStateException("Already recorded."));
+                });
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     private static void requireSelfie(String source, String selfieMediaId) {

@@ -128,6 +128,7 @@ public class CanonicalLedgerPostingService {
             case TRIP_SETTLEMENT -> SourceModule.TRIPS;
             case KITTY_VENDOR_BOOKING, KITTY_EXPENSE_SHARE -> SourceModule.SOCIAL_CIRCLES;
             case HEALTH_BOOKING, BBPS_BILL, MANUAL -> SourceModule.PAYMENT;
+            case MANA_PAY_TOPUP -> SourceModule.TREASURY;
         };
     }
 
@@ -161,7 +162,10 @@ public class CanonicalLedgerPostingService {
             }
             case PAYMENT_CAPTURED -> {
                 Optional<String> bank = resolveSettlementAccount(cmd);
-                Optional<String> creditTarget = cmd.isClearReceivable()
+                // Money added to a resident's wallet is held for them: a liability, never income.
+                Optional<String> creditTarget = cmd.isCreditWalletLiability()
+                        ? resolveAccount(communityId, "2500")
+                        : cmd.isClearReceivable()
                         ? resolveAccount(communityId, "1200", "1100")
                                 .or(() -> resolveRevenueAccount(communityId, cmd.getSourceModule()))
                         : resolveRevenueAccount(communityId, cmd.getSourceModule());
