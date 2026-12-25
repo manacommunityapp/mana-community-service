@@ -45,16 +45,19 @@ public class StatutoryAccountingController {
 
     @PostMapping("/gst/calculate")
     public ResponseEntity<MaintenanceGstResult> calculateMaintenanceGst(@RequestBody MaintenanceGstRequest request) {
+        tenantGuard.assertMatchesActiveTenant(request.societyId());
         return ResponseEntity.ok(taxRuleService.calculateMaintenanceGst(request));
     }
 
     @PostMapping("/tds/calculate")
     public ResponseEntity<VendorTdsResult> calculateVendorTds(@RequestBody VendorTdsRequest request) {
+        tenantGuard.assertMatchesActiveTenant(request.societyId());
         return ResponseEntity.ok(taxRuleService.calculateVendorTds(request));
     }
 
     @PostMapping("/recalculate")
     public ResponseEntity<RecalculationBatchDto> recalculateMidFy(@RequestBody RecalculateTaxRequest request) {
+        tenantGuard.assertMatchesActiveTenant(request.societyId());
         return ResponseEntity.ok(taxRuleService.recalculateRange(request));
     }
 
