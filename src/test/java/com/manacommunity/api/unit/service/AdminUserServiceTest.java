@@ -66,7 +66,7 @@ class AdminUserServiceTest {
     }
 
     @Test
-    @DisplayName("createUser via inviteCode: sets default DOB, gender, default password 'Pass1234', active status and pre-verified KYC")
+    @DisplayName("createUser via inviteCode: sets default DOB, gender, a random password, active status and pre-verified KYC")
     void createUser_withInviteCode_success() {
         AdminCreateUserRequest req = new AdminCreateUserRequest();
         req.setFirstName("Priya");
@@ -83,7 +83,7 @@ class AdminUserServiceTest {
         when(communityRepository.findByInviteCode("APT-TOWER-A-2024")).thenReturn(Optional.of(testCommunity));
         when(userRepository.existsByEmail("priya.sharma@example.com")).thenReturn(false);
         when(userRepository.existsByPhone("+91 98765 43210")).thenReturn(false);
-        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$hashedPass1234");
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$hashedRandom");
         when(roleService.findOrCreateRole(anyString(), anyLong())).thenAnswer(inv ->
                 Role.builder().id(10L).name(inv.getArgument(0)).communityId(inv.getArgument(1)).permissions(new HashSet<>()).build());
         when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> {
@@ -99,7 +99,7 @@ class AdminUserServiceTest {
         assertThat(saved.getFullName()).isEqualTo("Priya Sharma");
         assertThat(saved.getEmail()).isEqualTo("priya.sharma@example.com");
         assertThat(saved.getPhone()).isEqualTo("+91 98765 43210");
-        assertThat(saved.getPasswordHash()).isEqualTo("$2a$10$hashedPass1234");
+        assertThat(saved.getPasswordHash()).isEqualTo("$2a$10$hashedRandom");
         assertThat(saved.getDateOfBirth()).isEqualTo(LocalDate.of(2000, 1, 1));
         assertThat(saved.getGender()).isEqualTo("OTHER");
         assertThat(saved.getGovtIdType()).isEqualTo("Aadhaar Card");
@@ -110,6 +110,29 @@ class AdminUserServiceTest {
         assertThat(saved.getCommunity()).isEqualTo(testCommunity);
 
         verify(auditLog).record(AuditLogService.Action.REGISTER, 101L, "priya.sharma@example.com");
+    }
+
+    @Test
+    @DisplayName("createUser without a password: every account gets its own")
+    void createUser_withoutPassword_isNeverShared() {
+        when(communityRepository.findById(1L)).thenReturn(Optional.of(testCommunity));
+        when(roleService.findOrCreateRole(anyString(), anyLong())).thenAnswer(inv ->
+                Role.builder().id(11L).name(inv.getArgument(0)).communityId(inv.getArgument(1)).permissions(new HashSet<>()).build());
+        when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> inv.getArgument(0));
+        AdminCreateUserRequest req = new AdminCreateUserRequest();
+        req.setFirstName("Rahul");
+        req.setLastName("Verma");
+        req.setEmail("rahul.verma@example.com");
+        req.setPhone("+91 98765 12345");
+        req.setCommunityId(1L);
+
+        adminUserService.createUser(req);
+        adminUserService.createUser(req);
+
+        ArgumentCaptor<CharSequence> passwords = ArgumentCaptor.forClass(CharSequence.class);
+        verify(passwordEncoder, times(2)).encode(passwords.capture());
+        assertThat(passwords.getAllValues()).doesNotHaveDuplicates()
+                .allSatisfy(password -> assertThat(password).hasSizeGreaterThanOrEqualTo(14));
     }
 
     @Test
