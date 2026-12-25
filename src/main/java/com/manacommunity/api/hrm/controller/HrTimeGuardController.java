@@ -20,12 +20,21 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/hr/timeguard")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','HR_ADMIN')")
+// Who may see and decide alerts is checked below: the society office roles, or an active HR admin or HR manager
+// of the organisation (HR staff in the Workforce app hold their HR role in the organisation, not society-wide).
+@PreAuthorize("isAuthenticated()")
 public class HrTimeGuardController {
+
+    static final java.util.List<String> OFFICE_ROLES = java.util.List.of("ADMIN", "SOCIETY_ADMIN", "COMMUNITY_ADMIN",
+            "SUPER_ADMIN", "ESTATE_MANAGER", "FACILITY_MANAGER", "HR_ADMIN");
+    /** Decisions the web dashboard and the app make on an alert. */
+    static final java.util.Set<String> STATUSES = java.util.Set.of("FLAGGED", "INVESTIGATING", "APPROVED_EXCEPTION", "DISMISSED");
 
     private final HrTimeGuardAnomalyRepository anomalyRepository;
     private final HrOrganizationRepository organizations;
     private final LoggedInUserService loggedInUserService;
+    private final com.manacommunity.api.hrm.repository.HrEmployeeRepository employees;
+    private final com.manacommunity.api.hrm.repository.HrEmployeeRoleRepository employeeRoles;
 
     public record TimeGuardStats(
             long totalAnomalies,
@@ -79,7 +88,13 @@ public class HrTimeGuardController {
         HrTimeGuardAnomaly anomaly = anomalyRepository.findById(anomalyId)
                 .filter(a -> orgId.equals(a.getOrganizationId()))
                 .orElseThrow(() -> new IllegalArgumentException("Anomaly not found: " + anomalyId));
-        if (req.getStatus() != null) anomaly.setStatus(req.getStatus());
+        if (req.getStatus() != null) {
+            String status = req.getStatus().trim().toUpperCase(java.util.Locale.ROOT);
+            if (!STATUSES.contains(status)) {
+                throw new IllegalArgumentException("Status must be one of " + STATUSES + ".");
+            }
+            anomaly.setStatus(status);
+        }
         if (req.getActionTaken() != null) anomaly.setActionTaken(req.getActionTaken());
         return anomalyRepository.save(anomaly);
     }
@@ -93,5 +108,19 @@ public class HrTimeGuardController {
         if (!own) {
             throw new AccessDeniedException("This organisation is not part of your society.");
         }
+        if (OFFICE_ROLES.stream().noneMatch(user::hasRole) && !isHrManagerOf(user, orgId)) {
+            throw new AccessDeniedException("Only the society office or this organisation's HR admins and managers can see attendance alerts.");
+        }
+    }
+
+    private boolean isHrManagerOf(AppUser user, Long orgId) {
+        return employees.findByOrganizationIdAndManaUserId(orgId, user.getId())
+                .filter(e -> e.getEmploymentStatus() == com.manacommunity.api.hrm.enums.EmploymentStatus.ACTIVE
+                        || e.getEmploymentStatus() == com.manacommunity.api.hrm.enums.EmploymentStatus.ON_NOTICE)
+                .map(e -> employeeRoles.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, e.getId(),
+                                com.manacommunity.api.hrm.enums.HrmRole.HR_ADMIN)
+                        || employeeRoles.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, e.getId(),
+                                com.manacommunity.api.hrm.enums.HrmRole.HR_MANAGER))
+                .orElse(false);
     }
 }
