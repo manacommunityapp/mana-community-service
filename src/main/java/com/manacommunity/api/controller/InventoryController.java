@@ -12,6 +12,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping({"/api/inventory/items", "/api/asset-finance/assets"})
+@PreAuthorize("isAuthenticated()")
 public class InventoryController {
 
     @Autowired

@@ -5,6 +5,7 @@ import com.manacommunity.api.model.InventoryItem;
 import com.manacommunity.api.model.ItemStatus;
 import com.manacommunity.api.repository.AssetAuditLogRepository;
 import com.manacommunity.api.repository.InventoryItemRepository;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,10 +21,16 @@ public class AssetAuditService {
     private final InventoryItemRepository inventoryItemRepository;
 
     public List<AssetAuditLog> getAllAuditLogs() {
-        return assetAuditLogRepository.findAll();
+        if (AccessRules.isCallersSociety(null)) {
+            return assetAuditLogRepository.findAll();
+        }
+        return assetAuditLogRepository.findByAssetCommunityIdOrderByAuditedAtDesc(AccessRules.callersSociety(null));
     }
 
     public List<AssetAuditLog> getAuditLogsByAssetId(Long assetId) {
+        InventoryItem asset = inventoryItemRepository.findById(assetId)
+                .orElseThrow(() -> new IllegalArgumentException("Asset not found with id: " + assetId));
+        AccessRules.requireCallersSociety(asset.getCommunityId(), "Asset");
         return assetAuditLogRepository.findByAssetIdOrderByAuditedAtDesc(assetId);
     }
 
@@ -31,6 +38,7 @@ public class AssetAuditService {
     public AssetAuditLog recordAudit(Long assetId, String auditedBy, String actualStatus, int expectedQuantity, int actualQuantity, String notes) {
         InventoryItem asset = inventoryItemRepository.findById(assetId)
                 .orElseThrow(() -> new IllegalArgumentException("Asset not found with id: " + assetId));
+        AccessRules.requireCallersSociety(asset.getCommunityId(), "Asset");
 
         String expectedStatus = asset.getStatus().name();
         

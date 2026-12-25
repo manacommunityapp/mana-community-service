@@ -19,6 +19,9 @@ public class InventoryItem {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
     @Column(nullable = false, length = 120)
     private String name;
 

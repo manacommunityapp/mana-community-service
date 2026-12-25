@@ -18,7 +18,33 @@ import com.manacommunity.api.fresh.inventory.service.FreshProductStockService;
 import com.manacommunity.api.fresh.security.FreshSecurityEvaluator;
 import com.manacommunity.api.vendor.commerce.model.VendorProduct;
 import com.manacommunity.api.vendor.commerce.repository.VendorProductRepository;
+import com.manacommunity.api.controller.InventoryController;
+import com.manacommunity.api.dto.AssetFinanceDashboardResponse;
+import com.manacommunity.api.dto.CheckoutRequest;
+import com.manacommunity.api.model.AssetAuditLog;
+import com.manacommunity.api.model.InventoryItem;
+import com.manacommunity.api.model.InvoiceStatus;
+import com.manacommunity.api.model.ItemStatus;
+import com.manacommunity.api.model.MaintenanceRecord;
+import com.manacommunity.api.model.PaymentStatus;
+import com.manacommunity.api.model.ProcurementStatus;
+import com.manacommunity.api.model.PurchaseRequest;
+import com.manacommunity.api.model.VendorInvoice;
+import com.manacommunity.api.repository.AssetAuditLogRepository;
+import com.manacommunity.api.repository.BudgetAllocationRepository;
+import com.manacommunity.api.repository.InventoryItemRepository;
+import com.manacommunity.api.repository.InventoryTransactionRepository;
+import com.manacommunity.api.repository.MaintenanceRecordRepository;
+import com.manacommunity.api.repository.PurchaseRequestRepository;
+import com.manacommunity.api.repository.VendorInvoiceRepository;
+import com.manacommunity.api.service.AssetAuditService;
+import com.manacommunity.api.service.AssetFinanceDashboardService;
+import com.manacommunity.api.service.InventoryService;
+import com.manacommunity.api.service.MaintenanceService;
 import com.manacommunity.api.kyc.controller.KycController;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.math.BigDecimal;
 import com.manacommunity.api.kyc.dto.AadhaarInitiateRequest;
 import com.manacommunity.api.kyc.service.KycIdNumberProtector;
 import com.manacommunity.api.kyc.service.KycService;
@@ -287,6 +313,80 @@ class SecurityScopeFixesTest {
                 .extracting(FreshProductStock::getId).containsExactly(1L, 2L, 3L);
         assertThat(controller.getReplenishments(superAdmin).getBody())
                 .extracting(FreshReplenishmentSuggestion::getId).containsExactly(11L, 12L);
+    }
+
+    @Test
+    void legacyInventoryAssetAuditMaintenanceAndDashboardEnforceSocietyScope() {
+        assertThat(InventoryController.class.getAnnotation(PreAuthorize.class)).isNotNull();
+
+        setAuth(principal(11L, 1L, "ROLE_ADMIN"));
+
+        InventoryItemRepository itemRepo = mock(InventoryItemRepository.class);
+        InventoryTransactionRepository txnRepo = mock(InventoryTransactionRepository.class);
+        InventoryService inventoryService = new InventoryService();
+        ReflectionTestUtils.setField(inventoryService, "inventoryItemRepository", itemRepo);
+        ReflectionTestUtils.setField(inventoryService, "inventoryTransactionRepository", txnRepo);
+
+        InventoryItem own = InventoryItem.builder().id(1L).communityId(1L).name("Drill").category("TOOLS")
+                .status(ItemStatus.AVAILABLE).originalCost(BigDecimal.TEN).tco(BigDecimal.TEN).build();
+        InventoryItem other = InventoryItem.builder().id(2L).communityId(2L).name("Ladder").category("TOOLS")
+                .status(ItemStatus.AVAILABLE).originalCost(BigDecimal.TEN).tco(BigDecimal.TEN).build();
+
+        when(itemRepo.findByCommunityId(1L)).thenReturn(List.of(own));
+        when(itemRepo.findById(2L)).thenReturn(Optional.of(other));
+        when(itemRepo.findByIdForUpdate(2L)).thenReturn(Optional.of(other));
+        when(itemRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(inventoryService.getAllItems()).extracting(InventoryItem::getId).containsExactly(1L);
+        assertThatThrownBy(() -> inventoryService.getItemById(2L))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> inventoryService.checkoutItem(2L, new CheckoutRequest()))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        InventoryItem created = inventoryService.createItem(InventoryItem.builder()
+                .name("Pump").category("PLUMBING").originalCost(BigDecimal.ONE).tco(BigDecimal.ONE).build());
+        assertThat(created.getCommunityId()).isEqualTo(1L);
+        assertThatThrownBy(() -> inventoryService.createItem(InventoryItem.builder()
+                .communityId(2L).name("Spoofed").category("TOOLS")
+                .originalCost(BigDecimal.ONE).tco(BigDecimal.ONE).build()))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        AssetAuditLogRepository auditRepo = mock(AssetAuditLogRepository.class);
+        AssetAuditService auditService = new AssetAuditService(auditRepo, itemRepo);
+        AssetAuditLog log1 = AssetAuditLog.builder().id(10L).asset(own).build();
+        when(auditRepo.findByAssetCommunityIdOrderByAuditedAtDesc(1L)).thenReturn(List.of(log1));
+        assertThat(auditService.getAllAuditLogs()).extracting(AssetAuditLog::getId).containsExactly(10L);
+        assertThatThrownBy(() -> auditService.getAuditLogsByAssetId(2L))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> auditService.recordAudit(2L, "admin", "AVAILABLE", 1, 1, null))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        MaintenanceRecordRepository maintRepo = mock(MaintenanceRecordRepository.class);
+        MaintenanceService maintService = new MaintenanceService(maintRepo, itemRepo);
+        MaintenanceRecord rec1 = MaintenanceRecord.builder().id(20L).asset(own).build();
+        when(maintRepo.findByAssetCommunityIdOrderByMaintenanceDateDesc(1L)).thenReturn(List.of(rec1));
+        assertThat(maintService.getAllRecords()).extracting(MaintenanceRecord::getId).containsExactly(20L);
+        assertThatThrownBy(() -> maintService.createRecord(2L, MaintenanceRecord.builder().status("SCHEDULED").build()))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        BudgetAllocationRepository budgetRepo = mock(BudgetAllocationRepository.class);
+        VendorInvoiceRepository invoiceRepo = mock(VendorInvoiceRepository.class);
+        PurchaseRequestRepository prRepo = mock(PurchaseRequestRepository.class);
+        AssetFinanceDashboardService dashService = new AssetFinanceDashboardService(
+                itemRepo, invoiceRepo, budgetRepo, prRepo);
+        when(itemRepo.countByCommunityId(1L)).thenReturn(3L);
+        when(itemRepo.countByCommunityIdAndStatus(1L, ItemStatus.AVAILABLE)).thenReturn(2L);
+        when(invoiceRepo.findByCommunityIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(
+                VendorInvoice.builder().communityId(1L).status(InvoiceStatus.APPROVED)
+                        .paymentStatus(PaymentStatus.PENDING).totalAmount(new BigDecimal("250.00")).build()));
+        when(prRepo.findByCommunityIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(
+                PurchaseRequest.builder().communityId(1L).status(ProcurementStatus.REQUESTED).build()));
+
+        AssetFinanceDashboardResponse dash = dashService.getDashboard(1L, "2026-27");
+        assertThat(dash.getInventory().getTotalAssets()).isEqualTo(3L);
+        assertThat(dash.getInventory().getAvailable()).isEqualTo(2L);
+        assertThat(dash.getFinance().getPendingPayments()).isEqualByComparingTo("250.00");
+        assertThat(dash.getProcurement().getPurchaseRequests()).isEqualTo(1L);
     }
 
     private static AppUser user(long id, Community community, String role) {

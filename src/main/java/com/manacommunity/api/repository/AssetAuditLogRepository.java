@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface AssetAuditLogRepository extends JpaRepository<AssetAuditLog, Long> {
     List<AssetAuditLog> findByAssetIdOrderByAuditedAtDesc(Long assetId);
+    List<AssetAuditLog> findByAssetCommunityIdOrderByAuditedAtDesc(Long communityId);
 }

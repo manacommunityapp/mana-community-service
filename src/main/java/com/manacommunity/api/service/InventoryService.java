@@ -6,6 +6,7 @@ import com.manacommunity.api.model.InventoryTransaction;
 import com.manacommunity.api.model.ItemStatus;
 import com.manacommunity.api.repository.InventoryItemRepository;
 import com.manacommunity.api.repository.InventoryTransactionRepository;
+import com.manacommunity.api.security.AccessRules;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,7 +27,9 @@ public class InventoryService {
     private InventoryTransactionRepository inventoryTransactionRepository;
 
     public List<InventoryItem> getAllItems() {
-        List<InventoryItem> items = inventoryItemRepository.findAll();
+        List<InventoryItem> items = AccessRules.isCallersSociety(null)
+                ? inventoryItemRepository.findAll()
+                : inventoryItemRepository.findByCommunityId(AccessRules.callersSociety(null));
         for (InventoryItem item : items) {
             populateCheckoutDetails(item);
         }
@@ -35,6 +38,7 @@ public class InventoryService {
 
     public Optional<InventoryItem> getItemById(Long id) {
         return inventoryItemRepository.findById(id).map(item -> {
+            AccessRules.requireCallersSociety(item.getCommunityId(), "Asset");
             populateCheckoutDetails(item);
             return item;
         });
@@ -42,12 +46,14 @@ public class InventoryService {
 
     public Optional<InventoryItem> getItemByQrCode(String qrCodeId) {
         return inventoryItemRepository.findByQrCodeId(qrCodeId).map(item -> {
+            AccessRules.requireCallersSociety(item.getCommunityId(), "Asset");
             populateCheckoutDetails(item);
             return item;
         });
     }
 
     public InventoryItem createItem(InventoryItem item) {
+        item.setCommunityId(AccessRules.callersSociety(item.getCommunityId()));
         if (item.getStatus() == null) {
             item.setStatus(ItemStatus.AVAILABLE);
         }
@@ -75,6 +81,7 @@ public class InventoryService {
         
         if (itemOpt.isPresent()) {
             InventoryItem item = itemOpt.get();
+            AccessRules.requireCallersSociety(item.getCommunityId(), "Asset");
             if (item.getStatus() == ItemStatus.AVAILABLE) {
                 // Mutate status to BORROWED
                 item.setStatus(ItemStatus.BORROWED);
@@ -102,6 +109,7 @@ public class InventoryService {
         
         if (itemOpt.isPresent()) {
             InventoryItem item = itemOpt.get();
+            AccessRules.requireCallersSociety(item.getCommunityId(), "Asset");
             if (item.getStatus() == ItemStatus.BORROWED) {
                 // Find active transaction
                 Optional<InventoryTransaction> txnOpt = inventoryTransactionRepository
@@ -124,6 +132,7 @@ public class InventoryService {
     @Transactional
     public Optional<InventoryItem> updateStatus(Long id, String status) {
         return inventoryItemRepository.findByIdForUpdate(id).map(item -> {
+            AccessRules.requireCallersSociety(item.getCommunityId(), "Asset");
             item.setStatus(ItemStatus.valueOf(status));
             return inventoryItemRepository.save(item);
         });
@@ -132,6 +141,7 @@ public class InventoryService {
     @Transactional
     public Optional<InventoryItem> recordMaintenance(Long id, String nextDueDate) {
         return inventoryItemRepository.findByIdForUpdate(id).map(item -> {
+            AccessRules.requireCallersSociety(item.getCommunityId(), "Asset");
             item.setStatus(ItemStatus.MAINTENANCE);
             if (nextDueDate != null && !nextDueDate.isBlank()) {
                 item.setNextMaintenanceDueAt(LocalDate.parse(nextDueDate));
@@ -143,6 +153,7 @@ public class InventoryService {
     @Transactional
     public Optional<InventoryItem> recordAudit(Long id, int expectedQuantity, int actualQuantity) {
         return inventoryItemRepository.findByIdForUpdate(id).map(item -> {
+            AccessRules.requireCallersSociety(item.getCommunityId(), "Asset");
             item.setLastAuditedAt(LocalDateTime.now());
             item.setAuditVariance(actualQuantity - expectedQuantity);
             if (actualQuantity <= 0) {

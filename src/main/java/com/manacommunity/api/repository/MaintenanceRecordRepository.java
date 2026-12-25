@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface MaintenanceRecordRepository extends JpaRepository<MaintenanceRecord, Long> {
     List<MaintenanceRecord> findByAssetIdOrderByMaintenanceDateDesc(Long assetId);
+    List<MaintenanceRecord> findByAssetCommunityIdOrderByMaintenanceDateDesc(Long communityId);
 }

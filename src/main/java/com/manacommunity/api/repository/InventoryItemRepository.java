@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface InventoryItemRepository extends JpaRepository<InventoryItem, Long> {
@@ -18,5 +19,11 @@ public interface InventoryItemRepository extends JpaRepository<InventoryItem, Lo
 
     Optional<InventoryItem> findByQrCodeId(String qrCodeId);
 
+    List<InventoryItem> findByCommunityId(Long communityId);
+
     long countByStatus(ItemStatus status);
+
+    long countByCommunityId(Long communityId);
+
+    long countByCommunityIdAndStatus(Long communityId, ItemStatus status);
 }

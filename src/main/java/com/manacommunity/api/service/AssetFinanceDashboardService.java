@@ -5,13 +5,17 @@ import com.manacommunity.api.model.InvoiceStatus;
 import com.manacommunity.api.model.ItemStatus;
 import com.manacommunity.api.model.PaymentStatus;
 import com.manacommunity.api.model.ProcurementStatus;
+import com.manacommunity.api.model.PurchaseRequest;
+import com.manacommunity.api.model.VendorInvoice;
 import com.manacommunity.api.repository.BudgetAllocationRepository;
 import com.manacommunity.api.repository.InventoryItemRepository;
 import com.manacommunity.api.repository.PurchaseRequestRepository;
 import com.manacommunity.api.repository.VendorInvoiceRepository;
+import com.manacommunity.api.security.AccessRules;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Service
 public class AssetFinanceDashboardService {
@@ -32,37 +36,54 @@ public class AssetFinanceDashboardService {
     }
 
     public AssetFinanceDashboardResponse getDashboard(Long communityId, String financialYear) {
-        BigDecimal annualBudget = budgetAllocationRepository.findByCommunityIdAndFinancialYearOrderByCategoryAsc(communityId, financialYear)
-                .stream()
+        Long scopedCommunityId = AccessRules.callersSociety(communityId);
+        var allocations = budgetAllocationRepository.findByCommunityIdAndFinancialYearOrderByCategoryAsc(scopedCommunityId, financialYear);
+        BigDecimal annualBudget = allocations.stream()
                 .map(b -> b.getAllocatedAmount() != null ? b.getAllocatedAmount() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal budgetSpent = budgetAllocationRepository.findByCommunityIdAndFinancialYearOrderByCategoryAsc(communityId, financialYear)
-                .stream()
+        BigDecimal budgetSpent = allocations.stream()
                 .map(b -> b.getSpentAmount() != null ? b.getSpentAmount() : BigDecimal.ZERO)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
+        List<VendorInvoice> invoices = vendorInvoiceRepository.findByCommunityIdOrderByCreatedAtDesc(scopedCommunityId);
+        BigDecimal approvedInvoiceTotal = invoices.stream()
+                .filter(i -> i.getStatus() == InvoiceStatus.APPROVED && i.getTotalAmount() != null)
+                .map(VendorInvoice::getTotalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        long pendingInvoices = invoices.stream().filter(i -> i.getStatus() == InvoiceStatus.PENDING).count();
+        long outstandingBills = invoices.stream().filter(i -> i.getPaymentStatus() == PaymentStatus.PENDING).count();
+        BigDecimal pendingPaymentAmount = invoices.stream()
+                .filter(i -> i.getPaymentStatus() == PaymentStatus.PENDING && i.getTotalAmount() != null)
+                .map(VendorInvoice::getTotalAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        List<PurchaseRequest> requests = purchaseRequestRepository.findByCommunityIdOrderByCreatedAtDesc(scopedCommunityId);
+        long requestedCount = requests.stream().filter(r -> r.getStatus() == ProcurementStatus.REQUESTED).count();
+        long orderedCount = requests.stream().filter(r -> r.getStatus() == ProcurementStatus.PURCHASE_ORDERED).count();
+        long receivedCount = requests.stream().filter(r -> r.getStatus() == ProcurementStatus.GOODS_RECEIVED).count();
+
         return AssetFinanceDashboardResponse.builder()
                 .inventory(AssetFinanceDashboardResponse.InventorySummary.builder()
-                        .totalAssets(inventoryItemRepository.count())
-                        .available(inventoryItemRepository.countByStatus(ItemStatus.AVAILABLE))
-                        .borrowed(inventoryItemRepository.countByStatus(ItemStatus.BORROWED))
-                        .maintenance(inventoryItemRepository.countByStatus(ItemStatus.MAINTENANCE))
-                        .lost(inventoryItemRepository.countByStatus(ItemStatus.LOST))
-                        .disposed(inventoryItemRepository.countByStatus(ItemStatus.DISPOSED))
+                        .totalAssets(inventoryItemRepository.countByCommunityId(scopedCommunityId))
+                        .available(inventoryItemRepository.countByCommunityIdAndStatus(scopedCommunityId, ItemStatus.AVAILABLE))
+                        .borrowed(inventoryItemRepository.countByCommunityIdAndStatus(scopedCommunityId, ItemStatus.BORROWED))
+                        .maintenance(inventoryItemRepository.countByCommunityIdAndStatus(scopedCommunityId, ItemStatus.MAINTENANCE))
+                        .lost(inventoryItemRepository.countByCommunityIdAndStatus(scopedCommunityId, ItemStatus.LOST))
+                        .disposed(inventoryItemRepository.countByCommunityIdAndStatus(scopedCommunityId, ItemStatus.DISPOSED))
                         .build())
                 .finance(AssetFinanceDashboardResponse.FinanceSummary.builder()
                         .annualBudget(annualBudget)
-                        .spent(budgetSpent.max(vendorInvoiceRepository.sumApprovedTotalAmount()))
+                        .spent(budgetSpent.max(approvedInvoiceTotal))
                         .available(annualBudget.subtract(budgetSpent))
-                        .invoicesPending(vendorInvoiceRepository.countByStatus(InvoiceStatus.PENDING))
-                        .outstandingVendorBills(vendorInvoiceRepository.countByPaymentStatus(PaymentStatus.PENDING))
-                        .pendingPayments(vendorInvoiceRepository.sumPendingPaymentAmount())
+                        .invoicesPending(pendingInvoices)
+                        .outstandingVendorBills(outstandingBills)
+                        .pendingPayments(pendingPaymentAmount)
                         .build())
                 .procurement(AssetFinanceDashboardResponse.ProcurementSummary.builder()
-                        .purchaseRequests(purchaseRequestRepository.count())
-                        .pendingApproval(purchaseRequestRepository.countByStatus(ProcurementStatus.REQUESTED))
-                        .purchaseOrdered(purchaseRequestRepository.countByStatus(ProcurementStatus.PURCHASE_ORDERED))
-                        .goodsReceived(purchaseRequestRepository.countByStatus(ProcurementStatus.GOODS_RECEIVED))
+                        .purchaseRequests(requests.size())
+                        .pendingApproval(requestedCount)
+                        .purchaseOrdered(orderedCount)
+                        .goodsReceived(receivedCount)
                         .build())
                 .build();
     }

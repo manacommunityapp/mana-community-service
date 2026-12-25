@@ -5,6 +5,7 @@ import com.manacommunity.api.model.ItemStatus;
 import com.manacommunity.api.model.MaintenanceRecord;
 import com.manacommunity.api.repository.InventoryItemRepository;
 import com.manacommunity.api.repository.MaintenanceRecordRepository;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,10 +21,16 @@ public class MaintenanceService {
     private final InventoryItemRepository inventoryItemRepository;
 
     public List<MaintenanceRecord> getAllRecords() {
-        return maintenanceRecordRepository.findAll();
+        if (AccessRules.isCallersSociety(null)) {
+            return maintenanceRecordRepository.findAll();
+        }
+        return maintenanceRecordRepository.findByAssetCommunityIdOrderByMaintenanceDateDesc(AccessRules.callersSociety(null));
     }
 
     public List<MaintenanceRecord> getRecordsByAssetId(Long assetId) {
+        InventoryItem asset = inventoryItemRepository.findById(assetId)
+                .orElseThrow(() -> new IllegalArgumentException("Asset not found with id: " + assetId));
+        AccessRules.requireCallersSociety(asset.getCommunityId(), "Asset");
         return maintenanceRecordRepository.findByAssetIdOrderByMaintenanceDateDesc(assetId);
     }
 
@@ -31,6 +38,7 @@ public class MaintenanceService {
     public MaintenanceRecord createRecord(Long assetId, MaintenanceRecord record) {
         InventoryItem asset = inventoryItemRepository.findById(assetId)
                 .orElseThrow(() -> new IllegalArgumentException("Asset not found with id: " + assetId));
+        AccessRules.requireCallersSociety(asset.getCommunityId(), "Asset");
         record.setAsset(asset);
         
         // Update asset status based on maintenance status
@@ -50,8 +58,9 @@ public class MaintenanceService {
     @Transactional
     public Optional<MaintenanceRecord> updateRecordStatus(Long id, String status) {
         return maintenanceRecordRepository.findById(id).map(record -> {
-            record.setStatus(status);
             InventoryItem asset = record.getAsset();
+            AccessRules.requireCallersSociety(asset != null ? asset.getCommunityId() : null, "Asset");
+            record.setStatus(status);
             if ("COMPLETED".equalsIgnoreCase(status)) {
                 asset.setStatus(ItemStatus.AVAILABLE);
                 if (record.getMaintenanceDate() != null) {
