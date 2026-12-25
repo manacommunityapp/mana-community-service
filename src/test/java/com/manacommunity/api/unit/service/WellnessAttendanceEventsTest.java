@@ -47,7 +47,8 @@ class WellnessAttendanceEventsTest {
         private final WellnessAppointmentRepository appointments = mock(WellnessAppointmentRepository.class);
         private final WellnessService wellness = mock(WellnessService.class);
         private final WellnessPlanService service = new WellnessPlanService(profiles, providers, appointments, wellness,
-                mock(AccountabilityPartnerRepository.class), mock(AppUserRepository.class));
+                mock(AccountabilityPartnerRepository.class), mock(AppUserRepository.class),
+                mock(org.springframework.context.ApplicationEventPublisher.class));
         private final LocalDate tomorrow = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(1);
 
         private WellnessProvider provider(long community) {

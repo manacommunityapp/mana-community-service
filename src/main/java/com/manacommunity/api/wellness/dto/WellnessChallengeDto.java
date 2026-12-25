@@ -26,5 +26,8 @@ public class WellnessChallengeDto {
     private String badgeName;
     private String badgeIcon;
     private Integer participantCount;
+    /** Whether the member asking has joined, and how far they are. */
+    private Boolean joined;
+    private Integer myProgress;
     private List<ChallengeParticipantDto> participants;
 }
