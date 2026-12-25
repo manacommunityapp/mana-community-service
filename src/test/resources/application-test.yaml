@@ -14,7 +14,9 @@ spring:
       schema-locations: classpath:sql/init-schema.sql
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      # Not create-drop: every test context shares this database, and Spring closes the oldest context once it
+      # holds 32. Dropping the tables then breaks the tests that still use them.
+      ddl-auto: create
     show-sql: false
     properties:
       hibernate:
