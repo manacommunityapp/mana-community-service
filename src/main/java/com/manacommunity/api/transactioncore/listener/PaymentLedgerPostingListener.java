@@ -84,8 +84,15 @@ public class PaymentLedgerPostingListener {
                         .entryDate(LocalDate.now())
                         .narration(event.getNarration())
                         .clearReceivable(clearReceivable)
+                        .creditWalletLiability(order.getReferenceType() == PaymentReferenceType.MANA_PAY_TOPUP)
                         .build());
                 postedOpt.ifPresent(je -> linkJournalEntryToSocialCircle(order, je.getId()));
+                return;
+            }
+
+            // A wallet top-up is never booked as income; without the canonical ledger it is left unposted.
+            if (orderOpt.isPresent() && orderOpt.get().getReferenceType() == PaymentReferenceType.MANA_PAY_TOPUP) {
+                log.info("[LEDGER] Mana Pay top-up order {} not posted: canonical ledger not available", event.getGatewayOrderId());
                 return;
             }
 

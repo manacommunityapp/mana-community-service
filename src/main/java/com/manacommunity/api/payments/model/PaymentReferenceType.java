@@ -14,5 +14,7 @@ public enum PaymentReferenceType {
     /** A doorstep vehicle-care (Washcaro) booking; the id is a {@code VehicleCareBooking} id. */
     VEHICLE_CARE_BOOKING,
     /** A monthly vehicle-care wash plan; the id is a {@code VehicleCarePlan} id. */
-    VEHICLE_CARE_PLAN
+    VEHICLE_CARE_PLAN,
+    /** A resident adding money to their own Mana Pay wallet; the id is a {@code ManaPayTopup} id. */
+    MANA_PAY_TOPUP
 }
