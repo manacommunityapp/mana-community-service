@@ -43,6 +43,12 @@ public class SupplierPerformanceEvent {
     @Column(name = "recorded_by")
     private String recordedBy;
 
+    @Column(name = "supplier_response", length = 800)
+    private String supplierResponse;
+
+    @Column(name = "supplier_responded_at")
+    private LocalDateTime supplierRespondedAt;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 

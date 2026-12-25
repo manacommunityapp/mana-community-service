@@ -89,4 +89,39 @@ public class SupplierPortalController {
     public SupplierPoView acknowledge(@PathVariable Long id, @AuthenticationPrincipal UserPrincipal principal) {
         return service.acknowledge(loggedInUserService.resolve(principal), id);
     }
+
+    @GetMapping("/products")
+    public List<SupplierProductView> products(@AuthenticationPrincipal UserPrincipal principal) {
+        return service.myProducts(loggedInUserService.resolve(principal));
+    }
+
+    @PostMapping("/products")
+    public SupplierProductView createProduct(@RequestBody SupplierProductInput request,
+                                             @AuthenticationPrincipal UserPrincipal principal) {
+        return service.createProduct(loggedInUserService.resolve(principal), request);
+    }
+
+    @PutMapping("/products/{id}")
+    public SupplierProductView updateProduct(@PathVariable Long id,
+                                             @RequestBody SupplierProductInput request,
+                                             @AuthenticationPrincipal UserPrincipal principal) {
+        return service.updateProduct(loggedInUserService.resolve(principal), id, request);
+    }
+
+    @GetMapping("/performance")
+    public List<SupplierFeedbackView> performance(@AuthenticationPrincipal UserPrincipal principal) {
+        return service.myPerformanceEvents(loggedInUserService.resolve(principal));
+    }
+
+    public record FeedbackResponseRequest(String response) {}
+
+    @PostMapping("/performance/{eventId}/response")
+    public SupplierFeedbackView respondPerformance(@PathVariable Long eventId,
+                                                   @RequestBody FeedbackResponseRequest request,
+                                                   @AuthenticationPrincipal UserPrincipal principal) {
+        return service.respondToPerformanceEvent(
+                loggedInUserService.resolve(principal),
+                eventId,
+                request != null ? request.response() : null);
+    }
 }

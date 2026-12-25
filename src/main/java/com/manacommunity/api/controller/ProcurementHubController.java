@@ -39,6 +39,15 @@ public class ProcurementHubController {
     @Value("${anthropic.api.key:}")
     private String anthropicApiKey;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProcurementGoodsReceiptRepository grnRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ProcurementSupplierInvoiceRepository invoiceRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MsmeFinanceApplicationRepository financeAppRepo;
+
     /** Tells suppliers in Mana Partner about new requests for quotes and purchase orders. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     @org.springframework.context.annotation.Lazy
@@ -679,7 +688,7 @@ public class ProcurementHubController {
     // ── BulkBuy Campaigns ─────────────────────────────────────────────────
 
     @GetMapping("/bulk-buy/campaigns")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<BulkBuyCampaignDto>> getCampaigns(
             @RequestParam(required = false) String status,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -687,26 +696,32 @@ public class ProcurementHubController {
         Long communityId = communityId(principal);
         Long userId = userId(principal);
 
-        List<BulkBuyCampaign> campaigns;
+        BulkBuyCampaignStatus filterStatus = null;
         if (status != null) {
-            try {
-                BulkBuyCampaignStatus s = BulkBuyCampaignStatus.valueOf(status);
-                campaigns = campaignRepo.findByCommunityIdAndStatusOrderByDeadlineDateAsc(communityId, s);
-            } catch (IllegalArgumentException e) {
-                campaigns = campaignRepo.findByCommunityIdOrderByDeadlineDateAsc(communityId);
-            }
-        } else {
-            campaigns = campaignRepo.findByCommunityIdOrderByDeadlineDateAsc(communityId);
+            try { filterStatus = BulkBuyCampaignStatus.valueOf(status); } catch (IllegalArgumentException ignored) {}
         }
 
-        List<BulkBuyCampaignDto> dtos = campaigns.stream()
+        List<BulkBuyCampaign> localCampaigns = filterStatus != null
+                ? campaignRepo.findByCommunityIdAndStatusOrderByDeadlineDateAsc(communityId, filterStatus)
+                : campaignRepo.findByCommunityIdOrderByDeadlineDateAsc(communityId);
+
+        List<BulkBuyCampaign> crossCampaigns = filterStatus != null
+                ? campaignRepo.findByCrossCommunityTrueAndStatusInOrderByDeadlineDateAsc(List.of(filterStatus))
+                : campaignRepo.findByCrossCommunityTrueAndStatusInOrderByDeadlineDateAsc(
+                        List.of(BulkBuyCampaignStatus.ACTIVE, BulkBuyCampaignStatus.COMMITTED));
+
+        Map<Long, BulkBuyCampaign> merged = new LinkedHashMap<>();
+        localCampaigns.forEach(c -> merged.put(c.getId(), c));
+        crossCampaigns.forEach(c -> merged.putIfAbsent(c.getId(), c));
+
+        List<BulkBuyCampaignDto> dtos = merged.values().stream()
                 .map(c -> toCampaignDto(c, userId))
                 .toList();
         return ResponseEntity.ok(dtos);
     }
 
     @GetMapping("/bulk-buy/campaigns/{id}")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<BulkBuyCampaignDto> getCampaign(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -714,7 +729,7 @@ public class ProcurementHubController {
         Long communityId = communityId(principal);
         Long userId = userId(principal);
 
-        return campaignRepo.findByIdAndCommunityId(id, communityId)
+        return findAccessibleCampaign(id, communityId)
                 .map(c -> ResponseEntity.ok(toCampaignDto(c, userId)))
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -731,6 +746,7 @@ public class ProcurementHubController {
         ProcurementCategory cat = ProcurementCategory.OTHER;
         try { cat = ProcurementCategory.valueOf(req.category()); } catch (Exception ignored) {}
 
+        boolean cross = Boolean.TRUE.equals(req.crossCommunity());
         BulkBuyCampaign campaign = BulkBuyCampaign.builder()
                 .title(req.title())
                 .description(req.description())
@@ -745,6 +761,8 @@ public class ProcurementHubController {
                 .deliveryDate(req.deliveryDate() != null ? java.time.LocalDate.parse(req.deliveryDate()) : null)
                 .status(BulkBuyCampaignStatus.DRAFT)
                 .communityId(communityId)
+                .crossCommunity(cross)
+                .participatingCommunityIds(cross && communityId != null ? String.valueOf(communityId) : null)
                 .createdBy(user.getFullName() != null ? user.getFullName() : user.getEmail())
                 .build();
 
@@ -766,7 +784,7 @@ public class ProcurementHubController {
     }
 
     @PostMapping("/bulk-buy/campaigns/{id}/commit")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<BulkBuyCommitmentDto> commitToCampaign(
             @PathVariable Long id,
             @RequestBody CommitRequest req,
@@ -776,10 +794,14 @@ public class ProcurementHubController {
         AppUser user = loggedInUserService.resolve(principal);
         Long userId = user.getId();
 
-        BulkBuyCampaign campaign = campaignRepo.findByIdAndCommunityId(id, communityId)
+        BulkBuyCampaign campaign = findAccessibleCampaign(id, communityId)
                 .orElseThrow(() -> new RuntimeException("Campaign not found"));
 
-        if (campaign.getStatus() != BulkBuyCampaignStatus.ACTIVE) {
+        if (campaign.getStatus() != BulkBuyCampaignStatus.ACTIVE
+                && campaign.getStatus() != BulkBuyCampaignStatus.COMMITTED) {
+            return ResponseEntity.badRequest().build();
+        }
+        if (req.quantity() == null || req.quantity() < 1) {
             return ResponseEntity.badRequest().build();
         }
 
@@ -802,6 +824,7 @@ public class ProcurementHubController {
                 .campaignId(id)
                 .userId(userId)
                 .userName(user.getFullName() != null ? user.getFullName() : user.getEmail())
+                .communityId(communityId)
                 .quantity(req.quantity())
                 .pricePerUnit(price)
                 .totalAmount(totalAmt)
@@ -812,6 +835,9 @@ public class ProcurementHubController {
 
         campaign.setCurrentQuantity(newTotal);
         campaign.setCommitmentCount(campaign.getCommitmentCount() + 1);
+        if (Boolean.TRUE.equals(campaign.getCrossCommunity()) && communityId != null) {
+            campaign.setParticipatingCommunityIds(appendCommunityId(campaign.getParticipatingCommunityIds(), communityId));
+        }
         if (newTotal >= campaign.getMinOrderQuantity()) {
             campaign.setStatus(BulkBuyCampaignStatus.COMMITTED);
         }
@@ -821,7 +847,7 @@ public class ProcurementHubController {
     }
 
     @DeleteMapping("/bulk-buy/campaigns/{id}/commit")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Void> cancelCommitment(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -829,7 +855,7 @@ public class ProcurementHubController {
         Long communityId = communityId(principal);
         AppUser user = loggedInUserService.resolve(principal);
 
-        BulkBuyCampaign campaign = campaignRepo.findByIdAndCommunityId(id, communityId)
+        BulkBuyCampaign campaign = findAccessibleCampaign(id, communityId)
                 .orElse(null);
         if (campaign == null) return ResponseEntity.notFound().build();
 
@@ -850,17 +876,32 @@ public class ProcurementHubController {
     }
 
     @GetMapping("/bulk-buy/campaigns/{id}/commitments")
-    @PreAuthorize("hasAuthority('View Admin')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<BulkBuyCommitmentDto>> getCampaignCommitments(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
 
-        campaignRepo.findByIdAndCommunityId(id, communityId(principal))
+        findAccessibleCampaign(id, communityId(principal))
                 .orElseThrow(() -> new RuntimeException("Campaign not found"));
 
         List<BulkBuyCommitmentDto> dtos = commitmentRepo.findByCampaignIdOrderByCreatedAtDesc(id)
                 .stream().map(this::toCommitmentDto).toList();
         return ResponseEntity.ok(dtos);
+    }
+
+    private Optional<BulkBuyCampaign> findAccessibleCampaign(Long id, Long communityId) {
+        return campaignRepo.findById(id)
+                .filter(c -> Objects.equals(c.getCommunityId(), communityId)
+                        || (Boolean.TRUE.equals(c.getCrossCommunity()) && c.getStatus() != BulkBuyCampaignStatus.DRAFT));
+    }
+
+    private String appendCommunityId(String existing, Long communityId) {
+        Set<String> ids = new LinkedHashSet<>();
+        if (existing != null && !existing.isBlank()) {
+            Arrays.stream(existing.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(ids::add);
+        }
+        ids.add(String.valueOf(communityId));
+        return String.join(",", ids);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
@@ -929,7 +970,9 @@ public class ProcurementHubController {
                 c.getStatus().name(), c.getCommitmentCount(),
                 c.getCommunityId(), c.getCreatedBy(),
                 myQty, myCommitmentId,
-                c.getCreatedAt().toString()
+                c.getCreatedAt().toString(),
+                Boolean.TRUE.equals(c.getCrossCommunity()),
+                c.getParticipatingCommunityIds()
         );
     }
 
@@ -939,7 +982,8 @@ public class ProcurementHubController {
                 c.getUserId(), c.getUserName(),
                 c.getQuantity(),
                 c.getPricePerUnit(), c.getTotalAmount(),
-                c.getStatus().name(), c.getCreatedAt().toString()
+                c.getStatus().name(), c.getCreatedAt().toString(),
+                c.getCommunityId()
         );
     }
 
@@ -1055,7 +1099,8 @@ public class ProcurementHubController {
             Integer minOrderQuantity, Integer targetQuantity,
             List<PriceTierRequest> priceTiers,
             java.math.BigDecimal retailPrice,
-            String deadlineDate, String deliveryDate
+            String deadlineDate, String deliveryDate,
+            Boolean crossCommunity
     ) {}
 
     public record BulkBuyCampaignDto(
@@ -1069,7 +1114,8 @@ public class ProcurementHubController {
             String status, Integer commitmentCount,
             Long communityId, String createdBy,
             Integer myCommitmentQuantity, Long myCommitmentId,
-            String createdAt
+            String createdAt,
+            Boolean crossCommunity, String participatingCommunityIds
     ) {}
 
     public record CommitRequest(Integer quantity) {}
@@ -1079,7 +1125,7 @@ public class ProcurementHubController {
             Long userId, String userName,
             Integer quantity,
             java.math.BigDecimal pricePerUnit, java.math.BigDecimal totalAmount,
-            String status, String createdAt
+            String status, String createdAt, Long communityId
     ) {}
 
     // ── Reverse Auction endpoints ─────────────────────────────────────────
@@ -1663,7 +1709,9 @@ public class ProcurementHubController {
                 e.getCommunityId(), e.getEventType().name(),
                 e.getNumericValue() != null ? e.getNumericValue().doubleValue() : null,
                 e.getOnTimeFlag(), e.getNotes(), e.getRecordedBy(),
-                e.getCreatedAt().toString()
+                e.getCreatedAt().toString(),
+                e.getSupplierResponse(),
+                e.getSupplierRespondedAt() != null ? e.getSupplierRespondedAt().toString() : null
         );
     }
 
@@ -1677,7 +1725,8 @@ public class ProcurementHubController {
             Long id, Long supplierId, Long poId, Long rfqId,
             Long communityId, String eventType,
             Double numericValue, Boolean onTimeFlag, String notes,
-            String recordedBy, String createdAt
+            String recordedBy, String createdAt,
+            String supplierResponse, String supplierRespondedAt
     ) {}
 
     public record ReliabilityScoreDto(
@@ -1925,5 +1974,336 @@ public class ProcurementHubController {
             String nextDueDate, String lastRfqDate, Long lastRfqId,
             Boolean isActive, Long communityId, String notes,
             String createdBy, String createdAt
+    ) {}
+
+    // ── Closed-loop Goods Receipts (GRN) & Supplier Invoices ─────────────
+
+    @GetMapping("/purchase-orders/{id}/goods-receipts")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<List<GoodsReceiptDto>> getGoodsReceipts(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        if (poRepo.findByIdAndCommunityId(id, communityId).isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(grnRepo.findByPoIdOrderByCreatedAtDesc(id).stream().map(this::toGrnDto).toList());
+    }
+
+    @PostMapping("/purchase-orders/{id}/goods-receipts")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<GoodsReceiptDto> recordGoodsReceipt(
+            @PathVariable Long id,
+            @RequestBody CreateGoodsReceiptRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        ProcurementPO po = poRepo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new RuntimeException("Purchase order not found"));
+
+        int receivedQty = req.receivedQuantity() != null ? Math.max(0, req.receivedQuantity()) : 0;
+        int rejectedQty = req.rejectedQuantity() != null ? Math.max(0, req.rejectedQuantity()) : 0;
+        String grnStatus = req.status() != null && !req.status().isBlank() ? req.status()
+                : (rejectedQty > 0 && receivedQty == 0 ? "RETURNED"
+                : (Boolean.TRUE.equals(req.markFulfilled()) ? "RECEIVED" : "PARTIAL"));
+
+        String receiver = user.getFullName() != null ? user.getFullName() : user.getEmail();
+        ProcurementGoodsReceipt grn = ProcurementGoodsReceipt.builder()
+                .grnNumber("GRN-" + communityId + "-" + (System.currentTimeMillis() % 100000))
+                .poId(po.getId())
+                .poNumber(po.getPoNumber())
+                .supplierId(po.getSupplier().getId())
+                .communityId(communityId)
+                .receivedQuantity(receivedQty)
+                .rejectedQuantity(rejectedQty)
+                .deliveryChallan(req.deliveryChallan())
+                .vehicleNumber(req.vehicleNumber())
+                .proofUrl(req.proofUrl())
+                .inspectionNotes(req.inspectionNotes())
+                .returnReason(req.returnReason())
+                .status(grnStatus)
+                .receivedBy(receiver)
+                .build();
+        ProcurementGoodsReceipt saved = grnRepo.save(grn);
+
+        if (Boolean.TRUE.equals(req.markFulfilled()) || "RECEIVED".equals(grnStatus)) {
+            po.setStatus(POStatus.FULFILLED);
+        } else if ("PARTIAL".equals(grnStatus) && po.getStatus() != POStatus.FULFILLED) {
+            po.setStatus(POStatus.PARTIAL);
+        }
+        poRepo.save(po);
+
+        if (req.deliveryOutcome() != null && !req.deliveryOutcome().isBlank()) {
+            try {
+                PerformanceEventType type = PerformanceEventType.valueOf(req.deliveryOutcome());
+                Boolean onTime = switch (type) {
+                    case DELIVERY_ON_TIME -> true;
+                    case DELIVERY_LATE, DELIVERY_PARTIAL, DELIVERY_FAILED -> false;
+                    default -> null;
+                };
+                perfRepo.save(SupplierPerformanceEvent.builder()
+                        .supplierId(po.getSupplier().getId())
+                        .poId(po.getId())
+                        .rfqId(po.getRfqId())
+                        .communityId(communityId)
+                        .eventType(type)
+                        .numericValue(req.qualityRating() != null ? BigDecimal.valueOf(req.qualityRating()) : null)
+                        .onTimeFlag(onTime)
+                        .notes(req.inspectionNotes())
+                        .recordedBy(receiver)
+                        .build());
+            } catch (IllegalArgumentException ignored) {}
+        }
+
+        return ResponseEntity.ok(toGrnDto(saved));
+    }
+
+    @GetMapping("/purchase-orders/{id}/invoices")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<List<SupplierInvoiceDto>> getPurchaseOrderInvoices(
+            @PathVariable Long id,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        if (poRepo.findByIdAndCommunityId(id, communityId).isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(invoiceRepo.findByPoIdOrderByCreatedAtDesc(id).stream().map(this::toInvoiceDto).toList());
+    }
+
+    @PostMapping("/purchase-orders/{id}/invoices")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<SupplierInvoiceDto> recordSupplierInvoice(
+            @PathVariable Long id,
+            @RequestBody CreateSupplierInvoiceRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        ProcurementPO po = poRepo.findByIdAndCommunityId(id, communityId)
+                .orElseThrow(() -> new RuntimeException("Purchase order not found"));
+
+        BigDecimal subTotal = req.subTotal() != null ? req.subTotal() : po.getSubTotal();
+        BigDecimal gstAmount = req.gstAmount() != null ? req.gstAmount() : po.getGstAmount();
+        BigDecimal totalAmount = req.totalAmount() != null ? req.totalAmount() : subTotal.add(gstAmount);
+        java.time.LocalDate invDate = req.invoiceDate() != null && !req.invoiceDate().isBlank()
+                ? java.time.LocalDate.parse(req.invoiceDate())
+                : java.time.LocalDate.now();
+
+        ProcurementSupplierInvoice invoice = ProcurementSupplierInvoice.builder()
+                .invoiceNumber(req.invoiceNumber())
+                .poId(po.getId())
+                .poNumber(po.getPoNumber())
+                .supplierId(po.getSupplier().getId())
+                .communityId(communityId)
+                .invoiceDate(invDate)
+                .subTotal(subTotal)
+                .gstAmount(gstAmount)
+                .totalAmount(totalAmount)
+                .attachmentUrl(req.attachmentUrl())
+                .paymentVoucherRef(req.paymentVoucherRef())
+                .status("PENDING")
+                .notes(req.notes())
+                .submittedBy(user.getFullName() != null ? user.getFullName() : user.getEmail())
+                .build();
+        return ResponseEntity.ok(toInvoiceDto(invoiceRepo.save(invoice)));
+    }
+
+    @PostMapping("/invoices/{invoiceId}/status")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<SupplierInvoiceDto> updateInvoiceStatus(
+            @PathVariable Long invoiceId,
+            @RequestBody UpdateInvoiceStatusRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        String actor = user.getFullName() != null ? user.getFullName() : user.getEmail();
+
+        return invoiceRepo.findByIdAndCommunityId(invoiceId, communityId)
+                .map(inv -> {
+                    if (req.status() != null && !req.status().isBlank()) {
+                        inv.setStatus(req.status().toUpperCase());
+                        if ("APPROVED".equals(inv.getStatus())) inv.setApprovedBy(actor);
+                        if ("PAID".equals(inv.getStatus())) inv.setPaidAt(java.time.LocalDateTime.now());
+                    }
+                    if (req.paymentVoucherRef() != null) inv.setPaymentVoucherRef(req.paymentVoucherRef());
+                    if (req.notes() != null) inv.setNotes(req.notes());
+                    return ResponseEntity.ok(toInvoiceDto(invoiceRepo.save(inv)));
+                })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    // ── MSME Finance Connect (Referral & Application Tracking) ───────────
+
+    @GetMapping("/finance/eligibility")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<FinanceEligibilityDto> getFinanceEligibility(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        List<ProcurementPO> pos = poRepo.findByCommunityIdOrderByCreatedAtDesc(communityId);
+        int fulfilledPOs = (int) pos.stream().filter(p -> p.getStatus() == POStatus.FULFILLED).count();
+        long totalSpend = pos.stream()
+                .filter(p -> p.getStatus() != POStatus.CANCELLED)
+                .map(ProcurementPO::getGrandTotal)
+                .filter(Objects::nonNull)
+                .mapToLong(BigDecimal::longValue)
+                .sum();
+        int activeSuppliers = (int) supplierRepo.countVerifiedSuppliers();
+
+        List<EligibilityCheckDto> checks = List.of(
+                new EligibilityCheckDto("Active community procurement workspace", communityId != null,
+                        communityId != null ? "Community #" + communityId : "Select a community"),
+                new EligibilityCheckDto("Completed purchase orders (3+ recommended)", fulfilledPOs >= 3,
+                        fulfilledPOs + " fulfilled POs recorded"),
+                new EligibilityCheckDto("Verified local suppliers onboarded", activeSuppliers > 0,
+                        activeSuppliers + " verified suppliers"),
+                new EligibilityCheckDto("Tracked procurement spend >= ₹50,000", totalSpend >= 50000L,
+                        "₹" + totalSpend + " tracked spend")
+        );
+        boolean ready = checks.stream().allMatch(EligibilityCheckDto::met);
+        return ResponseEntity.ok(new FinanceEligibilityDto(
+                ready, fulfilledPOs, pos.size(), totalSpend, activeSuppliers, checks));
+    }
+
+    @GetMapping("/finance/applications")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<List<FinanceApplicationDto>> getFinanceApplications(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        return ResponseEntity.ok(financeAppRepo.findByCommunityIdOrderByCreatedAtDesc(communityId)
+                .stream().map(this::toFinanceDto).toList());
+    }
+
+    @PostMapping("/finance/applications")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<FinanceApplicationDto> submitFinanceApplication(
+            @RequestBody CreateFinanceApplicationRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        String name = user.getFullName() != null ? user.getFullName() : user.getEmail();
+
+        MsmeFinanceApplication app = MsmeFinanceApplication.builder()
+                .communityId(communityId)
+                .applicantUserId(user.getId())
+                .applicantName(name != null ? name : "Community Admin")
+                .applicantPhone(req.applicantPhone() != null && !req.applicantPhone().isBlank()
+                        ? req.applicantPhone() : user.getPhone())
+                .productId(req.productId())
+                .productTitle(req.productTitle())
+                .partnerName(req.partnerName())
+                .requestedAmount(req.requestedAmount())
+                .tenureMonths(req.tenureMonths())
+                .gstNumber(req.gstNumber())
+                .notes(req.notes())
+                .status("REQUESTED")
+                .partnerReference("REF-" + communityId + "-" + (System.currentTimeMillis() % 100000))
+                .build();
+        return ResponseEntity.ok(toFinanceDto(financeAppRepo.save(app)));
+    }
+
+    @PostMapping("/finance/applications/{id}/status")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<FinanceApplicationDto> updateFinanceApplicationStatus(
+            @PathVariable Long id,
+            @RequestBody UpdateFinanceStatusRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = communityId(principal);
+        return financeAppRepo.findByIdAndCommunityId(id, communityId)
+                .map(app -> {
+                    if (req.status() != null && !req.status().isBlank()) {
+                        app.setStatus(req.status().toUpperCase());
+                    }
+                    if (req.partnerReference() != null && !req.partnerReference().isBlank()) {
+                        app.setPartnerReference(req.partnerReference());
+                    }
+                    if (req.notes() != null) app.setNotes(req.notes());
+                    return ResponseEntity.ok(toFinanceDto(financeAppRepo.save(app)));
+                })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    private GoodsReceiptDto toGrnDto(ProcurementGoodsReceipt g) {
+        return new GoodsReceiptDto(
+                g.getId(), g.getGrnNumber(), g.getPoId(), g.getPoNumber(), g.getSupplierId(),
+                g.getCommunityId(), g.getReceivedQuantity(), g.getRejectedQuantity(),
+                g.getDeliveryChallan(), g.getVehicleNumber(), g.getProofUrl(),
+                g.getInspectionNotes(), g.getReturnReason(), g.getStatus(),
+                g.getReceivedBy(), g.getReceivedAt().toString(), g.getCreatedAt().toString()
+        );
+    }
+
+    private SupplierInvoiceDto toInvoiceDto(ProcurementSupplierInvoice inv) {
+        return new SupplierInvoiceDto(
+                inv.getId(), inv.getInvoiceNumber(), inv.getPoId(), inv.getPoNumber(),
+                inv.getSupplierId(), inv.getCommunityId(), inv.getInvoiceDate().toString(),
+                inv.getSubTotal(), inv.getGstAmount(), inv.getTotalAmount(),
+                inv.getAttachmentUrl(), inv.getPaymentVoucherRef(), inv.getStatus(),
+                inv.getNotes(), inv.getSubmittedBy(), inv.getApprovedBy(),
+                inv.getPaidAt() != null ? inv.getPaidAt().toString() : null,
+                inv.getCreatedAt().toString(), inv.getUpdatedAt().toString()
+        );
+    }
+
+    private FinanceApplicationDto toFinanceDto(MsmeFinanceApplication a) {
+        return new FinanceApplicationDto(
+                a.getId(), a.getCommunityId(), a.getApplicantUserId(), a.getApplicantName(),
+                a.getApplicantPhone(), a.getProductId(), a.getProductTitle(), a.getPartnerName(),
+                a.getRequestedAmount(), a.getTenureMonths(), a.getGstNumber(), a.getNotes(),
+                a.getStatus(), a.getPartnerReference(),
+                a.getCreatedAt().toString(), a.getUpdatedAt().toString()
+        );
+    }
+
+    public record CreateGoodsReceiptRequest(
+            Integer receivedQuantity, Integer rejectedQuantity,
+            String deliveryChallan, String vehicleNumber, String proofUrl,
+            String inspectionNotes, String returnReason, String status,
+            Boolean markFulfilled, String deliveryOutcome, Double qualityRating
+    ) {}
+
+    public record GoodsReceiptDto(
+            Long id, String grnNumber, Long poId, String poNumber, Long supplierId,
+            Long communityId, Integer receivedQuantity, Integer rejectedQuantity,
+            String deliveryChallan, String vehicleNumber, String proofUrl,
+            String inspectionNotes, String returnReason, String status,
+            String receivedBy, String receivedAt, String createdAt
+    ) {}
+
+    public record CreateSupplierInvoiceRequest(
+            String invoiceNumber, String invoiceDate,
+            BigDecimal subTotal, BigDecimal gstAmount, BigDecimal totalAmount,
+            String attachmentUrl, String paymentVoucherRef, String notes
+    ) {}
+
+    public record UpdateInvoiceStatusRequest(String status, String paymentVoucherRef, String notes) {}
+
+    public record SupplierInvoiceDto(
+            Long id, String invoiceNumber, Long poId, String poNumber, Long supplierId,
+            Long communityId, String invoiceDate,
+            BigDecimal subTotal, BigDecimal gstAmount, BigDecimal totalAmount,
+            String attachmentUrl, String paymentVoucherRef, String status,
+            String notes, String submittedBy, String approvedBy, String paidAt,
+            String createdAt, String updatedAt
+    ) {}
+
+    public record EligibilityCheckDto(String label, boolean met, String detail) {}
+
+    public record FinanceEligibilityDto(
+            boolean ready, int fulfilledPOs, int totalPOs,
+            long totalSpend, int activeSuppliers, List<EligibilityCheckDto> checks
+    ) {}
+
+    public record CreateFinanceApplicationRequest(
+            String productId, String productTitle, String partnerName,
+            BigDecimal requestedAmount, Integer tenureMonths,
+            String gstNumber, String applicantPhone, String notes
+    ) {}
+
+    public record UpdateFinanceStatusRequest(String status, String partnerReference, String notes) {}
+
+    public record FinanceApplicationDto(
+            Long id, Long communityId, Long applicantUserId, String applicantName,
+            String applicantPhone, String productId, String productTitle, String partnerName,
+            BigDecimal requestedAmount, Integer tenureMonths, String gstNumber, String notes,
+            String status, String partnerReference, String createdAt, String updatedAt
     ) {}
 }

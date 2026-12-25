@@ -5,10 +5,13 @@ import com.manacommunity.api.model.*;
 import com.manacommunity.api.repository.AuctionBidRepository;
 import com.manacommunity.api.repository.ProcurementPORepository;
 import com.manacommunity.api.repository.ProcurementRFQRepository;
+import com.manacommunity.api.repository.SupplierPerformanceEventRepository;
+import com.manacommunity.api.repository.SupplierProductRepository;
 import com.manacommunity.api.repository.SupplierProfileRepository;
 import com.manacommunity.api.repository.SupplierQuoteRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,6 +40,12 @@ public class SupplierPortalService {
     private final SupplierQuoteRepository quoteRepo;
     private final ProcurementPORepository poRepo;
     private final AuctionBidRepository bidRepo;
+
+    @Autowired(required = false)
+    private SupplierProductRepository productRepo;
+
+    @Autowired(required = false)
+    private SupplierPerformanceEventRepository perfRepo;
 
     // ── Who the supplier is ──────────────────────────────────────────────
 
@@ -386,6 +395,126 @@ public class SupplierPortalService {
                     po.getSubTotal(), po.getGstAmount(), po.getDeliveryCharge(), po.getGrandTotal(),
                     po.getDeliveryDeadline(), po.getDeliveryAddress(), po.getPaymentTerms(), po.getNotes(),
                     po.getCreatedAt());
+        }
+    }
+
+    // ── Supplier catalogue & reliability feedback ────────────────────────
+
+    @Transactional
+    public List<SupplierProductView> myProducts(AppUser user) {
+        List<SupplierProfile> mine = requireProfiles(user);
+        List<SupplierProductView> out = new ArrayList<>();
+        for (SupplierProfile s : mine) {
+            productRepo.findBySupplierIdAndActiveTrue(s.getId())
+                    .forEach(p -> out.add(SupplierProductView.of(p)));
+        }
+        return out;
+    }
+
+    @Transactional
+    public SupplierProductView createProduct(AppUser user, SupplierProductInput req) {
+        List<SupplierProfile> mine = requireProfiles(user);
+        SupplierProfile supplier = req.supplierId() != null
+                ? mine.stream().filter(s -> Objects.equals(s.getId(), req.supplierId())).findFirst()
+                        .orElseThrow(() -> new AccessDeniedException("Supplier profile not owned by this account."))
+                : mine.get(0);
+        if (req.name() == null || req.name().isBlank() || req.wholesalePrice() == null || req.wholesalePrice().signum() < 0) {
+            throw new IllegalArgumentException("Product name and non-negative wholesale price are required.");
+        }
+        ProcurementCategory cat = ProcurementCategory.OTHER;
+        if (req.category() != null) {
+            try { cat = ProcurementCategory.valueOf(req.category()); } catch (IllegalArgumentException ignored) {}
+        }
+        SupplierProduct saved = productRepo.save(SupplierProduct.builder()
+                .supplier(supplier)
+                .name(req.name().trim())
+                .description(req.description())
+                .category(cat)
+                .unit(req.unit() != null && !req.unit().isBlank() ? req.unit().trim() : "units")
+                .wholesalePrice(req.wholesalePrice())
+                .retailPrice(req.retailPrice())
+                .moq(req.moq() != null && req.moq() > 0 ? req.moq() : 1)
+                .gstPercent(req.gstPercent() != null ? req.gstPercent() : DEFAULT_GST)
+                .leadTimeDays(req.leadTimeDays() != null && req.leadTimeDays() >= 0 ? req.leadTimeDays() : 3)
+                .inStock(req.inStock() == null || req.inStock())
+                .active(true)
+                .build());
+        return SupplierProductView.of(saved);
+    }
+
+    @Transactional
+    public SupplierProductView updateProduct(AppUser user, Long productId, SupplierProductInput req) {
+        Set<Long> myIds = ids(requireProfiles(user));
+        SupplierProduct product = productRepo.findById(productId)
+                .filter(p -> myIds.contains(p.getSupplier().getId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Product not found: " + productId));
+        if (req.name() != null && !req.name().isBlank()) product.setName(req.name().trim());
+        if (req.description() != null) product.setDescription(req.description());
+        if (req.category() != null) {
+            try { product.setCategory(ProcurementCategory.valueOf(req.category())); } catch (IllegalArgumentException ignored) {}
+        }
+        if (req.unit() != null && !req.unit().isBlank()) product.setUnit(req.unit().trim());
+        if (req.wholesalePrice() != null) product.setWholesalePrice(req.wholesalePrice());
+        if (req.retailPrice() != null) product.setRetailPrice(req.retailPrice());
+        if (req.moq() != null && req.moq() > 0) product.setMoq(req.moq());
+        if (req.gstPercent() != null) product.setGstPercent(req.gstPercent());
+        if (req.leadTimeDays() != null && req.leadTimeDays() >= 0) product.setLeadTimeDays(req.leadTimeDays());
+        if (req.inStock() != null) product.setInStock(req.inStock());
+        return SupplierProductView.of(productRepo.save(product));
+    }
+
+    @Transactional
+    public List<SupplierFeedbackView> myPerformanceEvents(AppUser user) {
+        List<Long> myIds = new ArrayList<>(ids(requireProfiles(user)));
+        if (myIds.isEmpty()) return List.of();
+        return perfRepo.findBySupplierIdInOrderByCreatedAtDesc(myIds)
+                .stream().map(SupplierFeedbackView::of).toList();
+    }
+
+    @Transactional
+    public SupplierFeedbackView respondToPerformanceEvent(AppUser user, Long eventId, String response) {
+        Set<Long> myIds = ids(requireProfiles(user));
+        if (response == null || response.isBlank()) {
+            throw new IllegalArgumentException("Enter a response message.");
+        }
+        SupplierPerformanceEvent ev = perfRepo.findById(eventId)
+                .filter(e -> myIds.contains(e.getSupplierId()))
+                .orElseThrow(() -> new ResourceNotFoundException("Performance record not found: " + eventId));
+        ev.setSupplierResponse(response.trim());
+        ev.setSupplierRespondedAt(LocalDateTime.now());
+        return SupplierFeedbackView.of(perfRepo.save(ev));
+    }
+
+    public record SupplierProductInput(
+            Long supplierId, String name, String description, String category, String unit,
+            BigDecimal wholesalePrice, BigDecimal retailPrice, Integer moq,
+            BigDecimal gstPercent, Integer leadTimeDays, Boolean inStock
+    ) {}
+
+    public record SupplierProductView(
+            Long id, Long supplierId, String supplierName, String name, String description,
+            String category, String unit, BigDecimal wholesalePrice, BigDecimal retailPrice,
+            Integer moq, BigDecimal gstPercent, Integer leadTimeDays, Boolean inStock,
+            LocalDateTime createdAt
+    ) {
+        static SupplierProductView of(SupplierProduct p) {
+            return new SupplierProductView(p.getId(), p.getSupplier().getId(), p.getSupplier().getBusinessName(),
+                    p.getName(), p.getDescription(), p.getCategory().name(), p.getUnit(),
+                    p.getWholesalePrice(), p.getRetailPrice(), p.getMoq(), p.getGstPercent(),
+                    p.getLeadTimeDays(), p.getInStock(), p.getCreatedAt());
+        }
+    }
+
+    public record SupplierFeedbackView(
+            Long id, Long supplierId, Long poId, Long rfqId, Long communityId,
+            String eventType, BigDecimal numericValue, Boolean onTimeFlag,
+            String notes, String supplierResponse, LocalDateTime supplierRespondedAt,
+            LocalDateTime createdAt
+    ) {
+        static SupplierFeedbackView of(SupplierPerformanceEvent e) {
+            return new SupplierFeedbackView(e.getId(), e.getSupplierId(), e.getPoId(), e.getRfqId(),
+                    e.getCommunityId(), e.getEventType().name(), e.getNumericValue(), e.getOnTimeFlag(),
+                    e.getNotes(), e.getSupplierResponse(), e.getSupplierRespondedAt(), e.getCreatedAt());
         }
     }
 }
