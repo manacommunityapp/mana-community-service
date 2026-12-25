@@ -66,6 +66,9 @@
         <log4j2.version>2.25.5</log4j2.version>
         <reactor-bom.version>2025.0.9</reactor-bom.version>
         <hibernate-validator.version>8.0.6.Final</hibernate-validator.version>
+        <!-- The application switches to Indian time when it starts. Tests must run in it from the beginning, or the
+             ones that share a JVM disagree about "now" on a build server in another time zone. -->
+        <argLine>-Duser.timezone=Asia/Kolkata</argLine>
     </properties>
 
     <!-- ── Centralised Dependency Management & BOMs ── -->
