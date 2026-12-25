@@ -122,7 +122,7 @@ public class WellnessBasketController {
 
     @GetMapping("/clusters")
     public ResponseEntity<List<WellnessClusterDto>> getAllClusters() {
-        return ResponseEntity.ok(clusterService.getAllClusters());
+        return ResponseEntity.ok(clusterService.getAllClustersForCaller());
     }
 
     @GetMapping("/cluster/{societyName}")

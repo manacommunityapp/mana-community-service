@@ -22,6 +22,9 @@ public class WellnessCommunityCluster {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "community_id")
+    private Long communityId;
+
     @Column(name = "society_name", nullable = false, length = 200)
     private String societyName;
 

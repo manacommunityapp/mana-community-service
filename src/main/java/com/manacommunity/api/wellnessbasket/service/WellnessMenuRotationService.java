@@ -8,6 +8,7 @@ import com.manacommunity.api.food.repository.FoodResidentAllergyRepository;
 import com.manacommunity.api.food.repository.FoodResidentProfileRepository;
 import com.manacommunity.api.freshkitchen.model.FreshFoodProductConfig;
 import com.manacommunity.api.freshkitchen.repository.FreshFoodProductConfigRepository;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.wellnessbasket.dto.*;
 import com.manacommunity.api.wellnessbasket.entity.WellnessMenuCycle;
 import com.manacommunity.api.wellnessbasket.entity.WellnessMenuSwap;
@@ -380,6 +381,7 @@ public class WellnessMenuRotationService {
     public WellnessSwapDto approveSwap(Long swapId) {
         WellnessMenuSwap swap = swapRepository.findById(swapId)
                 .orElseThrow(() -> new ResourceNotFoundException("WellnessMenuSwap", swapId));
+        AccessRules.requireCallersSociety(swapCommunityId(swap), "WellnessMenuSwap");
         swap.setStatus("APPROVED");
         swap.setResolvedAt(OffsetDateTime.now());
         return toSwapDto(swapRepository.save(swap), swap.getSubscriberPreference().getUserId());
@@ -389,6 +391,7 @@ public class WellnessMenuRotationService {
     public WellnessSwapDto rejectSwap(Long swapId, String reason) {
         WellnessMenuSwap swap = swapRepository.findById(swapId)
                 .orElseThrow(() -> new ResourceNotFoundException("WellnessMenuSwap", swapId));
+        AccessRules.requireCallersSociety(swapCommunityId(swap), "WellnessMenuSwap");
         swap.setStatus("REJECTED");
         swap.setRejectionReason(reason);
         swap.setResolvedAt(OffsetDateTime.now());
@@ -407,8 +410,16 @@ public class WellnessMenuRotationService {
     @Transactional(readOnly = true)
     public List<WellnessSwapDto> getPendingSwaps() {
         return swapRepository.findByStatus("PENDING").stream()
+                .filter(s -> AccessRules.isCallersSociety(swapCommunityId(s)))
                 .map(s -> toSwapDto(s, s.getSubscriberPreference().getUserId()))
                 .toList();
+    }
+
+    private static Long swapCommunityId(WellnessMenuSwap swap) {
+        if (swap == null || swap.getSubscriberPreference() == null || swap.getSubscriberPreference().getCluster() == null) {
+            return null;
+        }
+        return swap.getSubscriberPreference().getCluster().getCommunityId();
     }
 
     private WellnessSwapDto toSwapDto(WellnessMenuSwap swap, Long userId) {

@@ -105,8 +105,7 @@ public class WellnessSubscriptionService {
         }
 
         // The cluster is the resident's own society, never a request-supplied or default name.
-        WellnessCommunityCluster cluster = clusterService.getOrCreateCluster(
-                community.getName(), community.getCity(), request.getBlock());
+        WellnessCommunityCluster cluster = clusterService.getOrCreateCluster(community, request.getBlock());
 
         Optional<WellnessSubscriberPreference> existingOpt = subscriberPrefRepository.findByUserId(userId);
         boolean isNew = existingOpt.isEmpty() || !"ACTIVE".equalsIgnoreCase(existingOpt.get().getSubscriptionStatus());

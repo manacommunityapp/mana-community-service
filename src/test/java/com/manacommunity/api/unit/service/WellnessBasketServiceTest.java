@@ -163,6 +163,7 @@ class WellnessBasketServiceTest {
         when(userRepository.findById(101L)).thenReturn(Optional.of(testUser));
         when(clusterRepository.findBySocietyNameIgnoreCase("Lake View Towers")).thenReturn(Optional.of(lakeView));
         when(clusterRepository.findById(2L)).thenReturn(Optional.of(lakeView));
+        when(clusterRepository.save(any(WellnessCommunityCluster.class))).thenAnswer(inv -> inv.getArgument(0));
         when(subscriberPrefRepository.findByUserId(101L)).thenReturn(Optional.empty());
         when(subscriberPrefRepository.save(any(WellnessSubscriberPreference.class))).thenAnswer(inv -> inv.getArgument(0));
         when(basketRepository.findByUserIdAndCommunityId(101L, 7L)).thenReturn(Optional.empty());

@@ -14,6 +14,7 @@ import java.time.LocalTime;
 @AllArgsConstructor
 public class WellnessClusterDto {
     private Long id;
+    private Long communityId;
     private String societyName;
     private String block;
     private String city;

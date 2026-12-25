@@ -10,6 +10,10 @@ import java.util.Optional;
 @Repository
 public interface WellnessCommunityClusterRepository extends JpaRepository<WellnessCommunityCluster, Long> {
 
+    Optional<WellnessCommunityCluster> findByCommunityId(Long communityId);
+
+    List<WellnessCommunityCluster> findAllByCommunityId(Long communityId);
+
     Optional<WellnessCommunityCluster> findBySocietyNameIgnoreCase(String societyName);
 
     List<WellnessCommunityCluster> findByStatus(String status);

@@ -41,6 +41,17 @@ import com.manacommunity.api.service.AssetAuditService;
 import com.manacommunity.api.service.AssetFinanceDashboardService;
 import com.manacommunity.api.service.InventoryService;
 import com.manacommunity.api.service.MaintenanceService;
+import com.manacommunity.api.wellnessbasket.controller.WellnessAdminController;
+import com.manacommunity.api.wellnessbasket.dto.WellnessClusterDto;
+import com.manacommunity.api.wellnessbasket.dto.WellnessSwapDto;
+import com.manacommunity.api.wellnessbasket.entity.WellnessCommunityCluster;
+import com.manacommunity.api.wellnessbasket.entity.WellnessMenuSwap;
+import com.manacommunity.api.wellnessbasket.entity.WellnessSubscriberPreference;
+import com.manacommunity.api.wellnessbasket.repository.WellnessCommunityClusterRepository;
+import com.manacommunity.api.wellnessbasket.repository.WellnessMenuSwapRepository;
+import com.manacommunity.api.wellnessbasket.repository.WellnessSubscriberPreferenceRepository;
+import com.manacommunity.api.wellnessbasket.service.WellnessClusterService;
+import com.manacommunity.api.wellnessbasket.service.WellnessMenuRotationService;
 import com.manacommunity.api.kyc.controller.KycController;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -387,6 +398,85 @@ class SecurityScopeFixesTest {
         assertThat(dash.getInventory().getAvailable()).isEqualTo(2L);
         assertThat(dash.getFinance().getPendingPayments()).isEqualByComparingTo("250.00");
         assertThat(dash.getProcurement().getPurchaseRequests()).isEqualTo(1L);
+    }
+
+    @Test
+    void wellnessBasketAdminAndClustersEnforceSocietyAndSuperAdminScope() throws NoSuchMethodException {
+        PreAuthorize triggerAuth = WellnessAdminController.class
+                .getMethod("triggerDailyOrders", java.time.LocalDate.class)
+                .getAnnotation(PreAuthorize.class);
+        assertThat(triggerAuth).isNotNull();
+        assertThat(triggerAuth.value()).isEqualTo("hasRole('SUPER_ADMIN')");
+
+        WellnessCommunityCluster c1 = new WellnessCommunityCluster();
+        c1.setId(1L);
+        c1.setCommunityId(1L);
+        c1.setSocietyName("Alpha");
+        c1.setStatus("PENDING");
+
+        WellnessCommunityCluster c2 = new WellnessCommunityCluster();
+        c2.setId(2L);
+        c2.setCommunityId(2L);
+        c2.setSocietyName("Beta");
+        c2.setStatus("PENDING");
+
+        WellnessCommunityClusterRepository clusterRepo = mock(WellnessCommunityClusterRepository.class);
+        when(clusterRepo.findAll()).thenReturn(List.of(c1, c2));
+        when(clusterRepo.findById(2L)).thenReturn(Optional.of(c2));
+        when(clusterRepo.findBySocietyNameIgnoreCase("Beta")).thenReturn(Optional.of(c2));
+
+        WellnessClusterService clusterService = new WellnessClusterService(clusterRepo);
+
+        setAuth(principal(11L, 1L, "ROLE_ADMIN"));
+        assertThat(clusterService.getAllClustersForCaller())
+                .extracting(WellnessClusterDto::getId).containsExactly(1L);
+        assertThat(clusterService.getClusterBySociety("Beta")).isEmpty();
+        assertThatThrownBy(() -> clusterService.updateClusterStatus(2L, "ACTIVE"))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        WellnessSubscriberPreference p1 = new WellnessSubscriberPreference();
+        p1.setId(10L);
+        p1.setUserId(100L);
+        p1.setCluster(c1);
+
+        WellnessSubscriberPreference p2 = new WellnessSubscriberPreference();
+        p2.setId(20L);
+        p2.setUserId(200L);
+        p2.setCluster(c2);
+
+        WellnessMenuSwap s1 = new WellnessMenuSwap();
+        s1.setId(31L);
+        s1.setSubscriberPreference(p1);
+        s1.setOriginalProductId(1L);
+        s1.setRequestedProductId(2L);
+        s1.setStatus("PENDING");
+
+        WellnessMenuSwap s2 = new WellnessMenuSwap();
+        s2.setId(32L);
+        s2.setSubscriberPreference(p2);
+        s2.setOriginalProductId(1L);
+        s2.setRequestedProductId(2L);
+        s2.setStatus("PENDING");
+
+        WellnessMenuSwapRepository swapRepo = mock(WellnessMenuSwapRepository.class);
+        when(swapRepo.findByStatus("PENDING")).thenReturn(List.of(s1, s2));
+        when(swapRepo.findById(32L)).thenReturn(Optional.of(s2));
+
+        WellnessMenuRotationService menuService = new WellnessMenuRotationService(
+                mock(), mock(), swapRepo, mock(), mock(), mock(), mock());
+
+        assertThat(menuService.getPendingSwaps())
+                .extracting(WellnessSwapDto::getId).containsExactly(31L);
+        assertThatThrownBy(() -> menuService.approveSwap(32L))
+                .isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> menuService.rejectSwap(32L, "No"))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        setAuth(principal(1L, 1L, "ROLE_SUPER_ADMIN"));
+        assertThat(clusterService.getAllClustersForCaller())
+                .extracting(WellnessClusterDto::getId).containsExactly(1L, 2L);
+        assertThat(menuService.getPendingSwaps())
+                .extracting(WellnessSwapDto::getId).containsExactly(31L, 32L);
     }
 
     private static AppUser user(long id, Community community, String role) {
