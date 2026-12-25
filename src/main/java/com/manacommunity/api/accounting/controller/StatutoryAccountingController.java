@@ -38,23 +38,28 @@ public class StatutoryAccountingController {
         return ResponseEntity.ok(taxRuleService.listRuleVersions(ruleFamily, fyCode));
     }
 
+    /** Tax rules apply to every community, so only the platform team may publish them. */
     @PostMapping("/tax-rules")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<TaxRuleVersionDto> publishTaxRule(@RequestBody PublishTaxRuleRequest request) {
         return ResponseEntity.ok(taxRuleService.publishRuleVersion(request));
     }
 
     @PostMapping("/gst/calculate")
     public ResponseEntity<MaintenanceGstResult> calculateMaintenanceGst(@RequestBody MaintenanceGstRequest request) {
+        tenantGuard.assertMatchesActiveTenant(request.societyId());
         return ResponseEntity.ok(taxRuleService.calculateMaintenanceGst(request));
     }
 
     @PostMapping("/tds/calculate")
     public ResponseEntity<VendorTdsResult> calculateVendorTds(@RequestBody VendorTdsRequest request) {
+        tenantGuard.assertMatchesActiveTenant(request.societyId());
         return ResponseEntity.ok(taxRuleService.calculateVendorTds(request));
     }
 
     @PostMapping("/recalculate")
     public ResponseEntity<RecalculationBatchDto> recalculateMidFy(@RequestBody RecalculateTaxRequest request) {
+        tenantGuard.assertMatchesActiveTenant(request.societyId());
         return ResponseEntity.ok(taxRuleService.recalculateRange(request));
     }
 
