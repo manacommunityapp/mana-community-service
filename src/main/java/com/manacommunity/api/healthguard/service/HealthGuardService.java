@@ -1,5 +1,9 @@
 package com.manacommunity.api.healthguard.service;
 
+import com.manacommunity.api.emergency.entity.SosIncident;
+import com.manacommunity.api.emergency.service.MedicalRequestAlert;
+import com.manacommunity.api.emergency.service.SosAlertNotifier;
+import com.manacommunity.api.emergency.service.SosStatusChanged;
 import com.manacommunity.api.healthguard.dto.*;
 import com.manacommunity.api.healthguard.entity.*;
 import com.manacommunity.api.healthguard.enums.HealthGuardEnums.*;
@@ -7,6 +11,8 @@ import com.manacommunity.api.healthguard.repository.*;
 import com.manacommunity.api.service.ExpoPushService;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.EventListener;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,6 +36,7 @@ public class HealthGuardService {
     private final WearableHealthEventRepository wearableEventRepository;
     private final AppUserRepository appUserRepository;
     private final ExpoPushService expoPushService;
+    private final MedicalRequestAlert staffAlert;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.platform.sqs.SqsMessagePublisher sqsMessagePublisher;
@@ -53,7 +60,8 @@ public class HealthGuardService {
             WearableDeviceRepository wearableDeviceRepository,
             WearableHealthEventRepository wearableEventRepository,
             AppUserRepository appUserRepository,
-            ExpoPushService expoPushService) {
+            ExpoPushService expoPushService,
+            MedicalRequestAlert staffAlert) {
         this.profileRepository = profileRepository;
         this.contactRepository = contactRepository;
         this.incidentRepository = incidentRepository;
@@ -64,6 +72,7 @@ public class HealthGuardService {
         this.wearableEventRepository = wearableEventRepository;
         this.appUserRepository = appUserRepository;
         this.expoPushService = expoPushService;
+        this.staffAlert = staffAlert;
     }
 
     // ── Health Profile ──
@@ -140,14 +149,20 @@ public class HealthGuardService {
 
     // ── SOS & Incidents ──
 
+    private static final List<IncidentStatus> OPEN =
+            List.of(IncidentStatus.ACTIVE, IncidentStatus.ACKNOWLEDGED, IncidentStatus.ESCALATED);
+    private static final List<String> INCIDENT_STAFF = List.of("ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN");
+
     @Transactional
     public EmergencyIncidentDto triggerSos(Long userId, TriggerSosRequest request) {
-        // Cancel any existing active incident first
-        incidentRepository.findByUserIdAndStatus(userId, IncidentStatus.ACTIVE)
-                .ifPresent(existing -> {
-                    existing.setStatus(IncidentStatus.CANCELLED);
-                    incidentRepository.save(existing);
-                });
+        com.manacommunity.api.user.model.AppUser resident = appUserRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        // A new SOS replaces any that is still open
+        for (EmergencyIncident existing : incidentRepository.findByUserIdAndStatusIn(userId, OPEN)) {
+            existing.setStatus(IncidentStatus.CANCELLED);
+            incidentRepository.save(existing);
+            staffAlert.close(userId, alertReference(existing), "Replaced by a newer SOS from the resident");
+        }
 
         IncidentSeverity severity = request.getSeverity() != null
                 ? request.getSeverity()
@@ -168,55 +183,51 @@ public class HealthGuardService {
                 .build();
         incident = incidentRepository.save(incident);
 
-        // Notify emergency contacts
+        // Record who this goes to. The SOS alert below texts and pushes the contacts after commit.
         List<EmergencyContact> contacts =
-                contactRepository.findByUserIdAndNotifyOnSosTrueAndIsActiveTrueOrderByPriorityAsc(userId);
-        int alertsSent = 0;
+                contactRepository.findByUserIdAndNotifyOnSosTrueAndIsActiveTrueOrderByPriorityAsc(userId)
+                        .stream().limit(SosAlertNotifier.MAX_EMERGENCY_CONTACTS).toList();
         for (EmergencyContact contact : contacts) {
-            String message = buildSosMessage(userId, incident, contact);
-            EmergencyNotification notification = EmergencyNotification.builder()
+            notificationRepository.save(EmergencyNotification.builder()
                     .incidentId(incident.getId())
                     .recipientPhone(contact.getPhone())
                     .recipientName(contact.getName())
-                    .channel(NotificationChannel.IN_APP)
-                    .status(NotificationStatus.SENT)
-                    .message(message)
-                    .sentAt(LocalDateTime.now())
-                    .build();
-            notificationRepository.save(notification);
-            alertsSent++;
+                    .channel(NotificationChannel.SMS)
+                    .status(NotificationStatus.PENDING)
+                    .message(buildSosMessage(userId, incident, contact))
+                    .build());
         }
-        incident.setAlertsSent(alertsSent);
+        incident.setAlertsSent(contacts.size());
         incident = incidentRepository.save(incident);
 
-        // Push notifications to contacts & nearby community responders (decoupled via SQS after commit)
-        try {
-            Optional<com.manacommunity.api.user.model.AppUser> triggerer = appUserRepository.findById(userId);
-            String triggererName = triggerer
-                    .map(u -> u.getFullName() != null ? u.getFullName() : "A community member")
-                    .orElse("A community member");
+        // Guards, admins, household and emergency contacts. A failure here fails the SOS, so the app tells
+        // the resident to phone instead of showing an alert nobody received.
+        staffAlert.raiseSos(resident, incident.getId(), alertReference(incident),
+                severity == IncidentSeverity.LEVEL_1_NOTICE || severity == IncidentSeverity.LEVEL_2_ATTENTION
+                        ? SosIncident.Severity.HIGH : SosIncident.Severity.CRITICAL,
+                incident.getLocationAddress(),
+                incident.getLatitude() == null ? null : incident.getLatitude().doubleValue(),
+                incident.getLongitude() == null ? null : incident.getLongitude().doubleValue(),
+                sosNotes(incident));
 
-            List<Long> contactUserIds = contacts.stream()
-                    .map(c -> appUserRepository.findByPhone(c.getPhone()))
-                    .filter(Optional::isPresent)
-                    .map(opt -> opt.get().getId())
-                    .collect(Collectors.toList());
+        // Push to available community responders (decoupled via SQS after commit)
+        try {
+            String triggererName = resident.getFullName() != null ? resident.getFullName() : "A community member";
 
             // Only responders in the caller's own society get the alert (name and description).
-            // Someone with no society, such as a vendor, alerts their emergency contacts only.
-            Long communityId = triggerer.map(this::communityIdOf).orElse(null);
+            Long communityId = communityIdOf(resident);
             List<Long> responderUserIds = communityId == null ? List.of() : responderRepository
                     .findActiveResponderUserIdsInCommunity(communityId, ResponderAvailability.AVAILABLE)
                     .stream()
                     .filter(rid -> !rid.equals(userId))
                     .collect(Collectors.toList());
 
-            if (!contactUserIds.isEmpty() || !responderUserIds.isEmpty()) {
+            if (!responderUserIds.isEmpty()) {
                 var sosPayload = new com.manacommunity.api.healthguard.sqs.EmergencySosSqsHandler.SosTriggeredPayload(
                         incident.getId(),
                         triggererName,
                         incident.getDescription(),
-                        contactUserIds,
+                        List.of(),
                         responderUserIds
                 );
                 if (sqsMessagePublisher != null && sqsProperties != null && emergencySosSqsHandler != null) {
@@ -226,29 +237,19 @@ public class HealthGuardService {
                             sosPayload,
                             () -> emergencySosSqsHandler.deliverSosTriggered(sosPayload));
                 } else {
-                    if (!contactUserIds.isEmpty()) {
-                        String pushBody = incident.getDescription() != null
-                                ? incident.getDescription() : "Needs immediate assistance";
-                        expoPushService.sendToUsers(contactUserIds,
-                                "🆘 SOS from " + triggererName,
-                                pushBody,
-                                Map.of("type", "SOS_ALERT", "incidentId", incident.getId()),
-                                "emergency");
-                    }
-                    if (!responderUserIds.isEmpty()) {
-                        String pushBody = incident.getDescription() != null
-                                ? incident.getDescription() : "Nearby resident needs immediate assistance";
-                        expoPushService.sendToUsers(responderUserIds,
-                                "🚨 SOS Alert — " + triggererName,
-                                pushBody,
-                                Map.of("type", "SOS_ALERT", "incidentId", incident.getId()),
-                                "emergency");
-                    }
+                    String pushBody = incident.getDescription() != null
+                            ? incident.getDescription() : "Nearby resident needs immediate assistance";
+                    expoPushService.sendToUsers(responderUserIds,
+                            "🚨 SOS Alert — " + triggererName,
+                            pushBody,
+                            Map.of("type", "SOS_ALERT", "incidentId", incident.getId()),
+                            "emergency");
                 }
             }
         } catch (Exception ignored) { /* push failure must not abort SOS */ }
 
         EmergencyIncidentDto dto = toIncidentDto(incident);
+        dto.setStaffAlerted(staffAlert.staffToAlert(resident));
         dto.setNotifications(
                 notificationRepository.findByIncidentIdOrderByCreatedAtAsc(incident.getId())
                         .stream().map(this::toNotificationDto).collect(Collectors.toList())
@@ -256,10 +257,13 @@ public class HealthGuardService {
         return dto;
     }
 
+    /** The resident's open SOS, including one that staff acknowledged or that escalated, so they can still close it. */
     public EmergencyIncidentDto getActiveIncident(Long userId) {
-        return incidentRepository.findByUserIdAndStatus(userId, IncidentStatus.ACTIVE)
+        return incidentRepository.findFirstByUserIdAndStatusInAndTriggeredAtAfterOrderByTriggeredAtDesc(
+                        userId, OPEN, LocalDateTime.now().minusHours(24))
                 .map(i -> {
                     EmergencyIncidentDto dto = toIncidentDto(i);
+                    appUserRepository.findById(userId).ifPresent(u -> dto.setStaffAlerted(staffAlert.staffToAlert(u)));
                     dto.setNotifications(
                             notificationRepository.findByIncidentIdOrderByCreatedAtAsc(i.getId())
                                     .stream().map(this::toNotificationDto).collect(Collectors.toList())
@@ -276,21 +280,26 @@ public class HealthGuardService {
 
     @Transactional
     public EmergencyIncidentDto acknowledgeIncident(Long userId, Long incidentId) {
-        EmergencyIncident incident = incidentRepository.findByIdAndUserId(incidentId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Incident not found"));
+        EmergencyIncident incident = ownOrStaffIncident(userId, incidentId);
         incident.setStatus(IncidentStatus.ACKNOWLEDGED);
         incident.setAcknowledgedAt(LocalDateTime.now());
-        return toIncidentDto(incidentRepository.save(incident));
+        incident = incidentRepository.save(incident);
+        if (!incident.getUserId().equals(userId)) {
+            staffAlert.acknowledge(userId, alertReference(incident));
+        }
+        return toIncidentDto(incident);
     }
 
     @Transactional
     public EmergencyIncidentDto resolveIncident(Long userId, Long incidentId, String notes) {
-        EmergencyIncident incident = incidentRepository.findByIdAndUserId(incidentId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Incident not found"));
+        EmergencyIncident incident = ownOrStaffIncident(userId, incidentId);
         incident.setStatus(IncidentStatus.RESOLVED);
         incident.setResolvedAt(LocalDateTime.now());
         if (notes != null) incident.setNotes(notes);
-        return toIncidentDto(incidentRepository.save(incident));
+        incident = incidentRepository.save(incident);
+        staffAlert.close(userId, alertReference(incident), hasText(notes) ? notes
+                : incident.getUserId().equals(userId) ? "The resident marked themselves safe" : "Resolved by staff");
+        return toIncidentDto(incident);
     }
 
     @Transactional
@@ -299,30 +308,113 @@ public class HealthGuardService {
                 .orElseThrow(() -> new IllegalArgumentException("Incident not found"));
         incident.setStatus(IncidentStatus.CANCELLED);
         incident.setResolvedAt(LocalDateTime.now());
-        return toIncidentDto(incidentRepository.save(incident));
+        incident = incidentRepository.save(incident);
+        staffAlert.close(userId, alertReference(incident), "Cancelled by the resident");
+        return toIncidentDto(incident);
     }
 
     @Transactional
     public EmergencyIncidentDto escalateIncident(Long userId, Long incidentId) {
-        EmergencyIncident incident = incidentRepository.findByIdAndUserId(incidentId, userId)
-                .orElseThrow(() -> new IllegalArgumentException("Incident not found"));
-        IncidentSeverity next = escalate(incident.getSeverity());
-        incident.setSeverity(next);
+        EmergencyIncident incident = ownOrStaffIncident(userId, incidentId);
+        incident.setSeverity(escalate(incident.getSeverity()));
+        escalateNow(incident);
+        return toIncidentDto(incident);
+    }
+
+    /** Escalates an SOS nobody has answered and alerts everyone again. */
+    @Transactional
+    public void escalateUnanswered(EmergencyIncident incident) {
+        incident.setSeverity(IncidentSeverity.LEVEL_4_CONFIRMED);
+        escalateNow(incident);
+    }
+
+    private void escalateNow(EmergencyIncident incident) {
+        appUserRepository.findById(incident.getUserId()).ifPresent(resident -> staffAlert.escalate(
+                resident, incident.getId(), alertReference(incident), incident.getLocationAddress()));
         incident.setStatus(IncidentStatus.ESCALATED);
-        return toIncidentDto(incidentRepository.save(incident));
+        incidentRepository.save(incident);
+    }
+
+    /** Guards answer from their own SOS list; the resident's incident follows, so contacts aren't told nobody responded. */
+    @EventListener
+    @Transactional
+    public void onStaffResponse(SosStatusChanged change) {
+        if (!change.reference().startsWith(SOS_REFERENCE)) return;
+        incidentRepository.findByIncidentUuid(change.reference().substring(SOS_REFERENCE.length()))
+                .filter(incident -> OPEN.contains(incident.getStatus()))
+                .ifPresent(incident -> {
+                    switch (change.status()) {
+                        case ACKNOWLEDGED, DISPATCHED, ON_SITE -> {
+                            incident.setStatus(IncidentStatus.ACKNOWLEDGED);
+                            if (incident.getAcknowledgedAt() == null) incident.setAcknowledgedAt(LocalDateTime.now());
+                        }
+                        case RESOLVED, FALSE_ALARM -> {
+                            incident.setStatus(IncidentStatus.RESOLVED);
+                            incident.setResolvedAt(LocalDateTime.now());
+                        }
+                        case TRIGGERED -> { return; }
+                    }
+                    incidentRepository.save(incident);
+                });
+    }
+
+    private static final String SOS_REFERENCE = "health-sos:";
+
+    private static String alertReference(EmergencyIncident incident) {
+        return SOS_REFERENCE + incident.getIncidentUuid();
+    }
+
+    private static String sosNotes(EmergencyIncident incident) {
+        String level = switch (incident.getSeverity()) {
+            case LEVEL_1_NOTICE -> "Feeling unwell, needs assistance.";
+            case LEVEL_2_ATTENTION -> "Needs attention.";
+            case LEVEL_3_POSSIBLE_EMERGENCY -> "Possible emergency.";
+            case LEVEL_4_CONFIRMED -> "Emergency.";
+        };
+        return "HEALTH SOS. " + level + (hasText(incident.getDescription()) ? " " + incident.getDescription() : "");
+    }
+
+    /** The person's own incident, or for an admin any incident in their society. */
+    private EmergencyIncident ownOrStaffIncident(Long userId, Long incidentId) {
+        return incidentRepository.findByIdAndUserId(incidentId, userId)
+                .or(() -> appUserRepository.findById(userId)
+                        .filter(u -> communityIdOf(u) != null && INCIDENT_STAFF.stream().anyMatch(u::hasRole))
+                        .flatMap(u -> incidentRepository.findInSociety(incidentId, communityIdOf(u))))
+                .orElseThrow(() -> new IllegalArgumentException("Incident not found"));
     }
 
     // ── Admin / Responder view ──
 
-    public List<EmergencyIncidentDto> getActiveIncidentsAdmin() {
-        return incidentRepository.findAllByStatusInOrderByTriggeredAtDesc(
-                List.of(IncidentStatus.ACTIVE, IncidentStatus.ACKNOWLEDGED, IncidentStatus.ESCALATED)
-        ).stream().map(this::toIncidentDto).collect(Collectors.toList());
+    /** Open incidents in one society, with who to reach. */
+    @Transactional(readOnly = true)
+    public List<EmergencyIncidentDto> getActiveIncidentsAdmin(Long communityId) {
+        List<EmergencyIncident> open = incidentRepository.findForSociety(communityId, OPEN);
+        Map<Long, com.manacommunity.api.user.model.AppUser> residents = appUserRepository
+                .findAllById(open.stream().map(EmergencyIncident::getUserId).distinct().toList())
+                .stream().collect(Collectors.toMap(com.manacommunity.api.user.model.AppUser::getId, u -> u));
+        return open.stream().map(incident -> {
+            EmergencyIncidentDto dto = toIncidentDto(incident);
+            com.manacommunity.api.user.model.AppUser resident = residents.get(incident.getUserId());
+            if (resident != null) {
+                dto.setResidentName(resident.getFullName());
+                dto.setResidentPhone(resident.getPhone());
+                dto.setResidentFlat(java.util.stream.Stream.of(resident.getBlock(), resident.getFlatNo())
+                        .filter(HealthGuardService::hasText).collect(Collectors.joining(" ")));
+            }
+            return dto;
+        }).collect(Collectors.toList());
+    }
+
+    /** The society's latest ambulance requests, newest first, for the staff dispatch page. */
+    @Transactional(readOnly = true)
+    public List<AmbulanceBookingDto> getSocietyAmbulanceBookings(Long communityId) {
+        return ambulanceRepository.findForSociety(communityId, PageRequest.of(0, 100))
+                .stream().map(this::toAmbulanceDto).collect(Collectors.toList());
     }
 
     @Transactional
-    public AmbulanceBookingDto updateAmbulanceStatus(Long bookingId, AmbulanceBookingStatus status) {
-        AmbulanceBooking booking = ambulanceRepository.findById(bookingId)
+    public AmbulanceBookingDto updateAmbulanceStatus(Long communityId, Long staffUserId, Long bookingId, AmbulanceBookingStatus status) {
+        AmbulanceBooking booking = ambulanceRepository.findInSociety(bookingId, communityId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found"));
         booking.setStatus(status);
         switch (status) {
@@ -332,7 +424,11 @@ public class HealthGuardService {
             case COMPLETED -> { /* completedAt not tracked in entity yet, skip */ }
             default -> {}
         }
-        return toAmbulanceDto(ambulanceRepository.save(booking));
+        booking = ambulanceRepository.save(booking);
+        if (status == AmbulanceBookingStatus.COMPLETED || status == AmbulanceBookingStatus.CANCELLED) {
+            staffAlert.close(staffUserId, alertReference(booking), "Ambulance request " + status.name().toLowerCase());
+        }
+        return toAmbulanceDto(booking);
     }
 
     // ── Community Responders ──
@@ -386,12 +482,14 @@ public class HealthGuardService {
                 .incidentId(request.getIncidentId())
                 .pickupAddress(request.getPickupAddress())
                 .destinationAddress(request.getDestinationAddress())
-                .patientName(request.getPatientName())
-                .patientPhone(request.getPatientPhone())
+                .patientName(MedicalRequestAlert.cut(request.getPatientName(), 200))
+                .patientPhone(MedicalRequestAlert.cut(request.getPatientPhone(), 20))
                 .emergencyDescription(request.getEmergencyDescription())
                 .status(AmbulanceBookingStatus.REQUESTED)
                 .build();
-        return toAmbulanceDto(ambulanceRepository.save(booking));
+        booking = ambulanceRepository.save(booking);
+        staffAlert.raise(userId, alertReference(booking), booking.getPickupAddress(), ambulanceMessage(request));
+        return toAmbulanceDto(booking);
     }
 
     public AmbulanceBookingDto getActiveAmbulanceBooking(Long userId) {
@@ -411,8 +509,25 @@ public class HealthGuardService {
         AmbulanceBooking booking = ambulanceRepository.findByIdAndUserId(bookingId, userId)
                 .orElseThrow(() -> new IllegalArgumentException("Booking not found"));
         booking.setStatus(AmbulanceBookingStatus.CANCELLED);
-        return toAmbulanceDto(ambulanceRepository.save(booking));
+        booking = ambulanceRepository.save(booking);
+        staffAlert.close(userId, alertReference(booking), "Ambulance request cancelled by the resident");
+        return toAmbulanceDto(booking);
     }
+
+    private static String alertReference(AmbulanceBooking booking) {
+        return "ambulance:" + booking.getBookingUuid();
+    }
+
+    private static String ambulanceMessage(BookAmbulanceRequest b) {
+        StringBuilder text = new StringBuilder("AMBULANCE REQUESTED. None has been called yet: phone 108.");
+        if (hasText(b.getPatientName())) text.append(" Patient: ").append(b.getPatientName()).append('.');
+        if (hasText(b.getPatientPhone())) text.append(" Phone: ").append(b.getPatientPhone()).append('.');
+        if (hasText(b.getDestinationAddress())) text.append(" Going to: ").append(b.getDestinationAddress()).append('.');
+        if (hasText(b.getEmergencyDescription())) text.append(' ').append(b.getEmergencyDescription());
+        return text.toString();
+    }
+
+    private static boolean hasText(String s) { return s != null && !s.isBlank(); }
 
     /**
      * Wires paid health consultations and bookings to UnifiedPaymentOrderService.
@@ -598,9 +713,9 @@ public class HealthGuardService {
                 .stream().map(this::toWearableEventDto).collect(Collectors.toList());
     }
 
-    public List<WearableHealthEventDto> getRecentWearableEventsAdmin() {
+    public List<WearableHealthEventDto> getRecentWearableEventsAdmin(Long communityId) {
         LocalDateTime since = LocalDateTime.now().minusHours(24);
-        return wearableEventRepository.findAllByEventAtAfterOrderByEventAtDesc(since)
+        return wearableEventRepository.findForSociety(communityId, since)
                 .stream().map(this::toWearableEventDto).collect(Collectors.toList());
     }
 

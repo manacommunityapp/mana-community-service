@@ -159,6 +159,24 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     boolean existsByCommunityIdAndBlockIgnoreCaseAndFlatNoIgnoreCase(Long communityId, String block, String flatNo);
 
     /**
+     * Active staff to alert in an emergency. Looks at both the role table and the role text, because changing a
+     * member's role from the admin member list writes only the text, and a guard must not be missed for that.
+     */
+    @Query("""
+            SELECT DISTINCT u FROM AppUser u
+            LEFT JOIN u.userRoles r
+            WHERE u.isActive = true
+              AND ((UPPER(r.name) = UPPER(:roleName)
+                    AND (u.roleCommunityId = :communityId
+                         OR (u.community.id = :communityId
+                             AND (u.roleCommunityId IS NULL OR r.communityId = :communityId))))
+                   OR (CONCAT(',', REPLACE(UPPER(u.role), ' ', ''), ',') LIKE CONCAT('%,', UPPER(:roleName), ',%')
+                       AND (u.roleCommunityId = :communityId
+                            OR (u.roleCommunityId IS NULL AND u.community.id = :communityId))))
+            """)
+    List<AppUser> findActiveStaffToAlert(@Param("communityId") Long communityId, @Param("roleName") String roleName);
+
+    /**
      * Returns every user in the given community who has the specified role
      * assigned via the {@code app_user_roles} join table.
      * Role comparison is case-insensitive.

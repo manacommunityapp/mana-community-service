@@ -1,5 +1,6 @@
 package com.manacommunity.api.health;
 
+import com.manacommunity.api.emergency.service.MedicalRequestAlert;
 import com.manacommunity.api.health.controller.HealthDirectoryApiController;
 import com.manacommunity.api.health.dto.HealthDtos.*;
 import com.manacommunity.api.health.repository.*;
@@ -51,6 +52,7 @@ class HealthNoInventedDataTest {
     @Mock private HealthAmbulanceBookingRepository ambulanceBookingRepository;
     @Mock private HealthEmergencyCallbackRepository emergencyCallbackRepository;
     @Mock private HealthIpdAdmissionRepository ipdAdmissionRepository;
+    @Mock private MedicalRequestAlert staffAlert;
     @InjectMocks private HealthDomainService service;
 
     @ParameterizedTest

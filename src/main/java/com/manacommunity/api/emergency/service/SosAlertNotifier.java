@@ -32,7 +32,7 @@ public class SosAlertNotifier {
 
     static final List<String> RESPONDER_ROLES = List.of(
             "GUARD", "SECURITY", "SECURITY_GUARD", "SECURITY_STAFF", "SECURITY_HEAD", "ADMIN", "COMMUNITY_ADMIN");
-    static final int MAX_EMERGENCY_CONTACTS = 5;
+    public static final int MAX_EMERGENCY_CONTACTS = 5;
 
     private final AppUserRepository userRepository;
     private final FlatMembershipRepository membershipRepository;
@@ -85,8 +85,11 @@ public class SosAlertNotifier {
 
     private Set<Long> responders(Long communityId) {
         Set<Long> ids = new LinkedHashSet<>();
+        if (communityId == null) {
+            return ids;
+        }
         for (String role : RESPONDER_ROLES) {
-            for (AppUser user : userRepository.findByCommunityIdAndUserRoleName(communityId, role)) {
+            for (AppUser user : userRepository.findActiveStaffToAlert(communityId, role)) {
                 ids.add(user.getId());
             }
         }
