@@ -1,6 +1,6 @@
 package com.manacommunity.api.rbac.presets;
 
-import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
@@ -36,10 +36,6 @@ public class RolePresetController {
     }
 
     private Long communityOf(UserPrincipal principal) {
-        AppUser user = loggedInUserService.resolve(principal);
-        if (user.hasRole("SUPER_ADMIN")) {
-            return null;
-        }
-        return user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return AccessRules.societyWhoseRolesAreManagedBy(loggedInUserService.resolve(principal));
     }
 }

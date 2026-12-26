@@ -8,9 +8,7 @@ import com.manacommunity.api.exception.InvalidInviteCodeException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.model.Role;
-import com.manacommunity.api.model.RolePermission;
 import com.manacommunity.api.repository.CommunityRepository;
-import com.manacommunity.api.repository.RolePermissionRepository;
 import com.manacommunity.api.resident.model.CommunityFlat;
 import com.manacommunity.api.resident.model.FlatMembership;
 import com.manacommunity.api.resident.repository.CommunityFlatRepository;
@@ -44,7 +42,6 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final AppUserRepository userRepository;
     private final CommunityRepository communityRepository;
     private final RoleService roleService;
-    private final RolePermissionRepository rolePermissionRepo;
     private final PasswordEncoder passwordEncoder;
     private final AuditLogService auditLog;
 
@@ -138,10 +135,6 @@ public class AdminUserServiceImpl implements AdminUserService {
         // Link or provision CommunityFlat + FlatMembership when flat details are supplied
         linkFlatMembershipIfPresent(saved, community, req);
 
-        // 7. Copy permission templates for ALL assigned roles onto user-specific rows
-        //    so the new account carries the full merged permission set.
-        assignMultiRolePermissions(saved, distinctRoles, community.getId());
-
         auditLog.record(AuditLogService.Action.REGISTER, saved.getId(), saved.getEmail());
         return saved;
     }
@@ -219,42 +212,6 @@ public class AdminUserServiceImpl implements AdminUserService {
                     .orElseThrow(() -> new InvalidInviteCodeException(req.getInviteCode()));
         }
         throw new InvalidInputException("A community is required (communityId or inviteCode).");
-    }
-
-    /**
-     * Merges permission templates from every assigned role and saves them as
-     * user-specific rows. Permission keys are de-duplicated across roles so the
-     * unique constraint on (role_id, permission_key, user_id) is never violated.
-     * Each resulting row carries the role name that first contributed that key.
-     */
-    private void assignMultiRolePermissions(AppUser user, List<String> roles, Long communityId) {
-        rolePermissionRepo.deleteByUserId(user.getId());
-        rolePermissionRepo.flush();
-
-        // Track already-seen permission keys to guarantee uniqueness.
-        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
-        List<RolePermission> allPermissions = new java.util.ArrayList<>();
-
-        for (String roleName : roles) {
-            Role rEntity = roleService.findOrCreateRole(roleName, communityId);
-            if (rEntity == null || rEntity.getPermissions() == null) continue;
-
-            rEntity.getPermissions().stream()
-                    .filter(t -> t.getUser() == null)  // template rows only
-                    .map(RolePermission::getPermissionKey)
-                    .filter(pk -> pk != null && !pk.isBlank())
-                    .filter(seen::add)                 // de-duplicate across roles
-                    .forEach(pk -> allPermissions.add(RolePermission.builder()
-                            .role(roleName)
-                            .roleEntity(rEntity)
-                            .permissionKey(pk)
-                            .user(user)
-                            .build()));
-        }
-
-        if (!allPermissions.isEmpty()) {
-            rolePermissionRepo.saveAll(allPermissions);
-        }
     }
 
     /** Maps a UI role (admin/committee/resident/security/vendor/staff) to a backend role. */

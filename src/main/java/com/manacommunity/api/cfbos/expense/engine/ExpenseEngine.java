@@ -5,6 +5,7 @@ import com.manacommunity.api.cfbos.accounting.engine.AccountingEngine;
 import com.manacommunity.api.cfbos.accounting.entity.JournalEntry;
 import com.manacommunity.api.cfbos.approval.dto.ApprovalResponse;
 import com.manacommunity.api.cfbos.approval.dto.SubmitApprovalRequest;
+import com.manacommunity.api.cfbos.approval.event.ApprovalDecided;
 import com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService;
 import com.manacommunity.api.cfbos.expense.dto.CreateExpenseRequest;
 import com.manacommunity.api.cfbos.expense.entity.CfbosExpense;
@@ -21,7 +22,7 @@ import com.manacommunity.api.cfbos.shared.sequence.service.DocumentSequenceServi
 import com.manacommunity.api.cfbos.tax.dto.GstCalculationResult;
 import com.manacommunity.api.cfbos.tax.engine.TaxEngine;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,7 +31,6 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ExpenseEngine {
@@ -50,17 +50,21 @@ public class ExpenseEngine {
 
     @Transactional
     public CfbosExpense recordExpense(CreateExpenseRequest request) {
+        if (request.getCommunityId() == null || request.getSubmittedBy() == null) {
+            throw new CfbosException("An expense needs the person recording it and their society.");
+        }
         ExpenseCategory category = categoryRepository.findById(request.getExpenseCategoryId())
                 .orElseThrow(() -> new CfbosException("Expense category not found: " + request.getExpenseCategoryId()));
 
         LocalDate expDate = request.getExpenseDate() != null ? request.getExpenseDate() : LocalDate.now();
-        if (accountingFreezeChecker != null && request.getFundId() != null) {
-            accountingFreezeChecker.assertNotFrozen(request.getFundId(), expDate);
+        if (accountingFreezeChecker != null) {
+            accountingFreezeChecker.assertNotFrozen(request.getCommunityId(), expDate);
         }
         String fiscalYear = String.valueOf(expDate.getYear());
         String expenseNumber = documentSequenceService.nextNumber(DocumentType.EXPENSE, fiscalYear);
 
         CfbosExpense expense = CfbosExpense.builder()
+                .communityId(request.getCommunityId())
                 .expenseNumber(expenseNumber)
                 .expenseDate(expDate)
                 .expenseCategory(category)
@@ -124,7 +128,8 @@ public class ExpenseEngine {
                         .entityId(expense.getId())
                         .amount(totalAmount)
                         .remarks("Expense submission: " + expenseNumber + " - " + request.getDescription())
-                        .submittedBy(request.getSubmittedBy() != null ? request.getSubmittedBy() : 1L)
+                        .submittedBy(request.getSubmittedBy())
+                        .communityId(request.getCommunityId())
                         .build()
         );
 
@@ -138,49 +143,68 @@ public class ExpenseEngine {
         return expenseRepository.save(expense);
     }
 
+    /** Carries out the decision on an expense, in the approver's transaction: if the books refuse it, so does this. */
+    @EventListener
+    @Transactional
+    public void onApprovalDecided(ApprovalDecided decided) {
+        if (!"EXPENSE".equals(decided.entityType())) {
+            return;
+        }
+        CfbosExpense expense = expenseRepository.findById(decided.entityId()).orElse(null);
+        // Only the request raised when the expense was recorded decides it, not a later one naming the same expense.
+        if (expense == null || expense.getStatus() != ExpenseStatus.PENDING_APPROVAL
+                || !decided.requestId().equals(expense.getApprovalRequestId())) {
+            return;
+        }
+        if (decided.outcome() == ApprovalState.APPROVED) {
+            expense.setStatus(ExpenseStatus.APPROVED);
+            postExpenseJournal(expense);
+        } else {
+            expense.setStatus(ExpenseStatus.REJECTED);
+            expenseRepository.save(expense);
+        }
+    }
+
     @Transactional
     public void postExpenseJournal(CfbosExpense expense) {
-        try {
-            List<JournalEntryRequest.LineRequest> jLines = new ArrayList<>();
+        List<JournalEntryRequest.LineRequest> jLines = new ArrayList<>();
+        jLines.add(JournalEntryRequest.LineRequest.builder()
+                .accountCode("5000")
+                .debitAmount(expense.getSubtotal())
+                .narration("Expense: " + expense.getExpenseNumber())
+                .costCenterId(expense.getCostCenterId())
+                .fundId(expense.getFundId())
+                .build());
+
+        if (expense.getTotalTax().compareTo(BigDecimal.ZERO) > 0) {
             jLines.add(JournalEntryRequest.LineRequest.builder()
-                    .accountCode("5000")
-                    .debitAmount(expense.getSubtotal())
-                    .narration("Expense: " + expense.getExpenseNumber())
-                    .costCenterId(expense.getCostCenterId())
-                    .fundId(expense.getFundId())
+                    .accountCode("1310")
+                    .debitAmount(expense.getTotalTax())
+                    .narration("Input GST for " + expense.getExpenseNumber())
                     .build());
-
-            if (expense.getTotalTax().compareTo(BigDecimal.ZERO) > 0) {
-                jLines.add(JournalEntryRequest.LineRequest.builder()
-                        .accountCode("1310")
-                        .debitAmount(expense.getTotalTax())
-                        .narration("Input GST for " + expense.getExpenseNumber())
-                        .build());
-            }
-
-            jLines.add(JournalEntryRequest.LineRequest.builder()
-                    .accountCode("2000")
-                    .creditAmount(expense.getTotalAmount())
-                    .narration("Payable for " + expense.getExpenseNumber())
-                    .build());
-
-            if (accountingFreezeChecker != null && expense.getCommunityId() != null && expense.getExpenseDate() != null) {
-                accountingFreezeChecker.assertNotFrozen(expense.getCommunityId(), expense.getExpenseDate());
-            }
-            JournalEntry entry = accountingEngine.createAndPostJournalEntry(
-                    JournalEntryRequest.builder()
-                            .communityId(expense.getCommunityId())
-                            .entryDate(expense.getExpenseDate())
-                            .sourceModule(SourceModule.EXPENSE)
-                            .sourceDocumentType("EXPENSE")
-                            .narration("Expense recorded: " + expense.getExpenseNumber())
-                            .lines(jLines)
-                            .build()
-            );
-            expense.setJournalEntryId(entry.getId());
-            expenseRepository.save(expense);
-        } catch (Exception ex) {
-            log.error("Failed to post journal entry for expense {}: {}", expense.getExpenseNumber(), ex.getMessage(), ex);
         }
+
+        jLines.add(JournalEntryRequest.LineRequest.builder()
+                .accountCode("2000")
+                .creditAmount(expense.getTotalAmount())
+                .narration("Payable for " + expense.getExpenseNumber())
+                .build());
+
+        if (accountingFreezeChecker != null && expense.getCommunityId() != null && expense.getExpenseDate() != null) {
+            accountingFreezeChecker.assertNotFrozen(expense.getCommunityId(), expense.getExpenseDate());
+        }
+        JournalEntry entry = accountingEngine.createAndPostJournalEntry(
+                JournalEntryRequest.builder()
+                        .communityId(expense.getCommunityId())
+                        .entryDate(expense.getExpenseDate())
+                        .sourceModule(SourceModule.EXPENSE)
+                        .sourceDocumentType("EXPENSE")
+                        .sourceDocumentId(expense.getId())
+                        .narration("Expense recorded: " + expense.getExpenseNumber())
+                        .lines(jLines)
+                        .build()
+        );
+        expense.setJournalEntryId(entry.getId());
+        expenseRepository.save(expense);
     }
 }

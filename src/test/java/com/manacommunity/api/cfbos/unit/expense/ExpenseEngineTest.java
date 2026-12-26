@@ -7,6 +7,8 @@ import com.manacommunity.api.sports.scheduler.*;
 import com.manacommunity.api.sports.controller.*;
 
 import com.manacommunity.api.cfbos.accounting.engine.AccountingEngine;
+import com.manacommunity.api.cfbos.accounting.entity.JournalEntry;
+import com.manacommunity.api.cfbos.approval.event.ApprovalDecided;
 import com.manacommunity.api.cfbos.approval.dto.ApprovalResponse;
 import com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService;
 import com.manacommunity.api.cfbos.expense.dto.CreateExpenseRequest;
@@ -35,6 +37,8 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -79,12 +83,15 @@ class ExpenseEngineTest {
             return e;
         });
 
+        when(accountingEngine.createAndPostJournalEntry(any())).thenReturn(JournalEntry.builder().id(900L).build());
         when(approvalWorkflowService.submitRequest(any())).thenReturn(
                 ApprovalResponse.builder().id(1L).status(ApprovalState.APPROVED).build()
         );
 
         CreateExpenseRequest req = CreateExpenseRequest.builder()
                 .expenseCategoryId(1L)
+                .communityId(1L)
+                .submittedBy(10L)
                 .expenseDate(LocalDate.of(2026, 4, 10))
                 .description("Elevator repair parts")
                 .lines(List.of(
@@ -104,5 +111,53 @@ class ExpenseEngineTest {
         assertThat(expense.getSubtotal()).isEqualByComparingTo(new BigDecimal("10000.00"));
         assertThat(expense.getTotalTax()).isEqualByComparingTo(new BigDecimal("1800.00"));
         assertThat(expense.getTotalAmount()).isEqualByComparingTo(new BigDecimal("11800.00"));
+    }
+
+    private CfbosExpense waiting() {
+        CfbosExpense expense = CfbosExpense.builder().id(50L).communityId(1L).expenseNumber("EXP-1")
+                .expenseDate(LocalDate.of(2026, 4, 10)).subtotal(new BigDecimal("100.00")).totalTax(BigDecimal.ZERO)
+                .totalAmount(new BigDecimal("100.00")).status(ExpenseStatus.PENDING_APPROVAL).approvalRequestId(7L).build();
+        when(expenseRepository.findById(50L)).thenReturn(Optional.of(expense));
+        return expense;
+    }
+
+    @Test
+    void anApprovedExpenseIsPostedToTheBooks() {
+        CfbosExpense expense = waiting();
+        when(accountingEngine.createAndPostJournalEntry(any())).thenReturn(JournalEntry.builder().id(900L).build());
+
+        expenseEngine.onApprovalDecided(new ApprovalDecided(7L, "EXPENSE", 50L, ApprovalState.APPROVED));
+
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.APPROVED);
+        assertThat(expense.getJournalEntryId()).isEqualTo(900L);
+    }
+
+    @Test
+    void aRejectedExpenseIsNotPosted() {
+        CfbosExpense expense = waiting();
+
+        expenseEngine.onApprovalDecided(new ApprovalDecided(7L, "EXPENSE", 50L, ApprovalState.REJECTED));
+
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.REJECTED);
+        verifyNoInteractions(accountingEngine);
+    }
+
+    @Test
+    void anotherRequestNamingTheExpenseDoesNotApproveIt() {
+        CfbosExpense expense = waiting();
+
+        expenseEngine.onApprovalDecided(new ApprovalDecided(8L, "EXPENSE", 50L, ApprovalState.APPROVED));
+
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.PENDING_APPROVAL);
+        verifyNoInteractions(accountingEngine);
+    }
+
+    @Test
+    void anApprovalFailsWhenTheBooksRefuseThePosting() {
+        waiting();
+        when(accountingEngine.createAndPostJournalEntry(any())).thenThrow(new IllegalStateException("Period is frozen"));
+
+        assertThatThrownBy(() -> expenseEngine.onApprovalDecided(
+                new ApprovalDecided(7L, "EXPENSE", 50L, ApprovalState.APPROVED))).hasMessage("Period is frozen");
     }
 }

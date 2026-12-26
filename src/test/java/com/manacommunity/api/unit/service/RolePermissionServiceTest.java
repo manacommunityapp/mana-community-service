@@ -161,4 +161,91 @@ class RolePermissionServiceTest {
             verify(rolePermissionRepo, times(2)).findByUserId(user.getId());
         }
     }
+
+    @Nested
+    @DisplayName("personal grants and role changes")
+    class GrantsAndRoles {
+
+        private RolePermission personal(AppUser user, String key) {
+            return RolePermission.builder().role("MEMBER").permissionKey(key).user(user).build();
+        }
+
+        private void memberRoleGives(String... keys) {
+            Role role = TestDataBuilder.memberRole();
+            when(rolePermissionRepo.findAllRoleTemplatesWithRoleEntity()).thenReturn(java.util.Arrays.stream(keys)
+                    .map(k -> RolePermission.builder().role("MEMBER").roleEntity(role).permissionKey(k).build()).toList());
+        }
+
+        @Test
+        @DisplayName("a role name is refused as a permission")
+        void roleNamesAreNotPermissions() {
+            for (String key : List.of("ROLE_SUPER_ADMIN", "role_admin", "SUPER_ADMIN", " ROLE_ADMIN")) {
+                assertThatThrownBy(() -> service.updateRolePermissions("STAFF", 1L, List.of("View Feed", key)))
+                        .isInstanceOf(com.manacommunity.api.exception.InvalidInputException.class);
+                assertThatThrownBy(() -> service.updateUserPermissions(2L, "STAFF", List.of(key), 1L))
+                        .isInstanceOf(com.manacommunity.api.exception.InvalidInputException.class);
+            }
+            verifyNoInteractions(roleRepo, rolePermissionRepo);
+        }
+
+        @Test
+        @DisplayName("saving what the roles already give stores no personal grant")
+        void repeatingTheRolesIsNotPersonal() {
+            AppUser user = TestDataBuilder.memberUser();
+            memberRoleGives("View Feed", "View Events");
+            when(appUserRepo.findById(user.getId())).thenReturn(Optional.of(user));
+
+            service.updateUserPermissions(user.getId(), "MEMBER", List.of("View Events", "View Feed"), 1L);
+
+            verify(rolePermissionRepo).deleteByUserId(user.getId());
+            verify(rolePermissionRepo, never()).saveAll(any());
+        }
+
+        @Test
+        @DisplayName("a copy of built-in permissions is kept when the role has none stored")
+        void builtInPermissionsAreNotACopyOfTheRole() {
+            AppUser user = TestDataBuilder.memberUser();
+            when(rolePermissionRepo.findAllRoleTemplatesWithRoleEntity()).thenReturn(List.of());
+            when(appUserRepo.findById(user.getId())).thenReturn(Optional.of(user));
+
+            service.updateUserPermissions(user.getId(), "MEMBER",
+                    com.manacommunity.api.constants.PermissionConstants.getPermissionsForRole("MEMBER"), 1L);
+
+            verify(rolePermissionRepo).saveAll(any());
+        }
+
+        @Test
+        @DisplayName("changing a role reaches holders with a copy of it, and leaves personal grants alone")
+        void roleChangeReachesHolders() {
+            AppUser copied = TestDataBuilder.memberUser();
+            AppUser special = TestDataBuilder.appUser(5L, "five@test.com", "MEMBER");
+            memberRoleGives("View Feed", "View Events");
+            when(roleRepo.findByNameIgnoreCaseAndCommunityId("MEMBER", 1L))
+                    .thenReturn(Optional.of(TestDataBuilder.memberRole()));
+            when(rolePermissionRepo.findPersonalGrantsOfHolders("MEMBER", 1L)).thenReturn(List.of(
+                    personal(copied, "View Feed"), personal(copied, "View Events"),
+                    personal(special, "View Feed"), personal(special, "Manage Billing")));
+
+            service.updateRolePermissions("MEMBER", 1L, List.of("View Feed"));
+
+            verify(rolePermissionRepo).deleteByUserId(copied.getId());
+            verify(rolePermissionRepo, never()).deleteByUserId(special.getId());
+        }
+
+        @Test
+        @DisplayName("reassigned roles take effect at once and are audited")
+        void reassignedRoles() {
+            AppUser user = TestDataBuilder.memberUser();
+            memberRoleGives("View Feed");
+            when(rolePermissionRepo.findByUserId(user.getId()))
+                    .thenReturn(List.of(personal(user, "Manage Billing"))).thenReturn(List.of());
+            assertThat(service.getEffectivePermissionsForUser(user, 1L)).containsExactly("Manage Billing");
+
+            service.rolesReassigned(user.getId(), "STAFF", "MEMBER");
+
+            assertThat(service.getEffectivePermissionsForUser(user, 1L)).containsExactly("View Feed");
+            verify(auditService).record(com.manacommunity.api.security.AuditAction.ROLE_CHANGED,
+                    com.manacommunity.api.security.AuditModule.ADMIN, "AppUser", "2", "STAFF", "MEMBER");
+        }
+    }
 }

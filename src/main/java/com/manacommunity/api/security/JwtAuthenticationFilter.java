@@ -190,7 +190,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         for (String permKey : effectivePerms) {
-            if (isSuperAdmin || isPermissionAllowedByModule(permKey, enabledModules)) {
+            if (!AccessRules.namesARole(permKey)
+                    && (isSuperAdmin || isPermissionAllowedByModule(permKey, enabledModules))) {
                 authorities.add(new SimpleGrantedAuthority(permKey));
             }
         }

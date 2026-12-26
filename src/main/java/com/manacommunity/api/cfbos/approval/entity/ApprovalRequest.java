@@ -32,6 +32,10 @@ public class ApprovalRequest {
     @Column(name = "entity_id", nullable = false)
     private Long entityId;
 
+    /** Empty on requests made before societies were recorded; only a platform administrator sees those. */
+    @Column(name = "community_id")
+    private Long communityId;
+
     @Column(name = "current_step", nullable = false)
     @Builder.Default
     private Integer currentStep = 1;

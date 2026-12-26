@@ -1,22 +1,28 @@
 package com.manacommunity.api.cfbos.unit.approval;
-import com.manacommunity.api.sports.model.*;
-import com.manacommunity.api.sports.repository.*;
-import com.manacommunity.api.sports.dto.*;
-import com.manacommunity.api.sports.service.*;
-import com.manacommunity.api.sports.scheduler.*;
-import com.manacommunity.api.sports.controller.*;
 
-import com.manacommunity.api.cfbos.approval.dto.*;
-import com.manacommunity.api.cfbos.approval.entity.*;
-import com.manacommunity.api.cfbos.approval.repository.*;
+import com.manacommunity.api.cfbos.approval.dto.ApprovalActionRequest;
+import com.manacommunity.api.cfbos.approval.dto.ApprovalResponse;
+import com.manacommunity.api.cfbos.approval.dto.SubmitApprovalRequest;
+import com.manacommunity.api.cfbos.approval.entity.ApprovalRequest;
+import com.manacommunity.api.cfbos.approval.entity.ApprovalStep;
+import com.manacommunity.api.cfbos.approval.entity.CfbosApprovalWorkflow;
+import com.manacommunity.api.cfbos.approval.event.ApprovalDecided;
+import com.manacommunity.api.cfbos.approval.repository.ApprovalActionRepository;
+import com.manacommunity.api.cfbos.approval.repository.ApprovalRequestRepository;
+import com.manacommunity.api.cfbos.approval.repository.CfbosApprovalWorkflowRepository;
 import com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService;
 import com.manacommunity.api.cfbos.shared.enums.ApprovalState;
+import com.manacommunity.api.cfbos.shared.exception.CfbosException;
+import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
+import com.manacommunity.api.support.TestDataBuilder;
+import com.manacommunity.api.user.model.AppUser;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -24,69 +30,161 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class ApprovalWorkflowServiceTest {
 
+    private static final long MAKER = 10L;
+
     @Mock private CfbosApprovalWorkflowRepository workflowRepository;
     @Mock private ApprovalRequestRepository requestRepository;
     @Mock private ApprovalActionRepository actionRepository;
+    @Mock private ApplicationEventPublisher events;
 
     private ApprovalWorkflowService service;
 
     @BeforeEach
     void setUp() {
-        service = new ApprovalWorkflowService(workflowRepository, requestRepository, actionRepository);
+        service = new ApprovalWorkflowService(workflowRepository, requestRepository, actionRepository, events);
+        lenient().when(requestRepository.save(any(ApprovalRequest.class))).thenAnswer(i -> i.getArgument(0));
+    }
+
+    private static CfbosApprovalWorkflow workflow(String... roles) {
+        List<ApprovalStep> steps = new ArrayList<>();
+        for (String role : roles) {
+            steps.add(ApprovalStep.builder().stepOrder(steps.size() + 1).approverRole(role).isAutoApprove(false).build());
+        }
+        return CfbosApprovalWorkflow.builder().id(1L).name("Expense").steps(steps).build();
+    }
+
+    private ApprovalRequest pending(String... roles) {
+        ApprovalRequest request = ApprovalRequest.builder().id(7L).workflow(workflow(roles)).entityType("EXPENSE")
+                .entityId(100L).submittedBy(MAKER).communityId(1L).build();
+        lenient().when(requestRepository.findForDecision(7L)).thenReturn(Optional.of(request));
+        lenient().when(requestRepository.findById(7L)).thenReturn(Optional.of(request));
+        return request;
+    }
+
+    private static AppUser person(long id, String role) {
+        return TestDataBuilder.appUser(id, "p" + id + "@test.com", role);
+    }
+
+    private static ApprovalActionRequest decide(ApprovalState action, String comments) {
+        return ApprovalActionRequest.builder().requestId(7L).action(action).comments(comments).build();
+    }
+
+    private static SubmitApprovalRequest submission() {
+        return SubmitApprovalRequest.builder().entityType("EXPENSE").entityId(100L).amount(new BigDecimal("5000.00"))
+                .submittedBy(MAKER).communityId(1L).build();
     }
 
     @Test
-    @DisplayName("Submit request without workflow auto-approves")
-    void submitWithoutWorkflowAutoApproves() {
+    void nothingIsApprovedJustBecauseNoWorkflowExists() {
         when(workflowRepository.findByEntityTypeAndIsActiveTrue("EXPENSE")).thenReturn(Optional.empty());
-        when(requestRepository.save(any(ApprovalRequest.class))).thenAnswer(i -> {
-            ApprovalRequest r = i.getArgument(0);
-            r.setId(1L);
-            return r;
-        });
 
-        SubmitApprovalRequest req = SubmitApprovalRequest.builder()
-                .entityType("EXPENSE")
-                .entityId(100L)
-                .amount(new BigDecimal("5000.00"))
-                .remarks("Test expense")
-                .submittedBy(10L)
-                .build();
-
-        ApprovalResponse res = service.submitRequest(req);
-        assertThat(res.getStatus()).isEqualTo(ApprovalState.APPROVED);
-        assertThat(res.getEntityId()).isEqualTo(100L);
+        assertThatThrownBy(() -> service.submitRequest(submission())).isInstanceOf(CfbosException.class);
+        verify(requestRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("Submit request with multi-step workflow creates pending request")
-    void submitWithWorkflowCreatesPending() {
-        ApprovalStep step1 = ApprovalStep.builder().stepOrder(1).approverRole("TREASURER").isAutoApprove(false).build();
-        CfbosApprovalWorkflow wf = CfbosApprovalWorkflow.builder().id(1L).name("Expense WF").steps(List.of(step1)).build();
+    void aSubmittedRequestWaitsForItsFirstStepInItsSociety() {
+        when(workflowRepository.findByEntityTypeAndIsActiveTrue("EXPENSE"))
+                .thenReturn(Optional.of(workflow("TREASURER")));
 
-        when(workflowRepository.findByEntityTypeAndIsActiveTrue("EXPENSE")).thenReturn(Optional.of(wf));
-        when(requestRepository.save(any(ApprovalRequest.class))).thenAnswer(i -> {
-            ApprovalRequest r = i.getArgument(0);
-            r.setId(2L);
-            return r;
-        });
+        ApprovalResponse response = service.submitRequest(submission());
 
-        SubmitApprovalRequest req = SubmitApprovalRequest.builder()
-                .entityType("EXPENSE")
-                .entityId(101L)
-                .amount(new BigDecimal("50000.00"))
-                .remarks("Capital expense")
-                .submittedBy(10L)
-                .build();
+        assertThat(response.getStatus()).isEqualTo(ApprovalState.PENDING);
+        assertThat(response.getApproverRole()).isEqualTo("TREASURER");
+        assertThat(response.getCommunityId()).isEqualTo(1L);
+        assertThat(response.getSubmittedBy()).isEqualTo(MAKER);
+    }
 
-        ApprovalResponse res = service.submitRequest(req);
-        assertThat(res.getStatus()).isEqualTo(ApprovalState.PENDING);
-        assertThat(res.getCurrentStep()).isEqualTo(1);
+    @Test
+    void aRequestWithoutAKnownMakerIsRefused() {
+        SubmitApprovalRequest anonymous = submission();
+        anonymous.setSubmittedBy(null);
+
+        assertThatThrownBy(() -> service.submitRequest(anonymous)).isInstanceOf(CfbosException.class);
+    }
+
+    @Test
+    void theMakerCannotApproveEvenWithTheRightRole() {
+        ApprovalRequest request = pending("TREASURER");
+
+        assertThatThrownBy(() -> service.processAction(decide(ApprovalState.APPROVED, null), person(MAKER, "TREASURER")))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> service.processAction(decide(ApprovalState.APPROVED, null), person(MAKER, "SUPER_ADMIN")))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(request.getStatus()).isEqualTo(ApprovalState.PENDING);
+        verify(actionRepository, never()).save(any());
+    }
+
+    @Test
+    void anAdminWithoutTheStepsRoleCannotApprove() {
+        pending("TREASURER");
+
+        assertThatThrownBy(() -> service.processAction(decide(ApprovalState.APPROVED, null), person(20L, "COMMUNITY_ADMIN")))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("TREASURER");
+    }
+
+    @Test
+    void anApproverFromAnotherSocietyDoesNotFindTheRequest() {
+        pending("TREASURER").setCommunityId(2L);
+
+        assertThatThrownBy(() -> service.processAction(decide(ApprovalState.APPROVED, null), person(20L, "TREASURER")))
+                .isInstanceOf(CfbosResourceNotFoundException.class);
+        assertThatThrownBy(() -> service.getRequestById(7L, person(20L, "COMMUNITY_ADMIN")))
+                .isInstanceOf(CfbosResourceNotFoundException.class);
+    }
+
+    @Test
+    void theLastStepDecidesAndEachStepNeedsAnotherPerson() {
+        pending("TREASURER", "PRESIDENT");
+        AppUser both = person(20L, "TREASURER, PRESIDENT");
+
+        ApprovalResponse first = service.processAction(decide(ApprovalState.APPROVED, null), both);
+        assertThat(first.getStatus()).isEqualTo(ApprovalState.PENDING);
+        assertThat(first.getApproverRole()).isEqualTo("PRESIDENT");
+        verify(events, never()).publishEvent(any(Object.class));
+
+        assertThatThrownBy(() -> service.processAction(decide(ApprovalState.APPROVED, null), both))
+                .isInstanceOf(AccessDeniedException.class);
+
+        ApprovalResponse last = service.processAction(decide(ApprovalState.APPROVED, null), person(21L, "PRESIDENT"));
+        assertThat(last.getStatus()).isEqualTo(ApprovalState.APPROVED);
+        assertThat(last.getActions()).extracting(ApprovalResponse.ActionRecord::getActorId).containsExactly(20L, 21L);
+        verify(events).publishEvent(new ApprovalDecided(7L, "EXPENSE", 100L, ApprovalState.APPROVED));
+    }
+
+    @Test
+    void aRejectionNeedsAReasonAndEndsTheRequest() {
+        pending("TREASURER", "PRESIDENT");
+        AppUser treasurer = person(20L, "TREASURER");
+
+        assertThatThrownBy(() -> service.processAction(decide(ApprovalState.REJECTED, " "), treasurer))
+                .isInstanceOf(CfbosException.class);
+
+        assertThat(service.processAction(decide(ApprovalState.REJECTED, "No bill attached"), treasurer).getStatus())
+                .isEqualTo(ApprovalState.REJECTED);
+        verify(events).publishEvent(new ApprovalDecided(7L, "EXPENSE", 100L, ApprovalState.REJECTED));
+        assertThatThrownBy(() -> service.processAction(decide(ApprovalState.APPROVED, null), person(21L, "TREASURER")))
+                .isInstanceOf(CfbosException.class);
+    }
+
+    @Test
+    void residentsSeeOnlyRequestsThatConcernThem() {
+        ApprovalRequest request = pending("TREASURER");
+        when(requestRepository.findByStatusAndCommunityId(ApprovalState.PENDING, 1L)).thenReturn(List.of(request));
+
+        assertThat(service.getPendingRequests(person(30L, "MEMBER"))).isEmpty();
+        assertThat(service.getPendingRequests(person(MAKER, "MEMBER"))).hasSize(1);
+        assertThat(service.getPendingRequests(person(20L, "TREASURER"))).hasSize(1);
+        assertThat(service.getPendingRequests(person(21L, "COMMUNITY_ADMIN"))).hasSize(1);
     }
 }

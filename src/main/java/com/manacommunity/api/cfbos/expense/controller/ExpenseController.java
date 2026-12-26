@@ -10,6 +10,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.security.UserPrincipal;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
@@ -22,7 +23,10 @@ public class ExpenseController {
     private final ExpenseService expenseService;
 
     @PostMapping
-    public ResponseEntity<ExpenseResponse> createExpense(@RequestBody CreateExpenseRequest request) {
+    public ResponseEntity<ExpenseResponse> createExpense(@RequestBody CreateExpenseRequest request,
+                                                         @AuthenticationPrincipal UserPrincipal principal) {
+        request.setSubmittedBy(principal.getId());
+        request.setCommunityId(AccessRules.callersSociety(null));
         return ResponseEntity.ok(expenseService.createExpense(request));
     }
 
@@ -38,6 +42,7 @@ public class ExpenseController {
         if (communityId != null) {
             return ResponseEntity.ok(expenseService.getExpensesByCommunity(communityId));
         }
+        AccessRules.requirePlatformAdminWithoutSociety("These expenses");
         return ResponseEntity.ok(expenseService.getAllExpenses());
     }
 
