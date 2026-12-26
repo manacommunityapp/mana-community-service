@@ -23,6 +23,33 @@ function fn() {
     config.inviteCode = karate.properties['invite.code'] || 'TESTINVITE';
   }
 
+  // Allow explicit overrides via Maven/JVM system properties (-Dkarate.baseUrl=..., etc.)
+  // so CI and ephemeral environments can target any live backend & database.
+  if (karate.properties['karate.baseUrl']) {
+    config.baseUrl = karate.properties['karate.baseUrl'];
+  }
+  if (karate.properties['community.id']) {
+    config.communityId = parseInt(karate.properties['community.id'], 10);
+  }
+  if (karate.properties['invite.code']) {
+    config.inviteCode = karate.properties['invite.code'];
+  }
+  if (karate.properties['admin.identifier']) {
+    config.adminIdentifier = karate.properties['admin.identifier'];
+  }
+  if (karate.properties['admin.password']) {
+    config.adminPassword = karate.properties['admin.password'];
+  }
+  if (karate.properties['db.url']) {
+    config.dbUrl = karate.properties['db.url'];
+  }
+  if (karate.properties['db.user']) {
+    config.dbUser = karate.properties['db.user'];
+  }
+  if (karate.properties['db.password']) {
+    config.dbPassword = karate.properties['db.password'];
+  }
+
   // Shared utility: phone pattern for bulk user creation
   config.testUserPhone = function(i) {
     return '90000' + ('0000' + i).slice(-5);   // 9000000001 … 9000000050
