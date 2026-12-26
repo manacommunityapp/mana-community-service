@@ -13,6 +13,5 @@ import lombok.NoArgsConstructor;
 public class ApprovalActionRequest {
     private Long requestId;
     private ApprovalState action;
-    private Long actorId;
     private String comments;
 }

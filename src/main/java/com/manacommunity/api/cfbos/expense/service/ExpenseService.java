@@ -8,6 +8,7 @@ import com.manacommunity.api.cfbos.expense.entity.ExpenseCategory;
 import com.manacommunity.api.cfbos.expense.repository.CfbosExpenseRepository;
 import com.manacommunity.api.cfbos.expense.repository.ExpenseCategoryRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +33,7 @@ public class ExpenseService {
     @Transactional(readOnly = true)
     public ExpenseResponse getExpenseById(Long id) {
         CfbosExpense expense = expenseRepository.findById(id)
+                .filter(e -> AccessRules.isCallersSociety(e.getCommunityId()))
                 .orElseThrow(() -> new CfbosResourceNotFoundException("Expense", id));
         return toResponse(expense);
     }

@@ -101,6 +101,24 @@ class RolePermissionScopeTest extends BaseRepositoryTest {
         assertThat(allowed(neighbour)).isFalse();
     }
 
+    @Test
+    void personalGrantsAreFoundOnlyForHoldersOfThatSocietysRole() {
+        AppUser holder = holder("holder", own, role(own.getId()));
+        AppUser elsewhere = holder("elsewhere", other, role(other.getId()));
+        for (AppUser user : List.of(holder, elsewhere, neighbour)) {
+            em.persist(RolePermission.builder().role("MEMBER").user(user).permissionKey(KEY).build());
+        }
+        em.flush();
+        assertThat(rolePermissions.findPersonalGrantsOfHolders("member", own.getId()))
+                .extracting(grant -> grant.getUser().getId()).containsExactly(holder.getId());
+    }
+
+    private AppUser holder(String name, Community community, Role role) {
+        return em.persist(AppUser.builder().email(name + "@example.test").fullName(name).phone(name).passwordHash("x")
+                .dateOfBirth(LocalDate.of(1990, 1, 1)).gender("OTHER").role("MEMBER").userRoles(new HashSet<>(Set.of(role)))
+                .community(community).build());
+    }
+
     private boolean allowed(AppUser user) {
         em.flush();
         return service.hasAnyPermission(new UserPrincipal(user.getId(), user.getEmail(), null, List.of(), user), KEY);

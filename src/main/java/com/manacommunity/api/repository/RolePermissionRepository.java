@@ -28,6 +28,13 @@ public interface RolePermissionRepository extends JpaRepository<RolePermission, 
 
     List<RolePermission> findByUserId(Long userId);
 
+    /** Personal grants of the accounts that hold a role in a society. */
+    @Query("""
+            SELECT rp FROM RolePermission rp JOIN FETCH rp.user u
+            WHERE u.id IN (SELECT holder.id FROM AppUser holder JOIN holder.userRoles r
+                           WHERE UPPER(r.name) = UPPER(:role) AND r.communityId = :communityId)""")
+    List<RolePermission> findPersonalGrantsOfHolders(@Param("role") String role, @Param("communityId") Long communityId);
+
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("DELETE FROM RolePermission rp WHERE rp.user.id = :userId")
     void deleteByUserId(@Param("userId") Long userId);

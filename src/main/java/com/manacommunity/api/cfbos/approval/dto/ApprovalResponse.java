@@ -20,6 +20,8 @@ public class ApprovalResponse {
     private String entityType;
     private Long entityId;
     private Integer currentStep;
+    private String approverRole;
+    private Long communityId;
     private ApprovalState status;
     private Long submittedBy;
     private LocalDateTime submittedAt;

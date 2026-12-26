@@ -1,5 +1,6 @@
 package com.manacommunity.api.service.impl;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.security.AuditAction;
 
 import com.manacommunity.api.security.AuditModule;
@@ -190,7 +191,11 @@ public class RolePermissionServiceImpl implements RolePermissionService {
     @Override
     @Transactional
     public void updateRolePermissions(String roleName, Long communityId, List<String> permissions) {
+        AccessRules.requirePermissionNames(permissions);
         String normalizedRoleName = roleName != null ? roleName.trim().toUpperCase() : "";
+        rolePermsCache.clear();
+        List<Long> followingTheirRoles = communityId == null
+                ? List.of() : holdersWhoseGrantsOnlyRepeatTheirRoles(normalizedRoleName, communityId);
 
         // ── 1. Always resolve/create a COMMUNITY-SCOPED role so we never mutate the
         //       global template that other communities depend on. ─────────────────────
@@ -229,6 +234,9 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                 ));
 
         roleRepo.save(role);
+        // Assigning a role used to copy its permissions onto the account, which hid later changes to the role.
+        followingTheirRoles.forEach(rolePermissionRepo::deleteByUserId);
+        followingTheirRoles.forEach(this::evictUserOverridesCache);
         rolePermsCache.clear();
         userOverridesCache.clear();
 
@@ -243,6 +251,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
     @Override
     @Transactional
     public void updateUserPermissions(Long userId, String role, List<String> permissions, Long callerCommunityId) {
+        AccessRules.requirePermissionNames(permissions);
         AppUser user = appUserRepo.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", userId));
 
@@ -250,7 +259,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
         // modify users in their own community.
         if (callerCommunityId != null) {
             Long targetCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-            if (!callerCommunityId.equals(targetCommunityId)) {
+            if (!callerCommunityId.equals(targetCommunityId) || user.isAwayFrom(callerCommunityId)) {
                 throw new org.springframework.security.access.AccessDeniedException(
                         "Cannot modify permissions for a user in a different community.");
             }
@@ -271,7 +280,11 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                         .build())
                 .toList();
 
-        rolePermissionRepo.saveAll(entities);
+        // Saving exactly what the roles already give is not a personal grant: keep following the roles.
+        boolean personal = !repeatsItsRoles(user, seen);
+        if (personal) {
+            rolePermissionRepo.saveAll(entities);
+        }
         rolePermsCache.clear();
         evictUserOverridesCache(userId);
         auditService.record(
@@ -279,7 +292,60 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                 com.manacommunity.api.security.AuditModule.ADMIN,
                 "AppUser", String.valueOf(userId),
                 null,
-                "permissions=" + entities.size() + " (user-level override, role=" + role + ")");
+                personal
+                        ? "permissions=" + entities.size() + " (user-level override, role=" + role + ")"
+                        : "follows its roles (role=" + role + ")");
+    }
+
+    @Override
+    @Transactional
+    public void rolesReassigned(Long userId, String previousRoles, String newRoles) {
+        rolePermissionRepo.deleteByUserId(userId);
+        evictUserOverridesCache(userId);
+        auditService.record(AuditAction.ROLE_CHANGED, AuditModule.ADMIN, "AppUser", String.valueOf(userId),
+                previousRoles, newRoles);
+    }
+
+    private List<Long> holdersWhoseGrantsOnlyRepeatTheirRoles(String roleName, Long communityId) {
+        Map<AppUser, java.util.Set<String>> grants = rolePermissionRepo
+                .findPersonalGrantsOfHolders(roleName, communityId).stream()
+                .collect(Collectors.groupingBy(RolePermission::getUser,
+                        Collectors.mapping(RolePermission::getPermissionKey, Collectors.toSet())));
+        return grants.entrySet().stream()
+                .filter(held -> repeatsItsRoles(held.getKey(), held.getValue()))
+                .map(held -> held.getKey().getId())
+                .toList();
+    }
+
+    /**
+     * Whether these permissions are exactly what the account's roles are stored as giving it at home, so that a
+     * personal copy adds nothing. A role with no stored permissions falls back to built-in ones that
+     * PermissionCheckService does not know, so an account holding such a role keeps its copy.
+     */
+    private boolean repeatsItsRoles(AppUser user, java.util.Set<String> permissions) {
+        Long home = user.getRoleCommunityId() != null ? user.getRoleCommunityId()
+                : (user.getCommunity() != null ? user.getCommunity().getId() : null);
+        Map<String, List<String>> stored = getAllRolePermissions(home);
+        java.util.Set<String> fromRoles = new java.util.HashSet<>();
+        for (String roleName : heldRoleNames(user)) {
+            List<String> ofRole = stored.get(roleName);
+            if (ofRole == null || ofRole.isEmpty()) {
+                return false;
+            }
+            fromRoles.addAll(ofRole);
+        }
+        return fromRoles.equals(permissions);
+    }
+
+    private static java.util.Set<String> heldRoleNames(AppUser user) {
+        java.util.Set<String> roleNames = new java.util.LinkedHashSet<>();
+        if (user.getUserRoles() != null) {
+            user.getUserRoles().stream()
+                    .filter(r -> r != null && r.getName() != null)
+                    .forEach(r -> roleNames.add(r.getName().toUpperCase()));
+        }
+        addRoleNames(roleNames, user.accountRole());
+        return roleNames;
     }
 
     @Override
@@ -328,15 +394,14 @@ public class RolePermissionServiceImpl implements RolePermissionService {
             }
             addRoleNames(roleNames, user.rolesIn(communityId));
         } else {
-            if (user.getUserRoles() != null) {
-                user.getUserRoles().stream()
-                        .filter(r -> r != null && r.getName() != null)
-                        .forEach(r -> roleNames.add(r.getName().toUpperCase()));
-            }
-            addRoleNames(roleNames, user.accountRole());
+            roleNames.addAll(heldRoleNames(user));
         }
 
         // 3. Their permissions, as this society has set them up
+        return java.util.List.copyOf(permissionsOfRoles(roleNames, communityId));
+    }
+
+    private java.util.Set<String> permissionsOfRoles(java.util.Set<String> roleNames, Long communityId) {
         Map<String, List<String>> activeRolePerms = getAllRolePermissions(communityId);
         java.util.Set<String> effective = new java.util.LinkedHashSet<>();
         for (String roleName : roleNames) {
@@ -349,7 +414,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
             }
         }
 
-        return java.util.List.copyOf(effective);
+        return effective;
     }
 
     private static void addRoleNames(java.util.Set<String> into, String commaSeparated) {

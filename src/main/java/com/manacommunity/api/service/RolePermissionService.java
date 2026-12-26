@@ -29,6 +29,12 @@ public interface RolePermissionService {
      *  callerCommunityId is used to verify the target user belongs to the caller's community. */
     void updateUserPermissions(Long userId, String role, List<String> permissions, Long callerCommunityId);
 
+    /**
+     * Call after an account's roles are replaced: drops its personal grants so it follows its roles from now on,
+     * including later changes to them, and records who changed what.
+     */
+    void rolesReassigned(Long userId, String previousRoles, String newRoles);
+
     /** Returns the user-specific permission keys for a given user. */
     List<String> getUserPermissions(Long userId);
 

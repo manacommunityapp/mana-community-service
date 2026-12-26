@@ -2,6 +2,8 @@ package com.manacommunity.api.security;
 
 import java.util.Set;
 import org.springframework.security.access.AccessDeniedException;
+import java.util.Locale;
+import com.manacommunity.api.constants.PermissionConstants;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.config.tenant.TenantContext;
@@ -176,6 +178,37 @@ public final class AccessRules {
                 .anyMatch(role -> role.equals("SUPERADMIN") || role.equals("SUPERADMINISTRATOR"));
         if (platformRole) {
             throw new UnauthorizedActionException("Only a platform administrator can give that role.");
+        }
+    }
+
+    /**
+     * The society whose roles the caller manages. Null means the shared templates every society falls back to, so
+     * only a platform administrator gets it; anyone else without a society is refused.
+     */
+    public static Long societyWhoseRolesAreManagedBy(AppUser caller) {
+        if (isPlatformAdmin(caller)) {
+            return null;
+        }
+        if (caller == null || caller.getCommunity() == null || caller.getCommunity().getId() == null) {
+            throw new AccessDeniedException("Join a community before managing its roles.");
+        }
+        return caller.getCommunity().getId();
+    }
+
+    /** Roles are assigned, never given as a permission. Real permission names are words, such as "View Feed". */
+    public static boolean namesARole(String permissionKey) {
+        if (permissionKey == null) {
+            return false;
+        }
+        String key = permissionKey.trim();
+        return key.toUpperCase(Locale.ROOT).startsWith("ROLE_")
+                || (key.equals(key.toUpperCase(Locale.ROOT))
+                    && !PermissionConstants.getPermissionsForRole(key).isEmpty());
+    }
+
+    public static void requirePermissionNames(Collection<String> permissionKeys) {
+        if (permissionKeys != null && permissionKeys.stream().anyMatch(AccessRules::namesARole)) {
+            throw new InvalidInputException("A role cannot be given as a permission. Assign the role instead.");
         }
     }
 }

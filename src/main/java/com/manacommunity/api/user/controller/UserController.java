@@ -14,7 +14,6 @@ import com.manacommunity.api.user.service.AdminUserService;
 import com.manacommunity.api.user.service.AuthService;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.user.service.MenuRolePermissionService;
-import com.manacommunity.api.repository.RolePermissionRepository;
 import com.manacommunity.api.service.RoleService;
 import com.manacommunity.api.service.CommunityModuleService;
 import com.manacommunity.api.exception.DuplicateResourceException;
@@ -43,7 +42,6 @@ import java.util.Map;
 public class UserController {
 
     private final LoggedInUserService loggedInUserService;
-    private final RolePermissionRepository rolePermissionRepo;
     private final RoleService roleService;
     private final CommunityModuleService communityModuleService;
     private final MenuRolePermissionService menuRolePermissionService;
@@ -711,6 +709,7 @@ public class UserController {
                 .map(com.manacommunity.api.model.Role::getName)
                 .sorted()
                 .collect(java.util.stream.Collectors.joining(", "));
+        String previousRoles = user.accountRole();
         user.setRole(normRole);
         user.setRoleCommunityId(communityId);
         user.setUserRoles(resolvedRoles);
@@ -730,34 +729,8 @@ public class UserController {
 
         appUserRepo.save(user);
 
-        // Delete old user-specific permissions and replace with combined templates of all assigned roles.
-        // A LinkedHashSet tracks seen keys cross-role to prevent unique-constraint violations.
-        rolePermissionRepo.deleteByUserId(user.getId());
-        rolePermissionRepo.flush();
-
-        java.util.Set<String> seenPermissions = new java.util.LinkedHashSet<>();
-        java.util.List<com.manacommunity.api.model.RolePermission> combinedUserPermissions = new java.util.ArrayList<>();
-        for (String rName : distinctRoles) {
-            com.manacommunity.api.model.Role rEntity = roleService.findOrCreateRole(rName, communityId);
-            java.util.Set<com.manacommunity.api.model.RolePermission> templates =
-                    (rEntity != null && rEntity.getPermissions() != null) ? rEntity.getPermissions() : java.util.Collections.emptySet();
-
-            templates.stream()
-                    .filter(t -> t.getUser() == null)
-                    .map(com.manacommunity.api.model.RolePermission::getPermissionKey)
-                    .filter(pk -> pk != null && !pk.trim().isEmpty())
-                    .filter(seenPermissions::add)  // de-duplicate across all roles
-                    .forEach(pk -> combinedUserPermissions.add(com.manacommunity.api.model.RolePermission.builder()
-                            .role(rName)
-                            .roleEntity(rEntity)
-                            .permissionKey(pk)
-                            .user(user)
-                            .build()));
-        }
-
-        if (!combinedUserPermissions.isEmpty()) {
-            rolePermissionRepo.saveAll(combinedUserPermissions);
-        }
+        // Its permissions come from the roles themselves, so a later change to a role reaches it too.
+        rolePermissionService.rolesReassigned(user.getId(), previousRoles, normRole);
 
         return ResponseEntity.ok(toUserResponse(user));
     }
