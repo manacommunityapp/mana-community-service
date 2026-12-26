@@ -302,7 +302,7 @@ jobs:
         run: docker build --tag "mana/mana-community-service:${GITHUB_SHA}" .
 
       - name: Run Trivy container image scan
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: mana/mana-community-service:${{ github.sha }}
@@ -313,7 +313,7 @@ jobs:
           exit-code: "0"
 
       - name: Generate Trivy image SARIF report
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: mana/mana-community-service:${{ github.sha }}
