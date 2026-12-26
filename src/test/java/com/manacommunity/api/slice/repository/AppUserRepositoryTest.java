@@ -106,6 +106,23 @@ class AppUserRepositoryTest extends BaseRepositoryTest {
     }
 
     @Test
+    @DisplayName("countHoldersOfRole counts a person once, whichever way the role is recorded")
+    void countHoldersOfRole() {
+        var role = em.persistAndFlush(com.manacommunity.api.model.Role.builder().name("GARDENER").build());
+        var unused = em.persistAndFlush(com.manacommunity.api.model.Role.builder().name("LIFEGUARD").build());
+        AppUser holder = em.find(AppUser.class, savedUser.getId());
+        holder.setRoleEntity(role);
+        em.persistAndFlush(holder);
+        assertThat(userRepo.countHoldersOfRole(role.getId())).isEqualTo(1);
+
+        holder.setUserRoles(new java.util.HashSet<>(java.util.Set.of(role)));
+        em.persistAndFlush(holder);
+
+        assertThat(userRepo.countHoldersOfRole(role.getId())).isEqualTo(1);
+        assertThat(userRepo.countHoldersOfRole(unused.getId())).isZero();
+    }
+
+    @Test
     @DisplayName("save persists all required fields")
     void saveAllFields() {
         var community = em.find(com.manacommunity.api.model.Community.class,

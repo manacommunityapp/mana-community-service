@@ -233,4 +233,7 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     List<AppUser> findByFlatNoIgnoreCase(String flatNo);
 
     List<AppUser> findByRoleEntityId(Long roleId);
+
+    @Query("SELECT COUNT(DISTINCT u) FROM AppUser u LEFT JOIN u.userRoles r WHERE r.id = :roleId OR u.roleEntity.id = :roleId")
+    long countHoldersOfRole(@Param("roleId") Long roleId);
 }

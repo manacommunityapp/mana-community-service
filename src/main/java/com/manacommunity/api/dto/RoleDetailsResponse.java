@@ -39,4 +39,13 @@ public class RoleDetailsResponse {
      * (sourced from the {@code app_user_roles} join table).
      */
     private long userCount;
+
+    /** Where the permissions come from: SOCIETY (set for this society), SHARED (platform template) or BUILT_IN. */
+    private String source;
+
+    /** Whether clearing the permissions set at this level leaves a shared or built-in set to go back to. */
+    private boolean resettable;
+
+    /** A role that comes with the app or from the shared templates. Only other roles can be deleted. */
+    private boolean standard;
 }

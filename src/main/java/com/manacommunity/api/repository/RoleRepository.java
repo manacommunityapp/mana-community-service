@@ -10,6 +10,7 @@ import java.util.Optional;
 public interface RoleRepository extends JpaRepository<Role, Long> {
     Optional<Role> findByNameIgnoreCase(String name);
     boolean existsByNameIgnoreCase(String name);
+    long countByNameIgnoreCase(String name);
 
     Optional<Role> findByNameIgnoreCaseAndCommunityId(String name, Long communityId);
     Optional<Role> findByNameIgnoreCaseAndCommunityIdIsNull(String name);

@@ -1,5 +1,7 @@
 package com.manacommunity.api.service.impl;
 
+import com.manacommunity.api.constants.PermissionConstants;
+import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.security.AuditAction;
 
@@ -94,12 +96,21 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                     ? communityRoles.get(roleName)
                     : globalRoles.get(roleName);
 
-            List<String> perms = role.getPermissions().stream()
-                    .filter(rp -> rp.getUser() == null)
-                    .map(RolePermission::getPermissionKey)
-                    .distinct()
-                    .sorted()
-                    .toList();
+            // Giving someone a shared role creates an empty society copy of it; the shared permissions still apply.
+            List<String> perms = communityRoles.containsKey(roleName) ? storedPermissions(role) : List.of();
+            String source = "SOCIETY";
+            if (perms.isEmpty() && globalRoles.containsKey(roleName)) {
+                perms = storedPermissions(globalRoles.get(roleName));
+                source = "SHARED";
+            }
+            List<String> builtIn = PermissionConstants.getPermissionsForRole(roleName);
+            if (perms.isEmpty() && !builtIn.isEmpty()) {
+                perms = builtIn.stream().distinct().sorted().toList();
+                source = "BUILT_IN";
+            }
+            boolean shared = communityId != null && globalRoles.containsKey(roleName);
+            boolean resettable = !builtIn.isEmpty()
+                    || (shared && !storedPermissions(globalRoles.get(roleName)).isEmpty());
 
             long userCount = communityId != null
                     ? appUserRepo.findByCommunityIdAndUserRoleName(communityId, role.getName()).size()
@@ -111,8 +122,45 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                     .communityId(role.getCommunityId())
                     .permissions(perms)
                     .userCount(userCount)
+                    .source(source)
+                    .resettable(resettable)
+                    .standard(!builtIn.isEmpty() || shared)
                     .build();
         }).toList();
+    }
+
+    private static List<String> storedPermissions(Role role) {
+        return role.getPermissions().stream()
+                .filter(rp -> rp.getUser() == null)
+                .map(RolePermission::getPermissionKey)
+                .distinct()
+                .sorted()
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public void deleteRole(String roleName, Long communityId) {
+        String name = roleName == null ? "" : roleName.trim().toUpperCase();
+        Role role = (communityId != null
+                ? roleRepo.findByNameIgnoreCaseAndCommunityId(name, communityId)
+                : roleRepo.findByNameIgnoreCaseAndCommunityIdIsNull(name))
+                .orElseThrow(() -> new ResourceNotFoundException("Role", name));
+        if (isSystemReserved(name) || !PermissionConstants.getPermissionsForRole(name).isEmpty()
+                || (communityId != null && roleRepo.existsByNameIgnoreCaseAndCommunityIdIsNull(name))) {
+            throw new InvalidInputException("This is a standard role. Reset it instead of deleting it.");
+        }
+        if (communityId == null && roleRepo.countByNameIgnoreCase(name) > 1) {
+            throw new InvalidInputException("Societies use this role, so it cannot be deleted.");
+        }
+        if (appUserRepo.countHoldersOfRole(role.getId()) > 0
+                || role.getPermissions().stream().anyMatch(rp -> rp.getUser() != null)) {
+            throw new InvalidInputException("People still hold this role. Give them another role first.");
+        }
+        roleRepo.delete(role);
+        rolePermsCache.clear();
+        auditService.record(AuditAction.ROLE_CHANGED, AuditModule.ADMIN, "Role", name, name,
+                "deleted (community=" + communityId + ")");
     }
 
     private boolean isSystemReserved(String roleName) {

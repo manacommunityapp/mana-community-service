@@ -6,6 +6,7 @@ import com.manacommunity.api.sports.service.*;
 import com.manacommunity.api.sports.scheduler.*;
 import com.manacommunity.api.sports.controller.*;
 
+import com.manacommunity.api.dto.RoleDetailsResponse;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.model.Role;
@@ -246,6 +247,76 @@ class RolePermissionServiceTest {
             assertThat(service.getEffectivePermissionsForUser(user, 1L)).containsExactly("View Feed");
             verify(auditService).record(com.manacommunity.api.security.AuditAction.ROLE_CHANGED,
                     com.manacommunity.api.security.AuditModule.ADMIN, "AppUser", "2", "STAFF", "MEMBER");
+        }
+    }
+
+    @Nested
+    @DisplayName("role details and deleting a role")
+    class DetailsAndDelete {
+
+        private Role role(long id, String name, Long communityId, String... keys) {
+            Role role = TestDataBuilder.role(id, name, communityId);
+            role.setPermissions(new java.util.HashSet<>());
+            for (String key : keys) {
+                role.getPermissions().add(RolePermission.builder().id(id * 100 + role.getPermissions().size())
+                        .role(name).roleEntity(role).permissionKey(key).build());
+            }
+            return role;
+        }
+
+        @Test
+        @DisplayName("an empty society copy shows the shared permissions that still apply")
+        void emptyCopyShowsTheSharedPermissions() {
+            when(roleRepo.findAll()).thenReturn(List.of(role(1L, "GARDENER", null, "View Feed"), role(2L, "GARDENER", 1L)));
+
+            var details = service.getRoleDetails(1L);
+
+            assertThat(details).singleElement().satisfies(d -> {
+                assertThat(d.getPermissions()).containsExactly("View Feed");
+                assertThat(d.getSource()).isEqualTo("SHARED");
+                assertThat(d.isResettable()).isTrue();
+                assertThat(d.isStandard()).isTrue();
+            });
+        }
+
+        @Test
+        @DisplayName("a society's own settings win, and a custom role has nothing to reset to")
+        void ownSettingsWin() {
+            when(roleRepo.findAll()).thenReturn(List.of(role(2L, "GARDENER", 1L, "View Events")));
+
+            assertThat(service.getRoleDetails(1L)).singleElement().satisfies(d -> {
+                assertThat(d.getPermissions()).containsExactly("View Events");
+                assertThat(d.getSource()).isEqualTo("SOCIETY");
+                assertThat(d.isResettable()).isFalse();
+                assertThat(d.isStandard()).isFalse();
+            });
+        }
+
+        @Test
+        @DisplayName("a template that comes with the app goes back to its built-in set, one the platform added does not")
+        void platformTemplates() {
+            when(roleRepo.findAll()).thenReturn(List.of(role(1L, "TREASURER", null, "View Feed"), role(2L, "GARDENER", null, "View Feed")));
+
+            assertThat(service.getRoleDetails(null))
+                    .extracting(RoleDetailsResponse::getName, RoleDetailsResponse::isResettable, RoleDetailsResponse::isStandard)
+                    .containsExactlyInAnyOrder(org.assertj.core.groups.Tuple.tuple("TREASURER", true, true),
+                            org.assertj.core.groups.Tuple.tuple("GARDENER", false, false));
+        }
+
+        @Test
+        @DisplayName("only an unused custom role can be deleted")
+        void deletesOnlyUnusedCustomRoles() {
+            Role gardener = role(2L, "GARDENER", 1L);
+            when(roleRepo.findByNameIgnoreCaseAndCommunityId("GARDENER", 1L)).thenReturn(Optional.of(gardener));
+            when(roleRepo.findByNameIgnoreCaseAndCommunityId("MEMBER", 1L)).thenReturn(Optional.of(role(3L, "MEMBER", 1L)));
+            when(appUserRepo.countHoldersOfRole(2L)).thenReturn(1L, 0L);
+
+            assertThatThrownBy(() -> service.deleteRole("MEMBER", 1L)).hasMessageContaining("standard role");
+            assertThatThrownBy(() -> service.deleteRole("GARDENER", 1L)).hasMessageContaining("People still hold");
+            verify(roleRepo, never()).delete(any());
+
+            service.deleteRole("gardener", 1L);
+            verify(roleRepo).delete(gardener);
         }
     }
 }
