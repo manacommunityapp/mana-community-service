@@ -31,7 +31,7 @@ public class HrComplianceController {
             @RequestParam(defaultValue = "false") boolean all,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         List<HrComplianceAlert> alerts = all
                 ? complianceService.getAllAlerts(orgId)
                 : complianceService.getOpenAlerts(orgId);
@@ -44,7 +44,7 @@ public class HrComplianceController {
             @PathVariable Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         int count = complianceService.generateComplianceAlerts(orgId);
         return ResponseEntity.ok(Map.of("generated", count));
     }
@@ -56,7 +56,7 @@ public class HrComplianceController {
             @PathVariable Long alertId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         var emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(complianceService.acknowledgeAlert(orgId, alertId, emp.getId()));
     }
@@ -68,7 +68,7 @@ public class HrComplianceController {
             @PathVariable Long alertId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(complianceService.resolveAlert(orgId, alertId));
     }
 
@@ -79,7 +79,7 @@ public class HrComplianceController {
             @PathVariable Long alertId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(complianceService.dismissAlert(orgId, alertId));
     }
 }

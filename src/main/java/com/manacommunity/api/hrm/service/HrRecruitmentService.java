@@ -20,6 +20,7 @@ public class HrRecruitmentService {
 
     @Transactional
     public HrJobPosting createJobPosting(Long orgId, HrJobPosting posting) {
+        posting.setId(null);
         posting.setOrganizationId(orgId);
         return jobPostingRepository.save(posting);
     }
@@ -41,7 +42,9 @@ public class HrRecruitmentService {
 
     @Transactional
     public HrApplicant createApplicant(Long orgId, Long jobPostingId, HrApplicant applicant) {
+        applicant.setId(null);
         HrJobPosting posting = jobPostingRepository.findById(jobPostingId)
+            .filter(p -> orgId.equals(p.getOrganizationId()))
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Job posting not found"));
         applicant.setOrganizationId(orgId);
         applicant.setJobPosting(posting);
@@ -59,13 +62,17 @@ public class HrRecruitmentService {
         return applicantRepository.save(applicant);
     }
 
-    public Page<HrApplicant> getApplicants(Long jobPostingId, String status, Pageable pageable) {
+    public Page<HrApplicant> getApplicants(Long orgId, Long jobPostingId, String status, Pageable pageable) {
+        jobPostingRepository.findById(jobPostingId)
+            .filter(p -> orgId.equals(p.getOrganizationId()))
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Job posting not found"));
         if (status != null) return applicantRepository.findByJobPostingIdAndStatus(jobPostingId, status, pageable);
         return applicantRepository.findByJobPostingId(jobPostingId, pageable);
     }
 
     @Transactional
     public HrInterview scheduleInterview(Long orgId, Long applicantId, HrInterview interview) {
+        interview.setId(null);
         HrApplicant applicant = applicantRepository.findById(applicantId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Applicant not found"));
         if (!applicant.getOrganizationId().equals(orgId))
@@ -73,7 +80,7 @@ public class HrRecruitmentService {
         interview.setOrganizationId(orgId);
         interview.setApplicant(applicant);
         if (interview.getInterviewer() != null && interview.getInterviewer().getId() != null) {
-            employeeRepository.findById(interview.getInterviewer().getId())
+            employeeRepository.findByIdAndOrganizationId(interview.getInterviewer().getId(), orgId)
                 .ifPresent(interview::setInterviewer);
         }
         return interviewRepository.save(interview);
@@ -81,6 +88,7 @@ public class HrRecruitmentService {
 
     @Transactional
     public HrOffer createOffer(Long orgId, Long applicantId, HrOffer offer, Long createdBy) {
+        offer.setId(null);
         HrApplicant applicant = applicantRepository.findById(applicantId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Applicant not found"));
         if (!applicant.getOrganizationId().equals(orgId))
@@ -94,8 +102,9 @@ public class HrRecruitmentService {
     }
 
     @Transactional
-    public HrOffer respondToOffer(Long offerId, String response) {
+    public HrOffer respondToOffer(Long orgId, Long offerId, String response) {
         HrOffer offer = offerRepository.findById(offerId)
+            .filter(o -> orgId.equals(o.getOrganizationId()))
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Offer not found"));
         offer.setStatus(response);
         offer.setResponseDate(java.time.LocalDate.now());
@@ -106,7 +115,10 @@ public class HrRecruitmentService {
         return offerRepository.save(offer);
     }
 
-    public List<HrInterview> getInterviews(Long applicantId) {
+    public List<HrInterview> getInterviews(Long orgId, Long applicantId) {
+        applicantRepository.findById(applicantId)
+            .filter(a -> orgId.equals(a.getOrganizationId()))
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Applicant not found"));
         return interviewRepository.findByApplicantId(applicantId);
     }
 

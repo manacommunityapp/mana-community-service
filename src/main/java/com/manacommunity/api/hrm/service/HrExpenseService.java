@@ -161,8 +161,11 @@ public class HrExpenseService {
     public HrTravelRequest createTravelRequest(Long orgId, Long employeeId, HrTravelRequest request) {
         HrEmployee emp = employeeRepository.findById(employeeId)
             .orElseThrow(() -> new EntityNotFoundException("Employee not found"));
+        request.setId(null);
         request.setOrganizationId(orgId);
         request.setEmployee(emp);
+        request.setStatus("PENDING");
+        request.setApprovedBy(null);
         return travelRepository.save(request);
     }
 

@@ -115,7 +115,7 @@ public class HrEmployeeController {
             @PathVariable Long employeeId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(employeeService.listDocuments(employeeId));
     }
 
@@ -137,7 +137,7 @@ public class HrEmployeeController {
             @PathVariable Long employeeId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(employeeService.getEmploymentHistory(orgId, employeeId));
     }
 
@@ -160,7 +160,7 @@ public class HrEmployeeController {
             @PathVariable Long docId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         String url = employeeService.getSecureDocumentUrl(orgId, employeeId, docId);
         return ResponseEntity.status(HttpStatus.FOUND)
                 .header(HttpHeaders.LOCATION, url)

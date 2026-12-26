@@ -26,6 +26,7 @@ public class HrOperationsService {
 
     @Transactional
     public HrAsset createAsset(Long orgId, HrAsset asset) {
+        asset.setId(null);
         asset.setOrganizationId(orgId);
         return assetRepository.save(asset);
     }
@@ -33,9 +34,10 @@ public class HrOperationsService {
     @Transactional
     public HrAssetAssignment assignAsset(Long orgId, Long assetId, Long employeeId, Long assignedBy, String condition) {
         HrAsset asset = assetRepository.findById(assetId)
+            .filter(a -> orgId.equals(a.getOrganizationId()))
             .orElseThrow(() -> new EntityNotFoundException("Asset not found"));
         if (!"AVAILABLE".equals(asset.getStatus())) throw new IllegalStateException("Asset is not available for assignment");
-        HrEmployee emp = employeeRepository.findById(employeeId)
+        HrEmployee emp = employeeRepository.findByIdAndOrganizationId(employeeId, orgId)
             .orElseThrow(() -> new EntityNotFoundException("Employee not found"));
         asset.setStatus("ASSIGNED");
         assetRepository.save(asset);
@@ -48,6 +50,7 @@ public class HrOperationsService {
     @Transactional
     public HrAssetAssignment returnAsset(Long orgId, Long assignmentId, String conditionAtReturn) {
         HrAssetAssignment assignment = assignmentRepository.findById(assignmentId)
+            .filter(a -> orgId.equals(a.getOrganizationId()))
             .orElseThrow(() -> new EntityNotFoundException("Assignment not found"));
         assignment.setReturnDate(LocalDate.now());
         assignment.setConditionAtReturn(conditionAtReturn);
@@ -68,7 +71,7 @@ public class HrOperationsService {
 
     @Transactional
     public HrTask createTask(Long orgId, Long assignedToId, Long assignedById, HrTask task) {
-        HrEmployee assignedTo = employeeRepository.findById(assignedToId)
+        HrEmployee assignedTo = employeeRepository.findByIdAndOrganizationId(assignedToId, orgId)
             .orElseThrow(() -> new EntityNotFoundException("Employee not found"));
         task.setOrganizationId(orgId);
         task.setAssignedTo(assignedTo);
@@ -76,6 +79,25 @@ public class HrOperationsService {
             employeeRepository.findById(assignedById).ifPresent(task::setAssignedBy);
         }
         return taskRepository.save(task);
+    }
+
+    /** Whether this employee was given the task or gave it. The task must belong to the organisation. */
+    @Transactional(readOnly = true)
+    public boolean isTaskOf(Long orgId, Long taskId, Long employeeId) {
+        HrTask task = taskRepository.findById(taskId)
+            .filter(t -> orgId.equals(t.getOrganizationId()))
+            .orElseThrow(() -> new EntityNotFoundException("Task not found"));
+        return (task.getAssignedTo() != null && employeeId.equals(task.getAssignedTo().getId()))
+            || (task.getAssignedBy() != null && employeeId.equals(task.getAssignedBy().getId()));
+    }
+
+    /** The employee handling this ticket, or null when nobody is yet. The ticket must belong to the organisation. */
+    @Transactional(readOnly = true)
+    public Long ticketHandler(Long orgId, Long ticketId) {
+        HrHelpDeskTicket ticket = ticketRepository.findById(ticketId)
+            .filter(t -> orgId.equals(t.getOrganizationId()))
+            .orElseThrow(() -> new EntityNotFoundException("Ticket not found"));
+        return ticket.getAssignedTo() == null ? null : ticket.getAssignedTo().getId();
     }
 
     @Transactional
@@ -97,6 +119,7 @@ public class HrOperationsService {
 
     @Transactional
     public HrAnnouncement createAnnouncement(Long orgId, HrAnnouncement announcement, Long createdBy) {
+        announcement.setId(null);
         announcement.setOrganizationId(orgId);
         announcement.setCreatedBy(createdBy);
         if (announcement.getPublishedAt() == null) announcement.setPublishedAt(LocalDateTime.now());
@@ -109,7 +132,8 @@ public class HrOperationsService {
 
     @Transactional
     public HrHelpDeskTicket createTicket(Long orgId, Long employeeId, HrHelpDeskTicket ticket) {
-        HrEmployee emp = employeeRepository.findById(employeeId)
+        ticket.setId(null);
+        HrEmployee emp = employeeRepository.findByIdAndOrganizationId(employeeId, orgId)
             .orElseThrow(() -> new EntityNotFoundException("Employee not found"));
         ticket.setOrganizationId(orgId);
         ticket.setEmployee(emp);
@@ -123,8 +147,9 @@ public class HrOperationsService {
     @Transactional
     public HrHelpDeskTicket assignTicket(Long orgId, Long ticketId, Long assignedToEmployeeId) {
         HrHelpDeskTicket ticket = ticketRepository.findById(ticketId)
+            .filter(t -> orgId.equals(t.getOrganizationId()))
             .orElseThrow(() -> new EntityNotFoundException("Ticket not found"));
-        HrEmployee assignedTo = employeeRepository.findById(assignedToEmployeeId)
+        HrEmployee assignedTo = employeeRepository.findByIdAndOrganizationId(assignedToEmployeeId, orgId)
             .orElseThrow(() -> new EntityNotFoundException("Employee not found"));
         ticket.setAssignedTo(assignedTo);
         ticket.setStatus("IN_PROGRESS");
@@ -134,6 +159,7 @@ public class HrOperationsService {
     @Transactional
     public HrHelpDeskTicket resolveTicket(Long orgId, Long ticketId, String resolution) {
         HrHelpDeskTicket ticket = ticketRepository.findById(ticketId)
+            .filter(t -> orgId.equals(t.getOrganizationId()))
             .orElseThrow(() -> new EntityNotFoundException("Ticket not found"));
         ticket.setStatus("RESOLVED");
         ticket.setResolution(resolution);

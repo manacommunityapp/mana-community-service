@@ -3,6 +3,7 @@ package com.manacommunity.api.hrm.repository;
 import com.manacommunity.api.hrm.entity.HrEmployeeShift;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.time.LocalDate;
@@ -13,6 +14,7 @@ public interface HrEmployeeShiftRepository extends JpaRepository<HrEmployeeShift
 
     List<HrEmployeeShift> findByEmployeeIdAndShiftDateBetween(Long employeeId, LocalDate from, LocalDate to);
 
+    @EntityGraph(attributePaths = {"employee", "shift"})
     Page<HrEmployeeShift> findByOrganizationIdAndShiftDate(Long organizationId, LocalDate date, Pageable pageable);
 
     Optional<HrEmployeeShift> findByEmployeeIdAndShiftDate(Long employeeId, LocalDate shiftDate);
