@@ -288,3 +288,47 @@ jobs:
       - uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: high
+
+  container-security:
+    name: Build & Scan Container Image (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Build container image
+        run: docker build --tag "mana/mana-community-service:${GITHUB_SHA}" .
+
+      - name: Run Trivy container image scan
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          scan-type: image
+          image-ref: mana/mana-community-service:${{ github.sha }}
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "0"
+
+      - name: Generate Trivy image SARIF report
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          scan-type: image
+          image-ref: mana/mana-community-service:${{ github.sha }}
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-image-results.sarif
+          exit-code: "0"
+
+      - name: Upload Trivy image SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-image-sarif-report
+          if-no-files-found: ignore
+          retention-days: 14
+          path: trivy-image-results.sarif
