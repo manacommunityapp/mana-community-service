@@ -13,6 +13,9 @@ public class HrOkr {
     @Column(name = "organization_id", nullable = false) private Long organizationId;
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "employee_id")
     private HrEmployee employee;
+    /** Filled in for replies; key results are stored on their own. */
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties("okr")
+    @Transient private java.util.List<HrOkrKeyResult> keyResults;
     @Column(name = "objective", nullable = false, length = 500) private String objective;
     @Column(name = "quarter", length = 10) private String quarter;
     @Column(name = "year") private Integer year;

@@ -28,7 +28,7 @@ public class HrRecruitmentController {
     public ResponseEntity<HrJobPosting> createPosting(@PathVariable Long orgId, @RequestBody HrJobPosting posting,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         posting.setCreatedBy(user.getId());
         return ResponseEntity.ok(recruitmentService.createJobPosting(orgId, posting));
     }
@@ -49,7 +49,7 @@ public class HrRecruitmentController {
     public ResponseEntity<HrJobPosting> updatePostingStatus(@PathVariable Long orgId, @PathVariable Long postingId,
             @RequestParam String status, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(recruitmentService.updateJobPostingStatus(orgId, postingId, status));
     }
 
@@ -58,7 +58,7 @@ public class HrRecruitmentController {
     public ResponseEntity<HrApplicant> addApplicant(@PathVariable Long orgId, @PathVariable Long postingId,
             @RequestBody HrApplicant applicant, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(recruitmentService.createApplicant(orgId, postingId, applicant));
     }
 
@@ -69,8 +69,8 @@ public class HrRecruitmentController {
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(recruitmentService.getApplicants(postingId, status, PageRequest.of(page, size)));
+        employeeService.verifyManagerAccess(orgId, user.getId());
+        return ResponseEntity.ok(recruitmentService.getApplicants(orgId, postingId, status, PageRequest.of(page, size)));
     }
 
     @PatchMapping("/organizations/{orgId}/applicants/{applicantId}/status")
@@ -79,7 +79,7 @@ public class HrRecruitmentController {
             @RequestParam String status, @RequestParam(required = false) String notes,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(recruitmentService.updateApplicantStatus(orgId, applicantId, status, notes));
     }
 
@@ -88,7 +88,7 @@ public class HrRecruitmentController {
     public ResponseEntity<HrInterview> scheduleInterview(@PathVariable Long orgId, @PathVariable Long applicantId,
             @RequestBody HrInterview interview, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(recruitmentService.scheduleInterview(orgId, applicantId, interview));
     }
 
@@ -97,8 +97,8 @@ public class HrRecruitmentController {
     public ResponseEntity<List<HrInterview>> getInterviews(@PathVariable Long orgId, @PathVariable Long applicantId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(recruitmentService.getInterviews(applicantId));
+        employeeService.verifyManagerAccess(orgId, user.getId());
+        return ResponseEntity.ok(recruitmentService.getInterviews(orgId, applicantId));
     }
 
     @PostMapping("/organizations/{orgId}/applicants/{applicantId}/offers")
@@ -106,7 +106,7 @@ public class HrRecruitmentController {
     public ResponseEntity<HrOffer> createOffer(@PathVariable Long orgId, @PathVariable Long applicantId,
             @RequestBody HrOffer offer, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyHrAccess(orgId, user.getId());
         return ResponseEntity.ok(recruitmentService.createOffer(orgId, applicantId, offer, user.getId()));
     }
 
@@ -115,7 +115,7 @@ public class HrRecruitmentController {
     public ResponseEntity<HrOffer> respondToOffer(@PathVariable Long orgId, @PathVariable Long offerId,
             @RequestParam String response, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(recruitmentService.respondToOffer(offerId, response));
+        employeeService.verifyHrAccess(orgId, user.getId());
+        return ResponseEntity.ok(recruitmentService.respondToOffer(orgId, offerId, response));
     }
 }

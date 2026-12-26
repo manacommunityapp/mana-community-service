@@ -262,6 +262,36 @@ public class HrEmployeeService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public void verifyHrAdmin(Long orgId, Long manaUserId) {
+        HrEmployee employee = resolveAndVerifyMembership(orgId, manaUserId);
+        if (!employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_ADMIN)) {
+            throw new AccessDeniedException("Insufficient role: HR_ADMIN required");
+        }
+    }
+
+    /** Only the employee themself. */
+    @Transactional(readOnly = true)
+    public void verifySelf(Long orgId, Long manaUserId, Long employeeId) {
+        if (!resolveAndVerifyMembership(orgId, manaUserId).getId().equals(employeeId)) {
+            throw new AccessDeniedException("You can do this only for yourself");
+        }
+    }
+
+    /**
+     * The employee themself, or a manager of the organisation the employee works in.
+     * A record that belongs to nobody in particular (no employee) needs a manager.
+     */
+    @Transactional(readOnly = true)
+    public void verifySelfOrManager(Long orgId, Long manaUserId, Long employeeId) {
+        HrEmployee caller = resolveAndVerifyMembership(orgId, manaUserId);
+        if (caller.getId().equals(employeeId)) return;
+        verifyManagerAccess(orgId, manaUserId);
+        if (employeeId != null && employeeRepository.findByIdAndOrganizationId(employeeId, orgId).isEmpty()) {
+            throw new AccessDeniedException("That employee does not work in this organization");
+        }
+    }
+
     public EmployeeResponse toEmployeeResponse(HrEmployee employee) {
         return toResponse(employee);
     }

@@ -651,6 +651,10 @@ public class HrPayrollService {
 
     @Transactional
     public HrSalaryComponent saveComponent(Long orgId, HrSalaryComponent component) {
+        if (component.getId() != null && componentRepository.findById(component.getId())
+                .filter(existing -> orgId.equals(existing.getOrganizationId())).isEmpty()) {
+            throw new IllegalArgumentException("Salary component not found");
+        }
         component.setOrganizationId(orgId);
         return componentRepository.save(component);
     }

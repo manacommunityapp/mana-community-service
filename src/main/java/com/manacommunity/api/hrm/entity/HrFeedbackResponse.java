@@ -12,6 +12,8 @@ public class HrFeedbackResponse {
     private Long id;
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "feedback_request_id", nullable = false)
     private HrFeedbackRequest feedbackRequest;
+    /** Never shown: people are asked for feedback on the promise that it is anonymous. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY) @JoinColumn(name = "reviewer_employee_id", nullable = false)
     private HrEmployee reviewer;
     @Column(name = "overall_rating") private Integer overallRating;

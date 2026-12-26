@@ -40,6 +40,7 @@ public class HrShiftController {
             @Valid @RequestBody CreateShiftRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         HrOrganization org = organizationService.findByIdAndCommunityId(orgId, communityId);
         return ResponseEntity.ok(shiftService.createShift(org, request));
@@ -62,7 +63,7 @@ public class HrShiftController {
             @Valid @RequestBody AssignShiftRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(shiftService.assignShift(orgId, request));
     }
 

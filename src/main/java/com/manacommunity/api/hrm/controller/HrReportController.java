@@ -43,7 +43,7 @@ public class HrReportController {
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         var emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(reportService.saveReportConfig(
                 orgId,
@@ -61,7 +61,7 @@ public class HrReportController {
             @PathVariable Long configId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         reportService.deleteReportConfig(orgId, configId);
         return ResponseEntity.noContent().build();
     }
@@ -73,7 +73,7 @@ public class HrReportController {
             @RequestParam(defaultValue = "HEADCOUNT") String reportType,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         byte[] csv = reportService.generateCsvReport(orgId, reportType);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);

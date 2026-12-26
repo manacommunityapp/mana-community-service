@@ -1,6 +1,7 @@
 package com.manacommunity.api.hrm.controller;
 
 import com.manacommunity.api.hrm.entity.HrOnboardingTask;
+import com.manacommunity.api.hrm.service.HrEmployeeService;
 import com.manacommunity.api.hrm.service.HrOnboardingService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -19,6 +20,7 @@ import java.util.List;
 public class HrOnboardingController {
 
     private final HrOnboardingService onboardingService;
+    private final HrEmployeeService employeeService;
     private final LoggedInUserService loggedInUserService;
 
     @GetMapping("/employees/{employeeId}/tasks")
@@ -27,7 +29,8 @@ public class HrOnboardingController {
             @PathVariable Long orgId,
             @PathVariable Long employeeId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(onboardingService.getEmployeeTasks(employeeId));
     }
 
@@ -38,6 +41,7 @@ public class HrOnboardingController {
             @PathVariable Long taskId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifySelfOrManager(orgId, user.getId(), onboardingService.taskOwner(orgId, taskId));
         return ResponseEntity.ok(onboardingService.completeTask(taskId, user.getId()));
     }
 
@@ -46,7 +50,8 @@ public class HrOnboardingController {
     public ResponseEntity<List<HrOnboardingTask>> getPendingTasks(
             @PathVariable Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
+        AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(onboardingService.getPendingTasks(orgId));
     }
 }
