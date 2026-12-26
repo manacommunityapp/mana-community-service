@@ -71,40 +71,46 @@ public class EventNotificationController {
     public ResponseEntity<ScheduledNotificationResponse> update(
             @PathVariable Long eventId,
             @PathVariable Long notificationId,
-            @RequestBody ScheduleNotificationRequest req) {
-        return ResponseEntity.ok(notificationService.update(eventId, notificationId, req));
+            @RequestBody ScheduleNotificationRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(notificationService.update(eventId, notificationId, req,
+                loggedInUserService.resolve(principal)));
     }
 
     @PutMapping("/{notificationId}/pause")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','EVENT_ADMIN') or hasAuthority('Create Event')")
     public ResponseEntity<ScheduledNotificationResponse> pause(
             @PathVariable Long eventId,
-            @PathVariable Long notificationId) {
-        return ResponseEntity.ok(notificationService.pause(eventId, notificationId));
+            @PathVariable Long notificationId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(notificationService.pause(eventId, notificationId, loggedInUserService.resolve(principal)));
     }
 
     @PutMapping("/{notificationId}/resume")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','EVENT_ADMIN') or hasAuthority('Create Event')")
     public ResponseEntity<ScheduledNotificationResponse> resume(
             @PathVariable Long eventId,
-            @PathVariable Long notificationId) {
-        return ResponseEntity.ok(notificationService.resume(eventId, notificationId));
+            @PathVariable Long notificationId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(notificationService.resume(eventId, notificationId, loggedInUserService.resolve(principal)));
     }
 
     @PostMapping("/{notificationId}/resend")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','EVENT_ADMIN') or hasAuthority('Create Event')")
     public ResponseEntity<ScheduledNotificationResponse> resend(
             @PathVariable Long eventId,
-            @PathVariable Long notificationId) {
-        return ResponseEntity.ok(notificationService.resend(eventId, notificationId));
+            @PathVariable Long notificationId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(notificationService.resend(eventId, notificationId, loggedInUserService.resolve(principal)));
     }
 
     @DeleteMapping("/{notificationId}")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','EVENT_ADMIN') or hasAuthority('Create Event')")
     public ResponseEntity<Void> cancel(
             @PathVariable Long eventId,
-            @PathVariable Long notificationId) {
-        notificationService.cancel(eventId, notificationId);
+            @PathVariable Long notificationId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        notificationService.cancel(eventId, notificationId, loggedInUserService.resolve(principal));
         return ResponseEntity.noContent().build();
     }
 
@@ -117,19 +123,25 @@ public class EventNotificationController {
 
     @PutMapping("/pause-all")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','EVENT_ADMIN') or hasAuthority('Create Event')")
-    public ResponseEntity<java.util.Map<String, Integer>> pauseAll(@PathVariable Long eventId) {
-        return ResponseEntity.ok(java.util.Map.of("updated", notificationService.pauseAll(eventId)));
+    public ResponseEntity<java.util.Map<String, Integer>> pauseAll(
+            @PathVariable Long eventId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(java.util.Map.of("updated", notificationService.pauseAll(eventId, loggedInUserService.resolve(principal))));
     }
 
     @PutMapping("/resume-all")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','EVENT_ADMIN') or hasAuthority('Create Event')")
-    public ResponseEntity<java.util.Map<String, Integer>> resumeAll(@PathVariable Long eventId) {
-        return ResponseEntity.ok(java.util.Map.of("updated", notificationService.resumeAll(eventId)));
+    public ResponseEntity<java.util.Map<String, Integer>> resumeAll(
+            @PathVariable Long eventId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(java.util.Map.of("updated", notificationService.resumeAll(eventId, loggedInUserService.resolve(principal))));
     }
 
     @DeleteMapping("/cancel-all")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN','EVENT_ADMIN') or hasAuthority('Create Event')")
-    public ResponseEntity<java.util.Map<String, Integer>> cancelAll(@PathVariable Long eventId) {
-        return ResponseEntity.ok(java.util.Map.of("updated", notificationService.cancelAll(eventId)));
+    public ResponseEntity<java.util.Map<String, Integer>> cancelAll(
+            @PathVariable Long eventId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(java.util.Map.of("updated", notificationService.cancelAll(eventId, loggedInUserService.resolve(principal))));
     }
 }

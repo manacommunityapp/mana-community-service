@@ -19,8 +19,8 @@ public class DomainEvent {
     private Long actorId;
     
     // Target routing
-    @Builder.Default
-    private String targetType = "DIRECT_USER"; // DIRECT_USER, COMMUNITY, TOWER, ROLE, FLAT
+    /** DIRECT_USER, COMMUNITY, TOWER or ROLE. Left empty, the event type's own rule decides. */
+    private String targetType;
     private String targetId;
     private Long directRecipientUserId;
     
