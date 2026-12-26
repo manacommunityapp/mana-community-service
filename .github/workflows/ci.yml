@@ -14,6 +14,16 @@ on:
     paths-ignore:
       - "services/**"
   workflow_dispatch:
+    inputs:
+      karate_base_url:
+        description: "Optional live API base URL (e.g. https://staging/api) to run Karate @smoke suite"
+        required: false
+        type: string
+      karate_tag:
+        description: "Karate runner method (smoke, all, eventListFlow, sportsEventsFlow, etc.)"
+        required: false
+        default: "smoke"
+        type: string
 
 concurrency:
   group: ci-service-${{ github.ref }}
@@ -41,6 +51,36 @@ jobs:
           mvn clean test --batch-mode --no-transfer-progress
           -Dtest='**/*Test,**/*Tests,!KarateRunner'
           -Dsurefire.failIfNoSpecifiedTests=false
+
+      - name: Summarize JaCoCo Coverage
+        if: always()
+        run: |
+          if [ -f target/site/jacoco/jacoco.csv ]; then
+            python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import csv
+          line_m = line_c = br_m = br_c = 0
+          with open("target/site/jacoco/jacoco.csv", encoding="utf-8") as f:
+              for row in csv.DictReader(f):
+                  line_m += int(row["LINE_MISSED"])
+                  line_c += int(row["LINE_COVERED"])
+                  br_m += int(row["BRANCH_MISSED"])
+                  br_c += int(row["BRANCH_COVERED"])
+          line_pct = (100.0 * line_c / (line_c + line_m)) if (line_c + line_m) else 0.0
+          br_pct = (100.0 * br_c / (br_c + br_m)) if (br_c + br_m) else 0.0
+          print("### Backend JaCoCo Coverage (Unit & Slice)")
+          print(f"- **Line coverage:** {line_pct:.1f}% ({line_c:,} / {line_c + line_m:,})")
+          print(f"- **Branch coverage:** {br_pct:.1f}% ({br_c:,} / {br_c + br_m:,})")
+          PY
+          fi
+
+      - name: Upload JaCoCo Coverage Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-coverage-report
+          if-no-files-found: ignore
+          retention-days: 14
+          path: target/site/jacoco/
 
   integration-test:
     name: Run Testcontainers Integration Suite
@@ -105,3 +145,146 @@ jobs:
 
       - name: Start It Against PostgreSQL
         run: bash scripts/boot-check/run.sh
+
+  karate-smoke:
+    name: Verify Karate Runner & Live API Smoke
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      KARATE_BASE_URL: ${{ inputs.karate_base_url || vars.KARATE_BASE_URL }}
+      KARATE_METHOD: ${{ inputs.karate_tag || 'smoke' }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+
+      - name: Verify KarateRunner & feature inventory
+        run: |
+          set -euo pipefail
+          test -f src/test/java/karate/KarateRunner.java
+          test -f src/test/resources/karate-config.js
+          feature_count=$(find src/test/resources/karate/features -name '*.feature' | wc -l)
+          smoke_count=$(grep -rl '@smoke' src/test/resources/karate/features | wc -l)
+          echo "Found ${feature_count} Karate feature files (${smoke_count} tagged @smoke)."
+          test "$feature_count" -gt 0
+          test "$smoke_count" -gt 0
+          if ! echo "$KARATE_METHOD" | grep -Eq '^[A-Za-z][A-Za-z0-9]*$'; then
+            echo "Invalid karate_tag '${KARATE_METHOD}'; expected a KarateRunner method name." >&2
+            exit 1
+          fi
+          mvn test-compile --batch-mode --no-transfer-progress
+
+      - name: Check Karate live environment configuration
+        id: karate_cfg
+        env:
+          KARATE_DB_URL: ${{ vars.KARATE_DB_URL }}
+          KARATE_ADMIN_IDENTIFIER: ${{ secrets.KARATE_ADMIN_IDENTIFIER }}
+          KARATE_ADMIN_PASSWORD: ${{ secrets.KARATE_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ready=false
+          if [ -n "${KARATE_BASE_URL:-}" ] && [ -n "${KARATE_DB_URL:-}" ] && [ -n "${KARATE_ADMIN_IDENTIFIER:-}" ] && [ -n "${KARATE_ADMIN_PASSWORD:-}" ]; then
+            ready=true
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [ "$ready" != "true" ]; then
+            echo "::warning title=Karate live smoke skipped::Set KARATE_BASE_URL/KARATE_DB_URL vars and KARATE_ADMIN_IDENTIFIER/KARATE_ADMIN_PASSWORD secrets to execute KarateRunner#${KARATE_METHOD} in CI."
+            {
+              echo "### Karate API Suite"
+              echo "Karate feature inventory and \`KarateRunner\` compilation passed, but live execution (\`KarateRunner#${KARATE_METHOD}\`) was **SKIPPED**."
+              echo "Configure \`KARATE_BASE_URL\`, \`KARATE_DB_URL\`, \`KARATE_ADMIN_IDENTIFIER\`, and \`KARATE_ADMIN_PASSWORD\` to enable live runs."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Run Karate Suite Against Live Test Backend
+        if: steps.karate_cfg.outputs.ready == 'true'
+        env:
+          KARATE_DB_URL: ${{ vars.KARATE_DB_URL }}
+          KARATE_DB_USER: ${{ vars.KARATE_DB_USER || 'postgres' }}
+          KARATE_DB_PASSWORD: ${{ secrets.KARATE_DB_PASSWORD }}
+          KARATE_COMMUNITY_ID: ${{ vars.KARATE_COMMUNITY_ID || '1' }}
+          KARATE_INVITE_CODE: ${{ vars.KARATE_INVITE_CODE || 'TESTINVITE' }}
+          KARATE_ADMIN_IDENTIFIER: ${{ secrets.KARATE_ADMIN_IDENTIFIER }}
+          KARATE_ADMIN_PASSWORD: ${{ secrets.KARATE_ADMIN_PASSWORD }}
+        run: >-
+          mvn test --batch-mode --no-transfer-progress
+          -Dtest="KarateRunner#${KARATE_METHOD}"
+          -Dkarate.env=ci
+          -Dkarate.baseUrl="${KARATE_BASE_URL}"
+          -Ddb.url="${KARATE_DB_URL}"
+          -Ddb.user="${KARATE_DB_USER}"
+          -Ddb.password="${KARATE_DB_PASSWORD}"
+          -Dcommunity.id="${KARATE_COMMUNITY_ID}"
+          -Dinvite.code="${KARATE_INVITE_CODE}"
+          -Dadmin.identifier="${KARATE_ADMIN_IDENTIFIER}"
+          -Dadmin.password="${KARATE_ADMIN_PASSWORD}"
+
+      - name: Upload Karate Report
+        if: always() && steps.karate_cfg.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: karate-report
+          if-no-files-found: ignore
+          retention-days: 14
+          path: target/karate-reports/
+
+  security-scan:
+    name: Security Scan (Trivy Filesystem)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Run Trivy vulnerability, secret & misconfig scan
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: "0"
+
+      - name: Generate Trivy SARIF report
+        uses: aquasecurity/trivy-action@0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: "0"
+
+      - name: Upload Trivy SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-sarif-report
+          if-no-files-found: ignore
+          retention-days: 14
+          path: trivy-results.sarif
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    name: Review Dependency Changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high

@@ -66,6 +66,7 @@
         <log4j2.version>2.25.5</log4j2.version>
         <reactor-bom.version>2025.0.9</reactor-bom.version>
         <hibernate-validator.version>8.0.6.Final</hibernate-validator.version>
+        <argLine></argLine>
     </properties>
 
     <!-- ── Centralised Dependency Management & BOMs ── -->
@@ -489,7 +490,7 @@
                     <excludedGroups>integration</excludedGroups>
                     <!-- The server runs on India time (ManaCommunityServiceApplication). H2 keeps the clock it first sees,
                          so on a UTC machine the tests that ran before Spring started left times 5.5 hours out. -->
-                    <argLine>-Duser.timezone=Asia/Kolkata</argLine>
+                    <argLine>@{argLine} -Duser.timezone=Asia/Kolkata</argLine>
                     <!-- Karate requires a live server; file-level exclude blocks accidental discovery.
                          Run Karate: ./mvnw test -Dtest=KarateRunner (bypasses the exclude below) -->
                     <excludes>
@@ -517,6 +518,27 @@
                         <goals>
                             <goal>integration-test</goal>
                             <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- JaCoCo code coverage reporting (baseline visibility; thresholds to be enforced after baseline review). -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.12</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>report</goal>
                         </goals>
                     </execution>
                 </executions>
