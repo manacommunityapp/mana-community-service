@@ -487,7 +487,7 @@ public class HrPayrollService {
     }
 
     /**
-     * Whether someone other than {@code employeeId} holds an active HR admin or HR manager role here.
+     * Whether someone other than {@code employeeId} who still works here is an HR admin or HR manager.
      * Unknown (no role repository) counts as yes, so the rule is strict by default.
      */
     private boolean otherHrApproverExists(Long orgId, Long employeeId) {
@@ -497,7 +497,7 @@ public class HrPayrollService {
                         || r.getRole() == com.manacommunity.api.hrm.enums.HrmRole.HR_MANAGER)
                 .map(HrEmployeeRole::getEmployee)
                 .filter(Objects::nonNull)
-                .anyMatch(e -> !Objects.equals(e.getId(), employeeId));
+                .anyMatch(e -> e.getEmploymentStatus().isWorking() && !Objects.equals(e.getId(), employeeId));
     }
 
     /** The society whose books this organisation's payroll belongs in, or null if it isn't the society's own staff. */

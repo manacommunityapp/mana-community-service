@@ -73,6 +73,15 @@ class HrNotificationsTest {
     }
 
     @Test
+    @DisplayName("Requests are not sent to a manager or HR admin who has left")
+    void approversWhoLeft() {
+        manager.setEmploymentStatus(EmploymentStatus.RESIGNED);
+        assertThat(notifier.approversFor(staff, false, null)).containsExactly(hrAdmin);
+        hrAdmin.setEmploymentStatus(EmploymentStatus.TERMINATED);
+        assertThat(notifier.approversFor(staff, false, null)).isEmpty();
+    }
+
+    @Test
     @DisplayName("Employees without a linked Mana account get nothing; the same person is told once")
     void notifyGuards() {
         HrEmployee unlinked = employee(9L, 0L, "Nolink");

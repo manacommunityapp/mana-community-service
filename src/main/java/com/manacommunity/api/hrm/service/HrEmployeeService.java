@@ -240,10 +240,7 @@ public class HrEmployeeService {
     @Transactional(readOnly = true)
     public void verifyManagerAccess(Long orgId, Long manaUserId) {
         HrEmployee employee = resolveAndVerifyMembership(orgId, manaUserId);
-        boolean hasRole = employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_ADMIN)
-                || employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_MANAGER)
-                || employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.MANAGER);
-        if (!hasRole) {
+        if (!holdsAny(employee, orgId, HrmRole.HR_ADMIN, HrmRole.HR_MANAGER, HrmRole.MANAGER)) {
             throw new AccessDeniedException("Insufficient role: HR_ADMIN, HR_MANAGER or MANAGER required");
         }
     }
@@ -251,8 +248,7 @@ public class HrEmployeeService {
     @Transactional(readOnly = true)
     public boolean hasHrRole(Long orgId, Long manaUserId) {
         HrEmployee employee = resolveAndVerifyMembership(orgId, manaUserId);
-        return employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_ADMIN)
-                || employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_MANAGER);
+        return holdsAny(employee, orgId, HrmRole.HR_ADMIN, HrmRole.HR_MANAGER);
     }
 
     @Transactional(readOnly = true)
@@ -265,9 +261,15 @@ public class HrEmployeeService {
     @Transactional(readOnly = true)
     public void verifyHrAdmin(Long orgId, Long manaUserId) {
         HrEmployee employee = resolveAndVerifyMembership(orgId, manaUserId);
-        if (!employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), HrmRole.HR_ADMIN)) {
+        if (!holdsAny(employee, orgId, HrmRole.HR_ADMIN)) {
             throw new AccessDeniedException("Insufficient role: HR_ADMIN required");
         }
+    }
+
+    /** Whether the employee holds one of these roles and still works here. */
+    private boolean holdsAny(HrEmployee employee, Long orgId, HrmRole... roles) {
+        return employee.getEmploymentStatus().isWorking() && java.util.Arrays.stream(roles).anyMatch(role ->
+                employeeRoleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employee.getId(), role));
     }
 
     /** Only the employee themself. */

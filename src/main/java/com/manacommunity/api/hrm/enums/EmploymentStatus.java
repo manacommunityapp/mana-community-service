@@ -6,5 +6,10 @@ public enum EmploymentStatus {
     SUSPENDED,
     TERMINATED,
     RESIGNED,
-    RETIRED
+    RETIRED;
+
+    /** Still working here. HR roles count only while this is true; people serving notice keep theirs until they leave. */
+    public boolean isWorking() {
+        return this == ACTIVE || this == ON_NOTICE;
+    }
 }

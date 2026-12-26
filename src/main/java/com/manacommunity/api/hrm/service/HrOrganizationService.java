@@ -64,9 +64,11 @@ public class HrOrganizationService {
                 .toList();
     }
 
-    /** The highest HR role this person holds in each organisation they work for. */
+    /** The highest HR role this person holds in each organisation they still work for. */
     private Map<Long, HrmRole> rolesByOrganization(Long manaUserId) {
-        List<HrEmployee> records = employeeRepository.findByManaUserId(manaUserId);
+        List<HrEmployee> records = employeeRepository.findByManaUserId(manaUserId).stream()
+                .filter(employee -> employee.getEmploymentStatus().isWorking())
+                .toList();
         Map<Long, HrmRole> roles = new HashMap<>();
         records.forEach(employee -> roles.put(employee.getOrganization().getId(), HrmRole.EMPLOYEE));
         if (!records.isEmpty()) {

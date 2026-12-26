@@ -110,7 +110,7 @@ public class HrNotifier {
     }
 
     /**
-     * Who decides on this employee's requests: their reporting manager when they have one, otherwise the
+     * Who decides on this employee's requests: their reporting manager when they have one who still works here, otherwise the
      * organisation's HR admins and HR managers. Never the employee themself, nor anyone in {@code exclude}.
      */
     public List<HrEmployee> approversFor(HrEmployee employee, boolean hrOnly, Collection<Long> excludeUserIds) {
@@ -122,7 +122,7 @@ public class HrNotifier {
         exclude.add(employee.getManaUserId());
         if (!hrOnly && employee.getReportingManagerId() != null) {
             List<HrEmployee> manager = employeeRepository.findByIdAndOrganizationId(employee.getReportingManagerId(), orgId)
-                    .filter(m -> m.getManaUserId() != null && !exclude.contains(m.getManaUserId()))
+                    .filter(m -> m.getEmploymentStatus().isWorking() && m.getManaUserId() != null && !exclude.contains(m.getManaUserId()))
                     .map(List::of).orElse(List.of());
             if (!manager.isEmpty()) {
                 return manager;
@@ -131,14 +131,14 @@ public class HrNotifier {
         return hrStaff(orgId, exclude);
     }
 
-    /** Active HR admins and HR managers of the organisation, minus the excluded Mana users. */
+    /** HR admins and HR managers who still work in the organisation, minus the excluded Mana users. */
     public List<HrEmployee> hrStaff(Long orgId, Collection<Long> excludeUserIds) {
         Set<Long> exclude = new LinkedHashSet<>(excludeUserIds == null ? List.of() : excludeUserIds);
         return roleRepository.findByOrganizationIdAndIsActiveTrue(orgId).stream()
                 .filter(r -> r.getRole() == HrmRole.HR_ADMIN || r.getRole() == HrmRole.HR_MANAGER)
                 .map(HrEmployeeRole::getEmployee)
                 .filter(Objects::nonNull)
-                .filter(e -> e.getManaUserId() != null && !exclude.contains(e.getManaUserId()))
+                .filter(e -> e.getEmploymentStatus().isWorking() && e.getManaUserId() != null && !exclude.contains(e.getManaUserId()))
                 .distinct()
                 .toList();
     }

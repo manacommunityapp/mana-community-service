@@ -385,4 +385,58 @@ class HrManagerChecksTest {
         service.revokeRole(ORG, 1L);
         assertFalse(only.getIsActive());
     }
+
+    // People who have left
+
+    @TestFactory
+    List<DynamicTest> hrRolesCountOnlyWhileThePersonWorksHere() {
+        List<DynamicTest> tests = new ArrayList<>();
+        for (EmploymentStatus status : EmploymentStatus.values()) {
+            boolean works = status == EmploymentStatus.ACTIVE || status == EmploymentStatus.ON_NOTICE;
+            for (Person person : MANAGERS) {
+                tests.add(DynamicTest.dynamicTest(person + " who is " + status, () -> {
+                    employees.findByIdAndOrganizationId(person.employeeId, ORG).orElseThrow().setEmploymentStatus(status);
+                    Executable manage = () -> employeeService.verifyManagerAccess(ORG, person.userId());
+                    Executable colleague = () -> employeeService.verifySelfOrManager(ORG, person.userId(), COLLEAGUE);
+                    Executable hr = () -> employeeService.verifyHrAccess(ORG, person.userId());
+                    Executable admin = () -> employeeService.verifyHrAdmin(ORG, person.userId());
+                    allowed(works, manage);
+                    allowed(works, colleague);
+                    allowed(works && HR.contains(person), hr);
+                    allowed(works && person == Person.HR_ADMIN, admin);
+                    assertEquals(works && HR.contains(person), employeeService.hasHrRole(ORG, person.userId()));
+                    // Their own records, such as payslips, stay open to them.
+                    assertDoesNotThrow(() -> employeeService.verifySelfOrManager(ORG, person.userId(), person.employeeId));
+                }));
+            }
+        }
+        return tests;
+    }
+
+    private static void allowed(boolean expected, Executable check) {
+        if (expected) assertDoesNotThrow(check);
+        else assertThrows(AccessDeniedException.class, check);
+    }
+
+    @Test
+    void aReviewerWhoHasLeftCannotReview() {
+        HrPerformanceService service = mock(HrPerformanceService.class);
+        when(service.isReviewerOf(ORG, 1L, 11L)).thenReturn(true);
+        when(service.isReviewerOf(ORG, 1L, 15L)).thenReturn(true);
+        var performance = new HrPerformanceController(service, employeeService, loggedIn);
+        assertDoesNotThrow(() -> performance.submitManagerReview(1L, ORG, 4, null, principals.get(Person.EMPLOYEE)));
+        for (Person person : List.of(Person.EMPLOYEE, Person.HR_ADMIN)) {
+            employees.findByIdAndOrganizationId(person.employeeId, ORG).orElseThrow().setEmploymentStatus(EmploymentStatus.RESIGNED);
+            assertThrows(AccessDeniedException.class, () -> performance.submitManagerReview(1L, ORG, 4, null, principals.get(person)));
+        }
+    }
+
+    @Test
+    void someoneWhoHasLeftIsNotGivenARole() {
+        HrRbacService service = realRbac();
+        HrEmployee colleague = employees.findByIdAndOrganizationId(COLLEAGUE, ORG).orElseThrow();
+        assertEquals(HrmRole.MANAGER, service.grantRole(ORG, COLLEAGUE, HrmRole.MANAGER, 15L).getRole());
+        colleague.setEmploymentStatus(EmploymentStatus.TERMINATED);
+        assertThrows(IllegalStateException.class, () -> service.grantRole(ORG, COLLEAGUE, HrmRole.MANAGER, 15L));
+    }
 }

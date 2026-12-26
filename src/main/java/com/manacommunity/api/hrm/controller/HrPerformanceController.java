@@ -105,7 +105,8 @@ public class HrPerformanceController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         HrEmployee reviewer = employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        if (!performanceService.isReviewerOf(orgId, formId, reviewer.getId())) {
+        boolean chosen = performanceService.isReviewerOf(orgId, formId, reviewer.getId());
+        if (!chosen || !reviewer.getEmploymentStatus().isWorking()) {
             employeeService.verifyManagerAccess(orgId, user.getId());
         }
         return ResponseEntity.ok(performanceService.submitManagerAppraisal(formId, rating, comments, reviewer.getId()));

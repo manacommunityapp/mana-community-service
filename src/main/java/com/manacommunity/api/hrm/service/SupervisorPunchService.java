@@ -127,6 +127,7 @@ public class SupervisorPunchService {
     /** Active employees the caller may punch for, by id. Never the caller themselves. */
     private Map<Long, HrEmployee> crew(AppUser user, Long orgId) {
         HrEmployee me = employees.findByOrganizationIdAndManaUserId(orgId, user.getId())
+                .filter(e -> e.getEmploymentStatus().isWorking())
                 .orElseThrow(() -> new AccessDeniedException("You are not part of this organisation."));
         Set<HrmRole> mine = EnumSet.noneOf(HrmRole.class);
         for (HrEmployeeRole r : roles.findByOrganizationIdAndEmployeeIdAndIsActiveTrue(orgId, me.getId())) {
