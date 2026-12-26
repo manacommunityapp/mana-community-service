@@ -39,6 +39,7 @@ public class PrescriptionFollowupController {
         return ResponseEntity.ok(followupService.markComplete(id));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping({"", "/pending"})
     public ResponseEntity<List<PrescriptionFollowup>> pending(
             @RequestParam(required = false) Long communityId,

@@ -124,6 +124,13 @@ class HealthRecordAccessTest extends BaseWebMvcTest {
                 new UserPrincipal(id, "u@test", "x", authorities, new AppUser(), community), null, authorities);
     }
 
+    /** Somebody in an ordinary staff role that an administrator gave one healthcare permission. */
+    private static Authentication holding(String permission, long community) {
+        var authorities = List.of(new SimpleGrantedAuthority("ROLE_CLINIC_DESK"), new SimpleGrantedAuthority(permission));
+        return new UsernamePasswordAuthenticationToken(
+                new UserPrincipal(7L, "desk@test", "x", authorities, new AppUser(), community), null, authorities);
+    }
+
     private ResultActions call(String method, String path, String body, Authentication who) throws Exception {
         // This test runs without the security filters, so nothing else would put the caller in place.
         SecurityContextHolder.getContext().setAuthentication(who);
@@ -154,6 +161,39 @@ class HealthRecordAccessTest extends BaseWebMvcTest {
         String body = "{\"reason\":\"x\",\"appointmentId\":1,\"doctorId\":1,\"patientUserId\":99}";
         call(method, path, body, as(PATIENT, "RESIDENT", HERE)).andExpect(status().isForbidden());
         call(method, path, body, as(7L, "FACILITY_MANAGER", HERE)).andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"referrals", "referrals/pending", "referrals/patient/99", "followups", "followups/pending",
+            "followups/patient/99", "no-shows", "no-shows/patient/99/count", "credentials", "credentials/provider/5",
+            "credentials/expiring", "diagnostics", "diagnostics/breaches", "diagnostics/patient/99", "utilization",
+            "utilization/summary", "caregiver-consents?patientId=99", "caregiver-consents/patient/99"})
+    void aRoleGivenAHealthcarePermissionSeesTheRecords(String path) throws Exception {
+        call("GET", "/api/healthcare/" + path, "", holding("View Healthcare Admin", HERE)).andExpect(status().isOk());
+        call("GET", "/api/healthcare/" + path, "", holding("Manage Healthcare", HERE)).andExpect(status().isOk());
+        call("GET", "/api/healthcare/" + path, "", holding("View Visitors", HERE)).andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PUT,no-shows/1/waive,403", "PUT,no-shows/1/confirm,403", "PUT,credentials/1/verify,403",
+            "PUT,followups/1/complete,404", "PUT,caregiver-consents/1/revoke,404"})
+    void onlyTheManagePermissionChangesRecordsAndOnlyInItsOwnSociety(String method, String path, int refused) throws Exception {
+        String address = "/api/healthcare/" + path;
+        call(method, address, "{}", holding("View Healthcare Admin", HERE)).andExpect(status().is(refused));
+        call(method, address, "{}", holding("Manage Healthcare", ELSEWHERE)).andExpect(status().isNotFound());
+        verify(noShows, never()).save(any());
+        verify(credentials, never()).save(any());
+        verify(followups, never()).save(any());
+        verify(consents, never()).save(any());
+
+        call(method, address, "{}", holding("Manage Healthcare", HERE)).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"referrals", "followups", "no-shows", "credentials", "diagnostics", "utilization"})
+    void lookingIsNotEnoughToAddRecords(String path) throws Exception {
+        String body = "{\"appointmentId\":1,\"doctorId\":1,\"patientUserId\":99}";
+        call("POST", "/api/healthcare/" + path, body, holding("View Healthcare Admin", HERE)).andExpect(status().isForbidden());
     }
 
     @ParameterizedTest

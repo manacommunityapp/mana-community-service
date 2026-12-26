@@ -1,6 +1,7 @@
 package com.manacommunity.api.hrm.dto;
 
 import com.manacommunity.api.hrm.enums.HrOrganizationType;
+import com.manacommunity.api.hrm.enums.HrmRole;
 import lombok.Builder;
 import lombok.Data;
 
@@ -21,4 +22,6 @@ public class OrganizationResponse {
     private Boolean isActive;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    /** The caller's highest HR role in this organisation; empty when they do not work there. Only set in the list. */
+    private HrmRole myRole;
 }
