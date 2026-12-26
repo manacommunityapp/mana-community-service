@@ -158,6 +158,32 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     List<Object[]> countByRoleGrouped();
     boolean existsByCommunityIdAndBlockIgnoreCaseAndFlatNoIgnoreCase(Long communityId, String block, String flatNo);
 
+    /** Active members of a society: those currently in it, and those with a flat there who have switched to another. */
+    @Query("""
+            SELECT u.id FROM AppUser u
+            WHERE u.isActive = true
+              AND (u.community.id = :communityId
+                   OR EXISTS (SELECT 1 FROM FlatMembership fm
+                              WHERE fm.user.id = u.id AND fm.flat.community.id = :communityId
+                                AND UPPER(fm.appAccessStatus) <> 'REVOKED'))
+            ORDER BY u.id
+            """)
+    List<Long> findActiveMemberIds(@Param("communityId") Long communityId);
+
+    /** {@link #findActiveMemberIds} narrowed to one tower, by the member's profile or by their flat. */
+    @Query("""
+            SELECT u.id FROM AppUser u
+            WHERE u.isActive = true
+              AND ((u.community.id = :communityId
+                    AND (UPPER(TRIM(u.tower)) = UPPER(:tower) OR UPPER(TRIM(u.block)) = UPPER(:tower)))
+                   OR EXISTS (SELECT 1 FROM FlatMembership fm
+                              WHERE fm.user.id = u.id AND fm.flat.community.id = :communityId
+                                AND UPPER(TRIM(fm.flat.towerBlock)) = UPPER(:tower)
+                                AND UPPER(fm.appAccessStatus) <> 'REVOKED'))
+            ORDER BY u.id
+            """)
+    List<Long> findActiveMemberIdsInTower(@Param("communityId") Long communityId, @Param("tower") String tower);
+
     /**
      * Active staff to alert in an emergency. Looks at both the role table and the role text, because changing a
      * member's role from the admin member list writes only the text, and a guard must not be missed for that.
