@@ -59,11 +59,13 @@ public class DiagnosticsSlaController {
         return ResponseEntity.ok(slaService.updateStatus(id, status, notesOrUrl));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping
     public ResponseEntity<List<DiagnosticsSla>> list(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(slaService.getByCommunity(principal.getCommunityId()));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping({"/breaches", "/breached"})
     public ResponseEntity<List<DiagnosticsSla>> breaches(
             @RequestParam(required = false) Long communityId,

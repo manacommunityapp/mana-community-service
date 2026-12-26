@@ -540,6 +540,7 @@ public final class ModuleConstants {
         CommercePermissions.ALL.forEach(p        -> map.put(p, MODULE_COMMERCE));
         FoodPermissions.ALL.forEach(p            -> map.put(p, MODULE_FOOD_OS));
         VendorPermissions.ALL.forEach(p          -> map.put(p, MODULE_VENDOR_MANAGEMENT));
+        HealthPermissions.ALL.forEach(p          -> map.put(p, MODULE_HEALTH));
         PERMISSION_TO_MODULE = Collections.unmodifiableMap(map);
 
         Map<String, List<String>> menuMap = new HashMap<>();

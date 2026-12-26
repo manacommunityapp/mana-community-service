@@ -52,7 +52,7 @@ public class HrOrganizationController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        return ResponseEntity.ok(organizationService.listOrganizations(communityId));
+        return ResponseEntity.ok(organizationService.listOrganizations(communityId, user.getId()));
     }
 
     @PutMapping("/{id}")

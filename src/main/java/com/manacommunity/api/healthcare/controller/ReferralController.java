@@ -57,11 +57,13 @@ public class ReferralController {
         return ResponseEntity.ok(referralService.updateOutcome(id, outcomeNotes, feedback, status));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping
     public ResponseEntity<List<Referral>> list(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(referralService.getByCommunity(principal.getCommunityId()));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping("/pending")
     public ResponseEntity<List<Referral>> pending(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(referralService.getPendingReferrals(principal.getCommunityId()));
