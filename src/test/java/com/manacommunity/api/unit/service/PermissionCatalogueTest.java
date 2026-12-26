@@ -1,8 +1,10 @@
 package com.manacommunity.api.unit.service;
 
+import com.manacommunity.api.constants.ModuleConstants;
 import com.manacommunity.api.constants.PermissionCatalogue;
 import com.manacommunity.api.constants.PermissionCatalogue.Action;
 import com.manacommunity.api.constants.PermissionConstants;
+import com.manacommunity.api.constants.permissions.HealthPermissions;
 import com.manacommunity.api.security.AccessRules;
 import org.junit.jupiter.api.Test;
 
@@ -68,5 +70,12 @@ class PermissionCatalogueTest {
                 new PermissionCatalogue.Permission("Approve Bookings", "Bookings", Action.APPROVE),
                 new PermissionCatalogue.Permission("Manage Finance", "Finance", Action.EDIT),
                 new PermissionCatalogue.Permission("Bulk Upload", "Bulk Upload", Action.CREATE));
+    }
+
+    @Test
+    void healthcarePermissionsAreOfferedButNoBuiltInRoleStartsWithThem() {
+        assertThat(HealthPermissions.ALL).allMatch(PermissionCatalogue::contains)
+                .allMatch(key -> ModuleConstants.MODULE_HEALTH.equals(ModuleConstants.getModuleForPermission(key)))
+                .noneMatch(PermissionConstants.ALL_PERMISSIONS::contains);
     }
 }

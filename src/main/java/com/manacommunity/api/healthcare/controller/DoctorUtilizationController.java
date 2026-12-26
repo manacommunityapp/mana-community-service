@@ -38,6 +38,7 @@ public class DoctorUtilizationController {
         ));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping
     public ResponseEntity<List<DoctorSlotUtilization>> getUtilization(
             @RequestParam(required = false) Long doctorId,
@@ -55,6 +56,7 @@ public class DoctorUtilizationController {
         return ResponseEntity.ok(List.of());
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping("/doctor/{doctorId}")
     public ResponseEntity<List<DoctorSlotUtilization>> forDoctor(
             @PathVariable Long doctorId,
@@ -64,6 +66,7 @@ public class DoctorUtilizationController {
         return ResponseEntity.ok(utilizationService.getForDoctor(principal.getCommunityId(), doctorId, from, to));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping("/date")
     public ResponseEntity<List<DoctorSlotUtilization>> forDate(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
@@ -71,6 +74,7 @@ public class DoctorUtilizationController {
         return ResponseEntity.ok(utilizationService.getForDate(principal.getCommunityId(), date));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping("/summary")
     public ResponseEntity<Map<String, Object>> summary(
             @RequestParam(required = false) Long communityId,

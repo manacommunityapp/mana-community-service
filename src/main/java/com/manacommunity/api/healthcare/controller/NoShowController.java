@@ -54,6 +54,7 @@ public class NoShowController {
         return ResponseEntity.ok(noShowService.confirmNoShow(id, principal.getUserId(), fee));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping
     public ResponseEntity<List<AppointmentNoShow>> list(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(noShowService.getByCommunity(principal.getCommunityId()));

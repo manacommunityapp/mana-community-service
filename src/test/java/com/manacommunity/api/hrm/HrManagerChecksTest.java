@@ -339,7 +339,7 @@ class HrManagerChecksTest {
             return org;
         });
         HrOrganizationService service = new HrOrganizationService(organizations, mock(HrBranchRepository.class), mock(HrDepartmentRepository.class),
-                mock(HrDesignationRepository.class), mock(HrHolidayRepository.class), realRbac());
+                mock(HrDesignationRepository.class), mock(HrHolidayRepository.class), realRbac(), employees, roles);
 
         service.createOrganization(1L, new CreateOrganizationRequest(), user(500L, 1L));
 

@@ -39,11 +39,13 @@ public class ProviderCredentialController {
         return ResponseEntity.ok(credentialService.verify(id, principal.getUserId()));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping
     public ResponseEntity<List<ProviderCredential>> list(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(credentialService.getByCommunity(principal.getCommunityId()));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping("/provider/{providerId}")
     public ResponseEntity<List<ProviderCredential>> byProvider(
             @PathVariable Long providerId,
@@ -51,6 +53,7 @@ public class ProviderCredentialController {
         return ResponseEntity.ok(credentialService.getByProvider(principal.getCommunityId(), providerId));
     }
 
+    @PreAuthorize(HealthRecordAccess.OFFICE_VIEW)
     @GetMapping("/expiring")
     public ResponseEntity<List<ProviderCredential>> expiring(
             @RequestParam(required = false) Long communityId,

@@ -3,12 +3,14 @@ package com.manacommunity.api.hrm.service;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.hrm.dto.*;
 import com.manacommunity.api.hrm.entity.*;
+import com.manacommunity.api.hrm.enums.HrmRole;
 import com.manacommunity.api.hrm.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -22,6 +24,8 @@ public class HrOrganizationService {
     private final HrDesignationRepository designationRepository;
     private final HrHolidayRepository holidayRepository;
     private final HrRbacService rbacService;
+    private final HrEmployeeRepository employeeRepository;
+    private final HrEmployeeRoleRepository employeeRoleRepository;
 
     /** Whoever creates an organisation runs its HR until they give the role to others. */
     @Transactional
@@ -49,10 +53,29 @@ public class HrOrganizationService {
     }
 
     @Transactional(readOnly = true)
-    public List<OrganizationResponse> listOrganizations(Long communityId) {
+    public List<OrganizationResponse> listOrganizations(Long communityId, Long manaUserId) {
+        Map<Long, HrmRole> myRoles = rolesByOrganization(manaUserId);
         return organizationRepository.findByCommunityId(communityId).stream()
-                .map(this::toResponse)
+                .map(org -> {
+                    OrganizationResponse response = toResponse(org);
+                    response.setMyRole(myRoles.get(org.getId()));
+                    return response;
+                })
                 .toList();
+    }
+
+    /** The highest HR role this person holds in each organisation they work for. */
+    private Map<Long, HrmRole> rolesByOrganization(Long manaUserId) {
+        List<HrEmployee> records = employeeRepository.findByManaUserId(manaUserId);
+        Map<Long, HrmRole> roles = new HashMap<>();
+        records.forEach(employee -> roles.put(employee.getOrganization().getId(), HrmRole.EMPLOYEE));
+        if (!records.isEmpty()) {
+            // HrmRole lists the highest role first.
+            employeeRoleRepository.findByEmployeeIdInAndIsActiveTrue(records.stream().map(HrEmployee::getId).toList())
+                    .forEach(held -> roles.merge(held.getOrganizationId(), held.getRole(),
+                            (a, b) -> a.compareTo(b) <= 0 ? a : b));
+        }
+        return roles;
     }
 
     @Transactional
