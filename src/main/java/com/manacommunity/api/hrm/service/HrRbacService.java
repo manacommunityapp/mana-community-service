@@ -1,7 +1,6 @@
 package com.manacommunity.api.hrm.service;
 
 import com.manacommunity.api.hrm.entity.HrOrganization;
-import com.manacommunity.api.hrm.enums.EmploymentStatus;
 import com.manacommunity.api.hrm.enums.EmploymentType;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.extern.slf4j.Slf4j;
@@ -27,11 +26,14 @@ public class HrRbacService {
 
     @Transactional
     public HrEmployeeRole grantRole(Long orgId, Long employeeId, HrmRole role, Long grantedBy) {
+        HrEmployee employee = employeeRepository.findByIdAndOrganizationId(employeeId, orgId)
+                .orElseThrow(() -> new IllegalArgumentException("Employee not found in org"));
+        if (!employee.getEmploymentStatus().isWorking()) {
+            throw new IllegalStateException("That person no longer works in this organisation.");
+        }
         if (roleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employeeId, role)) {
             return roleRepository.findByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employeeId, role).get();
         }
-        HrEmployee employee = employeeRepository.findByIdAndOrganizationId(employeeId, orgId)
-                .orElseThrow(() -> new IllegalArgumentException("Employee not found in org"));
         HrEmployeeRole hrRole = HrEmployeeRole.builder()
                 .organizationId(orgId)
                 .employee(employee)
@@ -53,12 +55,10 @@ public class HrRbacService {
         }
         HrEmployee employee = employeeRepository.findByOrganizationIdAndManaUserId(org.getId(), person.getId())
                 .orElseGet(() -> employeeRepository.save(newEmployee(org, person, appointedByUserId)));
-        if (!isWorking(employee)) {
-            throw new IllegalStateException("That person no longer works in this organisation.");
-        }
+        HrEmployeeRole admin = grantRole(org.getId(), employee.getId(), HrmRole.HR_ADMIN, null);
         log.info("[HRM] User {} made employee {} the first HR admin of organisation {}",
                 appointedByUserId, employee.getId(), org.getId());
-        return grantRole(org.getId(), employee.getId(), HrmRole.HR_ADMIN, null);
+        return admin;
     }
 
     private HrEmployee newEmployee(HrOrganization org, AppUser person, Long createdBy) {
@@ -87,15 +87,10 @@ public class HrRbacService {
         return name.length() > 100 ? name.substring(0, 100) : name;
     }
 
-    private static boolean isWorking(HrEmployee employee) {
-        return employee.getEmploymentStatus() == EmploymentStatus.ACTIVE
-                || employee.getEmploymentStatus() == EmploymentStatus.ON_NOTICE;
-    }
-
     /** Whether someone still working here is an HR admin, leaving out one role assignment. */
     private boolean hasOtherAdmin(Long orgId, Long exceptRoleId) {
         return roleRepository.findByOrganizationIdAndIsActiveTrue(orgId).stream()
-                .anyMatch(r -> r.getRole() == HrmRole.HR_ADMIN && !r.getId().equals(exceptRoleId) && isWorking(r.getEmployee()));
+                .anyMatch(r -> r.getRole() == HrmRole.HR_ADMIN && !r.getId().equals(exceptRoleId) && r.getEmployee().getEmploymentStatus().isWorking());
     }
 
     @Transactional(readOnly = true)
@@ -121,10 +116,6 @@ public class HrRbacService {
 
     public List<HrEmployeeRole> getRoles(Long orgId, Long employeeId) {
         return roleRepository.findByOrganizationIdAndEmployeeIdAndIsActiveTrue(orgId, employeeId);
-    }
-
-    public boolean hasRole(Long orgId, Long employeeId, HrmRole role) {
-        return roleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employeeId, role);
     }
 
     public List<HrEmployeeRole> getAllRoleAssignments(Long orgId) {

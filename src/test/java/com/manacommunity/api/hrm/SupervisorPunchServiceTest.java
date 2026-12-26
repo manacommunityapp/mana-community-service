@@ -107,6 +107,15 @@ class SupervisorPunchServiceTest {
     }
 
     @Test
+    void aSupervisorWhoHasLeftIsRefused() {
+        role(HrmRole.HR_ADMIN);
+        supervisor.setEmploymentStatus(EmploymentStatus.RESIGNED);
+        assertThatThrownBy(() -> service.team(user, 5L)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> service.punch(user, 5L, in(2L))).isInstanceOf(AccessDeniedException.class);
+        verifyNoInteractions(attendanceService);
+    }
+
+    @Test
     void someoneOutsideTheOrganisationIsRefused() {
         when(employees.findByOrganizationIdAndManaUserId(5L, 101L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.team(user, 5L)).isInstanceOf(AccessDeniedException.class);

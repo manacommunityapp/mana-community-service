@@ -8,6 +8,7 @@ import com.manacommunity.api.cfbos.accounting.repository.JournalEntryRepository;
 import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.hrm.entity.*;
 import com.manacommunity.api.hrm.enums.HrOrganizationType;
+import com.manacommunity.api.hrm.enums.EmploymentStatus;
 import com.manacommunity.api.hrm.enums.HrmRole;
 import com.manacommunity.api.hrm.repository.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -104,6 +105,17 @@ class HrPayrollApprovalTest {
     void soleApproverAllowedButRecorded() {
         when(roleRepo.findByOrganizationIdAndIsActiveTrue(10L))
                 .thenReturn(List.of(role(hrAdmin, HrmRole.HR_ADMIN), role(hrManager, HrmRole.MANAGER)));
+        payroll.approvePayroll(10L, 55L, 1L);
+        assertThat(run.getStatus()).isEqualTo("APPROVED");
+        assertThat(run.getSelfApproved()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Another HR approver who has left does not count as a second person")
+    void approverWhoLeftDoesNotCount() {
+        hrManager.setEmploymentStatus(EmploymentStatus.RESIGNED);
+        when(roleRepo.findByOrganizationIdAndIsActiveTrue(10L))
+                .thenReturn(List.of(role(hrAdmin, HrmRole.HR_ADMIN), role(hrManager, HrmRole.HR_MANAGER)));
         payroll.approvePayroll(10L, 55L, 1L);
         assertThat(run.getStatus()).isEqualTo("APPROVED");
         assertThat(run.getSelfApproved()).isTrue();
