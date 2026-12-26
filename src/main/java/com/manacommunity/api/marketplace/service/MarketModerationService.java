@@ -8,6 +8,7 @@ import com.manacommunity.api.marketplace.entity.MarketReport;
 import com.manacommunity.api.marketplace.repository.MarketListingRepository;
 import com.manacommunity.api.marketplace.repository.MarketReportRepository;
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -49,6 +50,7 @@ public class MarketModerationService {
     public MarketReportResponse moderateReport(Long reportId, MarketReportRequest.Moderate req, AppUser admin) {
         MarketReport report = reportRepository.findById(reportId)
                 .orElseThrow(() -> new ResourceNotFoundException("Report not found with id: " + reportId));
+        AccessRules.requireSociety(admin, report.getCommunity().getId(), "Report");
 
         report.setStatus(req.getStatus());
         report.setActionTaken(req.getActionTaken());

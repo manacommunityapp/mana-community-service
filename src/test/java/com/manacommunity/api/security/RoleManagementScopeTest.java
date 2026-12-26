@@ -4,6 +4,7 @@ import com.manacommunity.api.controller.RolePermissionController;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.rbac.presets.RolePresetController;
 import com.manacommunity.api.rbac.presets.RolePresetService;
+import com.manacommunity.api.service.CommunityModuleService;
 import com.manacommunity.api.service.RolePermissionService;
 import com.manacommunity.api.service.RoleService;
 import com.manacommunity.api.support.TestDataBuilder;
@@ -35,13 +36,15 @@ class RoleManagementScopeTest {
     private final AppUserRepository users = mock(AppUserRepository.class);
     private final RolePresetService presets = mock(RolePresetService.class);
 
+    private final CommunityModuleService modules = mock(CommunityModuleService.class);
+
     private RolePermissionController controller;
     private RolePresetController presetController;
     private AppUser admin;
 
     @BeforeEach
     void setUp() {
-        controller = new RolePermissionController(permissions, signedIn, roles, users);
+        controller = new RolePermissionController(permissions, signedIn, roles, users, modules);
         presetController = new RolePresetController(presets, signedIn);
         admin = TestDataBuilder.appUser(1L, "admin@test.com", "COMMUNITY_ADMIN");
         when(signedIn.resolve(any())).thenReturn(admin);
@@ -83,6 +86,16 @@ class RoleManagementScopeTest {
         assertThatThrownBy(() -> controller.updateRolePermissions("MEMBER", List.of("View Feed"), 3L, null))
                 .isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(permissions);
+    }
+
+    @Test
+    void theCatalogueMarksModulesTheSocietyHasSwitchedOff() {
+        when(modules.getEnabledModuleKeys(1L)).thenReturn(List.of("EVENTS"));
+
+        var catalogue = controller.getCatalogue(null).getBody();
+
+        assertThat(catalogue).filteredOn(m -> m.enabled()).extracting(m -> m.key()).containsExactly("EVENTS");
+        assertThat(catalogue).extracting(m -> m.key()).contains("FINANCE_MGMT", "HRM");
     }
 
     @Test

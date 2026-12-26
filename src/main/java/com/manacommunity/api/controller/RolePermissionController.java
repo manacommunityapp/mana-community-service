@@ -11,6 +11,9 @@ import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.service.RolePermissionService;
 import com.manacommunity.api.service.RoleService;
+import com.manacommunity.api.service.CommunityModuleService;
+import com.manacommunity.api.constants.PermissionCatalogue;
+import com.manacommunity.api.dto.PermissionModuleResponse;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +37,7 @@ public class RolePermissionController {
     private final LoggedInUserService loggedInUserService;
     private final RoleService roleService;
     private final AppUserRepository appUserRepo;
+    private final CommunityModuleService communityModuleService;
 
     /**
      * GET /api/roles/permissions
@@ -193,6 +197,24 @@ public class RolePermissionController {
         String roleName = body.get("name");
         Role saved = roleService.createRole(roleName, resolveCommunityId(principal));
         return ResponseEntity.ok(saved);
+    }
+
+    /** DELETE /api/roles/{role}: deletes a custom role that nobody holds. */
+    @DeleteMapping("/{role}")
+    public ResponseEntity<Void> deleteRole(@PathVariable String role, @AuthenticationPrincipal UserPrincipal principal) {
+        rolePermissionService.deleteRole(role, resolveCommunityId(principal));
+        return ResponseEntity.noContent().build();
+    }
+
+    /** GET /api/roles/catalogue: every permission a role can be given, by module. */
+    @GetMapping("/catalogue")
+    public ResponseEntity<List<PermissionModuleResponse>> getCatalogue(@AuthenticationPrincipal UserPrincipal principal) {
+        Long communityId = resolveCommunityId(principal);
+        List<String> enabled = communityId == null ? null : communityModuleService.getEnabledModuleKeys(communityId);
+        return ResponseEntity.ok(PermissionCatalogue.MODULES.stream()
+                .map(m -> new PermissionModuleResponse(m.key(), m.label(),
+                        enabled == null || enabled.contains(m.key()), m.permissions()))
+                .toList());
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

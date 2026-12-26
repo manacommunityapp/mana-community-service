@@ -35,6 +35,9 @@ public interface RolePermissionService {
      */
     void rolesReassigned(Long userId, String previousRoles, String newRoles);
 
+    /** Deletes a custom role that nobody holds. Standard roles can only be reset. */
+    void deleteRole(String roleName, Long communityId);
+
     /** Returns the user-specific permission keys for a given user. */
     List<String> getUserPermissions(Long userId);
 
