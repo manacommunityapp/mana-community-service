@@ -30,7 +30,7 @@ public class HrPerformanceController {
     public ResponseEntity<HrAppraisalCycle> createCycle(@PathVariable Long orgId,
             @RequestBody HrAppraisalCycle cycle, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyHrAccess(orgId, user.getId());
         cycle.setCreatedBy(user.getId());
         return ResponseEntity.ok(performanceService.createCycle(orgId, cycle));
     }
@@ -49,7 +49,7 @@ public class HrPerformanceController {
     public ResponseEntity<HrAppraisalCycle> activateCycle(@PathVariable Long orgId, @PathVariable Long cycleId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyHrAccess(orgId, user.getId());
         return ResponseEntity.ok(performanceService.activateCycle(orgId, cycleId));
     }
 
@@ -59,7 +59,7 @@ public class HrPerformanceController {
     public ResponseEntity<HrGoal> createGoal(@PathVariable Long orgId, @PathVariable Long employeeId,
             @RequestBody HrGoal goal, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(performanceService.createGoal(orgId, employeeId, goal));
     }
 
@@ -70,7 +70,7 @@ public class HrPerformanceController {
             @RequestParam(required = false) Long cycleId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(performanceService.getEmployeeGoals(employeeId, cycleId));
     }
 
@@ -81,7 +81,7 @@ public class HrPerformanceController {
             @RequestParam Integer achievementPercent,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), performanceService.goalOwner(orgId, goalId));
         return ResponseEntity.ok(performanceService.updateGoalProgress(goalId, achievementPercent));
     }
 
@@ -93,7 +93,7 @@ public class HrPerformanceController {
             @RequestParam Integer rating, @RequestParam(required = false) String comments,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelf(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(performanceService.submitSelfAppraisal(orgId, employeeId, cycleId, rating, comments));
     }
 
@@ -104,7 +104,10 @@ public class HrPerformanceController {
             @RequestParam(required = false) String comments,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        HrEmployee reviewer = employeeService.findByOrgAndManaUser(orgId, user.getId());
+        HrEmployee reviewer = employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        if (!performanceService.isReviewerOf(orgId, formId, reviewer.getId())) {
+            employeeService.verifyManagerAccess(orgId, user.getId());
+        }
         return ResponseEntity.ok(performanceService.submitManagerAppraisal(formId, rating, comments, reviewer.getId()));
     }
 
@@ -113,8 +116,8 @@ public class HrPerformanceController {
     public ResponseEntity<List<HrAppraisalForm>> getCycleForms(@PathVariable Long orgId, @PathVariable Long cycleId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(performanceService.getCycleForms(cycleId));
+        employeeService.verifyManagerAccess(orgId, user.getId());
+        return ResponseEntity.ok(performanceService.getCycleForms(orgId, cycleId));
     }
 
     @GetMapping("/my-pending-reviews")
@@ -139,8 +142,17 @@ public class HrPerformanceController {
         if (body.containsKey("quarter")) okr.setQuarter((String) body.get("quarter"));
         if (body.containsKey("year")) okr.setYear((Integer) body.get("year"));
         Long employeeId = body.containsKey("employeeId") ? ((Number) body.get("employeeId")).longValue() : null;
-        @SuppressWarnings("unchecked")
-        List<HrOkrKeyResult> keyResults = (List<HrOkrKeyResult>) body.getOrDefault("keyResults", List.of());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
+        List<HrOkrKeyResult> keyResults = new java.util.ArrayList<>();
+        if (body.get("keyResults") instanceof List<?> items) {
+            for (Object item : items) {
+                if (!(item instanceof Map<?, ?> fields) || fields.get("title") == null) continue;
+                HrOkrKeyResult keyResult = new HrOkrKeyResult();
+                keyResult.setTitle(fields.get("title").toString());
+                if (fields.get("targetValue") != null) keyResult.setTargetValue(fields.get("targetValue").toString());
+                keyResults.add(keyResult);
+            }
+        }
         return ResponseEntity.ok(performanceService.createOkr(orgId, employeeId, okr, keyResults));
     }
 
@@ -149,7 +161,7 @@ public class HrPerformanceController {
     public ResponseEntity<List<HrOkr>> getEmployeeOkrs(@PathVariable Long employeeId,
             @RequestParam Long orgId, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(performanceService.getEmployeeOkrs(employeeId));
     }
 
@@ -170,7 +182,7 @@ public class HrPerformanceController {
             @RequestParam(required = false) String currentValue,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), performanceService.keyResultOwner(orgId, keyResultId));
         return ResponseEntity.ok(performanceService.updateKeyResult(keyResultId, progressPercent, currentValue));
     }
 
@@ -184,7 +196,7 @@ public class HrPerformanceController {
             @RequestParam(defaultValue = "true") Boolean isAnonymous,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), subjectEmployeeId);
         return ResponseEntity.ok(performanceService.createFeedbackRequest(orgId, subjectEmployeeId, cycleId, deadline, isAnonymous, user.getId()));
     }
 
@@ -195,7 +207,7 @@ public class HrPerformanceController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         HrEmployee reviewer = employeeService.findByOrgAndManaUser(orgId, user.getId());
-        return ResponseEntity.ok(performanceService.submitFeedback(requestId, reviewer.getId(), response));
+        return ResponseEntity.ok(performanceService.submitFeedback(orgId, requestId, reviewer.getId(), response));
     }
 
     @GetMapping("/feedback-requests/{requestId}/responses")
@@ -203,7 +215,7 @@ public class HrPerformanceController {
     public ResponseEntity<List<HrFeedbackResponse>> getFeedbackResponses(@PathVariable Long requestId,
             @RequestParam Long orgId, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
-        return ResponseEntity.ok(performanceService.getFeedbackResponses(requestId));
+        employeeService.verifyManagerAccess(orgId, user.getId());
+        return ResponseEntity.ok(performanceService.getFeedbackResponses(orgId, requestId));
     }
 }

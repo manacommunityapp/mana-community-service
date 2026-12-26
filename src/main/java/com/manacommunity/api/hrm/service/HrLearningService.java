@@ -23,6 +23,7 @@ public class HrLearningService {
 
     @Transactional
     public HrTrainingProgram createProgram(Long orgId, HrTrainingProgram program) {
+        program.setId(null);
         program.setOrganizationId(orgId);
         return trainingProgramRepository.save(program);
     }
@@ -40,6 +41,7 @@ public class HrLearningService {
         HrEmployee employee = employeeRepository.findById(employeeId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Employee not found"));
         HrTrainingProgram program = trainingProgramRepository.findById(programId)
+            .filter(p -> orgId.equals(p.getOrganizationId()))
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Training program not found"));
         return enrollmentRepository.save(HrTrainingEnrollment.builder()
             .organizationId(orgId)
@@ -47,6 +49,15 @@ public class HrLearningService {
             .trainingProgram(program)
             .enrolledDate(LocalDate.now())
             .build());
+    }
+
+    /** The employee who is enrolled. The enrollment must belong to the organisation. */
+    @Transactional(readOnly = true)
+    public Long enrolledEmployee(Long orgId, Long enrollmentId) {
+        return enrollmentRepository.findById(enrollmentId)
+            .filter(e -> orgId.equals(e.getOrganizationId()))
+            .map(e -> e.getEmployee().getId())
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Enrollment not found"));
     }
 
     @Transactional
@@ -66,6 +77,7 @@ public class HrLearningService {
 
     @Transactional
     public HrCertification addCertification(Long orgId, Long employeeId, HrCertification cert) {
+        cert.setId(null);
         HrEmployee employee = employeeRepository.findById(employeeId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Employee not found"));
         cert.setOrganizationId(orgId);
@@ -93,6 +105,7 @@ public class HrLearningService {
 
     @Transactional
     public HrCareerPath saveCareerPath(Long orgId, Long employeeId, HrCareerPath path) {
+        path.setId(null);
         HrEmployee employee = employeeRepository.findById(employeeId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Employee not found"));
         careerPathRepository.findByEmployeeIdAndStatus(employeeId, "ACTIVE")
@@ -114,7 +127,7 @@ public class HrLearningService {
                                           String type, String message, Integer points, Boolean isPublic, String category) {
         HrEmployee giver = employeeRepository.findById(giverEmployeeId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Giver employee not found"));
-        HrEmployee receiver = employeeRepository.findById(receiverEmployeeId)
+        HrEmployee receiver = employeeRepository.findByIdAndOrganizationId(receiverEmployeeId, orgId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Receiver employee not found"));
         return recognitionRepository.save(HrRecognition.builder()
             .organizationId(orgId)

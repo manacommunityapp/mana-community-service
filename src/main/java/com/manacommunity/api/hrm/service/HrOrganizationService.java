@@ -1,5 +1,6 @@
 package com.manacommunity.api.hrm.service;
 
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.hrm.dto.*;
 import com.manacommunity.api.hrm.entity.*;
 import com.manacommunity.api.hrm.enums.HrmRole;
@@ -22,11 +23,13 @@ public class HrOrganizationService {
     private final HrDepartmentRepository departmentRepository;
     private final HrDesignationRepository designationRepository;
     private final HrHolidayRepository holidayRepository;
+    private final HrRbacService rbacService;
     private final HrEmployeeRepository employeeRepository;
     private final HrEmployeeRoleRepository employeeRoleRepository;
 
+    /** Whoever creates an organisation runs its HR until they give the role to others. */
     @Transactional
-    public OrganizationResponse createOrganization(Long communityId, CreateOrganizationRequest request) {
+    public OrganizationResponse createOrganization(Long communityId, CreateOrganizationRequest request, AppUser creator) {
         HrOrganization org = HrOrganization.builder()
                 .communityId(communityId)
                 .organizationName(request.getOrganizationName())
@@ -38,6 +41,7 @@ public class HrOrganizationService {
                 .address(request.getAddress())
                 .build();
         org = organizationRepository.save(org);
+        rbacService.appointFirstAdmin(org, creator, creator.getId());
         return toResponse(org);
     }
 

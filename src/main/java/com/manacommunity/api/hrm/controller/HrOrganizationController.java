@@ -33,7 +33,7 @@ public class HrOrganizationController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        return ResponseEntity.ok(organizationService.createOrganization(communityId, request));
+        return ResponseEntity.ok(organizationService.createOrganization(communityId, request, user));
     }
 
     @GetMapping("/{id}")
@@ -62,6 +62,7 @@ public class HrOrganizationController {
             @Valid @RequestBody CreateOrganizationRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyHrAccess(id, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         return ResponseEntity.ok(organizationService.updateOrganization(id, communityId, request));
     }
@@ -73,6 +74,7 @@ public class HrOrganizationController {
             @Valid @RequestBody CreateBranchRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyHrAccess(id, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         return ResponseEntity.ok(organizationService.addBranch(id, communityId, request));
     }
@@ -94,6 +96,7 @@ public class HrOrganizationController {
             @Valid @RequestBody CreateDepartmentRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyHrAccess(id, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         return ResponseEntity.ok(organizationService.addDepartment(id, communityId, request));
     }
@@ -115,6 +118,7 @@ public class HrOrganizationController {
             @Valid @RequestBody CreateDesignationRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyHrAccess(id, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         return ResponseEntity.ok(organizationService.addDesignation(id, communityId, request));
     }
@@ -147,6 +151,7 @@ public class HrOrganizationController {
             @Valid @RequestBody CreateHolidayRequest request,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        employeeService.verifyHrAccess(id, user.getId());
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         return ResponseEntity.ok(organizationService.createHoliday(id, communityId, request));
     }

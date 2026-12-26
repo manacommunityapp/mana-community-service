@@ -23,6 +23,7 @@ public class HrPerformanceService {
 
     @Transactional
     public HrAppraisalCycle createCycle(Long orgId, HrAppraisalCycle cycle) {
+        cycle.setId(null);
         cycle.setOrganizationId(orgId);
         return cycleRepository.save(cycle);
     }
@@ -43,11 +44,47 @@ public class HrPerformanceService {
 
     @Transactional
     public HrGoal createGoal(Long orgId, Long employeeId, HrGoal goal) {
+        goal.setId(null);
         HrEmployee employee = employeeRepository.findById(employeeId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Employee not found"));
         goal.setOrganizationId(orgId);
         goal.setEmployee(employee);
         return goalRepository.save(goal);
+    }
+
+    /** The employee this goal is for. The goal must belong to the organisation. */
+    @Transactional(readOnly = true)
+    public Long goalOwner(Long orgId, Long goalId) {
+        return goalRepository.findById(goalId)
+            .filter(g -> orgId.equals(g.getOrganizationId()))
+            .map(g -> g.getEmployee().getId())
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Goal not found"));
+    }
+
+    /** The employee this key result is for, or null for one of the whole organisation, which it must belong to. */
+    @Transactional(readOnly = true)
+    public Long keyResultOwner(Long orgId, Long keyResultId) {
+        HrOkr okr = keyResultRepository.findById(keyResultId)
+            .map(HrOkrKeyResult::getOkr)
+            .filter(o -> orgId.equals(o.getOrganizationId()))
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Key result not found"));
+        return okr.getEmployee() == null ? null : okr.getEmployee().getId();
+    }
+
+    /**
+     * Whether this employee was chosen to review the form, or the person it is about reports to them.
+     * Nobody reviews themself. The form must belong to the organisation.
+     */
+    @Transactional(readOnly = true)
+    public boolean isReviewerOf(Long orgId, Long formId, Long reviewerEmployeeId) {
+        HrAppraisalForm form = formRepository.findById(formId)
+            .filter(f -> orgId.equals(f.getOrganizationId()))
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Form not found"));
+        if (reviewerEmployeeId.equals(form.getEmployee().getId())) {
+            throw new org.springframework.security.access.AccessDeniedException("You cannot review your own appraisal");
+        }
+        return (form.getReviewer() != null && reviewerEmployeeId.equals(form.getReviewer().getId()))
+            || reviewerEmployeeId.equals(form.getEmployee().getReportingManagerId());
     }
 
     @Transactional
@@ -69,6 +106,7 @@ public class HrPerformanceService {
         HrEmployee employee = employeeRepository.findById(employeeId)
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Employee not found"));
         HrAppraisalCycle cycle = cycleRepository.findById(cycleId)
+            .filter(c -> orgId.equals(c.getOrganizationId()))
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Cycle not found"));
 
         HrAppraisalForm form = formRepository.findByEmployeeIdAndAppraisalCycleId(employeeId, cycleId)
@@ -102,8 +140,10 @@ public class HrPerformanceService {
         return formRepository.save(form);
     }
 
-    public List<HrAppraisalForm> getCycleForms(Long cycleId) {
-        return formRepository.findByAppraisalCycleId(cycleId);
+    public List<HrAppraisalForm> getCycleForms(Long orgId, Long cycleId) {
+        return formRepository.findByAppraisalCycleId(cycleId).stream()
+            .filter(f -> orgId.equals(f.getOrganizationId()))
+            .toList();
     }
 
     public List<HrAppraisalForm> getPendingReviews(Long reviewerEmployeeId) {
@@ -123,6 +163,7 @@ public class HrPerformanceService {
                 keyResultRepository.save(kr);
             }
         }
+        saved.setKeyResults(keyResults);
         return saved;
     }
 
@@ -142,12 +183,17 @@ public class HrPerformanceService {
     }
 
     public List<HrOkr> getEmployeeOkrs(Long employeeId) {
-        return okrRepository.findByEmployeeId(employeeId);
+        return withKeyResults(okrRepository.findByEmployeeId(employeeId));
     }
 
     public List<HrOkr> getOrgOkrs(Long orgId, Integer year, String quarter) {
-        if (year != null && quarter != null) return okrRepository.findByOrganizationIdAndYearAndQuarter(orgId, year, quarter);
-        return okrRepository.findByOrganizationId(orgId);
+        if (year != null && quarter != null) return withKeyResults(okrRepository.findByOrganizationIdAndYearAndQuarter(orgId, year, quarter));
+        return withKeyResults(okrRepository.findByOrganizationId(orgId));
+    }
+
+    private List<HrOkr> withKeyResults(List<HrOkr> okrs) {
+        okrs.forEach(okr -> okr.setKeyResults(keyResultRepository.findByOkrId(okr.getId())));
+        return okrs;
     }
 
     public List<HrOkrKeyResult> getKeyResults(Long okrId) {
@@ -167,14 +213,18 @@ public class HrPerformanceService {
             .createdBy(createdBy)
             .build();
         if (cycleId != null) {
-            cycleRepository.findById(cycleId).ifPresent(req::setAppraisalCycle);
+            cycleRepository.findById(cycleId)
+                .filter(c -> orgId.equals(c.getOrganizationId()))
+                .ifPresent(req::setAppraisalCycle);
         }
         return feedbackRequestRepository.save(req);
     }
 
     @Transactional
-    public HrFeedbackResponse submitFeedback(Long requestId, Long reviewerEmployeeId, HrFeedbackResponse response) {
+    public HrFeedbackResponse submitFeedback(Long orgId, Long requestId, Long reviewerEmployeeId, HrFeedbackResponse response) {
+        response.setId(null);
         HrFeedbackRequest request = feedbackRequestRepository.findById(requestId)
+            .filter(q -> orgId.equals(q.getOrganizationId()))
             .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Feedback request not found"));
         if (feedbackResponseRepository.existsByFeedbackRequestIdAndReviewerId(requestId, reviewerEmployeeId)) {
             throw new IllegalStateException("You have already submitted feedback for this request");
@@ -187,7 +237,10 @@ public class HrPerformanceService {
         return feedbackResponseRepository.save(response);
     }
 
-    public List<HrFeedbackResponse> getFeedbackResponses(Long requestId) {
+    public List<HrFeedbackResponse> getFeedbackResponses(Long orgId, Long requestId) {
+        feedbackRequestRepository.findById(requestId)
+            .filter(q -> orgId.equals(q.getOrganizationId()))
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Feedback request not found"));
         return feedbackResponseRepository.findByFeedbackRequestId(requestId);
     }
 }

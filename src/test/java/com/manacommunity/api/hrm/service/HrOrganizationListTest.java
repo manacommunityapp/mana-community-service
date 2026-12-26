@@ -26,7 +26,7 @@ class HrOrganizationListTest {
     private final HrEmployeeRoleRepository roles = mock(HrEmployeeRoleRepository.class);
     private final HrOrganizationService service = new HrOrganizationService(organizations, mock(HrBranchRepository.class),
             mock(HrDepartmentRepository.class), mock(HrDesignationRepository.class), mock(HrHolidayRepository.class),
-            employees, roles);
+            mock(HrRbacService.class), employees, roles);
 
     private static HrOrganization organization(long id) {
         return HrOrganization.builder().id(id).communityId(SOCIETY).organizationName("Org " + id).build();

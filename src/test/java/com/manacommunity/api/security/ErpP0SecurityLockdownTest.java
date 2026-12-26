@@ -369,11 +369,15 @@ class ErpP0SecurityLockdownTest {
         HrRbacService rbacService = mock(HrRbacService.class);
 
         HrLeaveController leaveCtrl = new HrLeaveController(leaveService, empService, orgService, loggedIn);
-        HrRbacController rbacCtrl = new HrRbacController(rbacService, empService, loggedIn);
+        HrRbacController rbacCtrl = new HrRbacController(rbacService, empService, loggedIn,
+                mock(com.manacommunity.api.hrm.repository.HrOrganizationRepository.class), mock(AppUserRepository.class));
+        when(rbacService.roleOf(3L, 9L)).thenReturn(HrmRole.EMPLOYEE);
 
         UserPrincipal regularEmployee = principal(10L, 1L, "USER");
         when(loggedIn.resolve(regularEmployee)).thenReturn(appUser(10L, community(1L), "9999911111"));
         doThrow(new AccessDeniedException("Manager required")).when(empService).verifyManagerAccess(3L, 10L);
+        doThrow(new AccessDeniedException("HR admin required")).when(empService).verifyHrAdmin(3L, 10L);
+        doThrow(new AccessDeniedException("HR required")).when(empService).verifyHrAccess(3L, 10L);
 
         assertThrows(AccessDeniedException.class, () -> leaveCtrl.approveLeave(1L, 3L, null, regularEmployee));
         assertThrows(AccessDeniedException.class, () -> leaveCtrl.rejectLeave(1L, 3L, null, regularEmployee));

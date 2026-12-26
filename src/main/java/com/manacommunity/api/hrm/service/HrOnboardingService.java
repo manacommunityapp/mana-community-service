@@ -49,6 +49,15 @@ public class HrOnboardingService {
         return taskRepository.findByEmployeeIdOrderByDueDateAsc(employeeId);
     }
 
+    /** The employee this task is about. The task must belong to the organisation. */
+    @Transactional(readOnly = true)
+    public Long taskOwner(Long orgId, Long taskId) {
+        return taskRepository.findById(taskId)
+            .filter(task -> orgId.equals(task.getOrganizationId()))
+            .map(task -> task.getEmployee().getId())
+            .orElseThrow(() -> new jakarta.persistence.EntityNotFoundException("Onboarding task not found"));
+    }
+
     @Transactional
     public HrOnboardingTask completeTask(Long taskId, Long completedBy) {
         HrOnboardingTask task = taskRepository.findById(taskId)

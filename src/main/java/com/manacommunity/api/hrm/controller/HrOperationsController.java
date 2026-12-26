@@ -34,7 +34,7 @@ public class HrOperationsController {
             @RequestBody HrAsset asset,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(operationsService.createAsset(orgId, asset));
     }
 
@@ -59,7 +59,7 @@ public class HrOperationsController {
             @RequestBody Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee mgr = employeeService.findByOrgAndManaUser(orgId, user.getId());
         Long employeeId = ((Number) body.get("employeeId")).longValue();
         String condition = (String) body.getOrDefault("condition", null);
@@ -74,7 +74,7 @@ public class HrOperationsController {
             @RequestBody(required = false) Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         String condition = body != null ? body.get("condition") : null;
         return ResponseEntity.ok(operationsService.returnAsset(orgId, assignmentId, condition));
     }
@@ -86,7 +86,7 @@ public class HrOperationsController {
             @RequestParam Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(operationsService.getEmployeeAssets(employeeId));
     }
 
@@ -112,6 +112,7 @@ public class HrOperationsController {
         employeeService.resolveAndVerifyMembership(orgId, user.getId());
         HrEmployee creator = employeeService.findByOrgAndManaUser(orgId, user.getId());
         Long assignedToId = ((Number) body.get("assignedToId")).longValue();
+        employeeService.verifySelfOrManager(orgId, user.getId(), assignedToId);
         HrTask task = new HrTask();
         task.setTitle((String) body.get("title"));
         task.setDescription((String) body.get("description"));
@@ -128,7 +129,10 @@ public class HrOperationsController {
             @RequestParam Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        HrEmployee me = employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        if (!operationsService.isTaskOf(orgId, taskId, me.getId())) {
+            employeeService.verifyManagerAccess(orgId, user.getId());
+        }
         return ResponseEntity.ok(operationsService.updateTaskStatus(taskId, body.get("status")));
     }
 
@@ -150,7 +154,7 @@ public class HrOperationsController {
             @RequestBody HrAnnouncement announcement,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
         return ResponseEntity.ok(operationsService.createAnnouncement(orgId, announcement, emp.getId()));
     }
@@ -185,7 +189,7 @@ public class HrOperationsController {
             @RequestBody Map<String, Long> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(operationsService.assignTicket(orgId, ticketId, body.get("assignedToEmployeeId")));
     }
 
@@ -197,7 +201,7 @@ public class HrOperationsController {
             @RequestBody Map<String, String> body,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), operationsService.ticketHandler(orgId, ticketId));
         return ResponseEntity.ok(operationsService.resolveTicket(orgId, ticketId, body.get("resolution")));
     }
 
@@ -221,7 +225,7 @@ public class HrOperationsController {
             @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         return ResponseEntity.ok(operationsService.getOpenTickets(orgId, PageRequest.of(page, size)));
     }
 }

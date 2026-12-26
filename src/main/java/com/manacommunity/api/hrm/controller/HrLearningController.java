@@ -30,7 +30,7 @@ public class HrLearningController {
     public ResponseEntity<HrTrainingProgram> createProgram(@PathVariable Long orgId,
             @RequestBody HrTrainingProgram program, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyManagerAccess(orgId, user.getId());
         program.setCreatedBy(user.getId());
         return ResponseEntity.ok(learningService.createProgram(orgId, program));
     }
@@ -51,7 +51,7 @@ public class HrLearningController {
     public ResponseEntity<HrTrainingEnrollment> enroll(@PathVariable Long orgId, @PathVariable Long programId,
             @RequestParam Long employeeId, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(learningService.enroll(orgId, employeeId, programId));
     }
 
@@ -63,7 +63,7 @@ public class HrLearningController {
             @RequestParam(required = false) String feedback,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), learningService.enrolledEmployee(orgId, enrollmentId));
         return ResponseEntity.ok(learningService.completeEnrollment(enrollmentId, score, feedback));
     }
 
@@ -72,7 +72,7 @@ public class HrLearningController {
     public ResponseEntity<List<HrTrainingEnrollment>> getEnrollments(@PathVariable Long employeeId,
             @RequestParam Long orgId, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(learningService.getEmployeeEnrollments(employeeId));
     }
 
@@ -82,7 +82,7 @@ public class HrLearningController {
     public ResponseEntity<HrCertification> addCertification(@PathVariable Long orgId, @PathVariable Long employeeId,
             @RequestBody HrCertification cert, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(learningService.addCertification(orgId, employeeId, cert));
     }
 
@@ -91,7 +91,7 @@ public class HrLearningController {
     public ResponseEntity<List<HrCertification>> getCertifications(@PathVariable Long employeeId,
             @RequestParam Long orgId, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(learningService.getEmployeeCertifications(employeeId));
     }
 
@@ -101,7 +101,7 @@ public class HrLearningController {
     public ResponseEntity<HrCareerPath> saveCareerPath(@PathVariable Long orgId, @PathVariable Long employeeId,
             @RequestBody HrCareerPath path, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(learningService.saveCareerPath(orgId, employeeId, path));
     }
 
@@ -110,7 +110,7 @@ public class HrLearningController {
     public ResponseEntity<HrCareerPath> getCareerPath(@PathVariable Long employeeId,
             @RequestParam Long orgId, @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(learningService.getActiveCareerPath(employeeId));
     }
 
@@ -148,7 +148,7 @@ public class HrLearningController {
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifySelfOrManager(orgId, user.getId(), employeeId);
         return ResponseEntity.ok(learningService.getMyRecognitions(employeeId, PageRequest.of(page, size)));
     }
 }

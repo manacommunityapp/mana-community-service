@@ -35,7 +35,7 @@ public class HrAuditController {
             @RequestParam(required = false) Long entityId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        employeeService.resolveAndVerifyMembership(orgId, user.getId());
+        employeeService.verifyHrAccess(orgId, user.getId());
         PageRequest pageRequest = PageRequest.of(page, size);
         if (entityType != null && entityId != null) {
             List<HrAuditLog> logs = auditService.getEntityAuditLogs(orgId, entityType, entityId);
