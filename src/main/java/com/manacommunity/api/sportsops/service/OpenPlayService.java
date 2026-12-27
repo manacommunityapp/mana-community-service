@@ -28,6 +28,7 @@ public class OpenPlayService {
         String sportFilter = sport == null ? "" : sport.trim().toLowerCase(java.util.Locale.ROOT);
         String skillFilter = skillLevel == null ? "" : skillLevel.trim().toLowerCase(java.util.Locale.ROOT);
         return sessionRepo.findByStatusOrderBySessionDateAscStartTimeAsc("OPEN").stream()
+                .filter(s -> Boolean.TRUE.equals(s.getAllowExternalPlayers()))
                 .filter(s -> sportFilter.isEmpty() || (s.getSport() != null
                         && s.getSport().toLowerCase(java.util.Locale.ROOT).contains(sportFilter)))
                 .filter(s -> skillFilter.isEmpty() || (s.getSkillLevel() != null
@@ -47,7 +48,9 @@ public class OpenPlayService {
     @Transactional
     public OpenPlayParticipant join(Long communityId, Long sessionId, Long userId) {
         OpenPlaySession session = sessionRepo.findByIdForUpdate(sessionId)
-            .filter(s -> s.getCommunityId().equals(communityId) && "OPEN".equals(s.getStatus()))
+            .filter(s -> "OPEN".equals(s.getStatus()))
+            .filter(s -> (communityId != null && communityId.equals(s.getCommunityId()))
+                    || Boolean.TRUE.equals(s.getAllowExternalPlayers()))
             .orElseThrow(() -> new IllegalArgumentException("Session not available"));
         int count = participantRepo.countBySessionId(sessionId);
         if (count >= session.getMaxPlayers()) {

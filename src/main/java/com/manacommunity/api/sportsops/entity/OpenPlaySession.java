@@ -20,6 +20,9 @@ public class OpenPlaySession {
     @Column(name = "end_time", nullable = false) private LocalTime endTime;
     @Column(name = "min_players") private Integer minPlayers = 2;
     @Column(name = "max_players", nullable = false) private Integer maxPlayers;
+    @Column(name = "allow_external_players", nullable = false) private Boolean allowExternalPlayers = false;
+    @Column(name = "max_external_players") private Integer maxExternalPlayers;
+    @Column(name = "entry_fee_inr", precision = 10, scale = 2) private java.math.BigDecimal entryFeeInr;
     @Column(name = "skill_level", length = 50) private String skillLevel;
     @Column(name = "organizer_id", nullable = false) private Long organizerId;
     @Column(length = 50) private String status = "OPEN";

@@ -34,14 +34,20 @@ class OpenUserPhases567Test {
 
         OpenPlaySession badminton = new OpenPlaySession();
         badminton.setId(1L);
+        badminton.setCommunityId(10L);
         badminton.setSport("Badminton");
         badminton.setSkillLevel("Intermediate");
+        badminton.setMaxPlayers(4);
+        badminton.setAllowExternalPlayers(true);
         badminton.setStatus("OPEN");
 
         OpenPlaySession cricket = new OpenPlaySession();
         cricket.setId(2L);
+        cricket.setCommunityId(10L);
         cricket.setSport("Cricket");
         cricket.setSkillLevel("Beginner");
+        cricket.setMaxPlayers(12);
+        cricket.setAllowExternalPlayers(false);
         cricket.setStatus("OPEN");
 
         when(sessionRepo.findByStatusOrderBySessionDateAscStartTimeAsc("OPEN"))
@@ -50,6 +56,19 @@ class OpenUserPhases567Test {
         List<OpenPlaySession> result = service.listPublicOpen("badminton", "inter");
         assertEquals(1, result.size());
         assertEquals(1L, result.get(0).getId());
+
+        // Society-only sessions never appear in public discovery
+        assertTrue(service.listPublicOpen("cricket", null).isEmpty());
+
+        // External player (communityId=null) can join allowExternalPlayers=true, rejected on false
+        when(sessionRepo.findByIdForUpdate(1L)).thenReturn(java.util.Optional.of(badminton));
+        when(participantRepo.countBySessionId(1L)).thenReturn(1);
+        when(participantRepo.findBySessionIdAndUserId(1L, 88L)).thenReturn(java.util.Optional.empty());
+        when(participantRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        assertEquals(88L, service.join(null, 1L, 88L).getUserId());
+
+        when(sessionRepo.findByIdForUpdate(2L)).thenReturn(java.util.Optional.of(cricket));
+        assertThrows(IllegalArgumentException.class, () -> service.join(null, 2L, 88L));
     }
 
     @Test
