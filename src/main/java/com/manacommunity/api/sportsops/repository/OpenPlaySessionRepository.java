@@ -12,6 +12,7 @@ import java.util.Optional;
 public interface OpenPlaySessionRepository extends JpaRepository<OpenPlaySession, Long> {
     List<OpenPlaySession> findByCommunityIdAndStatus(Long communityId, String status);
     List<OpenPlaySession> findByCommunityId(Long communityId);
+    List<OpenPlaySession> findByStatusOrderBySessionDateAscStartTimeAsc(String status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT s FROM OpenPlaySession s WHERE s.id = :id")

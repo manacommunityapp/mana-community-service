@@ -22,6 +22,13 @@ public class OpenPlayController {
         return service.listOpen(principal.getCommunityId());
     }
 
+    @GetMapping("/discover")
+    public List<OpenPlaySession> discoverOpen(
+            @RequestParam(required = false) String sport,
+            @RequestParam(required = false) String skillLevel) {
+        return service.listPublicOpen(sport, skillLevel);
+    }
+
     @GetMapping("/all")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
     public List<OpenPlaySession> listAll(@AuthenticationPrincipal UserPrincipal principal) {

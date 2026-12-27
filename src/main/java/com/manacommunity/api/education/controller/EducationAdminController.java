@@ -111,6 +111,8 @@ public class EducationAdminController {
     @GetMapping("/institutions/{institutionId}/promotions")
     public List<Map<String,Object>> promotions(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId){return service.promotions(actor,institutionId);}
 
+    @GetMapping("/public/institutions")
+    public List<Map<String,Object>> publicInstitutions(@RequestParam(required=false) String city, @RequestParam(required=false) String q){return service.listPublicInstitutions(city,q);}
     @GetMapping("/public/institutions/{code}")
     public Map<String,Object> publicInstitution(@PathVariable String code){return service.publicInstitutionByCode(code);}
     @GetMapping("/public/institutions/{code}/microsite")

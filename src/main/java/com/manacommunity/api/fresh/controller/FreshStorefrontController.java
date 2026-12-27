@@ -1,12 +1,15 @@
 package com.manacommunity.api.fresh.controller;
 
 import com.manacommunity.api.fresh.catalog.model.FreshCategory;
+import com.manacommunity.api.fresh.city.dto.ServiceabilityResolutionDto;
+import com.manacommunity.api.fresh.city.service.FreshCityService;
 import com.manacommunity.api.fresh.fulfilment.service.FreshOrderRouterService;
 import com.manacommunity.api.fresh.inventory.service.FreshOutOfStockException;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -24,17 +27,46 @@ public class FreshStorefrontController {
     private final FreshOrderRouterService orderRouterService;
     private final AppUserRepository userRepository;
 
+    @Autowired(required = false)
+    private FreshCityService freshCityService;
+
     @GetMapping("/catalog")
     public ResponseEntity<List<Map<String, Object>>> getUnifiedCatalog(
             @RequestParam(required = false) Long communityId,
+            @RequestParam(required = false) String postalCode,
+            @RequestParam(required = false) Double lat,
+            @RequestParam(required = false) Double lng,
             @RequestParam(required = false) FreshCategory category,
             @RequestParam(required = false) String search,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long cid = communityId != null ? communityId : (principal != null ? principal.getCommunityId() : null);
-        if (cid == null) {
-            throw new IllegalArgumentException("communityId is required when browsing Mana Fresh without a linked society");
+        if (cid != null) {
+            return ResponseEntity.ok(orderRouterService.getUnifiedCatalog(cid, category, search));
         }
-        return ResponseEntity.ok(orderRouterService.getUnifiedCatalog(cid, category, search));
+        if (freshCityService != null && ((postalCode != null && !postalCode.isBlank()) || (lat != null && lng != null))) {
+            ServiceabilityResolutionDto res = freshCityService.resolveServiceability(postalCode, null, lat, lng);
+            if (res != null && res.isServiceable() && res.getServiceZoneId() != null) {
+                return ResponseEntity.ok(orderRouterService.getUnifiedCatalogByZone(res.getServiceZoneId(), category, search));
+            }
+            return ResponseEntity.ok(List.of());
+        }
+        throw new IllegalArgumentException("Provide communityId or a serviceable postalCode / lat & lng to browse Mana Fresh");
+    }
+
+    @GetMapping("/check-location")
+    public ResponseEntity<ServiceabilityResolutionDto> checkLocation(
+            @RequestParam(required = false) String postalCode,
+            @RequestParam(required = false) Long communityId,
+            @RequestParam(required = false) Double lat,
+            @RequestParam(required = false) Double lng) {
+        if (freshCityService == null) {
+            return ResponseEntity.ok(ServiceabilityResolutionDto.builder()
+                    .isServiceable(false)
+                    .postalCode(postalCode)
+                    .message("Serviceability service unavailable")
+                    .build());
+        }
+        return ResponseEntity.ok(freshCityService.resolveServiceability(postalCode, communityId, lat, lng));
     }
 
     public record CheckoutRequest(Long communityId, List<FreshOrderRouterService.RoutedCartItem> items,

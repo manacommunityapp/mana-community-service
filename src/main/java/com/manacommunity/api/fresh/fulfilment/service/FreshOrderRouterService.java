@@ -86,14 +86,27 @@ public class FreshOrderRouterService {
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> getUnifiedCatalog(Long communityId, FreshCategory categoryFilter, String search) {
-        Set<Long> eligibleVendorIds = resolveEligibleVendorIds(communityId);
+        return buildCatalogForEligibleVendors(communityId, resolveEligibleVendorIds(communityId), categoryFilter, search);
+    }
+
+    /**
+     * Zone-based unified catalog for independent-house / non-society buyers
+     * resolved via postal code or coordinates rather than a residential community.
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getUnifiedCatalogByZone(Long serviceZoneId, FreshCategory categoryFilter, String search) {
+        return buildCatalogForEligibleVendors(null, resolveEligibleVendorIdsForZone(serviceZoneId), categoryFilter, search);
+    }
+
+    private List<Map<String, Object>> buildCatalogForEligibleVendors(
+            Long communityId, Set<Long> eligibleVendorIds, FreshCategory categoryFilter, String search) {
         List<VendorProduct> products = vendorProductRepository.findAll();
         Instant now = Instant.now();
 
         List<Map<String, Object>> catalog = new ArrayList<>();
         for (VendorProduct vp : products) {
             if (!"ACTIVE".equalsIgnoreCase(vp.getStatus())) continue;
-            boolean inCommunity = vp.getCommunity() != null && vp.getCommunity().getId().equals(communityId);
+            boolean inCommunity = communityId != null && vp.getCommunity() != null && vp.getCommunity().getId().equals(communityId);
             boolean inServiceArea = vp.getVendor() != null && eligibleVendorIds.contains(vp.getVendor().getId());
             if (!inCommunity && !inServiceArea) continue;
 
@@ -514,11 +527,18 @@ public class FreshOrderRouterService {
         }
         communityRepository.findById(communityId).ifPresent(c -> {
             if (c.getServiceZone() != null) {
-                for (FreshVendorServiceZone vz : serviceZoneRepository.findByServiceZoneIdAndIsActiveTrue(c.getServiceZone().getId())) {
-                    if (vz.getVendor() != null) ids.add(vz.getVendor().getId());
-                }
+                ids.addAll(resolveEligibleVendorIdsForZone(c.getServiceZone().getId()));
             }
         });
+        return ids;
+    }
+
+    private Set<Long> resolveEligibleVendorIdsForZone(Long serviceZoneId) {
+        if (serviceZoneId == null) return Set.of();
+        Set<Long> ids = new HashSet<>();
+        for (FreshVendorServiceZone vz : serviceZoneRepository.findByServiceZoneIdAndIsActiveTrue(serviceZoneId)) {
+            if (vz.getVendor() != null) ids.add(vz.getVendor().getId());
+        }
         return ids;
     }
 }

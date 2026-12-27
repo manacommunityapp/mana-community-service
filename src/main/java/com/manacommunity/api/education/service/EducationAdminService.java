@@ -673,6 +673,43 @@ public class EducationAdminService {
         return out;
     }
 
+    /** Public School Directory: verified non-PII institutions for discovery and comparison (no auth required). */
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> listPublicInstitutions(String city, String search) {
+        String cityTerm = city == null ? "" : city.trim().toLowerCase(Locale.ROOT);
+        String qTerm = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
+        List<Map<String,Object>> rows = jdbc.queryForList(
+                "SELECT id, code, name, institution_type, board, address, status "
+                        + "FROM manacommunity.education_institutions "
+                        + "WHERE status = 'VERIFIED' ORDER BY name ASC LIMIT 200");
+        List<Map<String,Object>> result = new ArrayList<>();
+        for (Map<String,Object> row : rows) {
+            String name = row.get("name") != null ? row.get("name").toString() : "";
+            String code = row.get("code") != null ? row.get("code").toString() : "";
+            String board = row.get("board") != null ? row.get("board").toString() : "";
+            String address = row.get("address") != null ? row.get("address").toString() : "";
+            if (!cityTerm.isEmpty() && !address.toLowerCase(Locale.ROOT).contains(cityTerm)) continue;
+            if (!qTerm.isEmpty()
+                    && !name.toLowerCase(Locale.ROOT).contains(qTerm)
+                    && !code.toLowerCase(Locale.ROOT).contains(qTerm)
+                    && !board.toLowerCase(Locale.ROOT).contains(qTerm)
+                    && !address.toLowerCase(Locale.ROOT).contains(qTerm)) {
+                continue;
+            }
+            Map<String,Object> out = new LinkedHashMap<>();
+            out.put("id", row.get("id"));
+            out.put("code", code);
+            out.put("name", name);
+            out.put("institutionType", row.get("institution_type"));
+            out.put("board", board);
+            out.put("address", address);
+            out.put("micrositePath", "/education/school/" + code);
+            out.put("applyPath", "/education/apply/" + code);
+            result.add(out);
+        }
+        return result;
+    }
+
     /** Public Admission Portal: verified institution lookup by code (no auth required). */
     @Transactional(readOnly=true)
     public Map<String,Object> publicInstitutionByCode(String code) {

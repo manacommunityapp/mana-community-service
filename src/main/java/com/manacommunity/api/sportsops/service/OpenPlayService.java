@@ -19,6 +19,22 @@ public class OpenPlayService {
         return sessionRepo.findByCommunityIdAndStatus(communityId, "OPEN");
     }
 
+    /**
+     * Cross-community Open Play discovery for standalone users and players from
+     * other communities. Returns only OPEN sessions (no participant PII).
+     */
+    @Transactional(readOnly = true)
+    public List<OpenPlaySession> listPublicOpen(String sport, String skillLevel) {
+        String sportFilter = sport == null ? "" : sport.trim().toLowerCase(java.util.Locale.ROOT);
+        String skillFilter = skillLevel == null ? "" : skillLevel.trim().toLowerCase(java.util.Locale.ROOT);
+        return sessionRepo.findByStatusOrderBySessionDateAscStartTimeAsc("OPEN").stream()
+                .filter(s -> sportFilter.isEmpty() || (s.getSport() != null
+                        && s.getSport().toLowerCase(java.util.Locale.ROOT).contains(sportFilter)))
+                .filter(s -> skillFilter.isEmpty() || (s.getSkillLevel() != null
+                        && s.getSkillLevel().toLowerCase(java.util.Locale.ROOT).contains(skillFilter)))
+                .toList();
+    }
+
     public List<OpenPlaySession> listAll(Long communityId) {
         return sessionRepo.findByCommunityId(communityId);
     }
