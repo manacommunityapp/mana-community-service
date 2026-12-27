@@ -28,7 +28,7 @@ public class ApprovalStep {
     @Column(name = "step_order", nullable = false)
     private Integer stepOrder;
 
-    @Column(name = "approver_role", nullable = false, length = 50)
+    @Column(name = "approver_role", nullable = false, length = 255)
     private String approverRole;
 
     @Column(name = "min_amount", precision = 18, scale = 2)

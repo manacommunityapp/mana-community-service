@@ -208,7 +208,7 @@ class ModuleLedgerWiringTest {
         FinanceBusinessExpenseRepository repo = mock(FinanceBusinessExpenseRepository.class);
         ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
 
-        FinanceBusinessExpenseService service = new FinanceBusinessExpenseService(repo);
+        FinanceBusinessExpenseService service = new FinanceBusinessExpenseService(repo, mock(com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService.class));
         ReflectionTestUtils.setField(service, "eventPublisher", publisher);
 
         when(repo.save(any(FinanceBusinessExpense.class))).thenAnswer(inv -> {
@@ -225,7 +225,7 @@ class ModuleLedgerWiringTest {
                 .grandTotal(new BigDecimal("590.00"))
                 .build();
 
-        service.create(dto, 6L);
+        service.create(dto, 6L, com.manacommunity.api.support.TestDataBuilder.adminUser());
 
         ArgumentCaptor<FinancialPostingEvent> captor = ArgumentCaptor.forClass(FinancialPostingEvent.class);
         verify(publisher, times(2)).publishEvent(captor.capture());

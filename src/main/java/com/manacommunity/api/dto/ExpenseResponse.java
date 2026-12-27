@@ -1,5 +1,6 @@
 package com.manacommunity.api.dto;
 
+import com.manacommunity.api.cfbos.approval.dto.ApprovalProgress;
 import com.manacommunity.api.model.Expense;
 
 import java.math.BigDecimal;
@@ -20,9 +21,13 @@ public record ExpenseResponse(
         String status,
         String createdBy,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        /** Whether the person asking may approve or reject it now. */
+        boolean mayDecide,
+        /** The approval steps it goes through; empty when it needs a single approval. */
+        ApprovalProgress approval
 ) {
-    public static ExpenseResponse from(Expense e) {
+    public static ExpenseResponse from(Expense e, ApprovalProgress approval) {
         return new ExpenseResponse(
                 e.getId(),
                 e.getTitle(),
@@ -34,7 +39,9 @@ public record ExpenseResponse(
                 e.getStatus(),
                 e.getCreatedBy() != null ? e.getCreatedBy().getFullName() : null,
                 e.getCreatedAt(),
-                e.getUpdatedAt()
+                e.getUpdatedAt(),
+                "PENDING".equalsIgnoreCase(e.getStatus()) && (approval == null || approval.mayDecide()),
+                approval
         );
     }
 }

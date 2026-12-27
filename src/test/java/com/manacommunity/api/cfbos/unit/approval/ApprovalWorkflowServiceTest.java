@@ -86,15 +86,13 @@ class ApprovalWorkflowServiceTest {
 
     @Test
     void nothingIsApprovedJustBecauseNoWorkflowExists() {
-        when(workflowRepository.findByEntityTypeAndIsActiveTrue("EXPENSE")).thenReturn(Optional.empty());
-
         assertThatThrownBy(() -> service.submitRequest(submission())).isInstanceOf(CfbosException.class);
         verify(requestRepository, never()).save(any());
     }
 
     @Test
     void aSubmittedRequestWaitsForItsFirstStepInItsSociety() {
-        when(workflowRepository.findByEntityTypeAndIsActiveTrue("EXPENSE"))
+        when(workflowRepository.findFirstByEntityTypeAndCommunityIdIsNullAndIsActiveTrueOrderByIdDesc("EXPENSE"))
                 .thenReturn(Optional.of(workflow("TREASURER")));
 
         ApprovalResponse response = service.submitRequest(submission());

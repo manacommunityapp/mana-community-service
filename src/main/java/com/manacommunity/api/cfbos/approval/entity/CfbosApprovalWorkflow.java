@@ -26,6 +26,10 @@ public class CfbosApprovalWorkflow {
     @Column(name = "entity_type", nullable = false, length = 100)
     private String entityType;
 
+    /** Empty when it applies to every society that has not set its own. */
+    @Column(name = "community_id")
+    private Long communityId;
+
     @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 

@@ -15,9 +15,13 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Service
@@ -34,10 +38,9 @@ public class ApprovalWorkflowService {
         if (request.getSubmittedBy() == null || request.getCommunityId() == null) {
             throw new CfbosException("An approval request needs the person who made it and their society.");
         }
-        CfbosApprovalWorkflow workflow = workflowRepository.findByEntityTypeAndIsActiveTrue(request.getEntityType())
-                .orElse(null);
+        CfbosApprovalWorkflow workflow = activeWorkflow(request.getEntityType(), request.getCommunityId()).orElse(null);
 
-        if (workflow == null || workflow.getSteps() == null || workflow.getSteps().isEmpty()) {
+        if (workflow == null) {
             throw new CfbosException(
                     "No active approval workflow is configured for entity type '" + request.getEntityType()
                     + "'. Configure a workflow before submitting approval requests.");
@@ -81,6 +84,98 @@ public class ApprovalWorkflowService {
         }
 
         return toResponse(approvalRequest);
+    }
+
+    /** The steps a society's new requests go through: its own, or else the ones every society shares. */
+    @Transactional(readOnly = true)
+    public Optional<CfbosApprovalWorkflow> activeWorkflow(String entityType, Long communityId) {
+        return workflowRepository.findFirstByEntityTypeAndCommunityIdAndIsActiveTrueOrderByIdDesc(entityType, communityId)
+                .or(() -> workflowRepository.findFirstByEntityTypeAndCommunityIdIsNullAndIsActiveTrueOrderByIdDesc(entityType))
+                .filter(workflow -> workflow.getSteps() != null && !workflow.getSteps().isEmpty());
+    }
+
+    /**
+     * Sets the steps for a society's new requests; no roles means no steps. The previous steps are kept, switched
+     * off, because requests already waiting finish on the steps they started with.
+     */
+    @Transactional
+    public void replaceSteps(String entityType, Long communityId, String name, List<String> approverRoles,
+                             BigDecimal autoApproveBelow, Long changedBy) {
+        workflowRepository.findByEntityTypeAndCommunityIdAndIsActiveTrue(entityType, communityId).forEach(previous -> {
+            previous.setIsActive(false);
+            previous.setUpdatedBy(changedBy);
+        });
+        if (approverRoles.isEmpty()) {
+            return;
+        }
+        CfbosApprovalWorkflow workflow = CfbosApprovalWorkflow.builder()
+                .name(name).entityType(entityType).communityId(communityId).createdBy(changedBy).build();
+        for (String role : approverRoles) {
+            boolean first = workflow.getSteps().isEmpty();
+            workflow.getSteps().add(ApprovalStep.builder()
+                    .workflow(workflow)
+                    .stepOrder(workflow.getSteps().size() + 1)
+                    .approverRole(role)
+                    .autoApproveBelow(first ? autoApproveBelow : null)
+                    .build());
+        }
+        workflowRepository.save(workflow);
+    }
+
+    /** Sends something new through the society's steps. Empty, and nothing is asked, when the society has none. */
+    @Transactional
+    public Optional<ApprovalResponse> askIfNeeded(String entityType, Long entityId, Long communityId, BigDecimal amount,
+                                                  String remarks, Long submittedBy) {
+        if (activeWorkflow(entityType, communityId).isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(submitRequest(SubmitApprovalRequest.builder()
+                .entityType(entityType).entityId(entityId).communityId(communityId).amount(amount)
+                .remarks(remarks).submittedBy(submittedBy).build()));
+    }
+
+    /** Ends a request that is still waiting, because what it was about is being deleted. */
+    @Transactional
+    public void cancel(Long requestId) {
+        requestRepository.findForDecision(requestId)
+                .filter(request -> request.getStatus() == ApprovalState.PENDING)
+                .ifPresent(request -> request.setStatus(ApprovalState.CANCELLED));
+    }
+
+    /**
+     * Ends a request so that whoever made it can change what it was about and ask again. Nobody else may: the
+     * approvers have to be other people than the one whose details they are checking.
+     */
+    @Transactional
+    public void withdraw(Long requestId, AppUser actor) {
+        ApprovalRequest request = requestRepository.findForDecision(requestId)
+                .orElseThrow(() -> new CfbosResourceNotFoundException("ApprovalRequest", requestId));
+        if (!actor.getId().equals(request.getSubmittedBy())) {
+            throw new CfbosException("Only the person who recorded this can change it before it is approved.");
+        }
+        if (request.getStatus() == ApprovalState.PENDING) {
+            request.setStatus(ApprovalState.CANCELLED);
+        } else if (request.getStatus() != ApprovalState.REJECTED) {
+            throw new CfbosException("This has already been decided.");
+        }
+    }
+
+    /** How far each of these requests has got, by request id. The caller has already checked who may see them. */
+    @Transactional(readOnly = true)
+    public Map<Long, ApprovalProgress> progressOf(Collection<Long> requestIds, AppUser viewer) {
+        return requestRepository.findAllById(requestIds).stream()
+                .collect(Collectors.toMap(ApprovalRequest::getId, request -> progress(request, viewer)));
+    }
+
+    private static ApprovalProgress progress(ApprovalRequest request, AppUser viewer) {
+        ApprovalStep step = request.getStatus() == ApprovalState.PENDING ? currentStep(request) : null;
+        boolean mayDecide = step != null && !viewer.getId().equals(request.getSubmittedBy())
+                && request.getActions().stream().noneMatch(a -> viewer.getId().equals(a.getActorId()))
+                && (AccessRules.isPlatformAdmin(viewer) || viewer.hasRole(step.getApproverRole()));
+        String reason = request.getActions().stream().filter(a -> a.getAction() == ApprovalState.REJECTED)
+                .map(ApprovalAction::getComments).findFirst().orElse(null);
+        return new ApprovalProgress(request.getCurrentStep(), request.getWorkflow().getSteps().size(),
+                step == null ? null : step.getApproverRole(), mayDecide, reason);
     }
 
     /**

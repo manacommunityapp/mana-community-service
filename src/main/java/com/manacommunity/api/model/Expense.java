@@ -42,6 +42,10 @@ public class Expense {
     @Builder.Default
     private String status = "PENDING"; // PENDING, APPROVED, REJECTED
 
+    /** The approval it waits for; empty when the society had set no approval steps. */
+    @Column(name = "approval_request_id")
+    private Long approvalRequestId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id", nullable = false)
     private Community community;
