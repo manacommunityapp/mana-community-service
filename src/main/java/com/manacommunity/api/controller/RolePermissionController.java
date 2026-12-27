@@ -13,8 +13,11 @@ import com.manacommunity.api.service.RolePermissionService;
 import com.manacommunity.api.service.RoleService;
 import com.manacommunity.api.service.CommunityModuleService;
 import com.manacommunity.api.constants.PermissionCatalogue;
+import com.manacommunity.api.dto.PagedResponse;
 import com.manacommunity.api.dto.PermissionModuleResponse;
 import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.rbac.history.RoleChangeResponse;
+import com.manacommunity.api.rbac.history.RoleHistoryService;
 import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,6 +41,7 @@ public class RolePermissionController {
     private final RoleService roleService;
     private final AppUserRepository appUserRepo;
     private final CommunityModuleService communityModuleService;
+    private final RoleHistoryService roleHistory;
 
     /**
      * GET /api/roles/permissions
@@ -215,6 +219,17 @@ public class RolePermissionController {
                 .map(m -> new PermissionModuleResponse(m.key(), m.label(),
                         enabled == null || enabled.contains(m.key()), m.permissions()))
                 .toList());
+    }
+
+    /** GET /api/roles/history: who changed which role, or whose, newest first. */
+    @GetMapping("/history")
+    public ResponseEntity<PagedResponse<RoleChangeResponse>> getHistory(
+            @RequestParam(required = false) String role,
+            @RequestParam(required = false) Long personId,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(roleHistory.list(resolveCommunityId(principal), role, personId, page, size));
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

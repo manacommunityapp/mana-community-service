@@ -40,6 +40,7 @@ class RolePermissionServiceTest {
     @Mock RolePermissionRepository rolePermissionRepo;
     @Mock AppUserRepository appUserRepo;
     @Mock com.manacommunity.api.security.AuditService auditService;
+    @Mock com.manacommunity.api.rbac.history.RoleHistoryService roleHistory;
 
     @InjectMocks RolePermissionServiceImpl service;
 
@@ -159,7 +160,8 @@ class RolePermissionServiceTest {
 
             List<String> afterUpdate = service.getEffectivePermissionsForUser(user, 1L);
             assertThat(afterUpdate).containsExactly("VIEW_EVENTS");
-            verify(rolePermissionRepo, times(2)).findByUserId(user.getId());
+            // Once by the change itself, to record what it replaces, and once because the cache was cleared.
+            verify(rolePermissionRepo, times(3)).findByUserId(user.getId());
         }
     }
 

@@ -72,7 +72,8 @@ class AccountRoleScopeTest {
         when(memberships.resolveRolesForCommunity(user, OTHER)).thenReturn(List.of("TENANT"));
         RolePermissionRepository permissions = mock(RolePermissionRepository.class);
         RolePermissionServiceImpl service = new RolePermissionServiceImpl(
-                mock(RoleRepository.class), permissions, mock(AppUserRepository.class), mock(AuditService.class));
+                mock(RoleRepository.class), permissions, mock(AppUserRepository.class), mock(AuditService.class),
+                mock(com.manacommunity.api.rbac.history.RoleHistoryService.class));
         service.setMembershipService(memberships);
 
         // Header-selected, so the account has not moved; and moved there for good.

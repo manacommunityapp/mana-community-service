@@ -44,7 +44,8 @@ class RoleManagementScopeTest {
 
     @BeforeEach
     void setUp() {
-        controller = new RolePermissionController(permissions, signedIn, roles, users, modules);
+        controller = new RolePermissionController(permissions, signedIn, roles, users, modules,
+                mock(com.manacommunity.api.rbac.history.RoleHistoryService.class));
         presetController = new RolePresetController(presets, signedIn);
         admin = TestDataBuilder.appUser(1L, "admin@test.com", "COMMUNITY_ADMIN");
         when(signedIn.resolve(any())).thenReturn(admin);
