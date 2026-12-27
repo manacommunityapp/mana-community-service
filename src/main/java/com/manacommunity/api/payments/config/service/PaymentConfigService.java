@@ -156,6 +156,46 @@ public class PaymentConfigService {
         }
     }
 
+    /**
+     * Platform-level checkout options for standalone personal orders (communityId == null).
+     * Manual society-cashier recording is always disabled outside a community context.
+     */
+    @Transactional(readOnly = true)
+    public CheckoutOptionsResponse getPlatformCheckoutOptions() {
+        PlatformPaymentConfig platform = getPlatformConfig();
+        List<String> platformEnabled = getEnabledGatewayNames(platform);
+        String effectiveDefault = platformEnabled.contains(platform.getDefaultGateway())
+            ? platform.getDefaultGateway()
+            : (platformEnabled.isEmpty() ? platform.getDefaultGateway() : platformEnabled.get(0));
+        return CheckoutOptionsResponse.builder()
+            .gatewayOptions(platformEnabled)
+            .defaultGateway(effectiveDefault)
+            .manualPaymentEnabled(false)
+            .manualPaymentModes(List.of())
+            .convenienceFeePercent(platform.getConvenienceFeePercent())
+            .maxTransactionAmount(platform.getMaxTransactionAmount())
+            .build();
+    }
+
+    /**
+     * Throws {@link PaymentGatewayNotAllowedException} when a standalone personal order
+     * requests a gateway that is disabled at the platform level.
+     */
+    @Transactional(readOnly = true)
+    public void assertPlatformGatewayAllowed(String gateway, com.manacommunity.api.payments.model.PaymentReferenceType referenceType) {
+        PlatformPaymentConfig platform = getPlatformConfig();
+        if ("UPI_DIRECT".equals(gateway)
+                && referenceType == com.manacommunity.api.payments.model.PaymentReferenceType.BBPS_BILL
+                && platform.isBbpsEnabled()) {
+            return;
+        }
+        List<String> platformEnabled = getEnabledGatewayNames(platform);
+        if (!platformEnabled.contains(gateway)) {
+            throw new PaymentGatewayNotAllowedException(
+                "Gateway " + gateway + " is not enabled at the platform level");
+        }
+    }
+
     // ─── Internal ─────────────────────────────────────────────────────────────────
 
     private List<String> getEnabledGatewayNames(PlatformPaymentConfig config) {

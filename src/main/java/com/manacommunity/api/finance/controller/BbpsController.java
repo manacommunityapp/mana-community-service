@@ -284,23 +284,23 @@ public class BbpsController {
         String billNumber = "BBPS-" + request.getBillerId().substring(0, Math.min(4, request.getBillerId().length()))
             + "-" + (System.currentTimeMillis() % 1_000_000L);
 
-        // Track the fetch so we can correlate with payment later (only when linked to a community,
-        // while bbps_bill_fetch.community_id remains NOT NULL in the database schema).
+        // Track the fetch so we can correlate with payment later (communityId may be null for standalone users;
+        // records remain strictly owner-scoped via user_id).
         if (principal != null) {
             AppUser user = loggedInUserService.resolve(principal);
-            if (user.getCommunity() != null && user.getCommunity().getId() != null) {
-                billFetchRepository.save(BbpsBillFetch.builder()
-                    .communityId(user.getCommunity().getId())
-                    .userId(user.getId())
-                    .billerId(request.getBillerId())
-                    .billerName(billerName)
-                    .consumerId(request.getConsumerId())
-                    .billNumber(billNumber)
-                    .billAmount(amount)
-                    .dueDate(dueDate)
-                    .status("FETCHED")
-                    .build());
-            }
+            Long communityId = (user.getCommunity() != null && user.getCommunity().getId() != null)
+                    ? user.getCommunity().getId() : null;
+            billFetchRepository.save(BbpsBillFetch.builder()
+                .communityId(communityId)
+                .userId(user.getId())
+                .billerId(request.getBillerId())
+                .billerName(billerName)
+                .consumerId(request.getConsumerId())
+                .billNumber(billNumber)
+                .billAmount(amount)
+                .dueDate(dueDate)
+                .status("FETCHED")
+                .build());
         }
 
         FetchedBillDto bill = FetchedBillDto.builder()
@@ -331,12 +331,10 @@ public class BbpsController {
         BigDecimal amount = request.getAmount() != null ? request.getAmount() : BigDecimal.ZERO;
 
         AppUser user = loggedInUserService.resolve(principal);
-        if (user.getCommunity() == null || user.getCommunity().getId() == null) {
-            throw new IllegalArgumentException("BBPS bill payment currently requires a linked community account");
-        }
-        Long communityId = user.getCommunity().getId();
+        Long communityId = (user.getCommunity() != null && user.getCommunity().getId() != null)
+                ? user.getCommunity().getId() : null;
 
-        // Create a tracked payment_order â€” referenced in webhook/callback to mark PAID
+        // Create a tracked payment_order — referenced in webhook/callback to mark PAID
         String idempotencyKey = "BBPS-" + request.getBillNumber() + "-" + user.getId();
         PaymentOrder paymentOrder = paymentOrderService.createOrder(
             CreatePaymentOrderRequest.builder()
@@ -350,12 +348,8 @@ public class BbpsController {
                 .build()
         );
 
-        // Update the bill fetch record with this payment order
-        billFetchRepository.findAll().stream()
-            .filter(f -> request.getBillNumber().equals(f.getBillNumber())
-                      && f.getPaymentOrderId() == null
-                      && communityId.equals(f.getCommunityId()))
-            .findFirst()
+        // Update the caller's own untracked bill fetch record (strictly owner-scoped, no full table scan)
+        billFetchRepository.findByBillNumberAndUserIdAndPaymentOrderIdIsNull(request.getBillNumber(), user.getId())
             .ifPresent(f -> {
                 f.setPaymentOrderId(paymentOrder.getId());
                 f.setStatus("PAYMENT_INITIATED");

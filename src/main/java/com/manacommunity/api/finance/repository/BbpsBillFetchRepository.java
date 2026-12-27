@@ -8,4 +8,6 @@ import java.util.Optional;
 public interface BbpsBillFetchRepository extends JpaRepository<BbpsBillFetch, Long> {
 
     Optional<BbpsBillFetch> findByPaymentOrderId(Long paymentOrderId);
+
+    Optional<BbpsBillFetch> findByBillNumberAndUserIdAndPaymentOrderIdIsNull(String billNumber, Long userId);
 }

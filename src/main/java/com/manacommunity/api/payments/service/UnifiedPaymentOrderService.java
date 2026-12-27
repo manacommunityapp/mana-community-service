@@ -89,23 +89,26 @@ public class UnifiedPaymentOrderService {
      */
     @Transactional
     public PaymentOrder createOrder(CreatePaymentOrderRequest req) {
-        // Guard: gateway and communityId are mandatory; gateway must be enabled for this community.
-        // Never silently skip — missing either is a programmer/client error.
         if (req.getGateway() == null) {
             throw new IllegalArgumentException("gateway is required");
         }
         if (req.getCommunityId() == null) {
-            throw new IllegalArgumentException("communityId is required");
-        }
-        // MANUAL orders are created via recordManualPayment(), not createOrder().
-        // All other gateways must pass the 3-layer config gate.
-        if (req.getGateway() != PaymentGateway.MANUAL) {
+            if (req.getPayerUserId() == null) {
+                throw new IllegalArgumentException("payerUserId is required for personal payment orders");
+            }
+            if (req.getGateway() == PaymentGateway.MANUAL) {
+                throw new IllegalArgumentException("MANUAL payments require a community context");
+            }
+            paymentConfigService.assertPlatformGatewayAllowed(req.getGateway().name(), req.getReferenceType());
+        } else if (req.getGateway() != PaymentGateway.MANUAL) {
+            // Community-scoped orders must pass the 3-layer config gate.
             paymentConfigService.assertGatewayAllowed(req.getCommunityId(), req.getGateway().name());
         }
 
         // Server-side transaction limits and convenience fee (never trust frontend values)
         CheckoutOptionsResponse opts = (req.getCommunityId() != null)
-                ? paymentConfigService.getCheckoutOptions(req.getCommunityId()) : null;
+                ? paymentConfigService.getCheckoutOptions(req.getCommunityId())
+                : paymentConfigService.getPlatformCheckoutOptions();
 
         if (opts != null && opts.getMaxTransactionAmount() != null
                 && req.getAmount().compareTo(opts.getMaxTransactionAmount()) > 0) {
@@ -161,10 +164,12 @@ public class UnifiedPaymentOrderService {
             log.warn("[PaymentFailover] primary gateway {} failed for order {}: {}",
                 order.getGateway(), order.getId(), primaryEx.getMessage());
 
-            String fallback = communitySettingsRepo
-                    .findByCommunityId(order.getCommunityId())
-                    .map(CommunitySettings::getFallbackGateway)
-                    .orElse(null);
+            String fallback = order.getCommunityId() == null
+                    ? null
+                    : communitySettingsRepo
+                            .findByCommunityId(order.getCommunityId())
+                            .map(CommunitySettings::getFallbackGateway)
+                            .orElse(null);
 
             if (fallback == null || fallback.equalsIgnoreCase(order.getGateway().name())) {
                 throw primaryEx;

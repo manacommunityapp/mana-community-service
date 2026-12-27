@@ -51,7 +51,7 @@ public class PaymentOrder {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "community_id", nullable = false, updatable = false)
+    @Column(name = "community_id", updatable = false)
     private Long communityId;
 
     /** Caller-supplied idempotency key; UNIQUE constraint prevents duplicate orders. */
