@@ -198,23 +198,29 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
                              AND (u.roleCommunityId IS NULL OR r.communityId = :communityId))))
                    OR (CONCAT(',', REPLACE(UPPER(u.role), ' ', ''), ',') LIKE CONCAT('%,', UPPER(:roleName), ',%')
                        AND (u.roleCommunityId = :communityId
-                            OR (u.roleCommunityId IS NULL AND u.community.id = :communityId))))
+                            OR (u.roleCommunityId IS NULL AND u.community.id = :communityId)))
+                   OR EXISTS (SELECT 1 FROM TemporaryRole t WHERE t.personId = u.id AND t.communityId = :communityId
+                              AND UPPER(t.roleName) = UPPER(:roleName) AND t.closedAt IS NULL
+                              AND t.startsAt <= LOCAL DATETIME AND t.endsAt > LOCAL DATETIME))
             """)
     List<AppUser> findActiveStaffToAlert(@Param("communityId") Long communityId, @Param("roleName") String roleName);
 
     /**
      * Returns every user in the given community who has the specified role
-     * assigned via the {@code app_user_roles} join table.
+     * assigned via the {@code app_user_roles} join table, or holds it for now only.
      * Role comparison is case-insensitive.
      */
     @Query("""
             SELECT DISTINCT u FROM AppUser u
-            JOIN u.userRoles r
-            WHERE UPPER(r.name) = UPPER(:roleName)
+            LEFT JOIN u.userRoles r
+            WHERE (UPPER(r.name) = UPPER(:roleName)
               AND (u.roleCommunityId = :communityId
                    OR (u.community.id = :communityId
                        AND (u.roleCommunityId IS NULL OR r.communityId = :communityId
-                            OR UPPER(r.name) IN ('USER', 'MEMBER', 'RESIDENT'))))
+                            OR UPPER(r.name) IN ('USER', 'MEMBER', 'RESIDENT')))))
+               OR EXISTS (SELECT 1 FROM TemporaryRole t WHERE t.personId = u.id AND t.communityId = :communityId
+                          AND UPPER(t.roleName) = UPPER(:roleName) AND t.closedAt IS NULL
+                          AND t.startsAt <= LOCAL DATETIME AND t.endsAt > LOCAL DATETIME)
             """)
     List<AppUser> findByCommunityIdAndUserRoleName(
             @Param("communityId") Long communityId,
@@ -259,6 +265,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     List<AppUser> findByFlatNoIgnoreCase(String flatNo);
 
     List<AppUser> findByRoleEntityId(Long roleId);
+
+    /** Holding a role until a date, or from a date to come. @param communityId null for every society */
+    @Query("""
+            SELECT COUNT(t) FROM TemporaryRole t
+            WHERE UPPER(t.roleName) = UPPER(:roleName) AND t.closedAt IS NULL AND t.endsAt > LOCAL DATETIME
+              AND (:communityId IS NULL OR t.communityId = :communityId)
+            """)
+    long countTemporaryHoldersOfRole(@Param("roleName") String roleName, @Param("communityId") Long communityId);
 
     @Query("SELECT COUNT(DISTINCT u) FROM AppUser u LEFT JOIN u.userRoles r WHERE r.id = :roleId OR u.roleEntity.id = :roleId")
     long countHoldersOfRole(@Param("roleId") Long roleId);

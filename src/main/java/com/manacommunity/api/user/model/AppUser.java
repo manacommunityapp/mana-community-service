@@ -3,6 +3,7 @@ package com.manacommunity.api.user.model;
 import com.manacommunity.api.model.Community;
 
 import com.manacommunity.api.model.Role;
+import com.manacommunity.api.rbac.temporary.TemporaryRole;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -17,6 +18,7 @@ import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -38,7 +40,7 @@ import java.util.stream.Collectors;
 @NoArgsConstructor
 @AllArgsConstructor
 @EqualsAndHashCode(onlyExplicitlyIncluded = true)
-@ToString(exclude = {"roleEntity", "community"})
+@ToString(exclude = {"roleEntity", "community", "temporaryRoles"})
 public class AppUser {
 
     @Id
@@ -113,6 +115,17 @@ public class AppUser {
     @JsonIgnore
     @Builder.Default
     private Set<Role> userRoles = new LinkedHashSet<>();
+
+    /** Roles given until a date, with those yet to start. For reading only; see {@link #temporaryRolesIn}. */
+    @NotAudited
+    @OneToMany(fetch = FetchType.EAGER)
+    @org.hibernate.annotations.BatchSize(size = 100)
+    @org.hibernate.annotations.SQLRestriction("closed_at IS NULL")
+    @JoinColumn(name = "person_id", insertable = false, updatable = false,
+            foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
+    @JsonIgnore
+    @Builder.Default
+    private Set<TemporaryRole> temporaryRoles = new LinkedHashSet<>();
 
     @Column(name = "kyc_status", nullable = false, length = 20)
     @Builder.Default
@@ -220,6 +233,8 @@ public class AppUser {
     // ── Which roles apply where ──────────────────────────────────────────
     // getRole(), hasRole() and effectiveUserRoles() answer for the society the account is in now. The stored
     // role string and role set are left alone, so nothing is lost by switching away and back.
+    // Roles held until a date count in getRole(), hasRole() and rolesIn() for as long as they last. Code that shows
+    // the roles for editing, or saves them, must use accountRole() or permanentRole(), which leave them out.
 
     /** Roles that mean the same in every society an account can enter. */
     private static final Set<String> HELD_ANYWHERE =
@@ -246,8 +261,38 @@ public class AppUser {
         return heldIn != null && communityId != null && !heldIn.equals(communityId);
     }
 
-    /** The account's roles that apply in {@code communityId}, comma-separated. */
+    /** The roles that apply in {@code communityId}, comma-separated, with those held for now only. */
     public String rolesIn(Long communityId) {
+        String own = ownRolesIn(communityId);
+        List<String> temporary = temporaryRolesIn(communityId);
+        if (temporary.isEmpty()) {
+            return own;
+        }
+        Set<String> all = new LinkedHashSet<>();
+        if (own != null) {
+            Arrays.stream(own.split(",")).map(String::trim).filter(name -> !name.isEmpty()).forEach(all::add);
+        }
+        all.addAll(temporary);
+        return String.join(", ", all);
+    }
+
+    /** {@link #getRole()} without the roles held until a date. */
+    public String permanentRole() {
+        return ownRolesIn(currentCommunityId());
+    }
+
+    /** The roles held until a date that apply in {@code communityId} at this moment, in upper case. */
+    public List<String> temporaryRolesIn(Long communityId) {
+        if (communityId == null || temporaryRoles == null || temporaryRoles.isEmpty()) {
+            return List.of();
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return temporaryRoles.stream()
+                .filter(held -> communityId.equals(held.getCommunityId()) && held.appliesAt(now))
+                .map(held -> held.getRoleName().toUpperCase(Locale.ROOT)).distinct().sorted().toList();
+    }
+
+    private String ownRolesIn(Long communityId) {
         if (role == null || !isAwayFrom(communityId)) {
             return role;
         }

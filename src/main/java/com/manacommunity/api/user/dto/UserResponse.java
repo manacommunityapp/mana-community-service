@@ -41,6 +41,8 @@ public class UserResponse {
     private java.util.List<MenuRolePermissionResponse> menuPermissions;
     /** Primary / combined assigned roles list for this user. */
     private java.util.List<String> roles;
+    /** The roles held without an end date: the ones to show for editing. */
+    private java.util.List<String> permanentRoles;
     /** When the role was last changed by an admin. */
     private LocalDateTime roleChangedAt;
     /** ID of the admin who last changed this user's role. */

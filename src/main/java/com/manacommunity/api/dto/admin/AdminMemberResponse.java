@@ -41,7 +41,7 @@ public class AdminMemberResponse {
                 .mobile(u.getPhone())
                 .flatNumber(u.getFlatNo())
                 .tower(u.getBlock())
-                .role(u.getRole())
+                .role(u.permanentRole())
                 .status(status)
                 .joinedAt(u.getCreatedAt() != null ? u.getCreatedAt().format(FMT) : null)
                 .build();

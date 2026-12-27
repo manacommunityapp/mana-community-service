@@ -15,6 +15,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /** One change to a role, or to what a person holds. Written once and never changed. */
@@ -31,7 +32,9 @@ public class RoleChange {
         PERMISSIONS_CHANGED,
         /** The role follows the shared or built-in settings again. */
         PERMISSIONS_RESET,
-        PERSON_ROLES_CHANGED, PERSON_PERMISSIONS_CHANGED
+        PERSON_ROLES_CHANGED, PERSON_PERMISSIONS_CHANGED,
+        /** A role held until a date: given, given another end date, ended by hand, and over by itself. */
+        TEMPORARY_ROLE_GIVEN, TEMPORARY_ROLE_CHANGED, TEMPORARY_ROLE_ENDED, TEMPORARY_ROLE_EXPIRED
     }
 
     @Id
@@ -58,6 +61,10 @@ public class RoleChange {
 
     @Column(columnDefinition = "text")
     private String removed;
+
+    /** The last day of a role held until a date. */
+    @Column(name = "until_date")
+    private LocalDate until;
 
     /** Null when nobody was signed in. */
     @Column(name = "changed_by")

@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /** Asking for a role is open to everyone signed in; deciding is for the society's administrators. */
@@ -25,11 +26,17 @@ public class AccessRequestController {
 
     private static final String ADMINISTRATORS = "hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')";
 
-    public record Ask(String role, String reason) {
+    public record Ask(String role, String reason, LocalDate until) {
     }
 
-    public record Decision(String note) {
+    /**
+     * @param until     the last day to give the role for; when absent, the day that was asked for
+     * @param permanent true to give it without an end date although a day was asked for
+     */
+    public record Decision(String note, LocalDate until, boolean permanent) {
     }
+
+    private static final Decision PLAIN = new Decision(null, null, false);
 
     private final AccessRequestService requests;
     private final LoggedInUserService signedIn;
@@ -46,7 +53,7 @@ public class AccessRequestController {
 
     @PostMapping
     public AccessRequestResponse ask(@RequestBody Ask ask, @AuthenticationPrincipal UserPrincipal principal) {
-        return requests.ask(signedIn.resolve(principal), ask.role(), ask.reason());
+        return requests.ask(signedIn.resolve(principal), ask.role(), ask.reason(), ask.until());
     }
 
     @PostMapping("/{id}/withdraw")
@@ -67,7 +74,8 @@ public class AccessRequestController {
     @PreAuthorize(ADMINISTRATORS)
     public AccessRequestResponse approve(@PathVariable Long id, @RequestBody(required = false) Decision decision,
                                          @AuthenticationPrincipal UserPrincipal principal) {
-        return requests.approve(signedIn.resolve(principal), id, decision == null ? null : decision.note());
+        Decision made = decision == null ? PLAIN : decision;
+        return requests.approve(signedIn.resolve(principal), id, made.note(), made.until(), made.permanent());
     }
 
     @PostMapping("/{id}/decline")

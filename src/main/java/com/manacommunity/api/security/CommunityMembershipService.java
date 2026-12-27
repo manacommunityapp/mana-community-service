@@ -225,7 +225,7 @@ public class CommunityMembershipService {
         // society, apart from the everyday ones the account keeps wherever it has moved to.
         Long heldIn = user.roleCommunity();
         Long currentId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        String accountRoles = targetCommunityId.equals(heldIn) ? user.accountRole() : user.rolesIn(targetCommunityId);
+        String accountRoles = user.rolesIn(targetCommunityId);
         if (heldIn != null && accountRoles != null) {
             for (String rawRole : accountRoles.split(",")) {
                 String normalized = rawRole.trim().toUpperCase(Locale.ROOT);

@@ -199,7 +199,7 @@ public class UserController {
         PageRequest pageable = PageRequest.of(Math.max(page, 0), safeSize, Sort.by("fullName").ascending());
         Page<AppUser> users = appUserRepo.findAll(pageable);
         return ResponseEntity.ok(PagedResponse.from(users, user -> new PlatformUserSummary(
-                user.getId(), user.getFullName(), user.getEmail(), user.getRole(), user.getKycStatus(), user.getIsActive())));
+                user.getId(), user.getFullName(), user.getEmail(), user.permanentRole(), user.getKycStatus(), user.getIsActive())));
     }
 
     @GetMapping
@@ -412,13 +412,19 @@ public class UserController {
                     resolvedCommunityId, fallbackTower);
         }
 
+        // Someone else's roles are shown to be edited and saved, which must not turn one held until a date into a
+        // permanent one. A person's own response decides what they can open, so it has them all.
+        var signedIn = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        boolean own = signedIn != null && signedIn.getPrincipal() instanceof UserPrincipal viewer && u.getId().equals(viewer.getId());
+        String roles = own ? u.getRole() : u.permanentRole();
         return UserResponse.builder()
                 .id(u.getId())
                 .fullName(u.getFullName())
                 .email(email)
                 .phone(phone)
-                .role(u.getRole())
-                .roles(getRolesList(u.getRole()))
+                .role(roles)
+                .roles(getRolesList(roles))
+                .permanentRoles(getRolesList(u.permanentRole()))
                 .kycStatus(u.getKycStatus())
                 .profilePicUrl(u.getProfilePicUrl())
                 .gender(u.getGender())
