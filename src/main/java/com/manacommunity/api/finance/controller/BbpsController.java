@@ -284,20 +284,23 @@ public class BbpsController {
         String billNumber = "BBPS-" + request.getBillerId().substring(0, Math.min(4, request.getBillerId().length()))
             + "-" + (System.currentTimeMillis() % 1_000_000L);
 
-        // Track the fetch so we can correlate with payment later
+        // Track the fetch so we can correlate with payment later (only when linked to a community,
+        // while bbps_bill_fetch.community_id remains NOT NULL in the database schema).
         if (principal != null) {
             AppUser user = loggedInUserService.resolve(principal);
-            billFetchRepository.save(BbpsBillFetch.builder()
-                .communityId(user.getCommunity().getId())
-                .userId(user.getId())
-                .billerId(request.getBillerId())
-                .billerName(billerName)
-                .consumerId(request.getConsumerId())
-                .billNumber(billNumber)
-                .billAmount(amount)
-                .dueDate(dueDate)
-                .status("FETCHED")
-                .build());
+            if (user.getCommunity() != null && user.getCommunity().getId() != null) {
+                billFetchRepository.save(BbpsBillFetch.builder()
+                    .communityId(user.getCommunity().getId())
+                    .userId(user.getId())
+                    .billerId(request.getBillerId())
+                    .billerName(billerName)
+                    .consumerId(request.getConsumerId())
+                    .billNumber(billNumber)
+                    .billAmount(amount)
+                    .dueDate(dueDate)
+                    .status("FETCHED")
+                    .build());
+            }
         }
 
         FetchedBillDto bill = FetchedBillDto.builder()
@@ -328,6 +331,9 @@ public class BbpsController {
         BigDecimal amount = request.getAmount() != null ? request.getAmount() : BigDecimal.ZERO;
 
         AppUser user = loggedInUserService.resolve(principal);
+        if (user.getCommunity() == null || user.getCommunity().getId() == null) {
+            throw new IllegalArgumentException("BBPS bill payment currently requires a linked community account");
+        }
         Long communityId = user.getCommunity().getId();
 
         // Create a tracked payment_order â€” referenced in webhook/callback to mark PAID

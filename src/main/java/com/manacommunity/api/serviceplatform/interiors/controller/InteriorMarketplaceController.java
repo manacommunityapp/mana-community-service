@@ -26,7 +26,7 @@ public class InteriorMarketplaceController {
     private final LoggedInUserService loggedInUserService;
 
     @GetMapping("/designers")
-    @PreAuthorize("hasAuthority('View Service Catalog')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<DesignerProfile>> designers(
             @RequestParam(required = false) String area,
             @RequestParam(required = false, name = "q") String query,
@@ -37,7 +37,7 @@ public class InteriorMarketplaceController {
     }
 
     @GetMapping("/designers/{providerId}")
-    @PreAuthorize("hasAuthority('View Service Catalog')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<DesignerProfile> designer(
             @PathVariable Long providerId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -47,7 +47,7 @@ public class InteriorMarketplaceController {
     }
 
     @GetMapping("/designers/{providerId}/reviews")
-    @PreAuthorize("hasAuthority('View Service Catalog')")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<ReviewResponse>> designerReviews(
             @PathVariable Long providerId,
             @AuthenticationPrincipal UserPrincipal principal) {
