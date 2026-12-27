@@ -15,7 +15,6 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.service.AdminUserService;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.repository.RolePermissionRepository;
-import com.manacommunity.api.service.RoleService;
 import com.manacommunity.api.service.CommunityModuleService;
 import com.manacommunity.api.user.service.MenuRolePermissionService;
 import com.manacommunity.api.user.repository.AppUserRepository;
@@ -44,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class UserControllerTest extends BaseWebMvcTest {
 
     @MockitoBean private LoggedInUserService loggedInUserService;
-    @MockitoBean private RoleService roleService;
+    @MockitoBean private com.manacommunity.api.user.service.RoleAssignmentService roleAssignment;
     @MockitoBean private CommunityModuleService communityModuleService;
     @MockitoBean private MenuRolePermissionService menuRolePermissionService;
     @MockitoBean private AdminUserService adminUserService;

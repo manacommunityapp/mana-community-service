@@ -15,6 +15,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.util.List;
+import java.util.Map;
 
 /** Puts a message in a resident's inbox and pushes it to their devices. */
 @Slf4j
@@ -43,6 +44,8 @@ public class ResidentNotifier {
                     .title(notice.title())
                     .body(notice.body())
                     .actionUrl(notice.actionUrl())
+                    // A push carries only its data, so the address goes there too: the app opens it on a tap.
+                    .data(notice.actionUrl() == null ? null : Map.of("actionUrl", notice.actionUrl()))
                     .build());
         } catch (Exception e) {
             log.warn("Push to user {} failed (inbox message kept): {}", notice.userId(), e.getMessage());
