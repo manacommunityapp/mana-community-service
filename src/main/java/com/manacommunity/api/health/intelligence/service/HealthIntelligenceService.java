@@ -113,7 +113,8 @@ public class HealthIntelligenceService {
 
     // ── Health Overview ──────────────────────────────────────────────────────
 
-    @Transactional(readOnly = true)
+    // Auto-creates a SELF HealthPatient profile on first visit, so this cannot be read-only.
+    @Transactional
     public HealthOverviewDto getOverview(Long tenantId, Long callerUserId, boolean isAdmin, UUID requestedPatientId) {
         HealthPatient patient = resolveTargetPatient(tenantId, callerUserId, isAdmin, requestedPatientId);
         UUID patientId = patient.getPatientUuid();

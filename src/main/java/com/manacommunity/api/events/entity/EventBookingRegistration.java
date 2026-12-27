@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.entity;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.manacommunity.api.events.enums.RegistrationSource;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
@@ -49,10 +50,12 @@ public class EventBookingRegistration {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id")
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private AppUser user;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id")
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private Community community;
 
     @Column(name = "participant_name", nullable = false, length = 255)

@@ -287,6 +287,7 @@ public class SecurityConfig { // BUG FIX: was package-private
                         "/api/v1/integrations/health",
                         "/api/v1/integrations/webhooks/**").hasRole(ROLE_SUPER_ADMIN)
                 .requestMatchers("/api/auth/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/public/v1/explore", "/api/public/v1/explore/**").permitAll()
                 .requestMatchers("/api/dev/sqs/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 // Payment Webhooks from external gateways (Razorpay, Stripe, Cashfree)
                 .requestMatchers("/api/finance/webhooks/**", "/api/payments/webhooks/**", "/api/v1/payments/webhooks/**", "/api/payments/razorpay/webhook").permitAll()

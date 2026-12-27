@@ -46,8 +46,8 @@ public class SchoolBusController {
         return ResponseEntity.ok(children);
     }
 
-    /** GET /api/school-bus/buses */
-    @GetMapping("/buses")
+    /** GET /api/school-bus and /api/school-bus/buses */
+    @GetMapping({"", "/buses"})
     public ResponseEntity<List<Map<String, Object>>> getBuses(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String schoolName) {

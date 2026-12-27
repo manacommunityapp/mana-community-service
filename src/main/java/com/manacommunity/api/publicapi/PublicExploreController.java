@@ -1,0 +1,128 @@
+package com.manacommunity.api.publicapi;
+
+import com.manacommunity.api.model.Community;
+import com.manacommunity.api.repository.CommunityRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Public, unauthenticated discovery endpoint powering /explore and My Mana discovery.
+ * Returns only non-sensitive active community metadata (no emails, phones, or invite codes).
+ */
+@RestController
+@RequestMapping("/api/public/v1/explore")
+@RequiredArgsConstructor
+public class PublicExploreController {
+
+    private final CommunityRepository communityRepository;
+
+    @GetMapping
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Object>> explore(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String city,
+            @RequestParam(required = false) String area,
+            @RequestParam(required = false) String type) {
+        String qLower = norm(q);
+        String cityLower = norm(city);
+        String areaLower = norm(area);
+        String typeUpper = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        Map<String, Integer> byModule = new LinkedHashMap<>();
+
+        for (Community c : communityRepository.findAll()) {
+            if (Boolean.FALSE.equals(c.getActive())) continue;
+            if (!cityLower.isEmpty() && !contains(c.getCity(), cityLower)) continue;
+            if (!areaLower.isEmpty() && !contains(c.getArea(), areaLower)) continue;
+            String module = mapModule(c.getType());
+            if (!typeUpper.isEmpty() && !typeUpper.equalsIgnoreCase(module)) continue;
+            if (!qLower.isEmpty()
+                    && !contains(c.getName(), qLower)
+                    && !contains(c.getCity(), qLower)
+                    && !contains(c.getArea(), qLower)
+                    && !contains(c.getType(), qLower)) {
+                continue;
+            }
+            results.add(toListing(c, module));
+            byModule.merge(module, 1, Integer::sum);
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("results", results);
+        body.put("total", results.size());
+        body.put("facets", Map.of("byModule", byModule));
+        return ResponseEntity.ok(body);
+    }
+
+    @GetMapping("/listings/{id}")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Object>> getListing(@PathVariable Long id) {
+        return communityRepository.findById(id)
+                .filter(c -> !Boolean.FALSE.equals(c.getActive()))
+                .map(c -> ResponseEntity.ok(toListing(c, mapModule(c.getType()))))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    private static Map<String, Object> toListing(Community c, String module) {
+        List<String> tags = new ArrayList<>();
+        if (c.getType() != null && !c.getType().isBlank()) tags.add(c.getType());
+        if (c.getCity() != null && !c.getCity().isBlank()) tags.add(c.getCity());
+        if (c.getArea() != null && !c.getArea().isBlank()) tags.add(c.getArea());
+
+        String subtitle = joinNonBlank(c.getArea(), c.getCity(), c.getState());
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", String.valueOf(c.getId()));
+        item.put("communityId", c.getId());
+        item.put("module", module);
+        item.put("title", c.getName());
+        item.put("subtitle", subtitle.isEmpty() ? null : subtitle);
+        item.put("description", "Active " + friendlyType(c.getType()) + (subtitle.isEmpty() ? "" : " in " + subtitle) + ".");
+        item.put("imageUrl", null);
+        item.put("tags", tags);
+        return item;
+    }
+
+    private static String mapModule(String type) {
+        if (type == null) return "EVENT";
+        String upper = type.trim().toUpperCase(Locale.ROOT);
+        if (upper.contains("SPORT")) return "SPORTS";
+        if (upper.contains("VENDOR") || upper.contains("MARKET")) return "MARKETPLACE";
+        if (upper.contains("FRESH") || upper.contains("FOOD")) return "FRESH_PRODUCT";
+        if (upper.contains("SERVICE")) return "SERVICE";
+        return "EVENT";
+    }
+
+    private static String friendlyType(String type) {
+        if (type == null || type.isBlank()) return "Mana community";
+        return type.trim().toLowerCase(Locale.ROOT).replace('_', ' ');
+    }
+
+    private static String norm(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean contains(String haystack, String needleLower) {
+        return haystack != null && haystack.toLowerCase(Locale.ROOT).contains(needleLower);
+    }
+
+    private static String joinNonBlank(String... parts) {
+        List<String> out = new ArrayList<>();
+        for (String p : parts) {
+            if (p != null && !p.isBlank()) out.add(p.trim());
+        }
+        return String.join(", ", out);
+    }
+}

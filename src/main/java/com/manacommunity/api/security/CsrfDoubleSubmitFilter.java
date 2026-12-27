@@ -57,7 +57,13 @@ public class CsrfDoubleSubmitFilter extends OncePerRequestFilter {
         }
 
         String uri = request.getRequestURI();
-        if (uri.equals("/api/auth/login") || uri.equals("/api/auth/register") || uri.equals("/api/frontend-logs")) {
+        if (uri.equals("/api/auth/login")
+                || uri.equals("/api/auth/register")
+                || uri.equals("/api/auth/send-signup-otp")
+                || uri.equals("/api/auth/verify-signup-otp")
+                || uri.equals("/api/auth/forgot-password")
+                || uri.equals("/api/auth/reset-password")
+                || uri.equals("/api/frontend-logs")) {
             chain.doFilter(request, response);
             return;
         }
