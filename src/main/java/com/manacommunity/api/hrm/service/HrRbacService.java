@@ -31,8 +31,15 @@ public class HrRbacService {
         if (!employee.getEmploymentStatus().isWorking()) {
             throw new IllegalStateException("That person no longer works in this organisation.");
         }
-        if (roleRepository.existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employeeId, role)) {
-            return roleRepository.findByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(orgId, employeeId, role).get();
+        var existing = roleRepository.findByOrganizationIdAndEmployeeIdAndRole(orgId, employeeId, role);
+        if (existing.isPresent()) {
+            HrEmployeeRole roleRow = existing.get();
+            if (Boolean.TRUE.equals(roleRow.getIsActive())) {
+                return roleRow;
+            }
+            roleRow.setIsActive(true);
+            roleRow.setGrantedBy(grantedBy);
+            return roleRepository.save(roleRow);
         }
         HrEmployeeRole hrRole = HrEmployeeRole.builder()
                 .organizationId(orgId)

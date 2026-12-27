@@ -439,4 +439,74 @@ class HrManagerChecksTest {
         colleague.setEmploymentStatus(EmploymentStatus.TERMINATED);
         assertThrows(IllegalStateException.class, () -> service.grantRole(ORG, COLLEAGUE, HrmRole.MANAGER, 15L));
     }
+
+    @Test
+    void reGrantingARevokedRoleReactivatesTheExistingRow() {
+        HrRbacService service = realRbac();
+        HrEmployeeRole inactive = HrEmployeeRole.builder()
+                .id(88L).organizationId(ORG).employee(employee(COLLEAGUE))
+                .role(HrmRole.HR_ADMIN).isActive(false).build();
+        when(roles.findByOrganizationIdAndEmployeeIdAndRole(ORG, COLLEAGUE, HrmRole.HR_ADMIN))
+                .thenReturn(Optional.of(inactive));
+
+        HrEmployeeRole reactivated = service.grantRole(ORG, COLLEAGUE, HrmRole.HR_ADMIN, 15L);
+
+        assertTrue(Boolean.TRUE.equals(reactivated.getIsActive()));
+        assertEquals(15L, reactivated.getGrantedBy());
+        verify(roles).save(inactive);
+    }
+
+    @Test
+    void backfillAppointsAnHrAdminForExistingOrganisationsWithoutOne() {
+        HrOrganizationRepository orgRepo = mock(HrOrganizationRepository.class);
+        AppUserRepository userRepo = mock(AppUserRepository.class);
+        HrOrganization missingWithEmployees = HrOrganization.builder().id(1L).communityId(2L).organizationName("RWA 1").build();
+        HrOrganization missingWithoutEmployees = HrOrganization.builder().id(2L).communityId(2L).organizationName("RWA 2").build();
+        HrOrganization alreadyHasAdmin = HrOrganization.builder().id(3L).communityId(2L).organizationName("RWA 3").build();
+        when(orgRepo.findAll()).thenReturn(List.of(missingWithEmployees, missingWithoutEmployees, alreadyHasAdmin));
+
+        HrEmployee regularEmp = HrEmployee.builder().id(101L).organization(missingWithEmployees).manaUserId(201L)
+                .employmentStatus(EmploymentStatus.ACTIVE).build();
+        HrEmployee societyAdminEmp = HrEmployee.builder().id(102L).organization(missingWithEmployees).manaUserId(202L)
+                .employmentStatus(EmploymentStatus.ACTIVE).build();
+        when(employees.findByOrganizationIdAndEmploymentStatusIn(eq(1L), any()))
+                .thenReturn(List.of(regularEmp, societyAdminEmp));
+        when(employees.findByIdAndOrganizationId(102L, 1L)).thenReturn(Optional.of(societyAdminEmp));
+
+        AppUser normalUser = user(201L, 2L);
+        normalUser.setRole("USER");
+        AppUser societyAdminUser = user(202L, 2L);
+        societyAdminUser.setRole("ADMIN");
+        when(userRepo.findAllById(List.of(201L, 202L))).thenReturn(List.of(normalUser, societyAdminUser));
+
+        when(employees.findByOrganizationIdAndEmploymentStatusIn(eq(2L), any())).thenReturn(List.of());
+        when(employees.findByOrganizationId(eq(2L), any())).thenReturn(org.springframework.data.domain.Page.empty());
+        when(employees.findByOrganizationIdAndManaUserId(2L, 202L)).thenReturn(Optional.empty());
+        when(employees.countByOrganizationId(2L)).thenReturn(0L);
+        when(userRepo.findByCommunityIdAndIsActiveTrue(2L)).thenReturn(List.of(normalUser, societyAdminUser));
+
+        HrRbacService rbac = realRbac();
+        doAnswer(call -> {
+            HrEmployee saved = call.getArgument(0);
+            if (saved.getId() == null) saved.setId(77L);
+            when(employees.findByIdAndOrganizationId(saved.getId(), saved.getOrganization().getId()))
+                    .thenReturn(Optional.of(saved));
+            return saved;
+        }).when(employees).save(any());
+
+        HrEmployee existingAdminEmp = HrEmployee.builder().id(301L).organization(alreadyHasAdmin).manaUserId(301L)
+                .employmentStatus(EmploymentStatus.ACTIVE).build();
+        when(roles.findByOrganizationIdAndIsActiveTrue(1L)).thenReturn(List.of());
+        when(roles.findByOrganizationIdAndIsActiveTrue(2L)).thenReturn(List.of());
+        when(roles.findByOrganizationIdAndIsActiveTrue(3L)).thenReturn(List.of(
+                HrEmployeeRole.builder().id(99L).organizationId(3L).employee(existingAdminEmp).role(HrmRole.HR_ADMIN).isActive(true).build()));
+
+        HrAdminBackfillService backfill = new HrAdminBackfillService(orgRepo, employees, roles, userRepo, rbac);
+        int appointed = backfill.appointMissingAdmins();
+
+        assertEquals(2, appointed);
+        verify(roles).save(argThat(r -> r.getOrganizationId().equals(1L) && r.getEmployee().getId().equals(102L) && r.getRole() == HrmRole.HR_ADMIN));
+        verify(roles).save(argThat(r -> r.getOrganizationId().equals(2L) && r.getEmployee().getManaUserId().equals(202L) && r.getRole() == HrmRole.HR_ADMIN));
+        verify(roles, never()).save(argThat(r -> r.getOrganizationId().equals(3L)));
+    }
 }

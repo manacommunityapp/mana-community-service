@@ -18,6 +18,8 @@ public interface HrEmployeeRoleRepository extends JpaRepository<HrEmployeeRole, 
 
     Optional<HrEmployeeRole> findByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(Long orgId, Long employeeId, HrmRole role);
 
+    Optional<HrEmployeeRole> findByOrganizationIdAndEmployeeIdAndRole(Long orgId, Long employeeId, HrmRole role);
+
     boolean existsByOrganizationIdAndEmployeeIdAndRoleAndIsActiveTrue(Long orgId, Long employeeId, HrmRole role);
 
     /** Active HR roles held by any of these employee records (one person can work for several organisations). */
