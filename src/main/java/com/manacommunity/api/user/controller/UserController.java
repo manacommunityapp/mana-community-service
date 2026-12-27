@@ -14,7 +14,6 @@ import com.manacommunity.api.user.service.AdminUserService;
 import com.manacommunity.api.user.service.AuthService;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.user.service.MenuRolePermissionService;
-import com.manacommunity.api.service.RoleService;
 import com.manacommunity.api.service.CommunityModuleService;
 import com.manacommunity.api.exception.DuplicateResourceException;
 import com.manacommunity.api.exception.InvalidInputException;
@@ -42,7 +41,6 @@ import java.util.Map;
 public class UserController {
 
     private final LoggedInUserService loggedInUserService;
-    private final RoleService roleService;
     private final CommunityModuleService communityModuleService;
     private final MenuRolePermissionService menuRolePermissionService;
     private final AppUserRepository appUserRepo;
@@ -50,6 +48,7 @@ public class UserController {
     private final PasswordEncoder passwordEncoder;
     private final AuthService authService;
     private final com.manacommunity.api.service.RolePermissionService rolePermissionService;
+    private final com.manacommunity.api.user.service.RoleAssignmentService roleAssignment;
     private final PiiMaskingService piiMaskingService;
     private final UserPrivacySettingsService userPrivacySettingsService;
     private final com.manacommunity.api.sports.repository.SportsEventRegistrationRepository sportsEventRegistrationRepository;
@@ -667,72 +666,8 @@ public class UserController {
                     .forEach(targetRoles::add);
         }
 
-        if (targetRoles.isEmpty()) {
-            throw new com.manacommunity.api.exception.InvalidInputException("At least one role is required");
-        }
-
-        java.util.List<String> distinctRoles = new java.util.ArrayList<>(targetRoles.stream().distinct().toList());
-        // Every user always retains the USER base role
-        if (distinctRoles.stream().noneMatch(r -> r.equalsIgnoreCase("USER"))) {
-            distinctRoles.add("USER");
-        }
-
-        // Non-super-admins may only change roles within their own community.
-        AppUser admin = loggedInUserService.resolve(principal);
-        if (!admin.hasRole(ROLE_SUPER_ADMIN)) {
-            Long adminCommunityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
-            Long userCommunityId  = user.getCommunity() != null ? user.getCommunity().getId() : null;
-            if (adminCommunityId == null || !adminCommunityId.equals(userCommunityId)) {
-                throw new com.manacommunity.api.exception.UnauthorizedActionException(
-                        "You can only manage roles within your own community.");
-            }
-        }
-        AccessRules.requireMayManage(admin, user);
-        AccessRules.requireMayGrant(admin, distinctRoles);
-        // The account has one set of roles. Replacing it from a society it is only visiting would strip its own.
-        if (!admin.hasRole(ROLE_SUPER_ADMIN) && user.getCommunity() != null
-                && user.isAwayFrom(user.getCommunity().getId())) {
-            throw new com.manacommunity.api.exception.UnauthorizedActionException(
-                    "This account's roles are held in another community.");
-        }
-
-        // Resolve ALL role entities and build the authoritative userRoles set.
-        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        java.util.Set<com.manacommunity.api.model.Role> resolvedRoles = new java.util.LinkedHashSet<>();
-        for (String rName : distinctRoles) {
-            com.manacommunity.api.model.Role rEntity = roleService.findOrCreateRole(rName, communityId);
-            if (rEntity != null) resolvedRoles.add(rEntity);
-        }
-
-        // Derive the comma-string from the set (canonical order = sorted names).
-        String normRole = resolvedRoles.stream()
-                .map(com.manacommunity.api.model.Role::getName)
-                .sorted()
-                .collect(java.util.stream.Collectors.joining(", "));
-        String previousRoles = user.accountRole();
-        user.setRole(normRole);
-        user.setRoleCommunityId(communityId);
-        user.setUserRoles(resolvedRoles);
-
-        // Primary roleEntity FK (backward compat — points to the first resolved role).
-        com.manacommunity.api.model.Role roleEntity = resolvedRoles.isEmpty()
-                ? roleService.findOrCreateRole(distinctRoles.get(0), communityId)
-                : resolvedRoles.iterator().next();
-        if (roleEntity == null) {
-            throw new com.manacommunity.api.exception.InvalidInputException("Failed to resolve role: " + distinctRoles.get(0));
-        }
-        user.setRoleEntity(roleEntity);
-
-        // Track who changed the role and when
-        user.setRoleChangedAt(java.time.LocalDateTime.now());
-        user.setRoleChangedBy(admin.getId());
-
-        appUserRepo.save(user);
-
-        // Its permissions come from the roles themselves, so a later change to a role reaches it too.
-        rolePermissionService.rolesReassigned(user.getId(), previousRoles, normRole);
-
-        return ResponseEntity.ok(toUserResponse(user));
+        AppUser changed = roleAssignment.assign(loggedInUserService.resolve(principal), user, targetRoles);
+        return ResponseEntity.ok(toUserResponse(changed));
     }
 
     @PutMapping("/{id}/kyc")
