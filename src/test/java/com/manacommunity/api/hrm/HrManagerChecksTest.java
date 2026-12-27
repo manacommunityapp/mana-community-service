@@ -463,7 +463,9 @@ class HrManagerChecksTest {
         HrOrganization missingWithEmployees = HrOrganization.builder().id(1L).communityId(2L).organizationName("RWA 1").build();
         HrOrganization missingWithoutEmployees = HrOrganization.builder().id(2L).communityId(2L).organizationName("RWA 2").build();
         HrOrganization alreadyHasAdmin = HrOrganization.builder().id(3L).communityId(2L).organizationName("RWA 3").build();
-        when(orgRepo.findAll()).thenReturn(List.of(missingWithEmployees, missingWithoutEmployees, alreadyHasAdmin));
+        when(orgRepo.findAllScopes()).thenReturn(List.of(
+                scope(1L, 2L), scope(2L, 2L), scope(3L, 2L)));
+        when(orgRepo.getReferenceById(2L)).thenReturn(missingWithoutEmployees);
 
         HrEmployee regularEmp = HrEmployee.builder().id(101L).organization(missingWithEmployees).manaUserId(201L)
                 .employmentStatus(EmploymentStatus.ACTIVE).build();
@@ -508,5 +510,12 @@ class HrManagerChecksTest {
         verify(roles).save(argThat(r -> r.getOrganizationId().equals(1L) && r.getEmployee().getId().equals(102L) && r.getRole() == HrmRole.HR_ADMIN));
         verify(roles).save(argThat(r -> r.getOrganizationId().equals(2L) && r.getEmployee().getManaUserId().equals(202L) && r.getRole() == HrmRole.HR_ADMIN));
         verify(roles, never()).save(argThat(r -> r.getOrganizationId().equals(3L)));
+    }
+
+    private static HrOrganizationRepository.OrgScope scope(long id, long communityId) {
+        return new HrOrganizationRepository.OrgScope() {
+            @Override public Long getId() { return id; }
+            @Override public Long getCommunityId() { return communityId; }
+        };
     }
 }

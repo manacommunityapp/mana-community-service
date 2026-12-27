@@ -49,20 +49,18 @@ public class HrAdminBackfillService {
 
     @Transactional
     public int appointMissingAdmins() {
-        List<HrOrganization> organizations = organizationRepository.findAll().stream()
-                .sorted(Comparator.comparing(HrOrganization::getId, Comparator.nullsLast(Long::compareTo)))
-                .toList();
+        List<HrOrganizationRepository.OrgScope> organizations = organizationRepository.findAllScopes();
         int appointed = 0;
-        for (HrOrganization org : organizations) {
-            if (ensureOrgHasAdmin(org)) {
+        for (HrOrganizationRepository.OrgScope org : organizations) {
+            if (ensureOrgHasAdmin(org.getId(), org.getCommunityId())) {
                 appointed++;
             }
         }
         return appointed;
     }
 
-    private boolean ensureOrgHasAdmin(HrOrganization org) {
-        List<HrEmployeeRole> activeRoles = roleRepository.findByOrganizationIdAndIsActiveTrue(org.getId());
+    private boolean ensureOrgHasAdmin(Long orgId, Long communityId) {
+        List<HrEmployeeRole> activeRoles = roleRepository.findByOrganizationIdAndIsActiveTrue(orgId);
         boolean hasWorkingAdmin = activeRoles.stream()
                 .anyMatch(r -> r.getRole() == HrmRole.HR_ADMIN
                         && r.getEmployee() != null
@@ -72,33 +70,34 @@ public class HrAdminBackfillService {
         }
 
         List<HrEmployee> workingEmployees = employeeRepository
-                .findByOrganizationIdAndEmploymentStatusIn(org.getId(), WORKING_STATUSES);
+                .findByOrganizationIdAndEmploymentStatusIn(orgId, WORKING_STATUSES);
         if (!workingEmployees.isEmpty()) {
-            HrEmployee chosen = selectWorkingCandidate(org, workingEmployees, activeRoles);
-            rbacService.grantRole(org.getId(), chosen.getId(), HrmRole.HR_ADMIN, null);
+            HrEmployee chosen = selectWorkingCandidate(communityId, workingEmployees, activeRoles);
+            rbacService.grantRole(orgId, chosen.getId(), HrmRole.HR_ADMIN, null);
             log.info("[HRM] Appointed existing employee {} (user {}) as HR_ADMIN for organisation {}",
-                    chosen.getId(), chosen.getManaUserId(), org.getId());
+                    chosen.getId(), chosen.getManaUserId(), orgId);
             return true;
         }
 
-        if (org.getCommunityId() == null) {
+        if (communityId == null) {
             return false;
         }
 
-        Set<Long> existingMemberUserIds = employeeRepository.findByOrganizationId(org.getId(), Pageable.unpaged())
+        Set<Long> existingMemberUserIds = employeeRepository.findByOrganizationId(orgId, Pageable.unpaged())
                 .getContent().stream()
                 .map(HrEmployee::getManaUserId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
 
-        Optional<AppUser> adminUser = userRepository.findByCommunityIdAndIsActiveTrue(org.getCommunityId()).stream()
+        Optional<AppUser> adminUser = userRepository.findByCommunityIdAndIsActiveTrue(communityId).stream()
                 .filter(u -> u.getId() != null && !existingMemberUserIds.contains(u.getId()))
-                .filter(u -> userAdminPriority(u, org.getCommunityId()) < 2)
-                .min(Comparator.<AppUser>comparingInt(u -> userAdminPriority(u, org.getCommunityId()))
+                .filter(u -> userAdminPriority(u, communityId) < 2)
+                .min(Comparator.<AppUser>comparingInt(u -> userAdminPriority(u, communityId))
                         .thenComparing(AppUser::getId, Comparator.nullsLast(Long::compareTo)));
 
         if (adminUser.isPresent()) {
-            rbacService.appointFirstAdmin(org, adminUser.get(), adminUser.get().getId());
+            HrOrganization orgRef = organizationRepository.getReferenceById(orgId);
+            rbacService.appointFirstAdmin(orgRef, adminUser.get(), adminUser.get().getId());
             return true;
         }
 
@@ -106,7 +105,7 @@ public class HrAdminBackfillService {
     }
 
     private HrEmployee selectWorkingCandidate(
-            HrOrganization org,
+            Long communityId,
             List<HrEmployee> workingEmployees,
             List<HrEmployeeRole> activeRoles
     ) {
@@ -129,7 +128,7 @@ public class HrAdminBackfillService {
                 .min(Comparator.<HrEmployee>comparingInt(e -> {
                     AppUser user = e.getManaUserId() == null ? null : usersById.get(e.getManaUserId());
                     if (user != null && Boolean.TRUE.equals(user.getIsActive())
-                            && userAdminPriority(user, org.getCommunityId()) < 2) {
+                            && userAdminPriority(user, communityId) < 2) {
                         return 0;
                     }
                     if (hrManagerEmployeeIds.contains(e.getId())) {
