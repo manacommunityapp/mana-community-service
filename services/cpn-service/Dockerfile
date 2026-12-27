@@ -8,6 +8,8 @@ RUN mvn clean package -DskipTests
 # Stage 2: Run
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
+# The base image can lag behind Alpine security updates.
+RUN apk upgrade --no-cache
 
 RUN addgroup -S spring && adduser -S spring -G spring && mkdir -p /data/uploads && chown -R spring:spring /data
 USER spring:spring
