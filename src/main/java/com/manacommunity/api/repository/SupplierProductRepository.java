@@ -18,8 +18,26 @@ public interface SupplierProductRepository extends JpaRepository<SupplierProduct
 
     List<SupplierProduct> findByCategoryAndActiveTrue(ProcurementCategory category);
 
-    @Query("SELECT p FROM SupplierProduct p WHERE p.active = true " +
-           "AND (:category IS NULL OR p.category = :category) " +
-           "AND (:search IS NULL OR LOWER(p.name) LIKE LOWER(CONCAT('%', :search, '%')))")
-    List<SupplierProduct> search(@Param("category") ProcurementCategory category, @Param("search") String search);
+    @Query("SELECT p FROM SupplierProduct p JOIN FETCH p.supplier WHERE p.active = true ORDER BY p.id DESC")
+    List<SupplierProduct> findAllActiveWithSupplier();
+
+    @Query("SELECT p FROM SupplierProduct p JOIN FETCH p.supplier WHERE p.active = true AND p.category = :category ORDER BY p.id DESC")
+    List<SupplierProduct> findByCategoryActiveWithSupplier(@Param("category") ProcurementCategory category);
+
+    @Query("SELECT p FROM SupplierProduct p JOIN FETCH p.supplier WHERE p.active = true " +
+           "AND LOWER(p.name) LIKE :pattern ORDER BY p.id DESC")
+    List<SupplierProduct> searchActiveByPattern(@Param("pattern") String pattern);
+
+    @Query("SELECT p FROM SupplierProduct p JOIN FETCH p.supplier WHERE p.active = true " +
+           "AND p.category = :category AND LOWER(p.name) LIKE :pattern ORDER BY p.id DESC")
+    List<SupplierProduct> searchByCategoryAndPattern(@Param("category") ProcurementCategory category, @Param("pattern") String pattern);
+
+    default List<SupplierProduct> search(ProcurementCategory category, String search) {
+        boolean hasSearch = search != null && !search.isBlank();
+        if (!hasSearch) {
+            return category == null ? findAllActiveWithSupplier() : findByCategoryActiveWithSupplier(category);
+        }
+        String pattern = "%" + search.trim().toLowerCase() + "%";
+        return category == null ? searchActiveByPattern(pattern) : searchByCategoryAndPattern(category, pattern);
+    }
 }

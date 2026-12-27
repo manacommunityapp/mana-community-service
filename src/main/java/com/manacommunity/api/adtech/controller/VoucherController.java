@@ -22,10 +22,16 @@ public class VoucherController {
 
     @GetMapping
     public ResponseEntity<List<SampleVoucherDto>> listAvailableVouchers(
-            @RequestParam String societyId,
+            @RequestParam(required = false) String societyId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(voucherService.listAvailableVouchers(societyId, user));
+        String resolvedSocietyId = (societyId != null && !societyId.isBlank())
+                ? societyId.trim()
+                : (user.getCommunity() != null ? String.valueOf(user.getCommunity().getId()) : null);
+        if (resolvedSocietyId == null) {
+            return ResponseEntity.ok(List.of());
+        }
+        return ResponseEntity.ok(voucherService.listAvailableVouchers(resolvedSocietyId, user));
     }
 
     @GetMapping("/{voucherId}")

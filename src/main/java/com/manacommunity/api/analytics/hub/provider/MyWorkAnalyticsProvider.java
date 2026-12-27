@@ -33,11 +33,11 @@ public class MyWorkAnalyticsProvider implements AnalyticsProvider {
 
     private static final String ATT =
             " FROM manacommunity.hr_attendance a JOIN manacommunity.hr_employees e ON e.id = a.employee_id"
-            + " WHERE e.user_id = :userId AND a.attendance_date >= :from AND a.attendance_date < :to ";
+            + " WHERE e.mana_user_id = :userId AND a.attendance_date >= :from AND a.attendance_date < :to ";
 
     private static final String LEAVES =
             " FROM manacommunity.hr_leave_requests l JOIN manacommunity.hr_employees e ON e.id = l.employee_id"
-            + " WHERE e.user_id = :userId AND l.created_at >= :from AND l.created_at < :to ";
+            + " WHERE e.mana_user_id = :userId AND l.created_at >= :from AND l.created_at < :to ";
 
     private final AnalyticsSql sql;
 
@@ -52,11 +52,11 @@ public class MyWorkAnalyticsProvider implements AnalyticsProvider {
         report.kpi("check-ins", "Days checked in", Unit.COUNT,
                         sql.change(query, "SELECT COUNT(*)" + ATT), Better.UP, "/workforce")
                 .kpi("present-days", "Present days", Unit.COUNT,
-                        sql.change(query, "SELECT COUNT(*)" + ATT + "AND UPPER(a.status) IN ('PRESENT','LATE')"), Better.UP, "/workforce")
+                        sql.change(query, "SELECT COUNT(*)" + ATT + "AND UPPER(a.attendance_status) IN ('PRESENT','LATE')"), Better.UP, "/workforce")
                 .kpi("leave-requests", "Leave requests", Unit.COUNT,
                         sql.change(query, "SELECT COUNT(*)" + LEAVES), Better.NEITHER, "/workforce")
                 .kpi("approved-leaves", "Approved leaves", Unit.COUNT,
-                        sql.change(query, "SELECT COUNT(*)" + LEAVES + "AND UPPER(l.status) = 'APPROVED'"), Better.NEITHER, "/workforce")
+                        sql.change(query, "SELECT COUNT(*)" + LEAVES + "AND UPPER(l.approval_status) = 'APPROVED'"), Better.NEITHER, "/workforce")
                 .chart("attendance-trend", "Daily work check-ins", ChartType.BAR, Unit.COUNT, "Check-ins",
                         sql.trend(query, "SELECT a.attendance_date, COUNT(*)" + ATT + "GROUP BY a.attendance_date"))
                 .note("Shows only your own employee attendance and leave records.");

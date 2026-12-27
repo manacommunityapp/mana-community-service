@@ -24,6 +24,8 @@ import java.util.List;
 @RequestMapping({
     "/api/marketplace/lost-and-found",
     "/api/v1/marketplace/lost-and-found",
+    "/api/marketplace/lost-found",
+    "/api/v1/marketplace/lost-found",
     "/api/lost-found",
     "/api/v1/lost-found"
 })

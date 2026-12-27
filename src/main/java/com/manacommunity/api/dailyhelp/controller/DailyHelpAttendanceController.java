@@ -68,11 +68,17 @@ public class DailyHelpAttendanceController {
     public ResponseEntity<List<FlatAttendanceReconciliationDto>> getFlatHistory(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
-            @RequestParam Long flatId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
+            @RequestParam(required = false) Long flatId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
         Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
-        return ResponseEntity.ok(attendanceService.getFlatAttendanceHistory(scopedCommunityId, flatId, startDate, endDate));
+        LocalDate resolvedEnd = endDate != null ? endDate : LocalDate.now();
+        LocalDate resolvedStart = startDate != null ? startDate : resolvedEnd.minusDays(30);
+        if (flatId != null) {
+            return ResponseEntity.ok(attendanceService.getFlatAttendanceHistory(scopedCommunityId, flatId, resolvedStart, resolvedEnd));
+        }
+        return ResponseEntity.ok(attendanceService.getFlatAttendanceHistoryForUser(
+                scopedCommunityId, principal != null ? principal.getId() : null, resolvedStart, resolvedEnd));
     }
 
     @PostMapping("/salary/settle")

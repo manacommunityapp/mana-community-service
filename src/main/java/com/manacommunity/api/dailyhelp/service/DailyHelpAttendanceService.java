@@ -14,6 +14,11 @@ public interface DailyHelpAttendanceService {
     List<FlatAttendanceReconciliationDto> getFlatAttendanceHistory(
             Long communityId, Long flatId, LocalDate startDate, LocalDate endDate);
 
+    default List<FlatAttendanceReconciliationDto> getFlatAttendanceHistoryForUser(
+            Long communityId, Long userId, LocalDate startDate, LocalDate endDate) {
+        return List.of();
+    }
+
     CrossSocietyStaffProfileDto getPublicCrossSocietyProfile(String staffUuid);
 
     StaffGateScanResultDto recordGateEntry(StaffGateScanRequest request);

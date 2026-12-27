@@ -34,10 +34,15 @@ public class PaymentConfigService {
      */
     @Transactional(readOnly = true)
     public CheckoutOptionsResponse getCheckoutOptions(Long communityId) {
+        if (communityId == null) {
+            return getPlatformCheckoutOptions();
+        }
+        CommunitySettings community = communitySettingsRepo.findByCommunityId(communityId).orElse(null);
+        if (community == null) {
+            return getPlatformCheckoutOptions();
+        }
         PlatformPaymentConfig platform = platformRepo.findFirstByOrderByIdAsc()
             .orElseThrow(() -> new IllegalStateException("Platform payment config not initialised"));
-        CommunitySettings community = communitySettingsRepo.findByCommunityId(communityId)
-            .orElseThrow(() -> new IllegalArgumentException("No community settings for communityId=" + communityId));
 
         List<String> platformEnabled = getEnabledGatewayNames(platform);
         String[] communityAllowedArr = community.getAllowedPaymentGateways();

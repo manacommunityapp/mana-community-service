@@ -34,7 +34,7 @@ public class InsuranceController {
     private final GroupEnquiryService groupEnquiries;
 
     @GetMapping("/catalogue")
-    public List<CatalogueItem> catalogue(@RequestParam Category category) {
+    public List<CatalogueItem> catalogue(@RequestParam(required = false) Category category) {
         return catalogue.list(category);
     }
 

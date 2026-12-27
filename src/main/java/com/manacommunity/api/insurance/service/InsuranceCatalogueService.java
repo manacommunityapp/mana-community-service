@@ -30,7 +30,10 @@ public class InsuranceCatalogueService {
 
     public List<CatalogueItem> list(Category category) {
         List<CatalogueItem> out = new ArrayList<>();
-        for (InsuranceProduct p : products.findByCategoryAndStatus(category, "ACTIVE")) {
+        List<InsuranceProduct> activeProducts = category != null
+                ? products.findByCategoryAndStatus(category, "ACTIVE")
+                : products.findByStatus("ACTIVE");
+        for (InsuranceProduct p : activeProducts) {
             InsurancePartner partner = partners.findById(p.getPartnerId()).orElse(null);
             if (partner == null || !partner.isSurfaceable()) continue;
             List<InsuranceProductVersion> v = versions

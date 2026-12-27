@@ -7,6 +7,7 @@ import com.manacommunity.api.payments.config.dto.UpdateCommunityPaymentSettingsR
 import com.manacommunity.api.payments.config.dto.UpdatePlatformPaymentConfigRequest;
 import com.manacommunity.api.payments.config.entity.PlatformPaymentConfig;
 import com.manacommunity.api.payments.config.service.PaymentConfigService;
+import com.manacommunity.api.platform.tenant.TenantContextHolder;
 import com.manacommunity.api.user.security.UserPrincipal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -28,9 +29,12 @@ public class PaymentConfigController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<CheckoutOptionsResponse> getCheckoutOptions(
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long communityId = principal.getCommunityId();
+        Long communityId = principal != null ? principal.getCommunityId() : null;
         if (communityId == null) {
-            return ResponseEntity.badRequest().build();
+            communityId = TenantContextHolder.get();
+        }
+        if (communityId == null) {
+            return ResponseEntity.ok(paymentConfigService.getPlatformCheckoutOptions());
         }
         return ResponseEntity.ok(paymentConfigService.getCheckoutOptions(communityId));
     }

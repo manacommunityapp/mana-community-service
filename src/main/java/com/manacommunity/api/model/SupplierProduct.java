@@ -20,6 +20,7 @@ public class SupplierProduct {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "supplier_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
     private SupplierProfile supplier;
 
     @Column(nullable = false, length = 200)

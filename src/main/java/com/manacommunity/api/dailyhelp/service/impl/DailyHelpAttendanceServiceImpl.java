@@ -17,6 +17,7 @@ import com.manacommunity.api.model.NotificationPriority;
 import com.manacommunity.api.model.NotificationType;
 import com.manacommunity.api.model.ReferenceType;
 import com.manacommunity.api.repository.CommunityRepository;
+import com.manacommunity.api.resident.repository.FlatMembershipRepository;
 import com.manacommunity.api.service.NotificationManagementService;
 import com.manacommunity.api.staff.service.StaffAccessRuleService;
 import lombok.RequiredArgsConstructor;
@@ -53,6 +54,9 @@ public class DailyHelpAttendanceServiceImpl implements DailyHelpAttendanceServic
 
     @Autowired(required = false)
     private CommunityRepository communityRepo;
+
+    @Autowired(required = false)
+    private FlatMembershipRepository flatMembershipRepo;
 
     @Override
     @Transactional(readOnly = true)
@@ -255,6 +259,29 @@ public class DailyHelpAttendanceServiceImpl implements DailyHelpAttendanceServic
                 .proRataMultiplier(s.getProRataMultiplier())
                 .noticeMessage("Tenant-isolated flat attendance")
                 .build()).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<FlatAttendanceReconciliationDto> getFlatAttendanceHistoryForUser(
+            Long communityId, Long userId, LocalDate startDate, LocalDate endDate) {
+        if (flatMembershipRepo == null || userId == null || communityId == null) {
+            return List.of();
+        }
+        Long resolvedFlatId = flatMembershipRepo.findByUserIdWithFlatAndCommunity(userId).stream()
+                .filter(fm -> fm.getFlat() != null
+                        && fm.getFlat().getCommunity() != null
+                        && communityId.equals(fm.getFlat().getCommunity().getId()))
+                .sorted((a, b) -> Boolean.compare(
+                        Boolean.TRUE.equals(b.getIsPrimaryResident()),
+                        Boolean.TRUE.equals(a.getIsPrimaryResident())))
+                .map(fm -> fm.getFlat().getId())
+                .findFirst()
+                .orElse(null);
+        if (resolvedFlatId == null) {
+            return List.of();
+        }
+        return getFlatAttendanceHistory(communityId, resolvedFlatId, startDate, endDate);
     }
 
     @Override

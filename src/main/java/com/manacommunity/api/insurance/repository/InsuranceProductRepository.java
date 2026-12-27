@@ -8,5 +8,6 @@ import java.util.*;
 
 public interface InsuranceProductRepository extends JpaRepository<InsuranceProduct, Long> {
     List<InsuranceProduct> findByCategoryAndStatus(InsuranceEnums.Category category, String status);
+    List<InsuranceProduct> findByStatus(String status);
 }
 
