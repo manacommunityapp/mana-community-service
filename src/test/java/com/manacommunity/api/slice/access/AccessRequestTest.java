@@ -5,6 +5,7 @@ import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.model.Role;
 import com.manacommunity.api.notification.resident.ResidentNoticeRequested;
+import com.manacommunity.api.rbac.SocietyRoles;
 import com.manacommunity.api.rbac.history.RoleChange.Kind;
 import com.manacommunity.api.rbac.history.RoleChangeRepository;
 import com.manacommunity.api.rbac.history.RoleHistoryService;
@@ -12,6 +13,9 @@ import com.manacommunity.api.rbac.request.AccessRequest.Status;
 import com.manacommunity.api.rbac.request.AccessRequestRepository;
 import com.manacommunity.api.rbac.request.AccessRequestResponse;
 import com.manacommunity.api.rbac.request.AccessRequestService;
+import com.manacommunity.api.rbac.temporary.TemporaryRole;
+import com.manacommunity.api.rbac.temporary.TemporaryRoleRepository;
+import com.manacommunity.api.rbac.temporary.TemporaryRoleService;
 import com.manacommunity.api.repository.RolePermissionRepository;
 import com.manacommunity.api.repository.RoleRepository;
 import com.manacommunity.api.security.AuditService;
@@ -32,6 +36,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -48,12 +53,14 @@ class AccessRequestTest extends BaseRepositoryTest {
     @Autowired AppUserRepository users;
     @Autowired RoleChangeRepository changes;
     @Autowired AccessRequestRepository repository;
+    @Autowired TemporaryRoleRepository grants;
     @Autowired TestEntityManager em;
 
     private final List<ResidentNoticeRequested> notices = new ArrayList<>();
     private RoleHistoryService history;
     private RolePermissionServiceImpl permissions;
     private AccessRequestService requests;
+    private TemporaryRoleService temporaryRoles;
     private Community own;
     private Community other;
     private AppUser admin;
@@ -67,8 +74,10 @@ class AccessRequestTest extends BaseRepositoryTest {
         RoleServiceImpl roles = new RoleServiceImpl();
         ReflectionTestUtils.setField(roles, "roleRepo", roleRepository);
         ReflectionTestUtils.setField(roles, "roleHistory", history);
-        requests = new AccessRequestService(repository, users, permissions, rolePermissionRepository,
-                new RoleAssignmentService(users, roles, permissions), event -> notices.add((ResidentNoticeRequested) event));
+        SocietyRoles societyRoles = new SocietyRoles(users, permissions, event -> notices.add((ResidentNoticeRequested) event));
+        RoleAssignmentService assignment = new RoleAssignmentService(users, roles, permissions, grants);
+        temporaryRoles = new TemporaryRoleService(grants, users, rolePermissionRepository, societyRoles, assignment, history);
+        requests = new AccessRequestService(repository, users, rolePermissionRepository, assignment, temporaryRoles, societyRoles);
         own = em.persist(Community.builder().name("Own").type("APARTMENT").active(true).build());
         other = em.persist(Community.builder().name("Other").type("APARTMENT").active(true).build());
         admin = person("Asha Rao", "COMMUNITY_ADMIN", own);
@@ -88,31 +97,31 @@ class AccessRequestTest extends BaseRepositoryTest {
         assertThat(requests.options(member)).contains("GARDENER")
                 .doesNotContain("LIFEGUARD", "MEMBER", "USER", "VENDOR", "ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN");
         for (String role : List.of("LIFEGUARD", "COMMUNITY_ADMIN", "super_admin", "ADMIN", "NO_SUCH_ROLE", "GARDENER,ADMIN", "")) {
-            assertThatThrownBy(() -> requests.ask(member, role, "Please")).as(role).isInstanceOf(InvalidInputException.class);
+            assertThatThrownBy(() -> requests.ask(member, role, "Please", null)).as(role).isInstanceOf(InvalidInputException.class);
         }
         assertThat(repository.count()).isZero();
     }
 
     @Test
     void askingTellsTheAdministratorsAndCannotBeRepeated() {
-        AccessRequestResponse asked = requests.ask(member, "gardener", "  I look after the lawn  ");
+        AccessRequestResponse asked = requests.ask(member, "gardener", "  I look after the lawn  ", null);
         assertThat(asked.status()).isEqualTo(Status.PENDING);
         assertThat(asked.reason()).isEqualTo("I look after the lawn");
         assertThat(notices).singleElement().satisfies(notice -> {
             assertThat(notice.userId()).isEqualTo(admin.getId());
             assertThat(notice.body()).isEqualTo("Ravi Kumar is asking for the role Gardener.");
         });
-        assertThatThrownBy(() -> requests.ask(member, "GARDENER", "Again")).isInstanceOf(InvalidInputException.class);
-        assertThatThrownBy(() -> requests.ask(person("New", "MEMBER", own), "GARDENER", " ")).isInstanceOf(InvalidInputException.class);
-        assertThatThrownBy(() -> requests.ask(person("Long", "MEMBER", own), "GARDENER", "x".repeat(501)))
+        assertThatThrownBy(() -> requests.ask(member, "GARDENER", "Again", null)).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> requests.ask(person("New", "MEMBER", own), "GARDENER", " ", null)).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> requests.ask(person("Long", "MEMBER", own), "GARDENER", "x".repeat(501), null))
                 .isInstanceOf(InvalidInputException.class);
     }
 
     @Test
     void approvingAddsTheRoleKeepsTheOthersAndIsInTheHistory() {
-        Long id = requests.ask(member, "GARDENER", "Lawn").id();
+        Long id = requests.ask(member, "GARDENER", "Lawn", null).id();
         notices.clear();
-        AccessRequestResponse done = requests.approve(admin, id, "Welcome");
+        AccessRequestResponse done = requests.approve(admin, id, "Welcome", null, false);
 
         em.flush();
         em.clear();
@@ -127,13 +136,13 @@ class AccessRequestTest extends BaseRepositoryTest {
             assertThat(notice.body()).isEqualTo("You now have the role Gardener. Welcome");
         });
         assertThat(requests.options(member)).doesNotContain("GARDENER");
-        assertThatThrownBy(() -> requests.ask(member, "GARDENER", "Again")).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> requests.ask(member, "GARDENER", "Again", null)).isInstanceOf(InvalidInputException.class);
         assertThatThrownBy(() -> requests.decline(admin, id, null)).isInstanceOf(InvalidInputException.class);
     }
 
     @Test
     void decliningChangesNoRoleAndThePersonMayAskAgain() {
-        Long id = requests.ask(member, "GARDENER", "Lawn").id();
+        Long id = requests.ask(member, "GARDENER", "Lawn", null).id();
         requests.decline(admin, id, "Not this season");
         assertThat(roleNamesOf(member)).doesNotContain("GARDENER");
         assertThat(requests.mine(member)).singleElement().satisfies(mine -> {
@@ -141,79 +150,122 @@ class AccessRequestTest extends BaseRepositoryTest {
             assertThat(mine.decisionNote()).isEqualTo("Not this season");
             assertThat(mine.decidedBy()).isEqualTo("Asha Rao");
         });
-        assertThat(requests.ask(member, "GARDENER", "Summer now").status()).isEqualTo(Status.PENDING);
+        assertThat(requests.ask(member, "GARDENER", "Summer now", null).status()).isEqualTo(Status.PENDING);
     }
 
     @Test
     void theApproverIsWarnedThatOwnPermissionsWillBeReplaced() {
         permissions.updateUserPermissions(member.getId(), "MEMBER", List.of("View Gate"), own.getId());
-        Long id = requests.ask(member, "GARDENER", "Lawn").id();
+        Long id = requests.ask(member, "GARDENER", "Lawn", null).id();
         assertThat(requests.inSociety(admin, true, 0, 25).content()).singleElement()
                 .satisfies(open -> {
                     assertThat(open.replacesOwnPermissions()).isTrue();
                     assertThat(open.currentRoles()).containsExactly("MEMBER");
                 });
-        requests.approve(admin, id, null);
+        requests.approve(admin, id, null, null, false);
         assertThat(rolePermissionRepository.findByUserId(member.getId())).isEmpty();
     }
 
     @Test
     void nobodyDecidesTheirOwnRequest() {
-        Long id = requests.ask(admin, "GARDENER", "For me").id();
-        assertThatThrownBy(() -> requests.approve(admin, id, null)).isInstanceOf(InvalidInputException.class);
+        Long id = requests.ask(admin, "GARDENER", "For me", null).id();
+        assertThatThrownBy(() -> requests.approve(admin, id, null, null, false)).isInstanceOf(InvalidInputException.class);
         assertThatThrownBy(() -> requests.decline(admin, id, null)).isInstanceOf(InvalidInputException.class);
         assertThat(notices).as("nobody is told about their own request").isEmpty();
-        assertThat(requests.approve(person("Second", "COMMUNITY_ADMIN", own), id, null).status()).isEqualTo(Status.APPROVED);
+        assertThat(requests.approve(person("Second", "COMMUNITY_ADMIN", own), id, null, null, false).status()).isEqualTo(Status.APPROVED);
         assertThat(roleNamesOf(admin)).contains("COMMUNITY_ADMIN", "GARDENER");
     }
 
     @Test
     void anotherSocietySeesAndDecidesNothing() {
-        Long id = requests.ask(member, "GARDENER", "Lawn").id();
+        Long id = requests.ask(member, "GARDENER", "Lawn", null).id();
         AppUser stranger = person("Stranger", "COMMUNITY_ADMIN", other);
         signIn(stranger);
         assertThat(requests.inSociety(stranger, false, 0, 25).content()).isEmpty();
-        assertThatThrownBy(() -> requests.approve(stranger, id, null)).isInstanceOf(ResourceNotFoundException.class);
+        assertThatThrownBy(() -> requests.approve(stranger, id, null, null, false)).isInstanceOf(ResourceNotFoundException.class);
         assertThatThrownBy(() -> requests.decline(stranger, id, null)).isInstanceOf(ResourceNotFoundException.class);
         assertThatThrownBy(() -> requests.withdraw(stranger, id)).isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test
     void aRequestForSomeoneWhoLeftOrARoleThatIsGoneCanOnlyBeDeclined() {
-        Long moved = requests.ask(member, "GARDENER", "Lawn").id();
+        Long moved = requests.ask(member, "GARDENER", "Lawn", null).id();
         member.setCommunity(other);
         em.persistAndFlush(member);
-        assertThatThrownBy(() -> requests.approve(admin, moved, null)).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> requests.approve(admin, moved, null, null, false)).isInstanceOf(InvalidInputException.class);
         assertThat(requests.decline(admin, moved, null).status()).isEqualTo(Status.DECLINED);
 
         AppUser second = person("Second", "MEMBER", own);
-        Long gone = requests.ask(second, "GARDENER", "Lawn").id();
+        Long gone = requests.ask(second, "GARDENER", "Lawn", null).id();
         permissions.deleteRole("GARDENER", own.getId());
         em.flush();
-        assertThatThrownBy(() -> requests.approve(admin, gone, null)).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> requests.approve(admin, gone, null, null, false)).isInstanceOf(InvalidInputException.class);
         assertThat(roleRepository.findByNameIgnoreCaseAndCommunityId("GARDENER", own.getId())).isEmpty();
     }
 
     @Test
     void onlyThePersonWithdrawsAndOnlyWhileItIsOpen() {
-        Long id = requests.ask(member, "GARDENER", "Lawn").id();
+        Long id = requests.ask(member, "GARDENER", "Lawn", null).id();
         assertThatThrownBy(() -> requests.withdraw(admin, id)).isInstanceOf(ResourceNotFoundException.class);
         assertThat(requests.withdraw(member, id).status()).isEqualTo(Status.WITHDRAWN);
         assertThatThrownBy(() -> requests.withdraw(member, id)).isInstanceOf(InvalidInputException.class);
-        assertThatThrownBy(() -> requests.approve(admin, id, null)).isInstanceOf(InvalidInputException.class);
+        assertThatThrownBy(() -> requests.approve(admin, id, null, null, false)).isInstanceOf(InvalidInputException.class);
     }
 
     @Test
     void openRequestsComeFirstOldestFirst() {
-        Long declined = requests.ask(member, "GARDENER", "One").id();
+        Long declined = requests.ask(member, "GARDENER", "One", null).id();
         requests.decline(admin, declined, null);
-        Long first = requests.ask(member, "GARDENER", "Two").id();
-        Long second = requests.ask(person("Second", "MEMBER", own), "GARDENER", "Three").id();
+        Long first = requests.ask(member, "GARDENER", "Two", null).id();
+        Long second = requests.ask(person("Second", "MEMBER", own), "GARDENER", "Three", null).id();
         em.flush();
         assertThat(requests.inSociety(admin, false, 0, 25).content()).extracting(AccessRequestResponse::id)
                 .containsExactly(first, second, declined);
         assertThat(requests.inSociety(admin, true, 0, 25).content()).extracting(AccessRequestResponse::id)
                 .containsExactly(first, second);
+    }
+
+    @Test
+    void aRoleAskedForUntilADateIsGivenUntilThenAndLeavesTheAccountAlone() {
+        permissions.updateUserPermissions(member.getId(), "MEMBER", List.of("View Gate"), own.getId());
+        LocalDate day = LocalDate.now().plusDays(10);
+        Long id = requests.ask(member, "GARDENER", "Cover", day).id();
+        assertThat(notices).singleElement().satisfies(n -> assertThat(n.body())
+                .isEqualTo("Ravi Kumar is asking for the role Gardener until " + SocietyRoles.words(day) + "."));
+        notices.clear();
+        assertThat(requests.approve(admin, id, null, null, false).until()).isEqualTo(day);
+        em.flush();
+        em.clear();
+        AppUser now = users.findById(member.getId()).orElseThrow();
+        assertThat(now.hasRole("GARDENER")).isTrue();
+        assertThat(roleNamesOf(member)).doesNotContain("GARDENER");
+        assertThat(rolePermissionRepository.findByUserId(member.getId())).hasSize(1);
+        assertThat(notices).as("told once").singleElement().satisfies(n -> assertThat(n.body())
+                .isEqualTo("You now have the role Gardener until " + SocietyRoles.words(day) + "."));
+        assertThat(requests.options(now)).as("may still ask to keep it").contains("GARDENER");
+    }
+
+    @Test
+    void theApproverMayChooseAnotherEndOrNone() {
+        LocalDate day = LocalDate.now().plusDays(10);
+        Long shorter = requests.ask(member, "GARDENER", "Cover", day).id();
+        requests.approve(admin, shorter, null, day.minusDays(5), false);
+        assertThat(grants.findAll()).singleElement().satisfies(grant -> assertThat(grant.lastDay()).isEqualTo(day.minusDays(5)));
+
+        Long longer = requests.ask(member, "GARDENER", "Longer", day.plusDays(5)).id();
+        requests.approve(admin, longer, null, null, false);
+        assertThat(grants.findAll()).as("the one they have is extended").singleElement()
+                .satisfies(grant -> assertThat(grant.lastDay()).isEqualTo(day.plusDays(5)));
+
+        Long forGood = requests.ask(member, "GARDENER", "Keep", day).id();
+        assertThat(requests.approve(admin, forGood, null, null, true).until()).isNull();
+        em.flush();
+        em.clear();
+        assertThat(roleNamesOf(member)).contains("GARDENER");
+        assertThat(grants.findAll()).singleElement().extracting(TemporaryRole::getClosedAt).isNotNull();
+
+        AppUser late = person("Late", "MEMBER", own);
+        assertThatThrownBy(() -> requests.ask(late, "GARDENER", "Too late", LocalDate.now().minusDays(1))).isInstanceOf(InvalidInputException.class);
     }
 
     private List<String> roleNamesOf(AppUser person) {

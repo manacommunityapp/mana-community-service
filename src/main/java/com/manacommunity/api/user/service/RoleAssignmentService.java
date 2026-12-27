@@ -3,6 +3,7 @@ package com.manacommunity.api.user.service;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Role;
+import com.manacommunity.api.rbac.temporary.TemporaryRoleRepository;
 import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.service.RolePermissionService;
 import com.manacommunity.api.service.RoleService;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -30,6 +32,7 @@ public class RoleAssignmentService {
     private final AppUserRepository users;
     private final RoleService roles;
     private final RolePermissionService rolePermissions;
+    private final TemporaryRoleRepository temporaryRoles;
 
     /** @param targetRoles every role the person is to hold from now on, in upper case */
     @Transactional
@@ -91,6 +94,12 @@ public class RoleAssignmentService {
 
         // Its permissions come from the roles themselves, so a later change to a role reaches it too.
         rolePermissions.rolesReassigned(user.getId(), previousRoles, joined);
+
+        // A role held for good no longer ends on a date.
+        if (communityId != null) {
+            temporaryRoles.closeAll(communityId, user.getId(), resolvedRoles.stream()
+                    .map(role -> role.getName().toUpperCase(Locale.ROOT)).toList(), LocalDateTime.now());
+        }
         return user;
     }
 }

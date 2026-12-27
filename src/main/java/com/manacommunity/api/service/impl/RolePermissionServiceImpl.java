@@ -155,7 +155,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
         if (communityId == null && roleRepo.countByNameIgnoreCase(name) > 1) {
             throw new InvalidInputException("Societies use this role, so it cannot be deleted.");
         }
-        if (appUserRepo.countHoldersOfRole(role.getId()) > 0
+        if (appUserRepo.countHoldersOfRole(role.getId()) > 0 || appUserRepo.countTemporaryHoldersOfRole(name, communityId) > 0
                 || role.getPermissions().stream().anyMatch(rp -> rp.getUser() != null)) {
             throw new InvalidInputException("People still hold this role. Give them another role first.");
         }
@@ -463,7 +463,10 @@ public class RolePermissionServiceImpl implements RolePermissionService {
         if (!away) {
             List<String> userOverrides = resolveCachedUserOverrides(user.getId());
             if (!userOverrides.isEmpty()) {
-                return userOverrides;
+                // A role held until a date comes on top of them for as long as it lasts.
+                java.util.Set<String> all = new java.util.LinkedHashSet<>(userOverrides);
+                all.addAll(permissionsOfRoles(new java.util.LinkedHashSet<>(user.temporaryRolesIn(communityId)), communityId));
+                return java.util.List.copyOf(all);
             }
         }
 
@@ -476,6 +479,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
             addRoleNames(roleNames, user.rolesIn(communityId));
         } else {
             roleNames.addAll(heldRoleNames(user));
+            roleNames.addAll(user.temporaryRolesIn(communityId));
         }
 
         // 3. Their permissions, as this society has set them up

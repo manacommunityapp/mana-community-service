@@ -14,6 +14,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 /** A person asking for a role in their society. */
@@ -47,6 +48,10 @@ public class AccessRequest {
     @Column(nullable = false, length = 20)
     private Status status;
 
+    /** The last day it is wanted for; once approved, the last day it was given for. Null means without an end date. */
+    @Column(name = "until_date")
+    private LocalDate until;
+
     @Column(name = "asked_at", nullable = false, updatable = false)
     private LocalDateTime askedAt;
 
@@ -58,6 +63,10 @@ public class AccessRequest {
 
     @Column(name = "decision_note", length = 500)
     private String decisionNote;
+
+    void giveUntil(LocalDate day) {
+        until = day;
+    }
 
     void close(Status outcome, Long by, String note) {
         status = outcome;

@@ -14,12 +14,12 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -72,9 +72,10 @@ public class PermissionCheckService {
         boolean away = user.isAwayFrom(currentCommunityId);
         List<RolePermission> userPerms = rolePermissionRepository.findByUserId(user.getId());
         if (!userPerms.isEmpty() && !away) {
-            return userPerms.stream()
-                    .map(RolePermission::getPermissionKey)
-                    .collect(Collectors.toSet());
+            // A role held until a date comes on top of them for as long as it lasts.
+            Set<String> own = permissionsOf(user.temporaryRolesIn(currentCommunityId), currentCommunityId);
+            userPerms.forEach(granted -> own.add(granted.getPermissionKey()));
+            return own;
         }
 
         Set<String> roleNames = new HashSet<>();
@@ -86,9 +87,13 @@ public class PermissionCheckService {
             addRoleNames(roleNames, user.getRoleEntity().getName());
         }
 
+        return permissionsOf(roleNames, currentCommunityId);
+    }
+
+    private Set<String> permissionsOf(Collection<String> roleNames, Long communityId) {
         Set<String> permissions = new HashSet<>();
         for (String roleName : roleNames) {
-            permissions.addAll(rolePermissionRepository.findPermissionKeysForRole(roleName, currentCommunityId));
+            permissions.addAll(rolePermissionRepository.findPermissionKeysForRole(roleName, communityId));
         }
         return permissions;
     }

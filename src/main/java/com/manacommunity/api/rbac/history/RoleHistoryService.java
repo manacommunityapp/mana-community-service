@@ -13,6 +13,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collection;
@@ -68,6 +69,13 @@ public class RoleHistoryService {
         saveIfDifferent(Kind.PERSON_PERMISSIONS_CHANGED, societyOf(person), null, person.getId(), before, after);
     }
 
+    /** @param until the last day, or null when it was ended by hand */
+    @Transactional
+    public void temporaryRole(Kind kind, Long communityId, Long personId, String role, LocalDate until, LocalDateTime when) {
+        changes.save(RoleChange.builder().kind(kind).communityId(communityId).personId(personId).roleName(role)
+                .until(until).changedBy(signedIn()).changedAt(when).build());
+    }
+
     /** @param communityId null for the shared templates */
     @Transactional(readOnly = true)
     public PagedResponse<RoleChangeResponse> list(Long communityId, String role, Long personId, int page, int size) {
@@ -79,7 +87,7 @@ public class RoleHistoryService {
                         .collect(Collectors.toSet())).stream()
                 .collect(Collectors.toMap(AppUser::getId, Function.identity()));
         return PagedResponse.from(found, c -> new RoleChangeResponse(c.getId(), c.getKind(), c.getRoleName(), c.getPersonId(),
-                nameOf(named.get(c.getPersonId())), names(c.getAdded()), names(c.getRemoved()),
+                nameOf(named.get(c.getPersonId())), names(c.getAdded()), names(c.getRemoved()), c.getUntil(),
                 changedBy(named.get(c.getChangedBy()), communityId), c.getChangedAt()));
     }
 
