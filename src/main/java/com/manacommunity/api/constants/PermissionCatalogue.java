@@ -1,5 +1,7 @@
 package com.manacommunity.api.constants;
 
+import com.manacommunity.api.constants.permissions.CommsPermissions;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -29,6 +31,7 @@ public final class PermissionCatalogue {
     /** Permissions that are not in the module constant classes: used by a screen, or checked by an endpoint. */
     private static final Map<String, List<String>> OTHERS = Map.ofEntries(
             Map.entry(MODULE_ADMIN_HUB, List.of("View Admin Dashboard", "Manage Privacy")),
+            Map.entry(MODULE_NOTICES, CommsPermissions.ALL),
             Map.entry(MODULE_FINANCE_MGMT, List.of("Manage Finance", "Manage Treasury", "View Financial Statements",
                     "Export Accounting")),
             Map.entry(MODULE_PAYMENTS, List.of("View Maintenance Dues", "Pay Maintenance Dues", "Manage Billing")),
