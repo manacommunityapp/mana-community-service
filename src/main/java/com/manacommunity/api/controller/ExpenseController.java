@@ -1,9 +1,11 @@
 package com.manacommunity.api.controller;
 
+import com.manacommunity.api.dto.ExpenseApprovalSteps;
 import com.manacommunity.api.dto.ExpenseRequest;
 import com.manacommunity.api.dto.ExpenseResponse;
 import com.manacommunity.api.dto.ExpenseSummaryResponse;
 import com.manacommunity.api.dto.PagedResponse;
+import com.manacommunity.api.service.ExpenseApprovalStepsService;
 import com.manacommunity.api.service.ExpenseService;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -29,10 +31,13 @@ import java.math.BigDecimal;
 public class ExpenseController {
 
     private final ExpenseService expenseService;
+    private final ExpenseApprovalStepsService approvalSteps;
     private final LoggedInUserService loggedInUserService;
 
-    public ExpenseController(ExpenseService expenseService, LoggedInUserService loggedInUserService) {
+    public ExpenseController(ExpenseService expenseService, ExpenseApprovalStepsService approvalSteps,
+                             LoggedInUserService loggedInUserService) {
         this.expenseService = expenseService;
+        this.approvalSteps = approvalSteps;
         this.loggedInUserService = loggedInUserService;
     }
 
@@ -44,8 +49,23 @@ public class ExpenseController {
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String status) {
 
-        Long communityId = communityId(principal);
-        return ResponseEntity.ok(expenseService.list(communityId, status, page, size));
+        return ResponseEntity.ok(expenseService.list(requireMember(principal), status, page, size));
+    }
+
+    /** Who approves this society's expenses, in order. */
+    @GetMapping("/approval-steps")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<ExpenseApprovalSteps> approvalSteps(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(approvalSteps.get(requireMember(principal)));
+    }
+
+    /** Applies to expenses recorded from now on; those already waiting keep their steps. */
+    @PutMapping("/approval-steps")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'SOCIETY_ADMIN', 'COMMUNITY_ADMIN')")
+    public ResponseEntity<ExpenseApprovalSteps> changeApprovalSteps(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody ExpenseApprovalSteps.Change change) {
+        return ResponseEntity.ok(approvalSteps.change(change, requireMember(principal)));
     }
 
     @GetMapping("/summary")
@@ -60,7 +80,7 @@ public class ExpenseController {
     public ResponseEntity<ExpenseResponse> get(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
-        return ResponseEntity.ok(expenseService.get(id, communityId(principal)));
+        return ResponseEntity.ok(expenseService.get(id, requireMember(principal)));
     }
 
     /**
@@ -107,15 +127,16 @@ public class ExpenseController {
     public ResponseEntity<ExpenseResponse> approve(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
-        return ResponseEntity.ok(expenseService.approve(id, communityId(principal)));
+        return ResponseEntity.ok(expenseService.approve(id, requireMember(principal)));
     }
 
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<ExpenseResponse> reject(
             @AuthenticationPrincipal UserPrincipal principal,
-            @PathVariable Long id) {
-        return ResponseEntity.ok(expenseService.reject(id, communityId(principal)));
+            @PathVariable Long id,
+            @RequestBody(required = false) RejectRequest body) {
+        return ResponseEntity.ok(expenseService.reject(id, body == null ? null : body.reason(), requireMember(principal)));
     }
 
     @DeleteMapping("/{id}")
@@ -125,6 +146,10 @@ public class ExpenseController {
             @PathVariable Long id) {
         expenseService.delete(id, communityId(principal));
         return ResponseEntity.noContent().build();
+    }
+
+    /** The reason is required once the society has set approval steps. */
+    public record RejectRequest(String reason) {
     }
 
     private Long communityId(UserPrincipal principal) {

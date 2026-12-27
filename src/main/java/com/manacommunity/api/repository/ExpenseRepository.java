@@ -4,6 +4,7 @@ import com.manacommunity.api.model.Expense;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -21,6 +22,14 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long> {
 
     // ── Safe single-row fetch (prevents cross-community access) ──────────────
     Optional<Expense> findByIdAndCommunityId(Long id, Long communityId);
+
+    /**
+     * Moves an expense out of PENDING. Changes nothing, and returns 0, when it was already decided, so two people
+     * approving at the same moment cannot bill the residents twice.
+     */
+    @Modifying
+    @Query("update Expense e set e.status = :status, e.updatedAt = :now where e.id = :id and upper(e.status) = 'PENDING'")
+    int decide(@Param("id") Long id, @Param("status") String status, @Param("now") LocalDateTime now);
 
     // ── Dashboard summary aggregates ────────────────────────────────────────
     long countByCommunityId(Long communityId);

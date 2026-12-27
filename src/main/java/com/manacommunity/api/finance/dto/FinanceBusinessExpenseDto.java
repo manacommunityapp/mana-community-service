@@ -1,5 +1,6 @@
 package com.manacommunity.api.finance.dto;
 
+import com.manacommunity.api.cfbos.approval.dto.ApprovalProgress;
 import lombok.*;
 
 import java.math.BigDecimal;
@@ -29,6 +30,8 @@ public class FinanceBusinessExpenseDto {
     private BigDecimal otherCharges;
     private BigDecimal grandTotal;
     private List<Line> items;
+    /** Whose turn it is while it waits for approval, or why it was refused. Only ever sent, never read. */
+    private ApprovalProgress approval;
 
     @Data
     @Builder

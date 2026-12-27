@@ -29,9 +29,17 @@ public class FinanceBusinessExpense extends BaseAuditEntity {
     @Column(length = 24)
     private String code;
 
-    /** Paid / Unpaid / Partial. */
+    /** Paid / Unpaid / Partial, or whether its approval is pending or was refused. */
     @Column(length = 30)
     private String status;
+
+    /** The approval it goes through; empty when the society had set no approval steps. */
+    @Column(name = "approval_request_id")
+    private Long approvalRequestId;
+
+    /** The status it takes when it is approved. */
+    @Column(name = "status_once_approved", length = 30)
+    private String statusOnceApproved;
 
     @Column(name = "vendor_id")
     private Long vendorId;

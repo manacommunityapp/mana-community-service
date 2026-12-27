@@ -1,5 +1,10 @@
 package com.manacommunity.api.service;
 
+import com.manacommunity.api.cfbos.approval.dto.ApprovalActionRequest;
+import com.manacommunity.api.cfbos.approval.dto.ApprovalProgress;
+import com.manacommunity.api.cfbos.approval.event.ApprovalDecided;
+import com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService;
+import com.manacommunity.api.cfbos.shared.enums.ApprovalState;
 import com.manacommunity.api.dto.ExpenseRequest;
 import com.manacommunity.api.dto.ExpenseResponse;
 import com.manacommunity.api.dto.ExpenseSummaryResponse;
@@ -11,12 +16,17 @@ import com.manacommunity.api.storage.FileStorageService;
 import com.manacommunity.api.user.model.AppUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
 
 
 /**
@@ -35,23 +45,29 @@ public class ExpenseService {
     public static final String STATUS_APPROVED = "APPROVED";
     public static final String STATUS_REJECTED = "REJECTED";
 
+    /** The name these expenses go by in the approval steps. The accounting module's own expenses use "EXPENSE". */
+    static final String APPROVAL_TYPE = "SOCIETY_EXPENSE";
+
     private static final int MAX_PAGE_SIZE = 50;
 
     private final ExpenseRepository expenseRepository;
     private final BillingService billingService;
     private final FileStorageService fileStorageService;
+    private final ApprovalWorkflowService approvals;
 
     public ExpenseService(ExpenseRepository expenseRepository, BillingService billingService,
-                          FileStorageService fileStorageService) {
+                          FileStorageService fileStorageService, ApprovalWorkflowService approvals) {
         this.expenseRepository = expenseRepository;
         this.billingService = billingService;
         this.fileStorageService = fileStorageService;
+        this.approvals = approvals;
     }
 
     // ── Reads ───────────────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
-    public PagedResponse<ExpenseResponse> list(Long communityId, String status, int page, int size) {
+    public PagedResponse<ExpenseResponse> list(AppUser viewer, String status, int page, int size) {
+        Long communityId = viewer.getCommunity().getId();
         if (page < 0 || size < 1) {
             throw new IllegalArgumentException("page must be non-negative and size must be positive.");
         }
@@ -65,12 +81,18 @@ public class ExpenseService {
                 ? expenseRepository.findByCommunityIdAndStatusOrderByCreatedAtDesc(
                         communityId, normalizedStatus, pageable)
                 : expenseRepository.findByCommunityIdOrderByCreatedAtDesc(communityId, pageable);
-        return PagedResponse.from(result, ExpenseResponse::from);
+        // Only one still waiting, or turned down, has something to say about its steps.
+        List<Long> requestIds = result.stream()
+                .filter(e -> e.getApprovalRequestId() != null && !STATUS_APPROVED.equalsIgnoreCase(e.getStatus()))
+                .map(Expense::getApprovalRequestId).toList();
+        Map<Long, ApprovalProgress> progress = requestIds.isEmpty() ? Map.of() : approvals.progressOf(requestIds, viewer);
+        return PagedResponse.from(result, e -> ExpenseResponse.from(e,
+                e.getApprovalRequestId() == null ? null : progress.get(e.getApprovalRequestId())));
     }
 
     @Transactional(readOnly = true)
-    public ExpenseResponse get(Long id, Long communityId) {
-        return ExpenseResponse.from(require(id, communityId));
+    public ExpenseResponse get(Long id, AppUser viewer) {
+        return view(require(id, viewer.getCommunity().getId()), viewer);
     }
 
     @Transactional(readOnly = true)
@@ -106,7 +128,8 @@ public class ExpenseService {
         expense = expenseRepository.save(expense);
         log.info("Expense created: id={} community={} amount={} by user={}",
                 expense.getId(), creator.getCommunity().getId(), expense.getAmount(), creator.getId());
-        return ExpenseResponse.from(expense);
+        askForApproval(expense, creator);
+        return view(expense, creator);
     }
 
     @Transactional
@@ -117,31 +140,45 @@ public class ExpenseService {
             throw new IllegalStateException("Only PENDING expenses can be edited (current: "
                     + expense.getStatus() + ")");
         }
+        boolean hasSteps = expense.getApprovalRequestId() != null;
+        if (hasSteps) {
+            // Earlier approvals were for the old details, so it starts again.
+            approvals.withdraw(expense.getApprovalRequestId(), actor);
+        }
         expense.setTitle(req.title().trim());
         expense.setAmount(req.amount());
         expense.setCategory(req.category().trim());
         expense.setDescription(req.description());
         applyReceipt(expense, receipt, actor.getId());
-        return ExpenseResponse.from(expenseRepository.save(expense));
+        expense = expenseRepository.save(expense);
+        if (hasSteps) {
+            expense.setApprovalRequestId(null);
+            askForApproval(expense, actor);
+        }
+        return view(expense, actor);
     }
 
     @Transactional
-    public ExpenseResponse approve(Long id, Long communityId) {
-        Expense expense = require(id, communityId);
-        expense.setStatus(STATUS_APPROVED);
-        expenseRepository.save(expense);
-
-        // Preserve the existing billing flow: fan out per-resident invoices.
-        billingService.batchGenerateInvoices(expense.getId());
-        log.info("Expense approved: id={} community={} — invoice generation triggered", id, communityId);
-        return ExpenseResponse.from(expense);
+    public ExpenseResponse approve(Long id, AppUser actor) {
+        return decide(id, ApprovalState.APPROVED, null, actor);
     }
 
     @Transactional
-    public ExpenseResponse reject(Long id, Long communityId) {
-        Expense expense = require(id, communityId);
-        expense.setStatus(STATUS_REJECTED);
-        return ExpenseResponse.from(expenseRepository.save(expense));
+    public ExpenseResponse reject(Long id, String reason, AppUser actor) {
+        return decide(id, ApprovalState.REJECTED, reason, actor);
+    }
+
+    /** Carries out the last decision on an expense that has approval steps, in the approver's transaction. */
+    @EventListener
+    @Transactional
+    public void onApprovalDecided(ApprovalDecided decided) {
+        if (!APPROVAL_TYPE.equals(decided.entityType())) {
+            return;
+        }
+        // Only the request the expense is waiting for decides it, not an earlier one or another naming the same expense.
+        expenseRepository.findById(decided.entityId())
+                .filter(expense -> decided.requestId().equals(expense.getApprovalRequestId()))
+                .ifPresent(expense -> settle(expense, decided.outcome()));
     }
 
     @Transactional
@@ -150,11 +187,56 @@ public class ExpenseService {
         if (STATUS_APPROVED.equalsIgnoreCase(expense.getStatus())) {
             throw new IllegalStateException("Approved expenses cannot be deleted (invoices may exist)");
         }
+        if (expense.getApprovalRequestId() != null) {
+            approvals.cancel(expense.getApprovalRequestId());
+        }
         expenseRepository.delete(expense);
         log.info("Expense deleted: id={} community={}", id, communityId);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    /** Sends a new expense to the society's approval steps, if it has set any. A small one may be approved at once. */
+    private void askForApproval(Expense expense, AppUser recordedBy) {
+        approvals.askIfNeeded(APPROVAL_TYPE, expense.getId(), expense.getCommunity().getId(), expense.getAmount(),
+                expense.getTitle(), recordedBy.getId()).ifPresent(request -> {
+            expense.setApprovalRequestId(request.getId());
+            if (request.getStatus() == ApprovalState.APPROVED) {
+                settle(expense, ApprovalState.APPROVED);
+            }
+        });
+    }
+
+    private ExpenseResponse decide(Long id, ApprovalState decision, String reason, AppUser actor) {
+        Expense expense = require(id, actor.getCommunity().getId());
+        if (expense.getApprovalRequestId() == null) {
+            settle(expense, decision);
+        } else {
+            // The last step comes back through onApprovalDecided.
+            approvals.processAction(ApprovalActionRequest.builder()
+                    .requestId(expense.getApprovalRequestId()).action(decision).comments(reason).build(), actor);
+        }
+        return view(expense, actor);
+    }
+
+    /** Approving bills every flat for its share, so an expense is decided only once. */
+    private void settle(Expense expense, ApprovalState decision) {
+        String status = decision == ApprovalState.APPROVED ? STATUS_APPROVED : STATUS_REJECTED;
+        if (expenseRepository.decide(expense.getId(), status, LocalDateTime.now()) == 0) {
+            throw new IllegalStateException("This expense has already been decided.");
+        }
+        expense.setStatus(status);
+        if (decision == ApprovalState.APPROVED) {
+            billingService.batchGenerateInvoices(expense.getId());
+        }
+        log.info("Expense {}: id={} community={}", status, expense.getId(), expense.getCommunity().getId());
+    }
+
+    private ExpenseResponse view(Expense expense, AppUser viewer) {
+        Long requestId = expense.getApprovalRequestId();
+        return ExpenseResponse.from(expense, requestId == null ? null
+                : approvals.progressOf(List.of(requestId), viewer).get(requestId));
+    }
 
     /** Loads an expense and asserts it belongs to the caller's community. */
     private Expense require(Long id, Long communityId) {
