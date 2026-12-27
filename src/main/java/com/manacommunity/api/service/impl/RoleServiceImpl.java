@@ -1,5 +1,6 @@
 package com.manacommunity.api.service.impl;
 
+import com.manacommunity.api.rbac.history.RoleHistoryService;
 import com.manacommunity.api.exception.DuplicateResourceException;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.model.Role;
@@ -16,6 +17,9 @@ public class RoleServiceImpl implements RoleService {
 
     @Autowired
     private RoleRepository roleRepo;
+
+    @Autowired
+    private RoleHistoryService roleHistory;
 
     private boolean isRestrictedRole(String roleName) {
         if (roleName == null) return false;
@@ -89,7 +93,9 @@ public class RoleServiceImpl implements RoleService {
                 .permissions(new java.util.HashSet<>())
                 .build();
                 
-        return roleRepo.save(newRole);
+        Role saved = roleRepo.save(newRole);
+        roleHistory.roleCreated(communityId, normalizedName);
+        return saved;
     }
 
     @Override

@@ -36,6 +36,7 @@ public class VmsRegistrationService {
     private final VmsVendorRepository vendorRepo;
     private final VmsVendorBranchRepository branchRepo;
     private final RoleRepository roleRepo;
+    private final com.manacommunity.api.rbac.history.RoleHistoryService roleHistory;
 
     @Transactional(readOnly = true)
     public Page<VendorRegistrationResponse> getRegistrations(Long communityId, String status, Pageable pageable) {
@@ -164,6 +165,7 @@ public class VmsRegistrationService {
     }
 
     private void grantVendorRole(AppUser user, Long communityId) {
+        String before = user.accountRole();
         Role role = roleRepo.findByNameIgnoreCaseAndCommunityId("VENDOR", communityId)
                 .or(() -> roleRepo.findByNameIgnoreCaseAndCommunityIdIsNull("VENDOR"))
                 .orElseThrow(() -> new IllegalStateException("VENDOR role is not configured"));
@@ -174,6 +176,7 @@ public class VmsRegistrationService {
             user.getUserRoles().add(role);
         }
         user.syncRoleString();
+        roleHistory.personRolesChanged(user, before, user.accountRole());
     }
 
     private String normalizeBusinessType(String businessType) {

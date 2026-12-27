@@ -237,7 +237,8 @@ class SecurityComplianceHardeningTest {
         RoleRepository rRepo = mock(RoleRepository.class);
         RolePermissionRepository rpRepo = mock(RolePermissionRepository.class);
         AppUserRepository uRepo = mock(AppUserRepository.class);
-        RolePermissionServiceImpl service = new RolePermissionServiceImpl(rRepo, rpRepo, uRepo, auditService);
+        RolePermissionServiceImpl service = new RolePermissionServiceImpl(rRepo, rpRepo, uRepo, auditService,
+                mock(com.manacommunity.api.rbac.history.RoleHistoryService.class));
 
         Community homeComm = new Community();
         homeComm.setId(1L);

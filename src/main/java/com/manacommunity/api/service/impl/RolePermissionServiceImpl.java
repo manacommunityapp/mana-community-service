@@ -2,6 +2,7 @@ package com.manacommunity.api.service.impl;
 
 import com.manacommunity.api.constants.PermissionConstants;
 import com.manacommunity.api.exception.InvalidInputException;
+import com.manacommunity.api.rbac.history.RoleHistoryService;
 import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.security.AuditAction;
 
@@ -44,6 +45,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
     private final RolePermissionRepository rolePermissionRepo;
     private final AppUserRepository appUserRepo;
     private final com.manacommunity.api.security.AuditService auditService;
+    private final RoleHistoryService roleHistory;
 
     private StringRedisTemplate redisTemplate;
 
@@ -157,10 +159,27 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                 || role.getPermissions().stream().anyMatch(rp -> rp.getUser() != null)) {
             throw new InvalidInputException("People still hold this role. Give them another role first.");
         }
+        List<String> permissions = storedPermissions(role);
         roleRepo.delete(role);
         rolePermsCache.clear();
+        roleHistory.roleDeleted(communityId, name, permissions);
         auditService.record(AuditAction.ROLE_CHANGED, AuditModule.ADMIN, "Role", name, name,
                 "deleted (community=" + communityId + ")");
+    }
+
+    /** What the role gives now: the society's own settings, or those it falls back to. */
+    private List<String> permissionsOf(String roleName, Long communityId) {
+        List<String> own = (communityId != null
+                ? roleRepo.findByNameIgnoreCaseAndCommunityId(roleName, communityId)
+                : roleRepo.findByNameIgnoreCaseAndCommunityIdIsNull(roleName))
+                .map(RolePermissionServiceImpl::storedPermissions).orElse(List.of());
+        return own.isEmpty() ? withoutOwnSettings(roleName, communityId) : own;
+    }
+
+    private List<String> withoutOwnSettings(String roleName, Long communityId) {
+        List<String> shared = communityId == null ? List.of() : roleRepo.findByNameIgnoreCaseAndCommunityIdIsNull(roleName)
+                .map(RolePermissionServiceImpl::storedPermissions).orElse(List.of());
+        return shared.isEmpty() ? PermissionConstants.getPermissionsForRole(roleName) : shared;
     }
 
     private boolean isSystemReserved(String roleName) {
@@ -244,6 +263,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
         rolePermsCache.clear();
         List<Long> followingTheirRoles = communityId == null
                 ? List.of() : holdersWhoseGrantsOnlyRepeatTheirRoles(normalizedRoleName, communityId);
+        List<String> before = permissionsOf(normalizedRoleName, communityId);
 
         // ── 1. Always resolve/create a COMMUNITY-SCOPED role so we never mutate the
         //       global template that other communities depend on. ─────────────────────
@@ -288,6 +308,12 @@ public class RolePermissionServiceImpl implements RolePermissionService {
         rolePermsCache.clear();
         userOverridesCache.clear();
 
+        List<String> fallback = seen.isEmpty() ? withoutOwnSettings(normalizedRoleName, communityId) : List.of();
+        if (fallback.isEmpty()) {
+            roleHistory.permissionsChanged(communityId, normalizedRoleName, before, seen);
+        } else {
+            roleHistory.permissionsReset(communityId, normalizedRoleName, before, fallback);
+        }
         auditService.record(
                 AuditAction.PERMISSION_CHANGED,
                 AuditModule.ADMIN,
@@ -313,6 +339,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
             }
         }
 
+        List<String> before = rolePermissionRepo.findByUserId(userId).stream().map(RolePermission::getPermissionKey).toList();
         rolePermissionRepo.deleteByUserId(userId);
 
         // De-duplicate permission keys while preserving encounter order.
@@ -335,6 +362,7 @@ public class RolePermissionServiceImpl implements RolePermissionService {
         }
         rolePermsCache.clear();
         evictUserOverridesCache(userId);
+        roleHistory.personPermissionsChanged(user, before, personal ? seen : List.of());
         auditService.record(
                 com.manacommunity.api.security.AuditAction.PERMISSION_CHANGED,
                 com.manacommunity.api.security.AuditModule.ADMIN,
@@ -348,8 +376,13 @@ public class RolePermissionServiceImpl implements RolePermissionService {
     @Override
     @Transactional
     public void rolesReassigned(Long userId, String previousRoles, String newRoles) {
+        List<String> personal = rolePermissionRepo.findByUserId(userId).stream().map(RolePermission::getPermissionKey).toList();
         rolePermissionRepo.deleteByUserId(userId);
         evictUserOverridesCache(userId);
+        appUserRepo.findById(userId).ifPresent(person -> {
+            roleHistory.personRolesChanged(person, previousRoles, newRoles);
+            roleHistory.personPermissionsChanged(person, personal, List.of());
+        });
         auditService.record(AuditAction.ROLE_CHANGED, AuditModule.ADMIN, "AppUser", String.valueOf(userId),
                 previousRoles, newRoles);
     }
