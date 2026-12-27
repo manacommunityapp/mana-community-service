@@ -1,6 +1,10 @@
 package com.manacommunity.api.dto;
 
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 import java.math.BigDecimal;
@@ -109,4 +113,14 @@ public class GeneratorDtos {
         private String alertSeverity; // NORMAL, UPCOMING, OVERDUE
         private String recommendedService;
     }
+
+    public record CreateGeneratorRequest(
+            @NotBlank @Size(max = 100) String name,
+            @NotBlank @Size(max = 120) String makeModel,
+            @NotBlank @Size(max = 80) String serialNumber,
+            @NotNull @Positive Integer capacityKva,
+            @Size(max = 150) String location,
+            @NotNull @Positive BigDecimal fuelTankCapacityLiters,
+            @PositiveOrZero BigDecimal currentFuelLiters,
+            @PositiveOrZero BigDecimal totalRunHours) {}
 }

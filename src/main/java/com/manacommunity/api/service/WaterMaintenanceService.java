@@ -31,13 +31,35 @@ public class WaterMaintenanceService {
 
     // ── Storage Tanks & Sumps ──────────────────────────────────────────────
 
-    @Transactional
+    /** The community's registered tanks. Empty until someone registers one; reading never creates any. */
+    @Transactional(readOnly = true)
     public List<WaterStorageTank> getStorageTanks(Long communityId) {
-        List<WaterStorageTank> list = waterStorageTankRepository.findByCommunityIdOrderByNameAsc(communityId);
-        if (list.isEmpty()) {
-            list = seedInitialCommunityTanks(communityId);
+        return waterStorageTankRepository.findByCommunityIdOrderByNameAsc(communityId);
+    }
+
+    /** Registers a tank. It has no sensor until telemetry arrives, so it starts as offline. */
+    @Transactional
+    public WaterStorageTank createStorageTank(Long communityId, CreateTankRequest req) {
+        BigDecimal level = req.currentLevelLiters() == null ? BigDecimal.ZERO : req.currentLevelLiters();
+        if (level.compareTo(req.capacityLiters()) > 0) {
+            throw new IllegalArgumentException("The water level cannot be more than the tank holds.");
         }
-        return list;
+        BigDecimal low = req.lowLevelThresholdLiters() == null
+                ? req.capacityLiters().multiply(new BigDecimal("0.2")).setScale(2, RoundingMode.HALF_UP)
+                : req.lowLevelThresholdLiters();
+        if (low.compareTo(req.capacityLiters()) > 0) {
+            throw new IllegalArgumentException("The low level alert cannot be more than the tank holds.");
+        }
+        return waterStorageTankRepository.save(WaterStorageTank.builder()
+                .communityId(communityId)
+                .name(req.name().trim())
+                .tankType(req.tankType().trim())
+                .location(req.location())
+                .capacityLiters(req.capacityLiters())
+                .currentLevelLiters(level)
+                .lowLevelThresholdLiters(low)
+                .sensorStatus("OFFLINE")
+                .build());
     }
 
     public WaterStorageTank getStorageTank(Long communityId, Long id) {
@@ -96,13 +118,24 @@ public class WaterMaintenanceService {
 
     // ── Pump House & HYPN Motors ───────────────────────────────────────────
 
-    @Transactional
+    /** The community's registered pumps. Empty until someone registers one; reading never creates any. */
+    @Transactional(readOnly = true)
     public List<WaterPump> getPumps(Long communityId) {
-        List<WaterPump> list = waterPumpRepository.findByCommunityIdOrderByNameAsc(communityId);
-        if (list.isEmpty()) {
-            list = seedInitialCommunityPumps(communityId);
-        }
-        return list;
+        return waterPumpRepository.findByCommunityIdOrderByNameAsc(communityId);
+    }
+
+    /** Registers a pump. Its condition stays blank until someone assesses it. */
+    @Transactional
+    public WaterPump createPump(Long communityId, CreatePumpRequest req) {
+        return waterPumpRepository.save(WaterPump.builder()
+                .communityId(communityId)
+                .name(req.name().trim())
+                .pumpType(req.pumpType().trim())
+                .location(req.location())
+                .ratedKw(req.ratedKw())
+                .totalRunHours(req.totalRunHours() == null ? BigDecimal.ZERO : req.totalRunHours())
+                .motorHealthRating(null)
+                .build());
     }
 
     public WaterPump getPump(Long communityId, Long id) {
@@ -281,7 +314,7 @@ public class WaterMaintenanceService {
                 .filter(p -> "RUNNING".equalsIgnoreCase(p.getStatus()))
                 .count();
 
-        boolean lowStorageAlert = storagePct.compareTo(BigDecimal.valueOf(25)) < 0;
+        boolean lowStorageAlert = totalCap.signum() > 0 && storagePct.compareTo(BigDecimal.valueOf(25)) < 0;
 
         return WaterOverviewSummaryDto.builder()
                 .totalCapacityLiters(totalCap)
@@ -293,141 +326,5 @@ public class WaterMaintenanceService {
                 .runningPumpsCount(runningCount)
                 .lowStorageAlert(lowStorageAlert)
                 .build();
-    }
-
-    // ── Seed Helpers ───────────────────────────────────────────────────────
-
-    private List<WaterStorageTank> seedInitialCommunityTanks(Long communityId) {
-        log.info("Seeding default water storage sumps and tanks for community {}", communityId);
-        List<WaterStorageTank> defaults = List.of(
-                WaterStorageTank.builder()
-                        .communityId(communityId)
-                        .name("Underground Raw Water Sump")
-                        .tankType("UG_RAW")
-                        .location("Pump House Basement B1")
-                        .capacityLiters(BigDecimal.valueOf(150000))
-                        .currentLevelLiters(BigDecimal.valueOf(112000))
-                        .lowLevelThresholdLiters(BigDecimal.valueOf(35000))
-                        .sensorStatus("ONLINE")
-                        .lastTelemetryTime(LocalDateTime.now())
-                        .build(),
-                WaterStorageTank.builder()
-                        .communityId(communityId)
-                        .name("Domestic Treated Soft Water Sump")
-                        .tankType("UG_SOFT")
-                        .location("WTP Plant Yard")
-                        .capacityLiters(BigDecimal.valueOf(100000))
-                        .currentLevelLiters(BigDecimal.valueOf(78500))
-                        .lowLevelThresholdLiters(BigDecimal.valueOf(25000))
-                        .sensorStatus("ONLINE")
-                        .lastTelemetryTime(LocalDateTime.now())
-                        .build(),
-                WaterStorageTank.builder()
-                        .communityId(communityId)
-                        .name("Dedicated Fire Safety Reserve Sump")
-                        .tankType("UG_FIRE_RESERVE")
-                        .location("Fire Pump Station B2")
-                        .capacityLiters(BigDecimal.valueOf(200000))
-                        .currentLevelLiters(BigDecimal.valueOf(195000))
-                        .lowLevelThresholdLiters(BigDecimal.valueOf(180000))
-                        .sensorStatus("ONLINE")
-                        .lastTelemetryTime(LocalDateTime.now())
-                        .build(),
-                WaterStorageTank.builder()
-                        .communityId(communityId)
-                        .name("Tower A Overhead Tank (OHT)")
-                        .tankType("OHT_TOWER_A")
-                        .location("Tower A Terrace")
-                        .capacityLiters(BigDecimal.valueOf(50000))
-                        .currentLevelLiters(BigDecimal.valueOf(38200))
-                        .lowLevelThresholdLiters(BigDecimal.valueOf(15000))
-                        .sensorStatus("ONLINE")
-                        .lastTelemetryTime(LocalDateTime.now())
-                        .build(),
-                WaterStorageTank.builder()
-                        .communityId(communityId)
-                        .name("Tower B Overhead Tank (OHT)")
-                        .tankType("OHT_TOWER_B")
-                        .location("Tower B Terrace")
-                        .capacityLiters(BigDecimal.valueOf(50000))
-                        .currentLevelLiters(BigDecimal.valueOf(34600))
-                        .lowLevelThresholdLiters(BigDecimal.valueOf(15000))
-                        .sensorStatus("ONLINE")
-                        .lastTelemetryTime(LocalDateTime.now())
-                        .build()
-        );
-        return waterStorageTankRepository.saveAll(defaults);
-    }
-
-    private List<WaterPump> seedInitialCommunityPumps(Long communityId) {
-        log.info("Seeding default water pumps and HYPN motors for community {}", communityId);
-        List<WaterPump> defaults = List.of(
-                WaterPump.builder()
-                        .communityId(communityId)
-                        .name("Raw Water Transfer Pump #1")
-                        .pumpType("TRANSFER_PUMP")
-                        .location("Main Pump House B1")
-                        .ratedKw(BigDecimal.valueOf(7.5))
-                        .dutyCycleHours(4)
-                        .totalRunHours(BigDecimal.valueOf(1240.5))
-                        .status("RUNNING")
-                        .isDutyPump(true)
-                        .motorHealthRating("EXCELLENT")
-                        .lastServiceDate(LocalDate.now().minusDays(20))
-                        .build(),
-                WaterPump.builder()
-                        .communityId(communityId)
-                        .name("Raw Water Transfer Pump #2 (Standby)")
-                        .pumpType("TRANSFER_PUMP")
-                        .location("Main Pump House B1")
-                        .ratedKw(BigDecimal.valueOf(7.5))
-                        .dutyCycleHours(4)
-                        .totalRunHours(BigDecimal.valueOf(1185.0))
-                        .status("STANDBY")
-                        .isDutyPump(false)
-                        .motorHealthRating("GOOD")
-                        .lastServiceDate(LocalDate.now().minusDays(20))
-                        .build(),
-                WaterPump.builder()
-                        .communityId(communityId)
-                        .name("Hydro-Pneumatic (HYPN) Booster #1")
-                        .pumpType("BOOSTER_PUMP")
-                        .location("Clubhouse Utility Room")
-                        .ratedKw(BigDecimal.valueOf(11.0))
-                        .dutyCycleHours(6)
-                        .totalRunHours(BigDecimal.valueOf(2450.0))
-                        .status("RUNNING")
-                        .isDutyPump(true)
-                        .motorHealthRating("GOOD")
-                        .lastServiceDate(LocalDate.now().minusDays(45))
-                        .build(),
-                WaterPump.builder()
-                        .communityId(communityId)
-                        .name("Borewell Submersible Pump #1")
-                        .pumpType("BOREWELL_PUMP")
-                        .location("East Gate Borewell Point")
-                        .ratedKw(BigDecimal.valueOf(5.5))
-                        .dutyCycleHours(3)
-                        .totalRunHours(BigDecimal.valueOf(890.0))
-                        .status("STANDBY")
-                        .isDutyPump(false)
-                        .motorHealthRating("GOOD")
-                        .lastServiceDate(LocalDate.now().minusDays(60))
-                        .build(),
-                WaterPump.builder()
-                        .communityId(communityId)
-                        .name("Fire Hydrant Jockey Pump")
-                        .pumpType("FIRE_HYDRANT")
-                        .location("Fire Safety Room B2")
-                        .ratedKw(BigDecimal.valueOf(15.0))
-                        .dutyCycleHours(24)
-                        .totalRunHours(BigDecimal.valueOf(120.0))
-                        .status("STANDBY")
-                        .isDutyPump(false)
-                        .motorHealthRating("EXCELLENT")
-                        .lastServiceDate(LocalDate.now().minusDays(15))
-                        .build()
-        );
-        return waterPumpRepository.saveAll(defaults);
     }
 }

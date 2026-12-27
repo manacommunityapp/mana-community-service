@@ -8,6 +8,7 @@ import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -36,6 +37,15 @@ public class WaterMaintenanceController {
     public ResponseEntity<List<WaterStorageTank>> getStorageTanks(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(waterMaintenanceService.getStorageTanks(user.getCommunity().getId()));
+    }
+
+    @PostMapping("/tanks")
+    @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<WaterStorageTank> createStorageTank(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody CreateTankRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(waterMaintenanceService.createStorageTank(user.getCommunity().getId(), request));
     }
 
     @GetMapping("/tanks/{id}")
@@ -79,6 +89,15 @@ public class WaterMaintenanceController {
     public ResponseEntity<List<WaterPump>> getPumps(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(waterMaintenanceService.getPumps(user.getCommunity().getId()));
+    }
+
+    @PostMapping("/pumps")
+    @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<WaterPump> createPump(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody CreatePumpRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(waterMaintenanceService.createPump(user.getCommunity().getId(), request));
     }
 
     @PostMapping("/pumps/{id}/toggle-duty")

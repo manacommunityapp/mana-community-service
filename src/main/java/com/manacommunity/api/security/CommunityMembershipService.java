@@ -325,6 +325,12 @@ public class CommunityMembershipService {
         return List.copyOf(contexts);
     }
 
+    /** The community's name, or null when there is no such community. */
+    @Transactional(readOnly = true)
+    public String communityName(Long communityId) {
+        return communityId == null ? null : communityRepository.findById(communityId).map(Community::getName).orElse(null);
+    }
+
     /**
      * Checks if the user is authorized for the given community ID.
      * Super admins are authorized across all communities.

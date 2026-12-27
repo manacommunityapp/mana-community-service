@@ -31,6 +31,8 @@ public class UserResponse {
     private String govtIdType;
     private String govtIdNumber;
     private Long communityId;
+    /** Name of that community. Filled only for the signed-in person's own profile. */
+    private String communityName;
     private Long towerId;
     private Long flatId;
     private Long roleId;
