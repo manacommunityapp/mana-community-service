@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /** What asking for a role and holding one for a while have in common. */
@@ -26,12 +27,15 @@ import java.util.stream.Stream;
 public class SocietyRoles {
 
     public static final String BASE_ROLE = "USER";
+    /** Everyone holds the base role; the others come from living or selling in the society. */
+    public static final Set<String> EVERYDAY = Set.of(BASE_ROLE, "MEMBER", "RESIDENT", "OWNER", "TENANT", "VENDOR");
+    private static final Set<String> RUNNING_THE_SOCIETY = Set.of("ADMIN", "SOCIETY_ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN");
     /**
      * Never asked for and never temporary: everyone holds the base role, living here and selling here have their own
      * sign-up, and whoever runs the society is appointed for good, so that it is never left without an administrator.
      */
-    private static final Set<String> APPOINTED = Set.of(BASE_ROLE, "MEMBER", "RESIDENT", "OWNER", "TENANT", "VENDOR",
-            "ADMIN", "SOCIETY_ADMIN", "COMMUNITY_ADMIN", "SUPER_ADMIN");
+    private static final Set<String> APPOINTED = Stream.concat(EVERYDAY.stream(), RUNNING_THE_SOCIETY.stream())
+            .collect(Collectors.toUnmodifiableSet());
     /** The roles that decide who holds which role within a society. */
     private static final List<String> ADMINISTRATORS = List.of("ADMIN", "COMMUNITY_ADMIN");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH);
@@ -65,9 +69,20 @@ public class SocietyRoles {
 
     /** Tells the society's administrators, apart from the person it is about. */
     public void tellAdministrators(Long communityId, Long exceptId, String title, String body, String url) {
-        ADMINISTRATORS.stream().flatMap(role -> people.findActiveStaffToAlert(communityId, role).stream())
-                .map(AppUser::getId).filter(id -> !id.equals(exceptId)).distinct()
-                .forEach(id -> tell(id, communityId, title, body, url));
+        administratorsBesides(exceptId, communityId).forEach(id -> tell(id, communityId, title, body, url));
+    }
+
+    public boolean hasAdministratorBesides(Long personId, Long communityId) {
+        return administratorsBesides(personId, communityId).findAny().isPresent();
+    }
+
+    private Stream<Long> administratorsBesides(Long exceptId, Long communityId) {
+        return ADMINISTRATORS.stream().flatMap(role -> people.findActiveStaffToAlert(communityId, role).stream())
+                .map(AppUser::getId).filter(id -> !id.equals(exceptId)).distinct();
+    }
+
+    public static boolean runsTheSociety(String role) {
+        return RUNNING_THE_SOCIETY.contains(role);
     }
 
     /** The roles stored on the account, without those held for a while. */

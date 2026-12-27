@@ -266,6 +266,19 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
 
     List<AppUser> findByRoleEntityId(Long roleId);
 
+    /**
+     * Accounts whose roles are kept in this society and are more than the everyday ones, or that have permissions given
+     * to them individually.
+     * @param everyday role texts to leave out, in upper case and without spaces
+     */
+    @Query("""
+            SELECT u FROM AppUser u
+            WHERE (u.roleCommunityId = :communityId OR (u.roleCommunityId IS NULL AND u.community.id = :communityId))
+              AND ((u.role IS NOT NULL AND UPPER(REPLACE(u.role, ' ', '')) NOT IN :everyday)
+                   OR EXISTS (SELECT 1 FROM RolePermission p WHERE p.user = u))
+            """)
+    List<AppUser> findHoldersToReview(@Param("communityId") Long communityId, @Param("everyday") java.util.Collection<String> everyday);
+
     /** Holding a role until a date, or from a date to come. @param communityId null for every society */
     @Query("""
             SELECT COUNT(t) FROM TemporaryRole t

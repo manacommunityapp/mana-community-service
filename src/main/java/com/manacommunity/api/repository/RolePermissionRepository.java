@@ -27,6 +27,7 @@ public interface RolePermissionRepository extends JpaRepository<RolePermission, 
     List<String> findPermissionKeysForRole(@Param("role") String role, @Param("communityId") Long communityId);
 
     List<RolePermission> findByUserId(Long userId);
+    List<RolePermission> findByUserIdIn(java.util.Collection<Long> userIds);
 
     /** Personal grants of the accounts that hold a role in a society. */
     @Query("""
