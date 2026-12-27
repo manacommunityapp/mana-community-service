@@ -170,7 +170,6 @@ public class SocialHubCircleService {
             String search,
             Pageable pageable
     ) {
-        Long communityId = authorizationService.requireCommunityId(viewer);
         String category = categoryCode != null && !categoryCode.isBlank()
                 ? categoryCode.trim().toUpperCase(Locale.ROOT) : null;
         String privacy = privacyType != null && !privacyType.isBlank()
@@ -178,6 +177,21 @@ public class SocialHubCircleService {
         String capability = capabilityCode != null && !capabilityCode.isBlank()
                 ? normalizeCapability(capabilityCode) : null;
         String searchTerm = search != null && !search.isBlank() ? search.trim() : null;
+
+        if (viewer.getCommunity() == null || viewer.getCommunity().getId() == null) {
+            // Standalone users may discover only active open circles that explicitly permit external members
+            // and whose host community has Social Hub reads enabled.
+            Page<SocialCircle> open = circleRepository.discoverExternalOpen(category, capability, searchTerm, pageable);
+            List<CircleResponse> allowed = open.getContent().stream()
+                    .filter(c -> featureFlags.isReadEnabled(authorizationService.circleCommunityId(c)))
+                    .filter(c -> capability == null
+                            || featureFlags.isCapabilityReadEnabled(authorizationService.circleCommunityId(c), capability))
+                    .map(circle -> buildResponseForViewer(circle, viewer))
+                    .collect(Collectors.toList());
+            return new org.springframework.data.domain.PageImpl<>(allowed, pageable, allowed.size());
+        }
+
+        Long communityId = authorizationService.requireCommunityId(viewer);
         if (capability != null) {
             featureFlags.assertCapabilityReadAllowed(communityId, capability);
         }
@@ -868,7 +882,6 @@ public class SocialHubCircleService {
 
     @Transactional(readOnly = true)
     public List<InvitationResponse> listMyInvitations(AppUser actor) {
-        authorizationService.requireCommunityId(actor);
         Map<Long, SocialCircleInvitation> byId = new LinkedHashMap<>();
         for (SocialCircleInvitation inv : invitationRepository.findByInvitedUserIdAndStatus(actor.getId(), "PENDING")) {
             byId.put(inv.getId(), inv);

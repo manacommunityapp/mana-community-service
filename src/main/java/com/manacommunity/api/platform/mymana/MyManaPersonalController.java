@@ -1,0 +1,120 @@
+package com.manacommunity.api.platform.mymana;
+
+import com.manacommunity.api.fresh.fulfilment.service.FreshOrderRouterService;
+import com.manacommunity.api.socialhub.dto.SocialHubDtos.InvitationResponse;
+import com.manacommunity.api.socialhub.entity.SocialCircle;
+import com.manacommunity.api.socialhub.entity.SocialCircleMember;
+import com.manacommunity.api.socialhub.repository.SocialCircleMemberRepository;
+import com.manacommunity.api.socialhub.repository.SocialCircleRepository;
+import com.manacommunity.api.socialhub.service.SocialHubCircleService;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Personal "My Mana" endpoints usable by standalone accounts (without requiring
+ * a residential community membership) as well as verified society residents.
+ */
+@RestController
+@RequestMapping("/api/v1/me")
+@RequiredArgsConstructor
+public class MyManaPersonalController {
+
+    private final LoggedInUserService loggedInUserService;
+    private final SocialCircleMemberRepository circleMemberRepository;
+    private final SocialCircleRepository circleRepository;
+    private final SocialHubCircleService socialHubCircleService;
+    private final FreshOrderRouterService freshOrderRouterService;
+
+    @GetMapping("/profile")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> getMyProfile(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("userId", user.getId());
+        body.put("fullName", user.getFullName());
+        body.put("email", user.getEmail());
+        body.put("phone", user.getPhone());
+        body.put("role", user.getRole());
+        boolean hasCommunity = user.getCommunity() != null && user.getCommunity().getId() != null;
+        body.put("hasResidentialCommunity", hasCommunity);
+        body.put("communityId", hasCommunity ? user.getCommunity().getId() : null);
+        body.put("communityName", hasCommunity ? user.getCommunity().getName() : null);
+        return ResponseEntity.ok(body);
+    }
+
+    @GetMapping("/memberships")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> getMyMemberships(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        List<Map<String, Object>> residential = new ArrayList<>();
+        if (user.getCommunity() != null && user.getCommunity().getId() != null) {
+            Map<String, Object> society = new LinkedHashMap<>();
+            society.put("type", "RESIDENTIAL_COMMUNITY");
+            society.put("id", user.getCommunity().getId());
+            society.put("name", user.getCommunity().getName());
+            society.put("role", user.getRole());
+            society.put("status", Boolean.TRUE.equals(user.getIsActive()) ? "ACTIVE" : "INACTIVE");
+            residential.add(society);
+        }
+
+        List<SocialCircleMember> activeCircles = circleMemberRepository.findByUser_IdAndStatus(user.getId(), "ACTIVE");
+        List<Map<String, Object>> circles = new ArrayList<>();
+        for (SocialCircleMember m : activeCircles) {
+            String circleName = circleRepository.findByIdAndDeletedAtIsNull(m.getCircleId())
+                    .map(SocialCircle::getName)
+                    .orElse("Circle #" + m.getCircleId());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("type", "SOCIAL_CIRCLE");
+            row.put("circleId", m.getCircleId());
+            row.put("communityId", m.getCommunityId());
+            row.put("name", circleName);
+            row.put("role", m.getRoleCode());
+            row.put("isExternal", Boolean.TRUE.equals(m.getIsExternal()));
+            row.put("status", m.getStatus());
+            row.put("joinedAt", m.getJoinedAt());
+            circles.add(row);
+        }
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("hasResidentialCommunity", !residential.isEmpty());
+        response.put("residentialCommunities", residential);
+        response.put("socialCircles", circles);
+        response.put("generatedAt", Instant.now().toString());
+        return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/activity")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<Map<String, Object>> getMyActivity(@AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        List<InvitationResponse> pendingInvitations = socialHubCircleService.listMyInvitations(user);
+        List<Map<String, Object>> freshOrders = freshOrderRouterService.getMyFreshOrders(user.getId());
+        List<SocialCircleMember> activeCircles = circleMemberRepository.findByUser_IdAndStatus(user.getId(), "ACTIVE");
+
+        Map<String, Object> counts = new LinkedHashMap<>();
+        counts.put("pendingInvitations", pendingInvitations.size());
+        counts.put("activeCircles", activeCircles.size());
+        counts.put("freshOrders", freshOrders.size());
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("counts", counts);
+        response.put("pendingInvitations", pendingInvitations);
+        response.put("freshOrders", freshOrders);
+        response.put("generatedAt", Instant.now().toString());
+        return ResponseEntity.ok(response);
+    }
+}

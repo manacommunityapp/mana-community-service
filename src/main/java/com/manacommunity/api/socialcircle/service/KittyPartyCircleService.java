@@ -296,18 +296,9 @@ public class KittyPartyCircleService {
         if (request.getInvitedUserId() != null) {
             invitedUser = userRepository.findById(request.getInvitedUserId()).orElse(null);
         } else if (request.getInvitedPhone() != null && !request.getInvitedPhone().isBlank()) {
+            // Do NOT auto-provision an AppUser attached to the host's residential community.
+            // Unregistered external invitees must create their own personal account and accept the token.
             invitedUser = userRepository.findByPhone(request.getInvitedPhone().trim()).orElse(null);
-            if (invitedUser == null && isExternal) {
-                // Provision guest user for external friend
-                invitedUser = AppUser.builder()
-                        .fullName(request.getInvitedFullName() != null ? request.getInvitedFullName().trim() : "Guest Member")
-                        .phone(request.getInvitedPhone().trim())
-                        .community(circle.getCommunity())
-                        .residentType("GUEST")
-                        .isActive(true)
-                        .build();
-                invitedUser = userRepository.save(invitedUser);
-            }
         }
 
         if (invitedUser != null && isExternal) {
@@ -318,16 +309,17 @@ public class KittyPartyCircleService {
                             .user(targetUser)
                             .community(circle.getCommunity())
                             .build());
-            externalMember.setIsExternal(true);
-            externalMember.setSponsorUser(inviter);
-            externalMember.setExternalSocietyName(request.getExternalSocietyName());
-            externalMember.setMembershipStatus("ACTIVE");
-            externalMember.setRoleCode("MEMBER");
-            externalMember.setApprovedBy(inviter);
-            externalMember.setApprovedAt(LocalDateTime.now());
-            externalMember.setJoinedAt(LocalDateTime.now());
-            memberRepository.save(externalMember);
-            log.info("Directly enrolled external member {} sponsored by {} in circle {}", invitedUser.getId(), inviter.getId(), circleId);
+            if (externalMember.getId() == null || !"ACTIVE".equalsIgnoreCase(externalMember.getMembershipStatus())) {
+                externalMember.setIsExternal(true);
+                externalMember.setSponsorUser(inviter);
+                externalMember.setExternalSocietyName(request.getExternalSocietyName());
+                // Explicit consent required: remain INVITED until the invitee accepts the invitation token.
+                externalMember.setMembershipStatus("INVITED");
+                externalMember.setRoleCode("MEMBER");
+                memberRepository.save(externalMember);
+                log.info("Queued external invitation (status=INVITED) for user {} sponsored by {} in circle {}",
+                        invitedUser.getId(), inviter.getId(), circleId);
+            }
         }
 
         String token = UUID.randomUUID().toString().replace("-", "");
@@ -391,20 +383,38 @@ public class KittyPartyCircleService {
             throw new SecurityException("Invitation phone does not match the authenticated user");
         }
 
+        KittyPartyCircle circle = invitation.getCircle();
+        Long circleCommunityId = circle.getCommunity() != null ? circle.getCommunity().getId() : null;
+        Long userCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        boolean external = userCommunityId == null || !Objects.equals(userCommunityId, circleCommunityId);
+        if (external) {
+            if (!Boolean.TRUE.equals(circle.getAllowExternalMembers())) {
+                throw new SecurityException("This circle does not allow external guest members");
+            }
+            long activeExternalCount = memberRepository.countByCircleIdAndIsExternalTrueAndMembershipStatus(circle.getId(), "ACTIVE");
+            if (circle.getMaxExternalMembers() != null && activeExternalCount >= circle.getMaxExternalMembers()) {
+                throw new IllegalStateException("Maximum external guest members (" + circle.getMaxExternalMembers() + ") reached for this circle");
+            }
+        }
+
         invitation.setStatus("ACCEPTED");
         invitationRepository.save(invitation);
 
-        KittyPartyMember member = memberRepository.findByCircleIdAndUserId(invitation.getCircle().getId(), user.getId())
+        KittyPartyMember member = memberRepository.findByCircleIdAndUserId(circle.getId(), user.getId())
                 .orElseGet(() -> KittyPartyMember.builder()
-                        .circle(invitation.getCircle())
+                        .circle(circle)
                         .user(user)
-                        .community(user.getCommunity())
+                        .community(circle.getCommunity())
                         .build());
 
+        member.setIsExternal(external);
         member.setMembershipStatus("ACTIVE");
         member.setRoleCode("MEMBER");
         member.setApprovedBy(invitation.getCreatedBy());
         member.setApprovedAt(LocalDateTime.now());
+        if (member.getJoinedAt() == null) {
+            member.setJoinedAt(LocalDateTime.now());
+        }
         memberRepository.save(member);
     }
 

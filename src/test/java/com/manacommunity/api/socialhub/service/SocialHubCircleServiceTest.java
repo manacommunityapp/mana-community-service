@@ -616,6 +616,70 @@ class SocialHubCircleServiceTest {
                 () -> service.resolveLegacyCircleId("KITTY_CIRCLE", null));
     }
 
+    @Test
+    @DisplayName("Standalone user without a community can list and accept external invitations")
+    void externalUserWithoutCommunity_canListAndAcceptInvitation() {
+        circle.setAllowExternalMembers(true);
+        circle.setMaxExternalMembers(5);
+        AppUser externalUser = user(88L, "Outside Guest", null);
+        externalUser.setEmail("guest@outside.test");
+
+        SocialCircleInvitation invitation = SocialCircleInvitation.builder()
+                .id(77L).circleId(100L).communityId(10L)
+                .invitedEmail("guest@outside.test").invitedByUserId(1L)
+                .tokenHash(SocialHubCircleService.hashToken("ext-token"))
+                .status("PENDING").expiresAt(OffsetDateTime.now().plusDays(2))
+                .build();
+
+        when(invitationRepository.findByInvitedUserIdAndStatus(88L, "PENDING")).thenReturn(List.of());
+        when(invitationRepository.findByInvitedEmailIgnoreCaseAndStatus("guest@outside.test", "PENDING"))
+                .thenReturn(List.of(invitation));
+        when(circleRepository.findById(100L)).thenReturn(Optional.of(circle));
+        when(circleRepository.findByIdAndDeletedAtIsNull(100L)).thenReturn(Optional.of(circle));
+        when(invitationRepository.findByTokenHash(SocialHubCircleService.hashToken("ext-token")))
+                .thenReturn(Optional.of(invitation));
+        when(memberRepository.countByCircleIdAndStatusAndIsExternalTrue(100L, "ACTIVE")).thenReturn(0L);
+        when(memberRepository.countByCircleIdAndStatus(100L, "ACTIVE")).thenReturn(1L);
+        when(memberRepository.existsByCircleIdAndUser_IdAndStatus(100L, 88L, "ACTIVE")).thenReturn(false);
+        when(memberRepository.findByCircleIdAndUser_Id(100L, 88L)).thenReturn(Optional.empty());
+        when(memberRepository.save(any(SocialCircleMember.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(invitationRepository.save(any(SocialCircleInvitation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        List<InvitationResponse> listed = service.listMyInvitations(externalUser);
+        assertEquals(1, listed.size());
+        assertEquals(77L, listed.get(0).getId());
+
+        InvitationResponse accepted = service.acceptInvitation("ext-token", externalUser);
+        assertEquals("ACCEPTED", accepted.getStatus());
+
+        ArgumentCaptor<SocialCircleMember> captor = ArgumentCaptor.forClass(SocialCircleMember.class);
+        verify(memberRepository).save(captor.capture());
+        assertTrue(captor.getValue().getIsExternal());
+        assertEquals(10L, captor.getValue().getCommunityId());
+    }
+
+    @Test
+    @DisplayName("Standalone user without a community can discover only external-allowed open circles")
+    void externalUserWithoutCommunity_canDiscoverOpenExternalCircles() {
+        circle.setPrivacyType("COMMUNITY_PUBLIC");
+        circle.setAllowExternalMembers(true);
+        AppUser externalUser = user(88L, "Outside Guest", null);
+        Pageable pageable = PageRequest.of(0, 10);
+
+        when(circleRepository.discoverExternalOpen(null, null, null, pageable))
+                .thenReturn(new PageImpl<>(List.of(circle), pageable, 1));
+        when(memberRepository.findByCircleIdAndUser_Id(100L, 88L)).thenReturn(Optional.empty());
+        when(capabilityRepository.findByCircleId(100L)).thenReturn(List.of());
+        when(memberRepository.countByCircleIdAndStatus(100L, "ACTIVE")).thenReturn(2L);
+        when(memberRepository.countByCircleIdAndStatusAndIsExternalTrue(100L, "ACTIVE")).thenReturn(0L);
+
+        Page<CircleResponse> page = service.discoverCircles(externalUser, null, null, null, null, pageable);
+
+        assertEquals(1, page.getTotalElements());
+        assertEquals(100L, page.getContent().get(0).getId());
+        verify(circleRepository).discoverExternalOpen(null, null, null, pageable);
+    }
+
     private static boolean capabilityEnabled(CircleResponse response, String code) {
         return response.getCapabilities().stream()
                 .anyMatch(c -> code.equals(c.getCapabilityCode()) && Boolean.TRUE.equals(c.getEnabled()));

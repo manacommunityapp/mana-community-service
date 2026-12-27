@@ -67,7 +67,6 @@ public class SocialHubController {
     }
 
     @GetMapping({"/circles", "/circles/discover"})
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Page<CircleResponse>> discoverCircles(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String categoryCode,
@@ -77,7 +76,9 @@ public class SocialHubController {
             @PageableDefault(size = 20) Pageable pageable
     ) {
         AppUser user = currentUser(principal);
-        featureFlags.assertReadAllowed(communityId(user));
+        if (user.getCommunity() != null && user.getCommunity().getId() != null) {
+            featureFlags.assertReadAllowed(user.getCommunity().getId());
+        }
         return ResponseEntity.ok(circleService.discoverCircles(user, categoryCode, privacyType, capability, q, pageable));
     }
 
@@ -284,23 +285,23 @@ public class SocialHubController {
     }
 
     @PostMapping("/invitations/accept")
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<InvitationResponse> acceptInvitation(
             @Valid @RequestBody AcceptInvitationRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
+        // Standalone/external users have no community context; service enforces circle feature flag,
+        // invitee identity binding, external-member policy, and capacity caps.
         AppUser user = currentUser(principal);
-        featureFlags.assertWriteAllowed(communityId(user));
         return ResponseEntity.ok(circleService.acceptInvitation(request.getInviteToken(), user));
     }
 
     @GetMapping("/invitations")
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<InvitationResponse>> listMyInvitations(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
+        // Standalone/external users can list pending invitations bound to their account/phone/email;
+        // service filters every item by the host circle's feature flag.
         AppUser user = currentUser(principal);
-        featureFlags.assertReadAllowed(communityId(user));
         return ResponseEntity.ok(circleService.listMyInvitations(user));
     }
 

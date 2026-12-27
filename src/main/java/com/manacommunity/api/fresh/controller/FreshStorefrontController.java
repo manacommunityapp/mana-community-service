@@ -30,7 +30,10 @@ public class FreshStorefrontController {
             @RequestParam(required = false) FreshCategory category,
             @RequestParam(required = false) String search,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long cid = communityId != null ? communityId : (principal != null ? principal.getCommunityId() : 1L);
+        Long cid = communityId != null ? communityId : (principal != null ? principal.getCommunityId() : null);
+        if (cid == null) {
+            throw new IllegalArgumentException("communityId is required when browsing Mana Fresh without a linked society");
+        }
         return ResponseEntity.ok(orderRouterService.getUnifiedCatalog(cid, category, search));
     }
 
@@ -44,7 +47,12 @@ public class FreshStorefrontController {
         AppUser buyer = userRepository.findById(principal.getId())
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         Long cid = req.communityId() != null ? req.communityId()
-                : (buyer.getCommunity() != null ? buyer.getCommunity().getId() : 1L);
+                : (buyer.getCommunity() != null ? buyer.getCommunity().getId() : null);
+        if (cid == null) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
+                    "message", "communityId or a serviceable delivery zone is required for checkout"
+            ));
+        }
         try {
             return ResponseEntity.ok(orderRouterService.routeAndCheckout(
                     buyer, cid, req.items(), req.deliveryAddress(), req.deliverySlot(), req.paymentMethod()));

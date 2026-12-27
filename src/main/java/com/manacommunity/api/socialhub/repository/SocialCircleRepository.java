@@ -164,6 +164,62 @@ public interface SocialCircleRepository extends JpaRepository<SocialCircle, Long
     );
 
     @Query("""
+        SELECT c FROM SocialCircle c
+        WHERE c.deletedAt IS NULL
+          AND c.status = 'ACTIVE'
+          AND c.privacyType = 'COMMUNITY_PUBLIC'
+          AND c.allowExternalMembers = true
+          AND (:categoryCode IS NULL OR c.categoryCode = :categoryCode)
+          AND (:capabilityCode IS NULL OR EXISTS (
+              SELECT 1 FROM SocialCircleCapability cap
+              WHERE cap.circleId = c.id
+                AND cap.capabilityCode = :capabilityCode
+                AND cap.enabled = true
+          ))
+        ORDER BY c.createdAt DESC
+        """)
+    Page<SocialCircle> discoverExternalOpenWithoutSearch(
+            @Param("categoryCode") String categoryCode,
+            @Param("capabilityCode") String capabilityCode,
+            Pageable pageable
+    );
+
+    @Query("""
+        SELECT c FROM SocialCircle c
+        WHERE c.deletedAt IS NULL
+          AND c.status = 'ACTIVE'
+          AND c.privacyType = 'COMMUNITY_PUBLIC'
+          AND c.allowExternalMembers = true
+          AND (:categoryCode IS NULL OR c.categoryCode = :categoryCode)
+          AND (:capabilityCode IS NULL OR EXISTS (
+              SELECT 1 FROM SocialCircleCapability cap
+              WHERE cap.circleId = c.id
+                AND cap.capabilityCode = :capabilityCode
+                AND cap.enabled = true
+          ))
+          AND LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%'))
+        ORDER BY c.createdAt DESC
+        """)
+    Page<SocialCircle> discoverExternalOpenWithSearch(
+            @Param("categoryCode") String categoryCode,
+            @Param("capabilityCode") String capabilityCode,
+            @Param("search") String search,
+            Pageable pageable
+    );
+
+    default Page<SocialCircle> discoverExternalOpen(
+            String categoryCode,
+            String capabilityCode,
+            String search,
+            Pageable pageable
+    ) {
+        if (search == null || search.isBlank()) {
+            return discoverExternalOpenWithoutSearch(categoryCode, capabilityCode, pageable);
+        }
+        return discoverExternalOpenWithSearch(categoryCode, capabilityCode, search.trim(), pageable);
+    }
+
+    @Query("""
         SELECT COUNT(c) FROM SocialCircle c
         JOIN SocialCircleMember m ON m.circleId = c.id
         WHERE m.user.id = :userId
