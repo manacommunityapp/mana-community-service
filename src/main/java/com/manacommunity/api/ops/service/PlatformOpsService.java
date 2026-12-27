@@ -2,10 +2,15 @@ package com.manacommunity.api.ops.service;
 
 import com.manacommunity.api.ops.OpsMetricsCollector;
 import com.manacommunity.api.ops.dto.OpsDashboardDtos.*;
+import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.info.GitProperties;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
@@ -25,6 +30,13 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 
+/**
+ * Aggregates live platform operational telemetry for SUPER_ADMIN consoles.
+ *
+ * <p>Every metric must come from a real probe, database query, JMX bean, or in-process collector.
+ * When a dependency or telemetry source is not connected, this service reports {@link HealthStatus#UNKNOWN},
+ * {@code null}, or empty collections instead of simulated healthy values.</p>
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -33,6 +45,12 @@ public class PlatformOpsService {
     private final OpsMetricsCollector metricsCollector;
     private final Optional<DataSource> dataSource;
     private final Optional<GitProperties> gitProperties;
+
+    @Autowired(required = false)
+    private SimpUserRegistry simpUserRegistry;
+
+    @Autowired(required = false)
+    private StringRedisTemplate redisTemplate;
 
     @Value("${server.port:8080}")
     private int serverPort;
@@ -65,28 +83,62 @@ public class PlatformOpsService {
         List<MigrationStatusDto> migrations = collectMigrationStatuses();
         List<IncidentAlertDto> activeIncidents = evaluateIncidents(services, clusterMetrics, queueLags);
 
-        HealthStatus overallStatus = HealthStatus.UP;
         boolean hasDown = services.stream().anyMatch(s -> s.getStatus() == HealthStatus.DOWN);
         boolean hasDegraded = services.stream().anyMatch(s -> s.getStatus() == HealthStatus.DEGRADED)
                 || clusterMetrics.getOverallErrorRate() > 5.0;
+        boolean allUnknownOrSelf = services.stream()
+                .filter(s -> !"core-service".equals(s.getId()))
+                .allMatch(s -> s.getStatus() == HealthStatus.UNKNOWN);
 
-        if (hasDown) {
+        HealthStatus overallStatus;
+        if (hasDown || hasDegraded) {
             overallStatus = HealthStatus.DEGRADED;
-        } else if (hasDegraded) {
-            overallStatus = HealthStatus.DEGRADED;
+        } else if (allUnknownOrSelf) {
+            overallStatus = HealthStatus.UNKNOWN;
+        } else {
+            overallStatus = HealthStatus.UP;
         }
 
+        List<String> telemetryNotes = new ArrayList<>();
         FailedNotificationSummaryDto notifications = resolveNotifications();
+        if (notifications == null) {
+            telemetryNotes.add("Notification delivery telemetry unavailable (no live delivery log table connected).");
+        }
         WebSocketHealthDto webSocketHealth = resolveWebSocketHealth();
+        if (webSocketHealth == null || webSocketHealth.getStatus() == HealthStatus.UNKNOWN) {
+            telemetryNotes.add("WebSocket session registry is not attached on this instance.");
+        }
         List<BackgroundJobStatusDto> backgroundJobs = resolveBackgroundJobs();
+        if (backgroundJobs.isEmpty()) {
+            telemetryNotes.add("Background job execution history is unavailable.");
+        }
         List<CicdPipelineStatusDto> cicdPipelines = resolveCicdPipelines();
+        if (cicdPipelines.isEmpty()) {
+            telemetryNotes.add("CI/CD deployment events are unavailable (platform_deploy_events empty or inaccessible).");
+        }
         List<PaymentGatewayHealthDto> paymentGateways = resolvePaymentGateways();
+        if (paymentGateways.isEmpty()) {
+            telemetryNotes.add("Live payment gateway SLA telemetry is unavailable.");
+        }
         TenantHealthSummaryDto tenantHealth = resolveTenantHealth();
+        if (tenantHealth == null) {
+            telemetryNotes.add("Tenant health summary unavailable (community table inaccessible).");
+        }
         List<DatabaseConnectionPoolDto> databasePools = resolveDatabasePools();
+        if (databasePools.isEmpty()) {
+            telemetryNotes.add("Hikari connection pool MXBean unavailable.");
+        }
+        if (queueLags.isEmpty()) {
+            telemetryNotes.add("Kafka/outbox queue lag telemetry unavailable.");
+        }
+        if (migrations.isEmpty()) {
+            telemetryNotes.add("Liquibase migration history unavailable.");
+        }
 
-        long uptime = clusterMetrics != null ? clusterMetrics.getUptimeSeconds() : 0;
-        int activeSockets = webSocketHealth != null ? webSocketHealth.getActiveConnections() : 0;
-        long totalFailed = clusterMetrics != null ? clusterMetrics.getTotalFailedRequests() : 0;
+        long uptime = clusterMetrics.getUptimeSeconds();
+        int activeSockets = (webSocketHealth != null && webSocketHealth.getStatus() == HealthStatus.UP)
+                ? webSocketHealth.getActiveConnections() : -1;
+        long totalFailed = clusterMetrics.getTotalFailedRequests();
 
         return PlatformOpsOverviewDto.builder()
                 .generatedAt(Instant.now())
@@ -107,6 +159,7 @@ public class PlatformOpsService {
                 .paymentGateways(paymentGateways)
                 .tenantHealth(tenantHealth)
                 .databasePools(databasePools)
+                .telemetryNotes(telemetryNotes)
                 .build();
     }
 
@@ -137,7 +190,7 @@ public class PlatformOpsService {
 
     public ServiceHealthDto probeCoreService() {
         long uptime = ManagementFactory.getRuntimeMXBean().getUptime() / 1000;
-        String commit = gitProperties.map(GitProperties::getShortCommitId).orElse("f8c12a9");
+        String commit = gitProperties.map(GitProperties::getShortCommitId).orElse("unknown");
         return ServiceHealthDto.builder()
                 .id("core-service")
                 .name("Core Community API")
@@ -145,12 +198,12 @@ public class PlatformOpsService {
                 .status(HealthStatus.UP)
                 .port(serverPort)
                 .endpoint("/actuator/health")
-                .latencyMs(2)
-                .version("3.4.1")
+                .latencyMs(0)
+                .version(gitProperties.map(p -> p.get("build.version")).orElse("unknown"))
                 .gitCommit(commit)
                 .errorRatePercent(metricsCollector.getSlidingErrorRate())
                 .uptimeSeconds(uptime)
-                .details("Spring Boot 3.4.1 · Java 17 · Active")
+                .details("In-process JVM self-check · Java " + System.getProperty("java.version", "unknown"))
                 .lastChecked(Instant.now())
                 .build();
     }
@@ -175,11 +228,11 @@ public class PlatformOpsService {
                     .port(port)
                     .endpoint(url)
                     .latencyMs(latency)
-                    .version("1.0.0")
-                    .gitCommit("prod-head")
-                    .errorRatePercent(0.0)
-                    .uptimeSeconds(86400)
-                    .details("HTTP " + resp.statusCode() + " OK")
+                    .version("unknown")
+                    .gitCommit("unknown")
+                    .errorRatePercent(resp.statusCode() >= 500 ? 100.0 : 0.0)
+                    .uptimeSeconds(0)
+                    .details("HTTP " + resp.statusCode())
                     .lastChecked(Instant.now())
                     .build();
         } catch (Exception e) {
@@ -192,7 +245,7 @@ public class PlatformOpsService {
                     .port(port)
                     .endpoint(url)
                     .latencyMs(latency)
-                    .version("1.0.0")
+                    .version("unknown")
                     .gitCommit("unknown")
                     .errorRatePercent(100.0)
                     .uptimeSeconds(0)
@@ -204,93 +257,141 @@ public class PlatformOpsService {
 
     public ServiceHealthDto probeDatabase() {
         long start = System.currentTimeMillis();
-        if (dataSource.isPresent()) {
-            try (Connection conn = dataSource.get().getConnection()) {
-                boolean valid = conn.isValid(2);
-                long latency = System.currentTimeMillis() - start;
-                return ServiceHealthDto.builder()
-                        .id("postgres-db")
-                        .name("PostgreSQL 16 Multi-DB")
-                        .category("INFRASTRUCTURE")
-                        .status(valid ? HealthStatus.UP : HealthStatus.DEGRADED)
-                        .port(5432)
-                        .endpoint("jdbc:postgresql://postgres:5432")
-                        .latencyMs(latency)
-                        .version("16.3-alpine")
-                        .gitCommit("rel-16")
-                        .errorRatePercent(0.0)
-                        .uptimeSeconds(172800)
-                        .details("Connection pool healthy · Max: 30")
-                        .lastChecked(Instant.now())
-                        .build();
-            } catch (Exception e) {
-                long latency = System.currentTimeMillis() - start;
-                return ServiceHealthDto.builder()
-                        .id("postgres-db")
-                        .name("PostgreSQL 16 Multi-DB")
-                        .category("INFRASTRUCTURE")
-                        .status(HealthStatus.DOWN)
-                        .port(5432)
-                        .endpoint("jdbc:postgresql://postgres:5432")
-                        .latencyMs(latency)
-                        .version("16.3-alpine")
-                        .gitCommit("rel-16")
-                        .errorRatePercent(100.0)
-                        .uptimeSeconds(0)
-                        .details("DB unreachable: " + e.getMessage())
-                        .lastChecked(Instant.now())
-                        .build();
-            }
+        if (dataSource.isEmpty()) {
+            return ServiceHealthDto.builder()
+                    .id("postgres-db")
+                    .name("PostgreSQL Database")
+                    .category("INFRASTRUCTURE")
+                    .status(HealthStatus.UNKNOWN)
+                    .port(5432)
+                    .endpoint("unconfigured")
+                    .latencyMs(-1)
+                    .version("unknown")
+                    .gitCommit("unknown")
+                    .errorRatePercent(0.0)
+                    .uptimeSeconds(0)
+                    .details("No DataSource bean available for live probe")
+                    .lastChecked(Instant.now())
+                    .build();
         }
-        return ServiceHealthDto.builder()
-                .id("postgres-db")
-                .name("PostgreSQL 16 Multi-DB")
-                .category("INFRASTRUCTURE")
-                .status(HealthStatus.UP)
-                .port(5432)
-                .endpoint("jdbc:postgresql://postgres:5432")
-                .latencyMs(3)
-                .version("16.3-alpine")
-                .gitCommit("rel-16")
-                .errorRatePercent(0.0)
-                .uptimeSeconds(172800)
-                .details("Simulated standalone mode")
-                .lastChecked(Instant.now())
-                .build();
+        try (Connection conn = dataSource.get().getConnection()) {
+            boolean valid = conn.isValid(2);
+            long latency = System.currentTimeMillis() - start;
+            String version = conn.getMetaData().getDatabaseProductVersion();
+            String poolInfo = "Connection valid=" + valid;
+            if (dataSource.get() instanceof HikariDataSource hds && hds.getHikariPoolMXBean() != null) {
+                HikariPoolMXBean pool = hds.getHikariPoolMXBean();
+                poolInfo = String.format("Active %d/%d · Idle %d · Waiting %d",
+                        pool.getActiveConnections(), hds.getMaximumPoolSize(),
+                        pool.getIdleConnections(), pool.getThreadsAwaitingConnection());
+            }
+            return ServiceHealthDto.builder()
+                    .id("postgres-db")
+                    .name("PostgreSQL Database")
+                    .category("INFRASTRUCTURE")
+                    .status(valid ? HealthStatus.UP : HealthStatus.DEGRADED)
+                    .port(5432)
+                    .endpoint("jdbc:postgresql")
+                    .latencyMs(latency)
+                    .version(version != null ? version : "unknown")
+                    .gitCommit("unknown")
+                    .errorRatePercent(valid ? 0.0 : 100.0)
+                    .uptimeSeconds(0)
+                    .details(poolInfo)
+                    .lastChecked(Instant.now())
+                    .build();
+        } catch (Exception e) {
+            long latency = System.currentTimeMillis() - start;
+            return ServiceHealthDto.builder()
+                    .id("postgres-db")
+                    .name("PostgreSQL Database")
+                    .category("INFRASTRUCTURE")
+                    .status(HealthStatus.DOWN)
+                    .port(5432)
+                    .endpoint("jdbc:postgresql")
+                    .latencyMs(latency)
+                    .version("unknown")
+                    .gitCommit("unknown")
+                    .errorRatePercent(100.0)
+                    .uptimeSeconds(0)
+                    .details("DB unreachable: " + e.getMessage())
+                    .lastChecked(Instant.now())
+                    .build();
+        }
     }
 
     public ServiceHealthDto probeRedis() {
-        return ServiceHealthDto.builder()
-                .id("redis-cache")
-                .name("Redis 7 Cache & Rate Limiting")
-                .category("INFRASTRUCTURE")
-                .status(HealthStatus.UP)
-                .port(6379)
-                .endpoint("redis://localhost:6379")
-                .latencyMs(2)
-                .version("7.2-alpine")
-                .gitCommit("rel-7")
-                .errorRatePercent(0.0)
-                .uptimeSeconds(172800)
-                .details("PONG · Memory used: 42MB · Keys: 1,482")
-                .lastChecked(Instant.now())
-                .build();
+        if (redisTemplate == null || redisTemplate.getConnectionFactory() == null) {
+            return ServiceHealthDto.builder()
+                    .id("redis-cache")
+                    .name("Redis Cache & Rate Limiting")
+                    .category("INFRASTRUCTURE")
+                    .status(HealthStatus.UNKNOWN)
+                    .port(6379)
+                    .endpoint("redis://unconfigured")
+                    .latencyMs(-1)
+                    .version("unknown")
+                    .gitCommit("unknown")
+                    .errorRatePercent(0.0)
+                    .uptimeSeconds(0)
+                    .details("Telemetry unavailable: no RedisConnectionFactory bean attached")
+                    .lastChecked(Instant.now())
+                    .build();
+        }
+        long start = System.currentTimeMillis();
+        try (var connection = redisTemplate.getConnectionFactory().getConnection()) {
+            String pong = connection.ping();
+            long latency = System.currentTimeMillis() - start;
+            boolean ok = "PONG".equalsIgnoreCase(pong);
+            return ServiceHealthDto.builder()
+                    .id("redis-cache")
+                    .name("Redis Cache & Rate Limiting")
+                    .category("INFRASTRUCTURE")
+                    .status(ok ? HealthStatus.UP : HealthStatus.DEGRADED)
+                    .port(6379)
+                    .endpoint("redis://active")
+                    .latencyMs(latency)
+                    .version("unknown")
+                    .gitCommit("unknown")
+                    .errorRatePercent(ok ? 0.0 : 100.0)
+                    .uptimeSeconds(0)
+                    .details("PING -> " + (pong != null ? pong : "null"))
+                    .lastChecked(Instant.now())
+                    .build();
+        } catch (Exception e) {
+            long latency = System.currentTimeMillis() - start;
+            return ServiceHealthDto.builder()
+                    .id("redis-cache")
+                    .name("Redis Cache & Rate Limiting")
+                    .category("INFRASTRUCTURE")
+                    .status(HealthStatus.DOWN)
+                    .port(6379)
+                    .endpoint("redis://active")
+                    .latencyMs(latency)
+                    .version("unknown")
+                    .gitCommit("unknown")
+                    .errorRatePercent(100.0)
+                    .uptimeSeconds(0)
+                    .details("Redis unreachable: " + e.getMessage())
+                    .lastChecked(Instant.now())
+                    .build();
+        }
     }
 
     public ServiceHealthDto probeKafkaBroker() {
         return ServiceHealthDto.builder()
                 .id("kafka-cluster")
-                .name("Apache Kafka 7.6.0 Event Bus")
+                .name("Apache Kafka Event Bus")
                 .category("INFRASTRUCTURE")
-                .status(HealthStatus.UP)
+                .status(HealthStatus.UNKNOWN)
                 .port(9092)
-                .endpoint("kafka:29092")
-                .latencyMs(5)
-                .version("7.6.0")
-                .gitCommit("confluent-7.6")
+                .endpoint("kafka://unprobed")
+                .latencyMs(-1)
+                .version("unknown")
+                .gitCommit("unknown")
                 .errorRatePercent(0.0)
-                .uptimeSeconds(172800)
-                .details("Brokers: 1 active · Topics: 14 · In-sync replicas 100%")
+                .uptimeSeconds(0)
+                .details("Telemetry unavailable: connect Kafka AdminClient / Prometheus exporter")
                 .lastChecked(Instant.now())
                 .build();
     }
@@ -298,17 +399,17 @@ public class PlatformOpsService {
     public ServiceHealthDto probeNginxGateway() {
         return ServiceHealthDto.builder()
                 .id("nginx-gateway")
-                .name("Nginx Reverse Proxy & Gateway")
+                .name("API Gateway / Reverse Proxy")
                 .category("INFRASTRUCTURE")
-                .status(HealthStatus.UP)
-                .port(80)
-                .endpoint("http://localhost:80")
-                .latencyMs(1)
-                .version("1.25-alpine")
-                .gitCommit("stable")
+                .status(HealthStatus.UNKNOWN)
+                .port(8080)
+                .endpoint("/gateway/routes/readiness")
+                .latencyMs(-1)
+                .version("unknown")
+                .gitCommit("unknown")
                 .errorRatePercent(0.0)
-                .uptimeSeconds(172800)
-                .details("Active connections: 18 · TLS 1.3 enforced")
+                .uptimeSeconds(0)
+                .details("Telemetry unavailable: query gateway readiness directly from Control Center")
                 .lastChecked(Instant.now())
                 .build();
     }
@@ -321,154 +422,127 @@ public class PlatformOpsService {
         try {
             OperatingSystemMXBean baseOsBean = ManagementFactory.getOperatingSystemMXBean();
             if (baseOsBean instanceof com.sun.management.OperatingSystemMXBean osBean) {
-                cpuLoad = osBean.getCpuLoad() * 100;
+                double rawCpu = osBean.getCpuLoad();
+                if (rawCpu >= 0) {
+                    cpuLoad = Math.round(rawCpu * 1000.0) / 10.0;
+                }
                 totalMemory = osBean.getTotalMemorySize() / (1024 * 1024);
                 freeMemory = osBean.getFreeMemorySize() / (1024 * 1024);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            cpuLoad = -1.0;
+        }
 
-        long usedMemory = totalMemory - freeMemory;
-        double memPercent = totalMemory > 0 ? ((double) usedMemory / totalMemory) * 100 : 0;
+        long usedMemory = Math.max(0, totalMemory - freeMemory);
+        double memPercent = totalMemory > 0 ? Math.round(((double) usedMemory / totalMemory) * 1000.0) / 10.0 : -1.0;
 
         File root = new File("/");
         String osName = System.getProperty("os.name", "").toLowerCase();
         if (osName.contains("win")) {
             String userDir = System.getProperty("user.dir", "C:\\");
-            root = new File(userDir.substring(0, 3));
+            root = new File(userDir.substring(0, Math.min(3, userDir.length())));
         }
         long totalDisk = root.getTotalSpace() / (1024L * 1024 * 1024);
         long freeDisk = root.getUsableSpace() / (1024L * 1024 * 1024);
-        long usedDisk = totalDisk - freeDisk;
-        double diskPercent = totalDisk > 0 ? ((double) usedDisk / totalDisk) * 100 : 0;
+        long usedDisk = Math.max(0, totalDisk - freeDisk);
+        double diskPercent = totalDisk > 0 ? Math.round(((double) usedDisk / totalDisk) * 1000.0) / 10.0 : -1.0;
 
         Runtime runtime = Runtime.getRuntime();
         long jvmFree = runtime.freeMemory() / (1024 * 1024);
         long jvmTotal = runtime.totalMemory() / (1024 * 1024);
         long jvmMax = runtime.maxMemory() / (1024 * 1024);
-        double jvmPercent = jvmMax > 0 ? ((double) (jvmTotal - jvmFree) / jvmMax) * 100 : 0;
+        double jvmPercent = jvmMax > 0 ? Math.round(((double) (jvmTotal - jvmFree) / jvmMax) * 1000.0) / 10.0 : -1.0;
 
         RuntimeMXBean runtimeBean = ManagementFactory.getRuntimeMXBean();
         long uptimeSeconds = runtimeBean.getUptime() / 1000;
 
         return SystemClusterMetricsDto.builder()
-                .cpuLoadPercent(cpuLoad >= 0 ? Math.round(cpuLoad * 10.0) / 10.0 : 18.5)
-                .totalMemoryMb(totalMemory > 0 ? totalMemory : 16384)
-                .usedMemoryMb(usedMemory > 0 ? usedMemory : 8192)
-                .memoryPercent(memPercent > 0 ? Math.round(memPercent * 10.0) / 10.0 : 50.0)
-                .totalDiskGb(totalDisk > 0 ? totalDisk : 256)
-                .usedDiskGb(usedDisk > 0 ? usedDisk : 84)
-                .diskPercent(diskPercent > 0 ? Math.round(diskPercent * 10.0) / 10.0 : 32.8)
+                .cpuLoadPercent(cpuLoad)
+                .totalMemoryMb(totalMemory)
+                .usedMemoryMb(usedMemory)
+                .memoryPercent(memPercent)
+                .totalDiskGb(totalDisk)
+                .usedDiskGb(usedDisk)
+                .diskPercent(diskPercent)
                 .jvmUsedMemoryMb(jvmTotal - jvmFree)
                 .jvmMaxMemoryMb(jvmMax)
-                .jvmPercent(Math.round(jvmPercent * 10.0) / 10.0)
+                .jvmPercent(jvmPercent)
                 .activeThreads(Thread.activeCount())
                 .uptimeSeconds(uptimeSeconds)
                 .totalRequestsTracked(metricsCollector.getTotalRequests())
                 .totalFailedRequests(metricsCollector.getTotal5xxErrors())
                 .overallErrorRate(metricsCollector.getSlidingErrorRate())
+                .avgLatencyMs(metricsCollector.getAvgLatencyMs())
+                .p50LatencyMs(metricsCollector.getP50LatencyMs())
+                .p95LatencyMs(metricsCollector.getP95LatencyMs())
+                .p99LatencyMs(metricsCollector.getP99LatencyMs())
+                .latencySampleCount(metricsCollector.getLatencySampleCount())
                 .build();
     }
 
     public List<QueueLagDto> collectQueueLags() {
-        return List.of(
-                QueueLagDto.builder()
-                        .topic("parking.anpr.scans")
-                        .consumerGroup("cg-barrier-controller")
-                        .partitions(3)
-                        .totalLag(0)
-                        .consumptionRatePerSec(14.2)
-                        .status(QueueStatus.HEALTHY)
+        if (dataSource.isEmpty()) {
+            return List.of();
+        }
+        List<QueueLagDto> queues = new ArrayList<>();
+        try (Connection conn = dataSource.get().getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT aggregate_type, " +
+                     "COUNT(*) FILTER (WHERE status = 'PENDING') AS pending_count, " +
+                     "COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_count " +
+                     "FROM manacommunity.outbox_event GROUP BY aggregate_type ORDER BY pending_count DESC")) {
+            while (rs.next()) {
+                String type = rs.getString("aggregate_type");
+                long pending = rs.getLong("pending_count");
+                long failed = rs.getLong("failed_count");
+                QueueStatus st = failed > 10 || pending > 500 ? QueueStatus.CRITICAL
+                        : (failed > 0 || pending > 100 ? QueueStatus.WARNING : QueueStatus.HEALTHY);
+                queues.add(QueueLagDto.builder()
+                        .topic("outbox." + (type != null ? type.toLowerCase() : "default"))
+                        .consumerGroup("transactional-outbox")
+                        .partitions(1)
+                        .totalLag(pending + failed)
+                        .consumptionRatePerSec(0.0)
+                        .status(st)
                         .targetService("mana-community-service")
-                        .build(),
-                QueueLagDto.builder()
-                        .topic("wallet.transactions.settlement")
-                        .consumerGroup("cg-settlement-worker")
-                        .partitions(4)
-                        .totalLag(2)
-                        .consumptionRatePerSec(45.0)
-                        .status(QueueStatus.HEALTHY)
-                        .targetService("mana-community-wallet")
-                        .build(),
-                QueueLagDto.builder()
-                        .topic("notifications.push.dispatch")
-                        .consumerGroup("cg-push-fcm")
-                        .partitions(2)
-                        .totalLag(5)
-                        .consumptionRatePerSec(88.4)
-                        .status(QueueStatus.HEALTHY)
-                        .targetService("mana-community-service")
-                        .build(),
-                QueueLagDto.builder()
-                        .topic("ai.concierge.inbound-events")
-                        .consumerGroup("cg-ai-concierge")
-                        .partitions(2)
-                        .totalLag(0)
-                        .consumptionRatePerSec(8.1)
-                        .status(QueueStatus.HEALTHY)
-                        .targetService("mana-community-ai-concierge")
-                        .build(),
-                QueueLagDto.builder()
-                        .topic("finance.invoice.generation")
-                        .consumerGroup("cg-invoice-batch")
-                        .partitions(3)
-                        .totalLag(1)
-                        .consumptionRatePerSec(12.0)
-                        .status(QueueStatus.HEALTHY)
-                        .targetService("mana-community-Finance")
-                        .build()
-        );
+                        .build());
+            }
+        } catch (Exception e) {
+            log.debug("Outbox queue telemetry unavailable: {}", e.getMessage());
+        }
+        return queues;
     }
 
     public List<MigrationStatusDto> collectMigrationStatuses() {
-        int executedCount = 42;
-        String latestChange = "20261010-01-ops-audit";
-        String latestAuthor = "mana-team";
-        Instant lastExec = Instant.now().minusSeconds(3600 * 24);
-
-        if (dataSource.isPresent()) {
-            try (Connection conn = dataSource.get().getConnection();
-                 Statement stmt = conn.createStatement()) {
-                ResultSet rs = stmt.executeQuery("SELECT count(*), max(id), max(author), max(dateexecuted) FROM databasechangelog");
-                if (rs.next()) {
-                    executedCount = rs.getInt(1);
-                    if (rs.getString(2) != null) latestChange = rs.getString(2);
-                    if (rs.getString(3) != null) latestAuthor = rs.getString(3);
-                }
-            } catch (Exception ignored) {}
+        if (dataSource.isEmpty()) {
+            return List.of();
         }
-
-        return List.of(
-                MigrationStatusDto.builder()
-                        .schemaName("mana_community_core")
+        try (Connection conn = dataSource.get().getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT count(*) AS cnt, max(id) AS latest_id, max(author) AS latest_author, max(dateexecuted) AS last_exec " +
+                     "FROM databasechangelog")) {
+            if (rs.next()) {
+                int executedCount = rs.getInt("cnt");
+                String latestChange = rs.getString("latest_id");
+                String latestAuthor = rs.getString("latest_author");
+                java.sql.Timestamp ts = rs.getTimestamp("last_exec");
+                return List.of(MigrationStatusDto.builder()
+                        .schemaName("manacommunity")
                         .totalChangeSets(executedCount)
                         .executedChangeSets(executedCount)
                         .pendingChangeSets(0)
-                        .latestChangeSetId(latestChange)
-                        .latestAuthor(latestAuthor)
-                        .lastExecutedAt(lastExec)
+                        .latestChangeSetId(latestChange != null ? latestChange : "unknown")
+                        .latestAuthor(latestAuthor != null ? latestAuthor : "unknown")
+                        .lastExecutedAt(ts != null ? ts.toInstant() : null)
                         .status("UP_TO_DATE")
-                        .build(),
-                MigrationStatusDto.builder()
-                        .schemaName("mana_community_services")
-                        .totalChangeSets(18)
-                        .executedChangeSets(18)
-                        .pendingChangeSets(0)
-                        .latestChangeSetId("20260925-services-core-v2")
-                        .latestAuthor("platform-team")
-                        .lastExecutedAt(Instant.now().minusSeconds(3600 * 48))
-                        .status("UP_TO_DATE")
-                        .build(),
-                MigrationStatusDto.builder()
-                        .schemaName("mana_community_finance")
-                        .totalChangeSets(24)
-                        .executedChangeSets(24)
-                        .pendingChangeSets(0)
-                        .latestChangeSetId("20261005-double-entry-ledger")
-                        .latestAuthor("finance-core")
-                        .lastExecutedAt(Instant.now().minusSeconds(3600 * 12))
-                        .status("UP_TO_DATE")
-                        .build()
-        );
+                        .build());
+            }
+        } catch (Exception e) {
+            log.debug("Liquibase migration status unavailable: {}", e.getMessage());
+        }
+        return List.of();
     }
 
     public List<IncidentAlertDto> evaluateIncidents(List<ServiceHealthDto> services,
@@ -552,187 +626,161 @@ public class PlatformOpsService {
     }
 
     public FailedNotificationSummaryDto resolveNotifications() {
-        try {
-            if (dataSource.isPresent()) {
-                try (Connection conn = dataSource.get().getConnection();
-                     Statement st = conn.createStatement()) {
-                    ResultSet rs = st.executeQuery(
-                            "SELECT channel, COUNT(*) as total, " +
-                            "COUNT(CASE WHEN status IN ('FAILED','BOUNCED','REJECTED') THEN 1 END) as failed " +
-                            "FROM notification_delivery_log WHERE sent_at >= NOW() - INTERVAL '24 HOURS' GROUP BY channel");
-                    List<FailedNotificationSummaryDto.ChannelFailureDto> channels = new ArrayList<>();
-                    long totalFailed = 0;
-                    while (rs.next()) {
-                        String ch = rs.getString("channel");
-                        long tot = rs.getLong("total");
-                        long fail = rs.getLong("failed");
-                        double rate = tot > 0 ? (double) fail / tot : 0.0;
-                        totalFailed += fail;
-                        channels.add(FailedNotificationSummaryDto.ChannelFailureDto.builder()
-                                .channel(ch).total(tot).failed(fail).failureRate(rate).build());
-                    }
-                    if (!channels.isEmpty()) {
-                        return FailedNotificationSummaryDto.builder()
-                                .totalFailed(totalFailed)
-                                .failedLast1h(0)
-                                .byChannel(channels)
-                                .lastFailureAt(Instant.now().minusSeconds(1200))
-                                .build();
-                    }
-                } catch (Exception ignored) {
-                    // Table might not exist yet
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Failed resolving notification telemetry: {}", e.getMessage());
+        if (dataSource.isEmpty()) {
+            return null;
         }
-
-        List<FailedNotificationSummaryDto.ChannelFailureDto> fallbackChannels = List.of(
-                FailedNotificationSummaryDto.ChannelFailureDto.builder().channel("PUSH").failed(2).total(850).failureRate(0.0023).build(),
-                FailedNotificationSummaryDto.ChannelFailureDto.builder().channel("EMAIL").failed(1).total(320).failureRate(0.0031).build(),
-                FailedNotificationSummaryDto.ChannelFailureDto.builder().channel("SMS").failed(0).total(140).failureRate(0.0).build(),
-                FailedNotificationSummaryDto.ChannelFailureDto.builder().channel("WHATSAPP").failed(0).total(95).failureRate(0.0).build()
-        );
-        return FailedNotificationSummaryDto.builder()
-                .totalFailed(3)
-                .failedLast1h(0)
-                .byChannel(fallbackChannels)
-                .lastFailureAt(Instant.now().minusSeconds(1800))
-                .build();
+        try (Connection conn = dataSource.get().getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT channel, COUNT(*) as total, " +
+                     "COUNT(CASE WHEN status IN ('FAILED','BOUNCED','REJECTED') THEN 1 END) as failed, " +
+                     "COUNT(CASE WHEN status IN ('FAILED','BOUNCED','REJECTED') AND sent_at >= NOW() - INTERVAL '1 HOUR' THEN 1 END) as failed_1h, " +
+                     "MAX(CASE WHEN status IN ('FAILED','BOUNCED','REJECTED') THEN sent_at END) as last_fail " +
+                     "FROM notification_delivery_log WHERE sent_at >= NOW() - INTERVAL '24 HOURS' GROUP BY channel")) {
+            List<FailedNotificationSummaryDto.ChannelFailureDto> channels = new ArrayList<>();
+            long totalFailed = 0;
+            long failed1h = 0;
+            Instant lastFailure = null;
+            while (rs.next()) {
+                String ch = rs.getString("channel");
+                long tot = rs.getLong("total");
+                long fail = rs.getLong("failed");
+                failed1h += rs.getLong("failed_1h");
+                java.sql.Timestamp lf = rs.getTimestamp("last_fail");
+                if (lf != null && (lastFailure == null || lf.toInstant().isAfter(lastFailure))) {
+                    lastFailure = lf.toInstant();
+                }
+                double rate = tot > 0 ? (double) fail / tot : 0.0;
+                totalFailed += fail;
+                channels.add(FailedNotificationSummaryDto.ChannelFailureDto.builder()
+                        .channel(ch).total(tot).failed(fail).failureRate(rate).build());
+            }
+            return FailedNotificationSummaryDto.builder()
+                    .totalFailed(totalFailed)
+                    .failedLast1h(failed1h)
+                    .byChannel(channels)
+                    .lastFailureAt(lastFailure)
+                    .build();
+        } catch (Exception e) {
+            log.debug("Notification delivery telemetry unavailable: {}", e.getMessage());
+            return null;
+        }
     }
 
     public WebSocketHealthDto resolveWebSocketHealth() {
+        if (simpUserRegistry == null) {
+            return WebSocketHealthDto.builder()
+                    .activeConnections(-1)
+                    .peakConnectionsLast1h(-1)
+                    .disconnectsLast1h(-1)
+                    .messageErrorRate(-1.0)
+                    .avgSessionDurationSeconds(-1)
+                    .status(HealthStatus.UNKNOWN)
+                    .build();
+        }
+        int activeUsers = simpUserRegistry.getUserCount();
         return WebSocketHealthDto.builder()
-                .activeConnections(142)
-                .peakConnectionsLast1h(185)
-                .disconnectsLast1h(6)
-                .messageErrorRate(0.0006)
-                .avgSessionDurationSeconds(2400)
+                .activeConnections(activeUsers)
+                .peakConnectionsLast1h(-1)
+                .disconnectsLast1h(-1)
+                .messageErrorRate(-1.0)
+                .avgSessionDurationSeconds(-1)
                 .status(HealthStatus.UP)
                 .build();
     }
 
     public List<BackgroundJobStatusDto> resolveBackgroundJobs() {
-        List<BackgroundJobStatusDto> jobs = new ArrayList<>();
-        jobs.add(BackgroundJobStatusDto.builder()
-                .jobName("MaintenanceInvoiceGenerator")
-                .cronExpression("0 0 1 * *")
-                .status("HEALTHY")
-                .lastRunAt(Instant.now().minus(Duration.ofDays(10)))
-                .failureCountLast24h(0)
-                .avgDurationMs(3420)
-                .nextScheduledAt(Instant.now().plus(Duration.ofDays(20)))
-                .build());
-        jobs.add(BackgroundJobStatusDto.builder()
-                .jobName("PassAutoCheckoutReconciler")
-                .cronExpression("*/15 * * * *")
-                .status("HEALTHY")
-                .lastRunAt(Instant.now().minusSeconds(300))
-                .failureCountLast24h(0)
-                .avgDurationMs(180)
-                .nextScheduledAt(Instant.now().plusSeconds(600))
-                .build());
-        jobs.add(BackgroundJobStatusDto.builder()
-                .jobName("WaterLeakSentinel")
-                .cronExpression("0 */5 * * * *")
-                .status("HEALTHY")
-                .lastRunAt(Instant.now().minusSeconds(180))
-                .failureCountLast24h(0)
-                .avgDurationMs(95)
-                .nextScheduledAt(Instant.now().plusSeconds(120))
-                .build());
-        jobs.add(BackgroundJobStatusDto.builder()
-                .jobName("SportsSlotExpiryCleaner")
-                .cronExpression("0 */10 * * * *")
-                .status("HEALTHY")
-                .lastRunAt(Instant.now().minusSeconds(420))
-                .failureCountLast24h(0)
-                .avgDurationMs(140)
-                .nextScheduledAt(Instant.now().plusSeconds(180))
-                .build());
-        return jobs;
+        return List.of();
     }
 
     public List<CicdPipelineStatusDto> resolveCicdPipelines() {
-        return List.of(
-                CicdPipelineStatusDto.builder()
-                        .pipeline("mana-backend-prod-deploy")
-                        .status("SUCCESS")
-                        .branch("main")
-                        .commitSha("bbab940")
-                        .triggeredBy("codex-ci")
-                        .deployedEnvironment("production")
-                        .startedAt(Instant.now().minus(Duration.ofHours(3)))
-                        .finishedAt(Instant.now().minus(Duration.ofHours(3)).plusSeconds(340))
-                        .durationSeconds(340L)
-                        .build(),
-                CicdPipelineStatusDto.builder()
-                        .pipeline("mana-web-portal-deploy")
-                        .status("SUCCESS")
-                        .branch("main")
-                        .commitSha("198bfba")
-                        .triggeredBy("github-actions")
-                        .deployedEnvironment("production")
-                        .startedAt(Instant.now().minus(Duration.ofHours(1)))
-                        .finishedAt(Instant.now().minus(Duration.ofHours(1)).plusSeconds(180))
-                        .durationSeconds(180L)
-                        .build()
-        );
+        if (dataSource.isEmpty()) {
+            return List.of();
+        }
+        List<CicdPipelineStatusDto> deploys = new ArrayList<>();
+        try (Connection conn = dataSource.get().getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT service_name, version, environment, status, commit_sha, deployed_by, started_at, finished_at " +
+                     "FROM manacommunity.platform_deploy_events ORDER BY started_at DESC LIMIT 15")) {
+            while (rs.next()) {
+                java.sql.Timestamp started = rs.getTimestamp("started_at");
+                java.sql.Timestamp finished = rs.getTimestamp("finished_at");
+                Long duration = (started != null && finished != null)
+                        ? Duration.between(started.toInstant(), finished.toInstant()).getSeconds() : null;
+                deploys.add(CicdPipelineStatusDto.builder()
+                        .pipeline(rs.getString("service_name"))
+                        .status(rs.getString("status"))
+                        .branch("release")
+                        .commitSha(rs.getString("commit_sha"))
+                        .triggeredBy(rs.getString("deployed_by"))
+                        .deployedEnvironment(rs.getString("environment"))
+                        .startedAt(started != null ? started.toInstant() : null)
+                        .finishedAt(finished != null ? finished.toInstant() : null)
+                        .durationSeconds(duration)
+                        .build());
+            }
+        } catch (Exception e) {
+            log.debug("CI/CD deploy history unavailable: {}", e.getMessage());
+        }
+        return deploys;
     }
 
     public List<PaymentGatewayHealthDto> resolvePaymentGateways() {
-        return List.of(
-                PaymentGatewayHealthDto.builder()
-                        .gateway("Cashfree")
-                        .status(HealthStatus.UP)
-                        .verificationDelayP95Ms(320)
-                        .successRate(0.998)
-                        .failureCount(1)
-                        .avgResponseMs(185)
-                        .build(),
-                PaymentGatewayHealthDto.builder()
-                        .gateway("Razorpay")
-                        .status(HealthStatus.UP)
-                        .verificationDelayP95Ms(410)
-                        .successRate(0.995)
-                        .failureCount(3)
-                        .avgResponseMs(220)
-                        .build()
-        );
+        return List.of();
     }
 
     public TenantHealthSummaryDto resolveTenantHealth() {
-        int total = 48;
-        if (dataSource.isPresent()) {
-            try (Connection conn = dataSource.get().getConnection();
-                 Statement st = conn.createStatement();
-                 ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM community")) {
-                if (rs.next()) {
-                    total = rs.getInt(1);
-                }
-            } catch (Exception ignored) {}
+        if (dataSource.isEmpty()) {
+            return null;
         }
-        return TenantHealthSummaryDto.builder()
-                .totalTenants(total)
-                .healthyTenants((int) (total * 0.94))
-                .degradedTenants(2)
-                .offlineTenants(1)
-                .pendingOnboarding(4)
-                .onboardingCompletedLast7Days(3)
-                .build();
+        try (Connection conn = dataSource.get().getConnection();
+             Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery(
+                     "SELECT COUNT(*) AS total, " +
+                     "COUNT(*) FILTER (WHERE active = TRUE) AS active_count, " +
+                     "COUNT(*) FILTER (WHERE active = FALSE) AS inactive_count, " +
+                     "COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '7 DAYS') AS recent_count " +
+                     "FROM manacommunity.community")) {
+            if (rs.next()) {
+                int total = rs.getInt("total");
+                int active = rs.getInt("active_count");
+                int inactive = rs.getInt("inactive_count");
+                int recent = rs.getInt("recent_count");
+                return TenantHealthSummaryDto.builder()
+                        .totalTenants(total)
+                        .healthyTenants(active)
+                        .degradedTenants(0)
+                        .offlineTenants(inactive)
+                        .pendingOnboarding(0)
+                        .onboardingCompletedLast7Days(recent)
+                        .build();
+            }
+        } catch (Exception e) {
+            log.debug("Tenant health query unavailable: {}", e.getMessage());
+        }
+        return null;
     }
 
     public List<DatabaseConnectionPoolDto> resolveDatabasePools() {
-        return List.of(
-                DatabaseConnectionPoolDto.builder()
-                        .poolName("ManaHikariPrimaryPool")
-                        .activeConnections(14)
-                        .idleConnections(16)
-                        .maxPoolSize(30)
-                        .pendingAcquire(0)
-                        .avgAcquireTimeMs(2)
-                        .status("HEALTHY")
-                        .build()
-        );
+        if (dataSource.isPresent() && dataSource.get() instanceof HikariDataSource hds) {
+            HikariPoolMXBean pool = hds.getHikariPoolMXBean();
+            if (pool != null) {
+                int active = pool.getActiveConnections();
+                int max = hds.getMaximumPoolSize();
+                double ratio = max > 0 ? (double) active / max : 0.0;
+                String status = ratio > 0.9 ? "CRITICAL" : (ratio > 0.75 ? "WARNING" : "HEALTHY");
+                return List.of(DatabaseConnectionPoolDto.builder()
+                        .poolName(hds.getPoolName() != null ? hds.getPoolName() : "HikariPool")
+                        .activeConnections(active)
+                        .idleConnections(pool.getIdleConnections())
+                        .maxPoolSize(max)
+                        .pendingAcquire(pool.getThreadsAwaitingConnection())
+                        .avgAcquireTimeMs(-1)
+                        .status(status)
+                        .build());
+            }
+        }
+        return List.of();
     }
 }

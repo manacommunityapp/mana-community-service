@@ -46,6 +46,24 @@ public class SystemLogServiceImpl implements SystemLogService {
     private String dbLogFilePath;
 
     private static final java.util.Map<String, String> LOG_TYPE_TO_FILE = new java.util.LinkedHashMap<>();
+    private static final java.util.regex.Pattern BEARER_TOKEN_PATTERN =
+            java.util.regex.Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{12,}");
+    private static final java.util.regex.Pattern SECRET_KV_PATTERN =
+            java.util.regex.Pattern.compile("(?i)((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|card[_-]?number|cvv)\\s*[:=]\\s*[\"']?)([^\\s,\"';&}]{3,})");
+    private static final java.util.regex.Pattern EMAIL_PATTERN =
+            java.util.regex.Pattern.compile("([A-Za-z0-9._%+-]{1,2})[A-Za-z0-9._%+-]*@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})");
+    private static final java.util.regex.Pattern PHONE_PATTERN =
+            java.util.regex.Pattern.compile("(?<!\\d)(?:\\+?91[-\\s]?)?[6-9]\\d{9}(?!\\d)");
+
+    /** Redacts tokens, secrets, emails, and mobile numbers before returning log lines to the console. */
+    static String maskSensitiveData(String line) {
+        if (line == null || line.isEmpty()) return line;
+        String masked = BEARER_TOKEN_PATTERN.matcher(line).replaceAll("$1[REDACTED]");
+        masked = SECRET_KV_PATTERN.matcher(masked).replaceAll("$1[REDACTED]");
+        masked = EMAIL_PATTERN.matcher(masked).replaceAll("$1***@$2");
+        masked = PHONE_PATTERN.matcher(masked).replaceAll("[PHONE-REDACTED]");
+        return masked;
+    }
 
     @PostConstruct
     public void init() {
@@ -154,11 +172,15 @@ public class SystemLogServiceImpl implements SystemLogService {
                 filtered = filtered.subList(filtered.size() - lineCount, filtered.size());
             }
 
+            List<String> sanitized = filtered.stream()
+                    .map(SystemLogServiceImpl::maskSensitiveData)
+                    .collect(Collectors.toList());
+
             return SystemLogResponse.builder()
-                    .lines(filtered)
+                    .lines(sanitized)
                     .logFilePath(path)
                     .fileSizeKb(logFile.length() / 1024)
-                    .totalLinesReturned(filtered.size())
+                    .totalLinesReturned(sanitized.size())
                     .logType(resolvedType)
                     .build();
         } catch (Exception e) {

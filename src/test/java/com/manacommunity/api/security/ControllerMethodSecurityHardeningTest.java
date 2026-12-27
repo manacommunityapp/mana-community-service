@@ -236,6 +236,11 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/finops/storage/policies")).andExpect(status().isOk());
         mockMvc.perform(get("/api/adtech/campaigns")).andExpect(status().isOk());
+        // Platform release flags & chaos fault injection are strictly SUPER_ADMIN-only.
+        mockMvc.perform(get("/api/v1/release/flags")).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/release/chaos/start").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"experimentCode\":\"C1\",\"communityId\":1}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

@@ -28,14 +28,14 @@ public class IntegrationHealthController {
     private GatewayWebhookRetryScheduler retryScheduler;
 
     @GetMapping("/health")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Aggregated health report across gateways, breakers, partner keys, and webhooks")
     public ResponseEntity<Map<String, Object>> getIntegrationHealth() {
         return ResponseEntity.ok(healthService.getFullHealthReport());
     }
 
     @GetMapping("/webhooks/inbox")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Inspect webhook inbox rows filtered by status (RECEIVED, FAILED, DEAD, PROCESSED)")
     public ResponseEntity<List<GatewayWebhookInbox>> listWebhookInbox(
             @RequestParam(defaultValue = "FAILED") String status) {
@@ -43,7 +43,7 @@ public class IntegrationHealthController {
     }
 
     @PostMapping("/webhooks/inbox/{id}/replay")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Manually replay a single failed or dead-letter webhook row")
     public ResponseEntity<Map<String, Object>> replayWebhook(@PathVariable Long id) {
         if (retryScheduler == null) return ResponseEntity.notFound().build();
@@ -52,7 +52,7 @@ public class IntegrationHealthController {
     }
 
     @PostMapping("/webhooks/retry-failed")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     @Operation(summary = "Trigger immediate retry pass over eligible FAILED webhook inbox entries")
     public ResponseEntity<Map<String, Object>> retryFailedBatch() {
         if (retryScheduler == null) return ResponseEntity.notFound().build();

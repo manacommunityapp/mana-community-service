@@ -42,6 +42,11 @@ public class TenantCanaryRolloutService {
     @Autowired(required = false)
     private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
 
+    @Transactional(readOnly = true)
+    public java.util.List<TenantFeatureFlag> listFlags() {
+        return flagRepo.findAll();
+    }
+
     public void setMessagingTemplate(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
     }

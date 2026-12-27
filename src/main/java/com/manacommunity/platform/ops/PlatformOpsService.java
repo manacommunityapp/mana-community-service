@@ -1,8 +1,10 @@
 package com.manacommunity.platform.ops;
 
+import com.manacommunity.platform.governance.PlatformJobExecutionTracker;
 import com.manacommunity.platform.websocket.WebSocketSessionTracker;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.HikariPoolMXBean;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +45,17 @@ public class PlatformOpsService {
     @Autowired(required = false)
     private com.manacommunity.platform.websocket.ClusterStompRedisPublisher stompRedisPublisher;
 
+    @Autowired(required = false)
+    private PlatformJobExecutionTracker jobTracker;
+
+    @PostConstruct
+    void registerTrackedJobs() {
+        if (jobTracker != null) {
+            jobTracker.registerIdempotentJob("platform.ops.collectMetrics", "fixedRate:60s", this::runCollectMetrics);
+            jobTracker.registerIdempotentJob("platform.ops.broadcastSnapshot", "fixedRate:30s", this::runBroadcastSnapshot);
+        }
+    }
+
     // ─── Full Snapshot ──────────────────────────────────────────────────────
 
     @Transactional(readOnly = true)
@@ -71,14 +84,18 @@ public class PlatformOpsService {
             var p95opt = metricsRepo.findLatestByType("API_LATENCY_P95");
             var p99opt = metricsRepo.findLatestByType("API_LATENCY_P99");
             var errOpt = metricsRepo.findLatestByType("API_ERROR_RATE");
-            long p95 = p95opt.map(m -> m.getValue().longValue()).orElse(0L);
-            long p99 = p99opt.map(m -> m.getValue().longValue()).orElse(0L);
-            double errRate = errOpt.map(m -> m.getValue().doubleValue()).orElse(0.0);
-            String status = errRate > 5.0 ? "DEGRADED" : (errRate > 1.0 ? "WARNING" : "HEALTHY");
-            return new PlatformOpsSnapshot.ApiHealthMetrics(status, p95 / 2, p95, p99, errRate, 0L);
+            if (p95opt.isEmpty() && p99opt.isEmpty() && errOpt.isEmpty()) {
+                return PlatformOpsSnapshot.ApiHealthMetrics.unavailable();
+            }
+            long p95 = p95opt.map(m -> m.getValue().longValue()).orElse(-1L);
+            long p99 = p99opt.map(m -> m.getValue().longValue()).orElse(-1L);
+            double errRate = errOpt.map(m -> m.getValue().doubleValue()).orElse(-1.0);
+            String status = errRate < 0 ? "UNKNOWN" : errRate > 5.0 ? "DEGRADED" : (errRate > 1.0 ? "WARNING" : "HEALTHY");
+            long avg = p95 >= 0 ? p95 / 2 : -1L;
+            return new PlatformOpsSnapshot.ApiHealthMetrics(status, avg, p95, p99, errRate, -1L);
         } catch (Exception e) {
             log.warn("API health metrics unavailable: {}", e.getMessage());
-            return PlatformOpsSnapshot.ApiHealthMetrics.healthy();
+            return PlatformOpsSnapshot.ApiHealthMetrics.unavailable();
         }
     }
 
@@ -172,9 +189,11 @@ public class PlatformOpsService {
     }
 
     public PlatformOpsSnapshot.WebSocketStats getWsStats() {
-        // WebSocketSessionTracker tracks per-user; we return total active from Redis/local
-        // No global active-connection count exposed by tracker — return 0 as safe default
-        return new PlatformOpsSnapshot.WebSocketStats(0, 0);
+        if (simpUserRegistry != null) {
+            int activeUsers = simpUserRegistry.getUserCount();
+            return new PlatformOpsSnapshot.WebSocketStats(activeUsers, -1);
+        }
+        return new PlatformOpsSnapshot.WebSocketStats(-1, -1);
     }
 
     public PlatformOpsSnapshot.StorageStats getStorageStats() {
@@ -303,6 +322,14 @@ public class PlatformOpsService {
 
     @Scheduled(fixedRate = 60_000)
     public void collectMetrics() {
+        if (jobTracker != null) {
+            jobTracker.recordRun("platform.ops.collectMetrics", "fixedRate:60s", true, "SCHEDULER", this::runCollectMetrics);
+        } else {
+            runCollectMetrics();
+        }
+    }
+
+    private void runCollectMetrics() {
         try {
             var pool = getDbPool();
             recordMetric("DB_POOL_ACTIVE", BigDecimal.valueOf(pool.activeConnections()), "count");
@@ -329,6 +356,7 @@ public class PlatformOpsService {
             }
         } catch (Exception e) {
             log.warn("Metric collection failed: {}", e.getMessage());
+            throw new RuntimeException("Metric collection failed: " + e.getMessage(), e);
         }
     }
 
@@ -337,6 +365,14 @@ public class PlatformOpsService {
         if (!hasOpsSubscribers()) {
             return;
         }
+        if (jobTracker != null) {
+            jobTracker.recordRun("platform.ops.broadcastSnapshot", "fixedRate:30s", true, "SCHEDULER", this::runBroadcastSnapshot);
+        } else {
+            runBroadcastSnapshot();
+        }
+    }
+
+    private void runBroadcastSnapshot() {
         try {
             String opsDest = "/topic/platform/ops";
             PlatformOpsSnapshot snapshot = getSnapshot();
@@ -347,6 +383,7 @@ public class PlatformOpsService {
             }
         } catch (Exception e) {
             log.debug("Platform ops broadcast failed: {}", e.getMessage());
+            throw new RuntimeException("Platform ops broadcast failed: " + e.getMessage(), e);
         }
     }
 

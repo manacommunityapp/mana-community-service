@@ -14,8 +14,10 @@ import java.util.concurrent.atomic.AtomicLong;
 public class OpsMetricsCollector {
 
     private static final int MAX_FAILED_REQUESTS_RECORDED = 60;
+    private static final int MAX_LATENCY_SAMPLES = 500;
 
     private final Deque<FailedRequestDto> failedRequests = new ConcurrentLinkedDeque<>();
+    private final Deque<Long> latencySamples = new ConcurrentLinkedDeque<>();
     private final AtomicLong totalRequestsCount = new AtomicLong(0);
     private final AtomicLong total4xxCount = new AtomicLong(0);
     private final AtomicLong total5xxCount = new AtomicLong(0);
@@ -23,6 +25,12 @@ public class OpsMetricsCollector {
     public void recordRequest(String method, String path, int statusCode, long durationMs,
                               String correlationId, String clientIp, String errorMessage) {
         totalRequestsCount.incrementAndGet();
+        if (durationMs >= 0) {
+            latencySamples.addFirst(durationMs);
+            while (latencySamples.size() > MAX_LATENCY_SAMPLES) {
+                latencySamples.pollLast();
+            }
+        }
 
         if (statusCode >= 400 && statusCode < 500) {
             total4xxCount.incrementAndGet();
@@ -73,8 +81,45 @@ public class OpsMetricsCollector {
         return Math.round(rate * 100.0) / 100.0;
     }
 
+    public int getLatencySampleCount() {
+        return latencySamples.size();
+    }
+
+    public Long getAvgLatencyMs() {
+        if (latencySamples.isEmpty()) return null;
+        long sum = 0;
+        int count = 0;
+        for (Long sample : latencySamples) {
+            sum += sample;
+            count++;
+        }
+        return count == 0 ? null : Math.round((double) sum / count);
+    }
+
+    public Long getPercentileLatencyMs(double percentile) {
+        if (latencySamples.isEmpty()) return null;
+        List<Long> sorted = new ArrayList<>(latencySamples);
+        Collections.sort(sorted);
+        int idx = (int) Math.ceil((percentile / 100.0) * sorted.size()) - 1;
+        idx = Math.max(0, Math.min(idx, sorted.size() - 1));
+        return sorted.get(idx);
+    }
+
+    public Long getP50LatencyMs() {
+        return getPercentileLatencyMs(50.0);
+    }
+
+    public Long getP95LatencyMs() {
+        return getPercentileLatencyMs(95.0);
+    }
+
+    public Long getP99LatencyMs() {
+        return getPercentileLatencyMs(99.0);
+    }
+
     public void resetMetrics() {
         failedRequests.clear();
+        latencySamples.clear();
         totalRequestsCount.set(0);
         total4xxCount.set(0);
         total5xxCount.set(0);

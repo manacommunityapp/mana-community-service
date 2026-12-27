@@ -18,11 +18,16 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1/release")
 @RequiredArgsConstructor
-@PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN')")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 public class ReleaseSafetyAndChaosController {
 
     private final TenantCanaryRolloutService rolloutService;
     private final GateChaosGameDayService chaosService;
+
+    @GetMapping("/flags")
+    public ResponseEntity<java.util.List<TenantFeatureFlag>> listFlags() {
+        return ResponseEntity.ok(rolloutService.listFlags());
+    }
 
     @GetMapping("/flags/evaluate")
     public ResponseEntity<TenantCanaryRolloutService.FlagEvaluationResult> evaluateFlag(

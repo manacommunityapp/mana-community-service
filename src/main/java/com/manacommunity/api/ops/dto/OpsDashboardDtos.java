@@ -124,6 +124,11 @@ public class OpsDashboardDtos {
         private long totalRequestsTracked;
         private long totalFailedRequests;
         private double overallErrorRate;
+        private Long avgLatencyMs;
+        private Long p50LatencyMs;
+        private Long p95LatencyMs;
+        private Long p99LatencyMs;
+        private int latencySampleCount;
     }
 
     // ── Extended Platform Telemetry DTOs ─────────────────────────────────────
@@ -262,5 +267,6 @@ public class OpsDashboardDtos {
         private List<PaymentGatewayHealthDto> paymentGateways;
         private TenantHealthSummaryDto tenantHealth;
         private List<DatabaseConnectionPoolDto> databasePools;
+        private List<String> telemetryNotes;
     }
 }

@@ -273,8 +273,19 @@ public class SecurityConfig { // BUG FIX: was package-private
                 .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                 .requestMatchers("/actuator/**").hasRole(ROLE_SUPER_ADMIN)
                 // Swagger / API-docs are handled by the dedicated docsFilterChain above.
-                // Seeding endpoints stay SUPER_ADMIN-only.
-                .requestMatchers("/api/admin/seed/**").hasRole(ROLE_SUPER_ADMIN)
+                // Seeding, architecture introspection, logs, release safety, integration health, and platform ops are strictly SUPER_ADMIN-only.
+                .requestMatchers("/api/admin/seed/**",
+                        "/api/admin/ops/**",
+                        "/api/platform/ops/**",
+                        "/api/v1/platform/**",
+                        "/api/admin/logs/**",
+                        "/api/admin/log-types",
+                        "/api/admin/system-stats",
+                        "/api/admin/db-schema/**",
+                        "/api/admin/api-catalog",
+                        "/api/v1/release/**",
+                        "/api/v1/integrations/health",
+                        "/api/v1/integrations/webhooks/**").hasRole(ROLE_SUPER_ADMIN)
                 .requestMatchers("/api/auth/**").permitAll()
                 .requestMatchers("/api/dev/sqs/**").hasAnyRole(ROLE_SUPER_ADMIN, ROLE_ADMIN)
                 // Payment Webhooks from external gateways (Razorpay, Stripe, Cashfree)

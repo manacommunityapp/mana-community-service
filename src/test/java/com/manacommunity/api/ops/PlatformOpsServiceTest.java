@@ -25,11 +25,14 @@ class PlatformOpsServiceTest {
     }
 
     @Test
-    @DisplayName("Should track requests, 5xx errors and calculate sliding error rate correctly")
+    @DisplayName("Should track requests, 5xx errors, error rate, and real latency percentiles")
     void testMetricsCollector() {
-        // Record 10 successful requests
-        for (int i = 0; i < 10; i++) {
-            collector.recordRequest("GET", "/api/communities", 200, 15, "cid-" + i, "127.0.0.1", null);
+        assertNull(collector.getAvgLatencyMs());
+        assertNull(collector.getP95LatencyMs());
+
+        // Record 10 successful requests with predictable latencies
+        for (int i = 1; i <= 10; i++) {
+            collector.recordRequest("GET", "/api/communities", 200, i * 10L, "cid-" + i, "127.0.0.1", null);
         }
 
         // Record 2 client errors (4xx)
@@ -42,6 +45,11 @@ class PlatformOpsServiceTest {
         assertEquals(13, collector.getTotalRequests());
         assertEquals(2, collector.getTotal4xxErrors());
         assertEquals(1, collector.getTotal5xxErrors());
+        assertEquals(13, collector.getLatencySampleCount());
+        assertNotNull(collector.getAvgLatencyMs());
+        assertNotNull(collector.getP50LatencyMs());
+        assertEquals(250L, collector.getP95LatencyMs());
+        assertEquals(250L, collector.getP99LatencyMs());
 
         List<FailedRequestDto> failures = collector.getRecentFailures();
         assertEquals(1, failures.size());
@@ -55,35 +63,35 @@ class PlatformOpsServiceTest {
     }
 
     @Test
-    @DisplayName("Should aggregate multi-service health with correct statuses and cluster metrics")
-    void testGetPlatformOverview() {
+    @DisplayName("Should report UNKNOWN or empty telemetry rather than simulated healthy metrics when disconnected")
+    void testGetPlatformOverviewHonestUnavailableTelemetry() {
         PlatformOpsOverviewDto overview = opsService.getPlatformOverview();
 
         assertNotNull(overview);
         assertNotNull(overview.getGeneratedAt());
         assertNotNull(overview.getClusterMetrics());
         assertNotNull(overview.getServices());
-        assertNotNull(overview.getQueueLags());
-        assertNotNull(overview.getMigrations());
+        assertNotNull(overview.getTelemetryNotes());
+        assertFalse(overview.getTelemetryNotes().isEmpty());
 
-        // Verify services probed include Core, DB, Redis, Kafka, Nginx
         List<ServiceHealthDto> services = overview.getServices();
-        assertTrue(services.stream().anyMatch(s -> "core-service".equals(s.getId())));
-        assertTrue(services.stream().anyMatch(s -> "postgres-db".equals(s.getId())));
-        assertTrue(services.stream().anyMatch(s -> "redis-cache".equals(s.getId())));
-        assertTrue(services.stream().anyMatch(s -> "kafka-cluster".equals(s.getId())));
-        assertTrue(services.stream().anyMatch(s -> "nginx-gateway".equals(s.getId())));
+        assertTrue(services.stream().anyMatch(s -> "core-service".equals(s.getId()) && s.getStatus() == HealthStatus.UP));
+        assertTrue(services.stream().anyMatch(s -> "postgres-db".equals(s.getId()) && s.getStatus() == HealthStatus.UNKNOWN));
+        assertTrue(services.stream().anyMatch(s -> "redis-cache".equals(s.getId()) && s.getStatus() == HealthStatus.UNKNOWN));
+        assertTrue(services.stream().anyMatch(s -> "kafka-cluster".equals(s.getId()) && s.getStatus() == HealthStatus.UNKNOWN));
+        assertTrue(services.stream().anyMatch(s -> "nginx-gateway".equals(s.getId()) && s.getStatus() == HealthStatus.UNKNOWN));
 
-        // Verify Kafka queue lags
-        List<QueueLagDto> lags = overview.getQueueLags();
-        assertFalse(lags.isEmpty());
-        assertTrue(lags.stream().anyMatch(q -> q.getTopic().contains("anpr")));
-        assertTrue(lags.stream().anyMatch(q -> q.getTopic().contains("wallet")));
-
-        // Verify Liquibase migrations
-        List<MigrationStatusDto> migrations = overview.getMigrations();
-        assertEquals(3, migrations.size());
-        assertTrue(migrations.stream().allMatch(m -> "UP_TO_DATE".equals(m.getStatus())));
+        // Unconnected dependencies must never fabricate healthy rows
+        assertTrue(overview.getQueueLags().isEmpty());
+        assertTrue(overview.getMigrations().isEmpty());
+        assertTrue(overview.getBackgroundJobs().isEmpty());
+        assertTrue(overview.getCicdPipelines().isEmpty());
+        assertTrue(overview.getPaymentGateways().isEmpty());
+        assertTrue(overview.getDatabasePools().isEmpty());
+        assertNull(overview.getNotifications());
+        assertNull(overview.getTenantHealth());
+        assertEquals(HealthStatus.UNKNOWN, overview.getWebSocketHealth().getStatus());
+        assertEquals(-1, overview.getActiveWebsockets());
     }
 
     @Test

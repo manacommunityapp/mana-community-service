@@ -28,6 +28,10 @@ public record PlatformOpsSnapshot(
         double errorRatePct,
         long requestsPerMin
     ) {
+        public static ApiHealthMetrics unavailable() {
+            return new ApiHealthMetrics("UNAVAILABLE", -1, -1, -1, -1.0, -1);
+        }
+
         public static ApiHealthMetrics healthy() {
             return new ApiHealthMetrics("HEALTHY", 0, 0, 0, 0.0, 0);
         }
