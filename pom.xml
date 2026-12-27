@@ -490,7 +490,9 @@
                     <excludedGroups>integration</excludedGroups>
                     <!-- The server runs on India time (ManaCommunityServiceApplication). H2 keeps the clock it first sees,
                          so on a UTC machine the tests that ran before Spring started left times 5.5 hours out. -->
-                    <argLine>@{argLine} -Duser.timezone=Asia/Kolkata</argLine>
+                    <!-- Each differently set up Spring test keeps a whole application in memory. Spring keeps 32 of them by
+                         default, which no longer fits, so the ones used longest ago are closed. -->
+                    <argLine>@{argLine} -Duser.timezone=Asia/Kolkata -Dspring.test.context.cache.maxSize=4</argLine>
                     <!-- Karate requires a live server; file-level exclude blocks accidental discovery.
                          Run Karate: ./mvnw test -Dtest=KarateRunner (bypasses the exclude below) -->
                     <excludes>
