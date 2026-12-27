@@ -81,7 +81,8 @@ public class NotificationDtos {
         private Long id;
         private NotificationCategory category;
         private NotificationChannel channel;
-        private boolean isEnabled;
+        /** Boxed on purpose: as a {@code boolean} it goes out as "enabled", which no client reads. */
+        private Boolean isEnabled;
         private boolean quietHoursEnabled;
         private String quietHoursStart;
         private String quietHoursEnd;

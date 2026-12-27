@@ -7,7 +7,9 @@ import lombok.*;
 
 import java.time.LocalDateTime;
 
+// Dynamic update: an edit must not write back a status the sender has changed in the meantime.
 @Entity
+@org.hibernate.annotations.DynamicUpdate
 @Table(name = "event_scheduled_notification", schema = "manacommunity")
 @Data
 @Builder

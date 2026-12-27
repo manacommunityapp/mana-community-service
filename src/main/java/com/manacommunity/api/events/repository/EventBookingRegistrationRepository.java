@@ -54,6 +54,14 @@ public interface EventBookingRegistrationRepository extends JpaRepository<EventB
 
     long countByMainEventIdAndStatusNot(Long mainEventId, String status);
 
+    /** Active accounts with a live registration for the event, each once however many activities they booked. */
+    @Query("""
+            SELECT DISTINCT u.id FROM EventBookingRegistration r JOIN r.user u
+            WHERE r.mainEventId = :eventId AND u.isActive = true
+              AND (r.status IS NULL OR UPPER(r.status) NOT IN ('CANCELLED', 'REJECTED'))
+            """)
+    List<Long> findActiveRegistrantUserIds(@Param("eventId") Long eventId);
+
     long countByUserId(Long userId);
 
     // ── Dashboard count queries (Quick Actions KPIs — no entity fetch needed) ───
