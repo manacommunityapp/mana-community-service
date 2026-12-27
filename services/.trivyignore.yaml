@@ -1,0 +1,19 @@
+# Temporary time-bounded exceptions for Spring Framework 6.2.19 (Spring Boot 3.5.16).
+# Free upstream fix requires Spring Framework 7.0.9 (Spring Boot 4.x); 6.2.20 is commercial-only.
+# Re-evaluate prior to expired_at during Spring Boot 4 upgrade planning.
+vulnerabilities:
+  - id: CVE-2026-47884
+    expired_at: 2027-03-31
+    statement: "Spring WebMVC 6.2.19 XSLT rendering RCE; neither cpn-service nor cpos-service renders XSLT views."
+  - id: CVE-2026-47890
+    expired_at: 2027-03-31
+    statement: "Spring WebMVC 6.2.19 page fragment streaming issue; page fragments over live streams are not used."
+  - id: CVE-2026-59313
+    expired_at: 2027-03-31
+    statement: "Spring WebMVC 6.2.19 functional endpoint stream issue; services use annotated controllers rather than RouterFunction streams."
+  - id: CVE-2026-47889
+    expired_at: 2027-03-31
+    statement: "Spring Web 6.2.19 Jetty cookie handling weakness; services run on embedded Tomcat 10.1.62, not Jetty."
+  - id: CVE-2026-59282
+    expired_at: 2027-03-31
+    statement: "Spring Beans 6.2.19 form-binding auto-growing list DoS; services expose JSON APIs rather than form-bound auto-growing collections."

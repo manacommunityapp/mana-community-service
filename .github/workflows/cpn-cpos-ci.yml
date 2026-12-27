@@ -6,12 +6,14 @@ on:
     paths:
       - "services/cpn-service/**"
       - "services/cpos-service/**"
+      - "services/.trivyignore.yaml"
       - ".github/workflows/cpn-cpos-ci.yml"
   push:
     branches: [main, develop]
     paths:
       - "services/cpn-service/**"
       - "services/cpos-service/**"
+      - "services/.trivyignore.yaml"
       - ".github/workflows/cpn-cpos-ci.yml"
   workflow_dispatch:
 
@@ -58,6 +60,7 @@ jobs:
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: services/.trivyignore.yaml
           exit-code: "1"
       - name: Build image
         run: docker build --pull --tag mana/${{ matrix.service }}:${{ github.sha }} services/${{ matrix.service }}
@@ -68,6 +71,7 @@ jobs:
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: services/.trivyignore.yaml
           exit-code: "1"
 
   dependency-review:
