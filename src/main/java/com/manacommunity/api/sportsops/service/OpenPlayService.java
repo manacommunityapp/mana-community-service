@@ -4,16 +4,23 @@ import com.manacommunity.api.sportsops.entity.OpenPlayParticipant;
 import com.manacommunity.api.sportsops.entity.OpenPlaySession;
 import com.manacommunity.api.sportsops.repository.OpenPlayParticipantRepository;
 import com.manacommunity.api.sportsops.repository.OpenPlaySessionRepository;
+import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
 public class OpenPlayService {
     private final OpenPlaySessionRepository sessionRepo;
     private final OpenPlayParticipantRepository participantRepo;
+
+    @Autowired(required = false)
+    private AppUserRepository userRepository;
 
     public List<OpenPlaySession> listOpen(Long communityId) {
         return sessionRepo.findByCommunityIdAndStatus(communityId, "OPEN");
@@ -59,10 +66,37 @@ public class OpenPlayService {
         if (participantRepo.findBySessionIdAndUserId(sessionId, userId).isPresent()) {
             throw new IllegalStateException("Already joined");
         }
+        boolean isExternalCaller = communityId == null || !communityId.equals(session.getCommunityId());
+        if (isExternalCaller && session.getMaxExternalPlayers() != null) {
+            if (session.getMaxExternalPlayers() <= 0) {
+                throw new IllegalStateException("External player slots are full");
+            }
+            if (userRepository != null) {
+                List<Long> existingUserIds = participantRepo.findBySessionId(sessionId).stream()
+                        .map(OpenPlayParticipant::getUserId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .toList();
+                if (!existingUserIds.isEmpty()) {
+                    long externalCount = userRepository.findAllById(existingUserIds).stream()
+                            .filter(u -> isExternalUser(u, session.getCommunityId()))
+                            .count();
+                    if (externalCount >= session.getMaxExternalPlayers()) {
+                        throw new IllegalStateException("External player slots are full");
+                    }
+                }
+            }
+        }
         OpenPlayParticipant p = new OpenPlayParticipant();
         p.setSessionId(sessionId);
         p.setUserId(userId);
         return participantRepo.save(p);
+    }
+
+    private boolean isExternalUser(AppUser user, Long sessionCommunityId) {
+        return user.getCommunity() == null
+                || user.getCommunity().getId() == null
+                || !sessionCommunityId.equals(user.getCommunity().getId());
     }
 
     @Transactional

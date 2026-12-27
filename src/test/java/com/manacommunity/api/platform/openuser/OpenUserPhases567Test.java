@@ -5,10 +5,12 @@ import com.manacommunity.api.fresh.city.dto.ServiceabilityResolutionDto;
 import com.manacommunity.api.fresh.city.service.FreshCityService;
 import com.manacommunity.api.fresh.controller.FreshStorefrontController;
 import com.manacommunity.api.fresh.fulfilment.service.FreshOrderRouterService;
+import com.manacommunity.api.sportsops.entity.OpenPlayParticipant;
 import com.manacommunity.api.sportsops.entity.OpenPlaySession;
 import com.manacommunity.api.sportsops.repository.OpenPlayParticipantRepository;
 import com.manacommunity.api.sportsops.repository.OpenPlaySessionRepository;
 import com.manacommunity.api.sportsops.service.OpenPlayService;
+import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -69,6 +71,23 @@ class OpenUserPhases567Test {
 
         when(sessionRepo.findByIdForUpdate(2L)).thenReturn(java.util.Optional.of(cricket));
         assertThrows(IllegalArgumentException.class, () -> service.join(null, 2L, 88L));
+
+        // maxExternalPlayers cap blocks additional external players while still allowing residents
+        AppUserRepository userRepo = mock(AppUserRepository.class);
+        ReflectionTestUtils.setField(service, "userRepository", userRepo);
+        badminton.setMaxExternalPlayers(1);
+        OpenPlayParticipant existingExt = new OpenPlayParticipant();
+        existingExt.setSessionId(1L);
+        existingExt.setUserId(77L);
+        AppUser extUser = new AppUser();
+        extUser.setId(77L);
+        extUser.setCommunity(null);
+        when(participantRepo.findBySessionId(1L)).thenReturn(List.of(existingExt));
+        when(userRepo.findAllById(List.of(77L))).thenReturn(List.of(extUser));
+        when(participantRepo.findBySessionIdAndUserId(1L, 99L)).thenReturn(java.util.Optional.empty());
+        assertThrows(IllegalStateException.class, () -> service.join(null, 1L, 99L));
+        // Resident of the host community (communityId=10) can still join within maxPlayers
+        assertEquals(99L, service.join(10L, 1L, 99L).getUserId());
     }
 
     @Test

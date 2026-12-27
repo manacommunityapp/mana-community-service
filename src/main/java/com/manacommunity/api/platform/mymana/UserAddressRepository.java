@@ -12,6 +12,8 @@ public interface UserAddressRepository extends JpaRepository<UserAddress, Long> 
 
     List<UserAddress> findByUserIdOrderByIsDefaultDescCreatedAtDesc(Long userId);
 
+    long countByUserId(Long userId);
+
     Optional<UserAddress> findByIdAndUserId(Long id, Long userId);
 
     @Modifying

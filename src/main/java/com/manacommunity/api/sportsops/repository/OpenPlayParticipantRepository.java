@@ -7,6 +7,7 @@ import java.util.Optional;
 
 public interface OpenPlayParticipantRepository extends JpaRepository<OpenPlayParticipant, Long> {
     List<OpenPlayParticipant> findBySessionId(Long sessionId);
+    List<OpenPlayParticipant> findByUserIdOrderByJoinedAtDesc(Long userId);
     Optional<OpenPlayParticipant> findBySessionIdAndUserId(Long sessionId, Long userId);
     int countBySessionId(Long sessionId);
 }

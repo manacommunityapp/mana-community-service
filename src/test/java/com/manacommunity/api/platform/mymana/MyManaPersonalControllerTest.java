@@ -8,6 +8,10 @@ import com.manacommunity.api.socialhub.entity.SocialCircleMember;
 import com.manacommunity.api.socialhub.repository.SocialCircleMemberRepository;
 import com.manacommunity.api.socialhub.repository.SocialCircleRepository;
 import com.manacommunity.api.socialhub.service.SocialHubCircleService;
+import com.manacommunity.api.sportsops.entity.OpenPlayParticipant;
+import com.manacommunity.api.sportsops.entity.OpenPlaySession;
+import com.manacommunity.api.sportsops.repository.OpenPlayParticipantRepository;
+import com.manacommunity.api.sportsops.repository.OpenPlaySessionRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -34,6 +38,9 @@ class MyManaPersonalControllerTest {
     @Mock private SocialCircleRepository circleRepository;
     @Mock private SocialHubCircleService socialHubCircleService;
     @Mock private FreshOrderRouterService freshOrderRouterService;
+    @Mock private OpenPlayParticipantRepository openPlayParticipantRepository;
+    @Mock private OpenPlaySessionRepository openPlaySessionRepository;
+    @Mock private UserAddressRepository userAddressRepository;
 
     private MyManaPersonalController controller;
 
@@ -44,7 +51,10 @@ class MyManaPersonalControllerTest {
                 circleMemberRepository,
                 circleRepository,
                 socialHubCircleService,
-                freshOrderRouterService
+                freshOrderRouterService,
+                openPlayParticipantRepository,
+                openPlaySessionRepository,
+                userAddressRepository
         );
     }
 
@@ -72,6 +82,17 @@ class MyManaPersonalControllerTest {
         InvitationResponse invite = InvitationResponse.builder().id(7L).circleId(200L).circleName("Rose Kitty").status("PENDING").build();
         when(socialHubCircleService.listMyInvitations(standalone)).thenReturn(List.of(invite));
         when(freshOrderRouterService.getMyFreshOrders(99L)).thenReturn(List.of(Map.of("orderId", 501L, "status", "DELIVERED")));
+        OpenPlayParticipant openPlayParticipant = new OpenPlayParticipant();
+        openPlayParticipant.setSessionId(401L);
+        openPlayParticipant.setUserId(99L);
+        openPlayParticipant.setConfirmed(true);
+        OpenPlaySession openPlaySession = new OpenPlaySession();
+        openPlaySession.setId(401L);
+        openPlaySession.setSport("Badminton");
+        openPlaySession.setStatus("OPEN");
+        when(openPlayParticipantRepository.findByUserIdOrderByJoinedAtDesc(99L)).thenReturn(List.of(openPlayParticipant));
+        when(openPlaySessionRepository.findById(401L)).thenReturn(Optional.of(openPlaySession));
+        when(userAddressRepository.countByUserId(99L)).thenReturn(2L);
 
         Map<String, Object> profile = controller.getMyProfile(principal).getBody();
         assertNotNull(profile);
@@ -91,6 +112,10 @@ class MyManaPersonalControllerTest {
         assertEquals(1, counts.get("pendingInvitations"));
         assertEquals(1, counts.get("activeCircles"));
         assertEquals(1, counts.get("freshOrders"));
+        assertEquals(1, counts.get("openPlaySessions"));
+        assertEquals(2L, counts.get("savedAddresses"));
+        List<?> playRows = (List<?>) activity.get("openPlaySessions");
+        assertEquals(1, playRows.size());
     }
 
     @Test

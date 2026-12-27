@@ -7,6 +7,9 @@ import com.manacommunity.api.socialhub.entity.SocialCircleMember;
 import com.manacommunity.api.socialhub.repository.SocialCircleMemberRepository;
 import com.manacommunity.api.socialhub.repository.SocialCircleRepository;
 import com.manacommunity.api.socialhub.service.SocialHubCircleService;
+import com.manacommunity.api.sportsops.entity.OpenPlayParticipant;
+import com.manacommunity.api.sportsops.repository.OpenPlayParticipantRepository;
+import com.manacommunity.api.sportsops.repository.OpenPlaySessionRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -38,6 +41,9 @@ public class MyManaPersonalController {
     private final SocialCircleRepository circleRepository;
     private final SocialHubCircleService socialHubCircleService;
     private final FreshOrderRouterService freshOrderRouterService;
+    private final OpenPlayParticipantRepository openPlayParticipantRepository;
+    private final OpenPlaySessionRepository openPlaySessionRepository;
+    private final UserAddressRepository userAddressRepository;
 
     @GetMapping("/profile")
     @PreAuthorize("isAuthenticated()")
@@ -104,16 +110,37 @@ public class MyManaPersonalController {
         List<InvitationResponse> pendingInvitations = socialHubCircleService.listMyInvitations(user);
         List<Map<String, Object>> freshOrders = freshOrderRouterService.getMyFreshOrders(user.getId());
         List<SocialCircleMember> activeCircles = circleMemberRepository.findByUser_IdAndStatus(user.getId(), "ACTIVE");
+        List<OpenPlayParticipant> joinedPlay = openPlayParticipantRepository.findByUserIdOrderByJoinedAtDesc(user.getId());
+        List<Map<String, Object>> openPlaySessions = new ArrayList<>();
+        for (OpenPlayParticipant p : joinedPlay) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("sessionId", p.getSessionId());
+            row.put("joinedAt", p.getJoinedAt());
+            row.put("confirmed", Boolean.TRUE.equals(p.getConfirmed()));
+            openPlaySessionRepository.findById(p.getSessionId()).ifPresent(s -> {
+                row.put("sport", s.getSport());
+                row.put("skillLevel", s.getSkillLevel());
+                row.put("sessionDate", s.getSessionDate());
+                row.put("startTime", s.getStartTime());
+                row.put("endTime", s.getEndTime());
+                row.put("status", s.getStatus());
+            });
+            openPlaySessions.add(row);
+        }
+        long savedAddressCount = userAddressRepository.countByUserId(user.getId());
 
         Map<String, Object> counts = new LinkedHashMap<>();
         counts.put("pendingInvitations", pendingInvitations.size());
         counts.put("activeCircles", activeCircles.size());
         counts.put("freshOrders", freshOrders.size());
+        counts.put("openPlaySessions", openPlaySessions.size());
+        counts.put("savedAddresses", savedAddressCount);
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("counts", counts);
         response.put("pendingInvitations", pendingInvitations);
         response.put("freshOrders", freshOrders);
+        response.put("openPlaySessions", openPlaySessions);
         response.put("generatedAt", Instant.now().toString());
         return ResponseEntity.ok(response);
     }
