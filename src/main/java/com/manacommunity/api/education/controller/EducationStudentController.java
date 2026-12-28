@@ -34,6 +34,8 @@ public class EducationStudentController {
     public List<Map<String,Object>> childAttendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long studentId){return service.childAttendance(actor,studentId);}
     @GetMapping("/parents/me/children/{studentId}/academics")
     public List<Map<String,Object>> childAcademics(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long studentId){return service.childAcademics(actor,studentId);}
+    @GetMapping("/parents/me/children/{studentId}/fees")
+    public Map<String,Object> childFees(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long studentId){return service.childFees(actor,studentId);}
 
     @PostMapping("/institutions/{institutionId}/students/{studentId}/id-cards") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> issueIdCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.issueIdCard(actor,institutionId,studentId,body);}

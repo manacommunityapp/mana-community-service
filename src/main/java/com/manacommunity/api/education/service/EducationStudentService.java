@@ -100,6 +100,16 @@ public class EducationStudentService {
         return jdbc.queryForList("SELECT * FROM manacommunity.education_parent_child_academics(?,?)", user(actor), studentId);
     }
 
+    @Transactional(readOnly=true)
+    public Map<String,Object> childFees(UserPrincipal actor, long studentId) {
+        long uid = user(actor);
+        List<Map<String,Object>> invoices = jdbc.queryForList(
+                "SELECT * FROM manacommunity.education_parent_child_fee_invoices(?,?)", uid, studentId);
+        List<Map<String,Object>> payments = jdbc.queryForList(
+                "SELECT * FROM manacommunity.education_parent_child_fee_payments(?,?)", uid, studentId);
+        return Map.of("invoices", invoices, "payments", payments);
+    }
+
     @Transactional
     public Map<String,Object> issueIdCard(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
         long cid=community(actor);requireAdmin(actor,institutionId);Map<String,Object>s=student(institutionId,studentId,cid);
