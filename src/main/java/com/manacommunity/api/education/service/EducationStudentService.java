@@ -329,11 +329,24 @@ public class EducationStudentService {
 
     @Transactional
     public Map<String,Object> sendParentReply(UserPrincipal actor,Map<String,Object> body) {
-        long cid=community(actor),studentId=number(body,"studentId"),staffId=number(body,"staffUserId");
+        long uid=user(actor),studentId=number(body,"studentId"),staffId=number(body,"staffUserId");
+        String subject=required(body,"subject"),text=required(body,"body");
+        if(actor.getCommunityId()==null){
+            try {
+                return jdbc.queryForMap(
+                        "SELECT * FROM manacommunity.education_parent_send_reply(?,?,?,?,?)",
+                        uid,studentId,staffId,subject,text);
+            } catch(org.springframework.dao.DataAccessException ex) {
+                String msg=ex.getMostSpecificCause()!=null?ex.getMostSpecificCause().getMessage():ex.getMessage();
+                if(msg!=null && msg.contains("active guardian relationship")) throw forbidden("An active guardian relationship is required to contact the school");
+                throw bad("staffUserId must be an active school administrator or teacher");
+            }
+        }
+        long cid=community(actor);
         if(!isGuardian(actor,studentId,cid))throw forbidden("An active guardian relationship is required to contact the school");
         Map<String,Object>s=jdbc.queryForMap("SELECT institution_id FROM manacommunity.education_students WHERE id=? AND community_id=?",studentId,cid);long institutionId=((Number)s.get("institution_id")).longValue();
         Integer staff=jdbc.queryForObject("SELECT COUNT(*) FROM manacommunity.education_institution_members WHERE institution_id=? AND community_id=? AND user_id=? AND status='ACTIVE' AND role IN ('OWNER','ADMIN','PRINCIPAL','TEACHER')",Integer.class,institutionId,cid,staffId);if(staff==null||staff==0)throw bad("staffUserId must be an active school administrator or teacher");
-        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_parent_messages(institution_id,community_id,student_id,recipient_user_id,sender_user_id,subject,body,message_type) VALUES (?,?,?,?,?,?,?,'PARENT_REPLY') RETURNING id",Long.class,institutionId,cid,studentId,staffId,user(actor),required(body,"subject"),required(body,"body"));
+        Long id=jdbc.queryForObject("INSERT INTO manacommunity.education_parent_messages(institution_id,community_id,student_id,recipient_user_id,sender_user_id,subject,body,message_type) VALUES (?,?,?,?,?,?,?,'PARENT_REPLY') RETURNING id",Long.class,institutionId,cid,studentId,staffId,uid,subject,text);
         return jdbc.queryForMap("SELECT id,student_id,recipient_user_id,sender_user_id,subject,message_type,sent_at FROM manacommunity.education_parent_messages WHERE id=? AND community_id=?",id,cid);
     }
 
@@ -345,7 +358,14 @@ public class EducationStudentService {
 
     @Transactional
     public Map<String,Object> markMessageRead(UserPrincipal actor,long messageId) {
-        long cid=community(actor);int count=jdbc.update("UPDATE manacommunity.education_parent_messages SET read_at=COALESCE(read_at,NOW()) WHERE id=? AND community_id=? AND recipient_user_id=?",messageId,cid,user(actor));if(count==0)throw notFound("Parent message not found");return jdbc.queryForMap("SELECT id,read_at FROM manacommunity.education_parent_messages WHERE id=? AND community_id=?",messageId,cid);
+        long uid=user(actor);
+        if(actor.getCommunityId()==null){
+            List<Map<String,Object>> rows=jdbc.queryForList(
+                    "SELECT * FROM manacommunity.education_parent_mark_message_read(?,?)",uid,messageId);
+            if(rows.isEmpty())throw notFound("Parent message not found");
+            return rows.get(0);
+        }
+        long cid=community(actor);int count=jdbc.update("UPDATE manacommunity.education_parent_messages SET read_at=COALESCE(read_at,NOW()) WHERE id=? AND community_id=? AND recipient_user_id=?",messageId,cid,uid);if(count==0)throw notFound("Parent message not found");return jdbc.queryForMap("SELECT id,read_at FROM manacommunity.education_parent_messages WHERE id=? AND community_id=?",messageId,cid);
     }
 
     @Transactional(readOnly=true)

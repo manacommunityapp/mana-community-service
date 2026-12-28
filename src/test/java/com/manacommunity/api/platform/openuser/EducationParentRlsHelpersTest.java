@@ -66,6 +66,40 @@ class EducationParentRlsHelpersTest {
         assertThrows(ResponseStatusException.class, () -> service.childAttendance(null, 12L));
         assertThrows(ResponseStatusException.class, () -> service.childAcademics(null, 12L));
         assertThrows(ResponseStatusException.class, () -> service.childFees(null, 12L));
+        assertThrows(ResponseStatusException.class, () -> service.sendParentReply(null, Map.of("studentId", 12L, "staffUserId", 7L, "subject", "Hi", "body", "Hello")));
+        assertThrows(ResponseStatusException.class, () -> service.markMessageRead(null, 99L));
         verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    @DisplayName("Standalone non-resident parent sends reply and marks message read via SECURITY DEFINER helpers")
+    void standaloneParent_repliesAndMarksReadWithoutCommunity() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        EducationStudentService service = mock(EducationStudentService.class, CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(service, "jdbc", jdbc);
+
+        UserPrincipal standaloneParent = new UserPrincipal(505L, "parent@mana.test", "", List.of(), null, null);
+
+        when(jdbc.queryForMap(
+                "SELECT * FROM manacommunity.education_parent_send_reply(?,?,?,?,?)",
+                505L, 12L, 7L, "PTM Question", "Can we reschedule?"))
+                .thenReturn(Map.of("id", 701L, "message_type", "PARENT_REPLY"));
+        when(jdbc.queryForList(
+                "SELECT * FROM manacommunity.education_parent_mark_message_read(?,?)",
+                505L, 701L))
+                .thenReturn(List.of(Map.of("id", 701L, "read_at", "2026-12-28T10:00:00Z")));
+
+        Map<String, Object> sent = service.sendParentReply(standaloneParent, Map.of(
+                "studentId", 12L, "staffUserId", 7L,
+                "subject", "PTM Question", "body", "Can we reschedule?"));
+        assertEquals(701L, sent.get("id"));
+        assertEquals("PARENT_REPLY", sent.get("message_type"));
+
+        Map<String, Object> read = service.markMessageRead(standaloneParent, 701L);
+        assertEquals(701L, read.get("id"));
+
+        when(jdbc.queryForList("SELECT * FROM manacommunity.education_parent_mark_message_read(?,?)", 505L, 999L))
+                .thenReturn(List.of());
+        assertThrows(ResponseStatusException.class, () -> service.markMessageRead(standaloneParent, 999L));
     }
 }
