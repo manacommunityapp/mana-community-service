@@ -21,9 +21,12 @@ public class MerchandiseController {
     private final MerchandiseService service;
 
     @GetMapping
-    public List<TournamentMerchandise> getItems(@RequestParam Long tournamentId,
+    public List<TournamentMerchandise> getItems(@RequestParam(required = false) Long tournamentId,
                                                 @AuthenticationPrincipal UserPrincipal principal) {
         UserPrincipal actor = requirePrincipal(principal);
+        if (tournamentId == null) {
+            return service.getAvailableForCommunity(actor.getCommunityId());
+        }
         return service.getItems(actor.getCommunityId(), tournamentId);
     }
 

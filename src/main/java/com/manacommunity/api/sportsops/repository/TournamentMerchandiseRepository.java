@@ -7,4 +7,5 @@ import java.util.List;
 public interface TournamentMerchandiseRepository extends JpaRepository<TournamentMerchandise, Long> {
     List<TournamentMerchandise> findByTournamentIdAndIsAvailableTrue(Long tournamentId);
     List<TournamentMerchandise> findByTournamentId(Long tournamentId);
+    List<TournamentMerchandise> findByCommunityIdAndIsAvailableTrue(Long communityId);
 }

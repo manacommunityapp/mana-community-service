@@ -7,4 +7,5 @@ import java.util.List;
 public interface TournamentSponsorRepository extends JpaRepository<TournamentSponsor, Long> {
     List<TournamentSponsor> findByTournamentId(Long tournamentId);
     List<TournamentSponsor> findByCommunityIdAndTournamentId(Long communityId, Long tournamentId);
+    List<TournamentSponsor> findByCommunityId(Long communityId);
 }

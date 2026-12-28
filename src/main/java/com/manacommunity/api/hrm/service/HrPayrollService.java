@@ -504,7 +504,7 @@ public class HrPayrollService {
     private Long societyCommunityId(Long orgId) {
         if (organizationRepository == null) return null;
         return organizationRepository.findById(orgId)
-                .filter(o -> o.getOrganizationType() == com.manacommunity.api.hrm.enums.HrOrganizationType.APARTMENT_ASSOCIATION)
+                .filter(o -> o.getOrganizationType() != null && o.getOrganizationType().isSocietyAssociation())
                 .map(HrOrganization::getCommunityId)
                 .orElse(null);
     }

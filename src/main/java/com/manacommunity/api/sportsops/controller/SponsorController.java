@@ -20,9 +20,12 @@ public class SponsorController {
     private final SponsorService service;
 
     @GetMapping
-    public List<TournamentSponsor> getForTournament(@RequestParam Long tournamentId,
+    public List<TournamentSponsor> getForTournament(@RequestParam(required = false) Long tournamentId,
                                                     @AuthenticationPrincipal UserPrincipal principal) {
         UserPrincipal actor = requirePrincipal(principal);
+        if (tournamentId == null) {
+            return service.getForCommunity(actor.getCommunityId());
+        }
         return service.getForTournament(actor.getCommunityId(), tournamentId);
     }
 

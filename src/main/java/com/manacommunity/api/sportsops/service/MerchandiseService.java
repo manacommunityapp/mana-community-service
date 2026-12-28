@@ -26,6 +26,13 @@ public class MerchandiseService {
             .toList();
     }
 
+    public List<TournamentMerchandise> getAvailableForCommunity(Long communityId) {
+        if (communityId == null) {
+            return List.of();
+        }
+        return itemRepo.findByCommunityIdAndIsAvailableTrue(communityId);
+    }
+
     @Transactional
     public TournamentMerchandise addItem(TournamentMerchandise item) {
         return itemRepo.save(item);

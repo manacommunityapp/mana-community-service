@@ -22,6 +22,13 @@ public class SponsorService {
             .toList();
     }
 
+    public List<TournamentSponsor> getForCommunity(Long communityId) {
+        if (communityId == null) {
+            return List.of();
+        }
+        return repo.findByCommunityId(communityId);
+    }
+
     @Transactional
     public TournamentSponsor add(TournamentSponsor sponsor) {
         return repo.save(sponsor);

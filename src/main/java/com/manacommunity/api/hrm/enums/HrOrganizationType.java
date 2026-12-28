@@ -7,9 +7,14 @@ public enum HrOrganizationType {
     SALON,
     SPORTS_ACADEMY,
     APARTMENT_ASSOCIATION,
+    RWA,
     HOME_SERVICES,
     CLINIC,
     RETAIL_STORE,
     LOGISTICS,
-    OTHER
+    OTHER;
+
+    public boolean isSocietyAssociation() {
+        return this == APARTMENT_ASSOCIATION || this == RWA;
+    }
 }

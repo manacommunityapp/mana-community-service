@@ -213,7 +213,7 @@ public class HrExpenseService {
     private static Long societyCommunityId(HrExpenseClaim claim) {
         if (claim.getEmployee() == null || claim.getEmployee().getOrganization() == null) return null;
         var org = claim.getEmployee().getOrganization();
-        return org.getOrganizationType() == com.manacommunity.api.hrm.enums.HrOrganizationType.APARTMENT_ASSOCIATION
+        return org.getOrganizationType() != null && org.getOrganizationType().isSocietyAssociation()
                 ? org.getCommunityId() : null;
     }
 
