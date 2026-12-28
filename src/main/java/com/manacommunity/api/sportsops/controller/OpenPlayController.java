@@ -49,6 +49,25 @@ public class OpenPlayController {
         return service.join(principal.getCommunityId(), sessionId, principal.getUserId());
     }
 
+    @PostMapping("/{sessionId}/waitlist")
+    public OpenPlayParticipant joinWaitlist(@AuthenticationPrincipal UserPrincipal principal,
+                                            @PathVariable Long sessionId) {
+        return service.joinWaitlist(principal.getCommunityId(), sessionId, principal.getUserId());
+    }
+
+    @DeleteMapping("/{sessionId}/leave")
+    public java.util.Map<String, Object> leave(@AuthenticationPrincipal UserPrincipal principal,
+                                               @PathVariable Long sessionId) {
+        OpenPlayParticipant promoted = service.leaveAndPromote(sessionId, principal.getUserId());
+        java.util.Map<String, Object> res = new java.util.LinkedHashMap<>();
+        res.put("status", "CANCELLED");
+        if (promoted != null) {
+            res.put("promotedUserId", promoted.getUserId());
+            res.put("promotedStatus", promoted.getStatus());
+        }
+        return res;
+    }
+
     @PutMapping("/{sessionId}/close")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
     public OpenPlaySession close(@AuthenticationPrincipal UserPrincipal principal,

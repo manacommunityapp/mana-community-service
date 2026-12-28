@@ -64,10 +64,15 @@ class OpenUserPhases567Test {
 
         // External player (communityId=null) can join allowExternalPlayers=true, rejected on false
         when(sessionRepo.findByIdForUpdate(1L)).thenReturn(java.util.Optional.of(badminton));
-        when(participantRepo.countBySessionId(1L)).thenReturn(1);
+        when(participantRepo.countBySessionIdAndStatus(1L, "JOINED")).thenReturn(1);
         when(participantRepo.findBySessionIdAndUserId(1L, 88L)).thenReturn(java.util.Optional.empty());
         when(participantRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        assertEquals(88L, service.join(null, 1L, 88L).getUserId());
+        OpenPlayParticipant joinedExt = service.join(null, 1L, 88L);
+        assertEquals(88L, joinedExt.getUserId());
+        assertTrue(Boolean.TRUE.equals(joinedExt.getIsExternal()));
+        assertNotNull(joinedExt.getGatePassCode());
+        assertTrue(joinedExt.getGatePassCode().startsWith("OP-"));
+        assertNotNull(joinedExt.getGatePassExpiresAt());
 
         when(sessionRepo.findByIdForUpdate(2L)).thenReturn(java.util.Optional.of(cricket));
         assertThrows(IllegalArgumentException.class, () -> service.join(null, 2L, 88L));
@@ -86,8 +91,28 @@ class OpenUserPhases567Test {
         when(userRepo.findAllById(List.of(77L))).thenReturn(List.of(extUser));
         when(participantRepo.findBySessionIdAndUserId(1L, 99L)).thenReturn(java.util.Optional.empty());
         assertThrows(IllegalStateException.class, () -> service.join(null, 1L, 99L));
-        // Resident of the host community (communityId=10) can still join within maxPlayers
-        assertEquals(99L, service.join(10L, 1L, 99L).getUserId());
+        // Resident of the host community (communityId=10) can still join within maxPlayers (no gate pass issued)
+        OpenPlayParticipant joinedResident = service.join(10L, 1L, 99L);
+        assertEquals(99L, joinedResident.getUserId());
+        assertFalse(Boolean.TRUE.equals(joinedResident.getIsExternal()));
+        assertNull(joinedResident.getGatePassCode());
+
+        // Waitlist enqueue & auto-promotion on leave issues gate pass to promoted external player
+        OpenPlayParticipant waitlisted = service.joinWaitlist(null, 1L, 120L);
+        assertEquals("WAITLISTED", waitlisted.getStatus());
+        assertEquals(1, waitlisted.getWaitlistPosition());
+        assertNull(waitlisted.getGatePassCode());
+
+        when(participantRepo.findBySessionIdAndUserId(1L, 77L)).thenReturn(java.util.Optional.of(existingExt));
+        when(participantRepo.findBySessionIdAndStatusOrderByWaitlistPositionAsc(1L, "WAITLISTED"))
+                .thenReturn(List.of(waitlisted));
+        when(participantRepo.findBySessionId(1L)).thenReturn(List.of());
+        OpenPlayParticipant promoted = service.leaveAndPromote(1L, 77L);
+        assertNotNull(promoted);
+        assertEquals(120L, promoted.getUserId());
+        assertEquals("JOINED", promoted.getStatus());
+        assertNull(promoted.getWaitlistPosition());
+        assertNotNull(promoted.getGatePassCode());
     }
 
     @Test
