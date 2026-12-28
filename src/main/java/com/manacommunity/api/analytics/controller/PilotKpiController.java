@@ -25,8 +25,8 @@ public class PilotKpiController {
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN') or hasAuthority('MANAGE_COMMUNITY_SETTINGS')")
     public ResponseEntity<PilotKpisResponse> getPilotKpis(
             @RequestParam(required = false) Long communityId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) Double gatewayMdrRate,
             @RequestParam(required = false) Double perTxnFixedCost,
             @RequestParam(required = false) Double moduleHostingAllocation,
@@ -45,11 +45,13 @@ public class PilotKpiController {
                     "Access denied: communityId does not match authenticated user's community");
         }
 
-        if (from.isAfter(to)) {
+        LocalDate resolvedTo = to != null ? to : LocalDate.now();
+        LocalDate resolvedFrom = from != null ? from : resolvedTo.minusDays(29);
+        if (resolvedFrom.isAfter(resolvedTo)) {
             return ResponseEntity.badRequest().build();
         }
 
         return ResponseEntity.ok(pilotKpiService.getPilotKpis(
-                targetCommunityId, from, to, gatewayMdrRate, perTxnFixedCost, moduleHostingAllocation));
+                targetCommunityId, resolvedFrom, resolvedTo, gatewayMdrRate, perTxnFixedCost, moduleHostingAllocation));
     }
 }

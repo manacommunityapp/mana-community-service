@@ -49,7 +49,7 @@ public class EducationSuperAdminService {
     public List<Map<String, Object>> directory(UserPrincipal actor, String status, String query) {
         requireSuperAdmin(actor);
         StringBuilder sql = new StringBuilder("""
-                SELECT i.id, i.community_id, i.code, i.name, i.institution_type, i.status, i.city,
+                SELECT i.id, i.community_id, i.code, i.name, i.institution_type, i.status, i.address AS city,
                        i.group_id, g.name AS group_name,
                        COALESCE(s.plan_code, 'FREE_PILOT') AS plan_code,
                        COALESCE(s.status, 'ACTIVE') AS subscription_status,
@@ -69,7 +69,7 @@ public class EducationSuperAdminService {
             params.add(status.trim());
         }
         if (query != null && !query.isBlank()) {
-            sql.append(" AND (LOWER(i.name) LIKE LOWER(?) OR LOWER(i.code) LIKE LOWER(?) OR LOWER(COALESCE(i.city,'')) LIKE LOWER(?))");
+            sql.append(" AND (LOWER(i.name) LIKE LOWER(?) OR LOWER(i.code) LIKE LOWER(?) OR LOWER(COALESCE(i.address,'')) LIKE LOWER(?))");
             String like = "%" + query.trim() + "%";
             params.add(like);
             params.add(like);
@@ -84,7 +84,7 @@ public class EducationSuperAdminService {
         requireSuperAdmin(actor);
         String sql = """
                 SELECT v.id, v.institution_id, v.community_id, i.name AS institution_name, i.code AS institution_code,
-                       v.status, v.notes, v.submitted_at, v.reviewed_at
+                       v.status, v.review_note AS notes, v.submitted_at, v.reviewed_at
                 FROM manacommunity.education_verifications v
                 JOIN manacommunity.education_institutions i ON i.id = v.institution_id
                 """ + (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status) ? " WHERE UPPER(v.status) = UPPER(?)" : "")
@@ -104,9 +104,9 @@ public class EducationSuperAdminService {
         String notes = body.get("notes") == null ? null : body.get("notes").toString().trim();
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 UPDATE manacommunity.education_verifications
-                SET status = ?, notes = COALESCE(?, notes), reviewed_by = ?, reviewed_at = NOW()
+                SET status = ?, review_note = COALESCE(?, review_note), reviewed_by = ?, reviewed_at = NOW()
                 WHERE id = ?
-                RETURNING id, institution_id, status, notes, reviewed_at
+                RETURNING id, institution_id, status, review_note AS notes, reviewed_at
                 """, decision, notes, access.user(actor), verificationId);
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Verification request not found");
         Map<String, Object> updated = rows.get(0);
@@ -169,7 +169,7 @@ public class EducationSuperAdminService {
         List<Map<String, Object>> grp = jdbc.queryForList("SELECT id, code, name, group_type, headquarters_city, status FROM manacommunity.education_groups WHERE id = ?", groupId);
         if (grp.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Education group not found");
         List<Map<String, Object>> schools = jdbc.queryForList("""
-                SELECT i.id, i.code, i.name, i.institution_type, i.status, i.city,
+                SELECT i.id, i.code, i.name, i.institution_type, i.status, i.address AS city,
                        (SELECT COUNT(*) FROM manacommunity.education_branches b WHERE b.institution_id = i.id) AS branches,
                        (SELECT COUNT(*) FROM manacommunity.education_students s WHERE s.institution_id = i.id) AS students,
                        (SELECT COUNT(*) FROM manacommunity.education_institution_members m WHERE m.institution_id = i.id AND m.status = 'ACTIVE') AS staff
