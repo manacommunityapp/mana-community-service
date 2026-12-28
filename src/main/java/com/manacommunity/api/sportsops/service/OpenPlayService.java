@@ -16,6 +16,13 @@ import java.util.Objects;
 @Service
 @RequiredArgsConstructor
 public class OpenPlayService {
+    public static final String STATUS_JOINED = "JOINED";
+    public static final String STATUS_HOLD = "HOLD_PENDING_PAYMENT";
+    public static final String STATUS_WAITLISTED = "WAITLISTED";
+    public static final String STATUS_CANCELLED = "CANCELLED";
+    public static final String STATUS_EXPIRED = "EXPIRED";
+    public static final java.time.Duration HOLD_DURATION = java.time.Duration.ofMinutes(15);
+
     private final OpenPlaySessionRepository sessionRepo;
     private final OpenPlayParticipantRepository participantRepo;
 
@@ -59,12 +66,13 @@ public class OpenPlayService {
             .filter(s -> (communityId != null && communityId.equals(s.getCommunityId()))
                     || Boolean.TRUE.equals(s.getAllowExternalPlayers()))
             .orElseThrow(() -> new IllegalArgumentException("Session not available"));
-        int count = participantRepo.countBySessionIdAndStatus(sessionId, "JOINED");
+        expireStaleHoldsForSession(session);
+        int count = countActiveSeats(sessionId);
         if (count >= session.getMaxPlayers()) {
             throw new IllegalStateException("Session is full");
         }
         var existingOpt = participantRepo.findBySessionIdAndUserId(sessionId, userId);
-        if (existingOpt.isPresent() && !"CANCELLED".equalsIgnoreCase(existingOpt.get().getStatus())) {
+        if (existingOpt.isPresent() && !isInactiveStatus(existingOpt.get().getStatus())) {
             throw new IllegalStateException("Already joined");
         }
         boolean isExternalCaller = communityId == null || !communityId.equals(session.getCommunityId());
@@ -79,14 +87,20 @@ public class OpenPlayService {
         OpenPlayParticipant p = existingOpt.orElseGet(OpenPlayParticipant::new);
         p.setSessionId(sessionId);
         p.setUserId(userId);
-        p.setStatus("JOINED");
         p.setWaitlistPosition(null);
         p.setIsExternal(isExternalCaller);
-        if (isExternalCaller) {
-            issueGatePass(p, session);
+        p.setPaymentOrderId(null);
+        if (isExternalCaller && isPaidSession(session)) {
+            placeOnPaymentHold(p);
         } else {
-            p.setGatePassCode(null);
-            p.setGatePassExpiresAt(null);
+            p.setStatus(STATUS_JOINED);
+            p.setHoldExpiresAt(null);
+            if (isExternalCaller) {
+                issueGatePass(p, session);
+            } else {
+                p.setGatePassCode(null);
+                p.setGatePassExpiresAt(null);
+            }
         }
         return participantRepo.save(p);
     }
@@ -102,12 +116,12 @@ public class OpenPlayService {
                     || Boolean.TRUE.equals(s.getAllowExternalPlayers()))
             .orElseThrow(() -> new IllegalArgumentException("Session not available"));
         var existingOpt = participantRepo.findBySessionIdAndUserId(sessionId, userId);
-        if (existingOpt.isPresent() && !"CANCELLED".equalsIgnoreCase(existingOpt.get().getStatus())) {
+        if (existingOpt.isPresent() && !isInactiveStatus(existingOpt.get().getStatus())) {
             throw new IllegalStateException("Already joined or waitlisted");
         }
         boolean isExternalCaller = communityId == null || !communityId.equals(session.getCommunityId());
         List<OpenPlayParticipant> waitlisted =
-                participantRepo.findBySessionIdAndStatusOrderByWaitlistPositionAsc(sessionId, "WAITLISTED");
+                participantRepo.findBySessionIdAndStatusOrderByWaitlistPositionAsc(sessionId, STATUS_WAITLISTED);
         int nextPos = waitlisted.stream()
                 .map(OpenPlayParticipant::getWaitlistPosition)
                 .filter(Objects::nonNull)
@@ -116,9 +130,11 @@ public class OpenPlayService {
         OpenPlayParticipant p = existingOpt.orElseGet(OpenPlayParticipant::new);
         p.setSessionId(sessionId);
         p.setUserId(userId);
-        p.setStatus("WAITLISTED");
+        p.setStatus(STATUS_WAITLISTED);
         p.setIsExternal(isExternalCaller);
         p.setWaitlistPosition(nextPos);
+        p.setHoldExpiresAt(null);
+        p.setPaymentOrderId(null);
         p.setGatePassCode(null);
         p.setGatePassExpiresAt(null);
         return participantRepo.save(p);
@@ -135,38 +151,139 @@ public class OpenPlayService {
             .orElseThrow(() -> new IllegalArgumentException("Session not found"));
         OpenPlayParticipant target = participantRepo.findBySessionIdAndUserId(sessionId, userId)
             .orElseThrow(() -> new IllegalArgumentException("Participant not found in session"));
-        boolean wasJoined = "JOINED".equalsIgnoreCase(target.getStatus());
-        target.setStatus("CANCELLED");
+        boolean heldSeat = STATUS_JOINED.equalsIgnoreCase(target.getStatus())
+                || STATUS_HOLD.equalsIgnoreCase(target.getStatus());
+        target.setStatus(STATUS_CANCELLED);
         target.setGatePassCode(null);
         target.setGatePassExpiresAt(null);
         target.setWaitlistPosition(null);
+        target.setHoldExpiresAt(null);
         participantRepo.save(target);
 
-        if (!wasJoined) {
+        if (!heldSeat) {
             return null;
         }
+        return promoteNextEligible(session);
+    }
+
+    /**
+     * Confirms payment for an active {@code HOLD_PENDING_PAYMENT} reservation,
+     * converting it to {@code JOINED} and issuing a time-limited gate pass for
+     * external players.
+     */
+    @Transactional
+    public OpenPlayParticipant confirmPayment(Long sessionId, Long userId, Long paymentOrderId) {
+        OpenPlaySession session = sessionRepo.findByIdForUpdate(sessionId)
+            .orElseThrow(() -> new IllegalArgumentException("Session not found"));
+        OpenPlayParticipant p = participantRepo.findBySessionIdAndUserId(sessionId, userId)
+            .orElseThrow(() -> new IllegalArgumentException("Reservation not found"));
+        if (STATUS_JOINED.equalsIgnoreCase(p.getStatus())
+                && paymentOrderId != null && paymentOrderId.equals(p.getPaymentOrderId())) {
+            return p;
+        }
+        if (!STATUS_HOLD.equalsIgnoreCase(p.getStatus())) {
+            throw new IllegalStateException("Participant does not have an active payment hold");
+        }
+        if (p.getHoldExpiresAt() != null && !p.getHoldExpiresAt().isAfter(java.time.Instant.now())) {
+            p.setStatus(STATUS_EXPIRED);
+            p.setHoldExpiresAt(null);
+            participantRepo.save(p);
+            promoteNextEligible(session);
+            throw new IllegalStateException("Payment hold expired");
+        }
+        p.setStatus(STATUS_JOINED);
+        p.setConfirmed(true);
+        p.setPaymentOrderId(paymentOrderId);
+        p.setHoldExpiresAt(null);
+        if (Boolean.TRUE.equals(p.getIsExternal())) {
+            issueGatePass(p, session);
+        }
+        return participantRepo.save(p);
+    }
+
+    /**
+     * Expires all stale {@code HOLD_PENDING_PAYMENT} rows for a session and
+     * promotes the next eligible waitlisted player for each freed seat.
+     */
+    @Transactional
+    public int releaseExpiredHolds(Long sessionId) {
+        OpenPlaySession session = sessionRepo.findByIdForUpdate(sessionId)
+            .orElseThrow(() -> new IllegalArgumentException("Session not found"));
+        return expireStaleHoldsForSession(session);
+    }
+
+    private int expireStaleHoldsForSession(OpenPlaySession session) {
+        List<OpenPlayParticipant> holds = participantRepo.findBySessionIdAndStatus(session.getId(), STATUS_HOLD);
+        if (holds == null || holds.isEmpty()) {
+            return 0;
+        }
+        java.time.Instant now = java.time.Instant.now();
+        int expired = 0;
+        for (OpenPlayParticipant hold : holds) {
+            if (hold.getHoldExpiresAt() != null && !hold.getHoldExpiresAt().isAfter(now)) {
+                hold.setStatus(STATUS_EXPIRED);
+                hold.setHoldExpiresAt(null);
+                hold.setGatePassCode(null);
+                hold.setGatePassExpiresAt(null);
+                participantRepo.save(hold);
+                expired++;
+                promoteNextEligible(session);
+            }
+        }
+        return expired;
+    }
+
+    private OpenPlayParticipant promoteNextEligible(OpenPlaySession session) {
         long externalActive = countExternalActive(session);
         List<OpenPlayParticipant> waitlisted =
-                participantRepo.findBySessionIdAndStatusOrderByWaitlistPositionAsc(sessionId, "WAITLISTED");
+                participantRepo.findBySessionIdAndStatusOrderByWaitlistPositionAsc(session.getId(), STATUS_WAITLISTED);
         for (OpenPlayParticipant candidate : waitlisted) {
             boolean candExternal = Boolean.TRUE.equals(candidate.getIsExternal());
             if (candExternal && session.getMaxExternalPlayers() != null
                     && externalActive >= session.getMaxExternalPlayers()) {
                 continue;
             }
-            candidate.setStatus("JOINED");
             candidate.setWaitlistPosition(null);
-            if (candExternal) {
-                issueGatePass(candidate, session);
+            if (candExternal && isPaidSession(session)) {
+                placeOnPaymentHold(candidate);
+            } else {
+                candidate.setStatus(STATUS_JOINED);
+                candidate.setHoldExpiresAt(null);
+                if (candExternal) {
+                    issueGatePass(candidate, session);
+                }
             }
             return participantRepo.save(candidate);
         }
         return null;
     }
 
+    private int countActiveSeats(Long sessionId) {
+        return participantRepo.countBySessionIdAndStatus(sessionId, STATUS_JOINED)
+                + participantRepo.countBySessionIdAndStatus(sessionId, STATUS_HOLD);
+    }
+
+    private static boolean isPaidSession(OpenPlaySession session) {
+        return session.getEntryFeeInr() != null && session.getEntryFeeInr().signum() > 0;
+    }
+
+    private static boolean isInactiveStatus(String status) {
+        return STATUS_CANCELLED.equalsIgnoreCase(status) || STATUS_EXPIRED.equalsIgnoreCase(status);
+    }
+
+    private static void placeOnPaymentHold(OpenPlayParticipant p) {
+        p.setStatus(STATUS_HOLD);
+        p.setConfirmed(false);
+        p.setHoldExpiresAt(java.time.Instant.now().plus(HOLD_DURATION));
+        p.setGatePassCode(null);
+        p.setGatePassExpiresAt(null);
+    }
+
     private long countExternalActive(OpenPlaySession session) {
         List<OpenPlayParticipant> existing = participantRepo.findBySessionId(session.getId()).stream()
-                .filter(p -> p.getStatus() == null || "JOINED".equalsIgnoreCase(p.getStatus()))
+                .filter(p -> p.getStatus() == null
+                        || STATUS_JOINED.equalsIgnoreCase(p.getStatus())
+                        || STATUS_HOLD.equalsIgnoreCase(p.getStatus()))
                 .toList();
         if (userRepository == null) {
             return existing.stream().filter(p -> Boolean.TRUE.equals(p.getIsExternal())).count();

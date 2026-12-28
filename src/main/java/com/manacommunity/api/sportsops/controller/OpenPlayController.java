@@ -55,6 +55,22 @@ public class OpenPlayController {
         return service.joinWaitlist(principal.getCommunityId(), sessionId, principal.getUserId());
     }
 
+    public record ConfirmPaymentRequest(Long paymentOrderId) {}
+
+    @PostMapping("/{sessionId}/confirm-payment")
+    public OpenPlayParticipant confirmPayment(@AuthenticationPrincipal UserPrincipal principal,
+                                              @PathVariable Long sessionId,
+                                              @RequestBody ConfirmPaymentRequest body) {
+        return service.confirmPayment(sessionId, principal.getUserId(), body != null ? body.paymentOrderId() : null);
+    }
+
+    @PostMapping("/{sessionId}/release-expired-holds")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
+    public java.util.Map<String, Object> releaseExpiredHolds(@PathVariable Long sessionId) {
+        int released = service.releaseExpiredHolds(sessionId);
+        return java.util.Map.of("releasedHolds", released);
+    }
+
     @DeleteMapping("/{sessionId}/leave")
     public java.util.Map<String, Object> leave(@AuthenticationPrincipal UserPrincipal principal,
                                                @PathVariable Long sessionId) {

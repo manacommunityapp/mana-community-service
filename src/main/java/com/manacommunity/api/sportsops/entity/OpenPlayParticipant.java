@@ -19,4 +19,6 @@ public class OpenPlayParticipant {
     @Column(name = "waitlist_position") private Integer waitlistPosition;
     @Column(name = "gate_pass_code", length = 48) private String gatePassCode;
     @Column(name = "gate_pass_expires_at") private Instant gatePassExpiresAt;
+    @Column(name = "hold_expires_at") private Instant holdExpiresAt;
+    @Column(name = "payment_order_id") private Long paymentOrderId;
 }

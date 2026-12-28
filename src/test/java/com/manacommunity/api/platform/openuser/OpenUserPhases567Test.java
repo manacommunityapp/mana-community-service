@@ -126,6 +126,85 @@ class OpenUserPhases567Test {
     }
 
     @Test
+    @DisplayName("Phase 5: Paid external Open Play creates payment hold, issues gate pass on confirmation, and releases expired holds")
+    void openPlayPaymentHold_lifecycleAndExpiry() {
+        OpenPlaySessionRepository sessionRepo = mock(OpenPlaySessionRepository.class);
+        OpenPlayParticipantRepository participantRepo = mock(OpenPlayParticipantRepository.class);
+        OpenPlayService service = new OpenPlayService(sessionRepo, participantRepo);
+
+        OpenPlaySession paid = new OpenPlaySession();
+        paid.setId(5L);
+        paid.setCommunityId(10L);
+        paid.setSport("Badminton");
+        paid.setMaxPlayers(4);
+        paid.setAllowExternalPlayers(true);
+        paid.setEntryFeeInr(new java.math.BigDecimal("250.00"));
+        paid.setStatus("OPEN");
+
+        when(sessionRepo.findByIdForUpdate(5L)).thenReturn(java.util.Optional.of(paid));
+        when(participantRepo.findBySessionIdAndStatus(5L, OpenPlayService.STATUS_HOLD)).thenReturn(List.of());
+        when(participantRepo.countBySessionIdAndStatus(5L, OpenPlayService.STATUS_JOINED)).thenReturn(0);
+        when(participantRepo.countBySessionIdAndStatus(5L, OpenPlayService.STATUS_HOLD)).thenReturn(0);
+        when(participantRepo.findBySessionIdAndUserId(5L, 200L)).thenReturn(java.util.Optional.empty());
+        when(participantRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        // Paid external join enters HOLD_PENDING_PAYMENT with no gate pass yet
+        OpenPlayParticipant held = service.join(null, 5L, 200L);
+        assertEquals(OpenPlayService.STATUS_HOLD, held.getStatus());
+        assertFalse(Boolean.TRUE.equals(held.getConfirmed()));
+        assertNotNull(held.getHoldExpiresAt());
+        assertNull(held.getGatePassCode());
+
+        // Confirming payment within window converts to JOINED and issues gate pass
+        when(participantRepo.findBySessionIdAndUserId(5L, 200L)).thenReturn(java.util.Optional.of(held));
+        OpenPlayParticipant paidConfirmed = service.confirmPayment(5L, 200L, 9001L);
+        assertEquals(OpenPlayService.STATUS_JOINED, paidConfirmed.getStatus());
+        assertTrue(Boolean.TRUE.equals(paidConfirmed.getConfirmed()));
+        assertEquals(9001L, paidConfirmed.getPaymentOrderId());
+        assertNull(paidConfirmed.getHoldExpiresAt());
+        assertNotNull(paidConfirmed.getGatePassCode());
+        assertTrue(paidConfirmed.getGatePassCode().startsWith("OP-"));
+
+        // Releasing an expired hold marks it EXPIRED and places waitlisted external player onto a fresh hold
+        OpenPlayParticipant expiredHold = new OpenPlayParticipant();
+        expiredHold.setSessionId(5L);
+        expiredHold.setUserId(201L);
+        expiredHold.setStatus(OpenPlayService.STATUS_HOLD);
+        expiredHold.setIsExternal(true);
+        expiredHold.setHoldExpiresAt(java.time.Instant.now().minusSeconds(60));
+
+        OpenPlayParticipant waitingExt = new OpenPlayParticipant();
+        waitingExt.setSessionId(5L);
+        waitingExt.setUserId(202L);
+        waitingExt.setStatus(OpenPlayService.STATUS_WAITLISTED);
+        waitingExt.setIsExternal(true);
+        waitingExt.setWaitlistPosition(1);
+
+        when(participantRepo.findBySessionIdAndStatus(5L, OpenPlayService.STATUS_HOLD)).thenReturn(List.of(expiredHold));
+        when(participantRepo.findBySessionIdAndStatusOrderByWaitlistPositionAsc(5L, OpenPlayService.STATUS_WAITLISTED))
+                .thenReturn(List.of(waitingExt));
+        when(participantRepo.findBySessionId(5L)).thenReturn(List.of());
+
+        int released = service.releaseExpiredHolds(5L);
+        assertEquals(1, released);
+        assertEquals(OpenPlayService.STATUS_EXPIRED, expiredHold.getStatus());
+        assertEquals(OpenPlayService.STATUS_HOLD, waitingExt.getStatus());
+        assertNull(waitingExt.getGatePassCode());
+        assertNotNull(waitingExt.getHoldExpiresAt());
+
+        // Attempting to confirm an already-expired hold throws and marks EXPIRED
+        OpenPlayParticipant lateHold = new OpenPlayParticipant();
+        lateHold.setSessionId(5L);
+        lateHold.setUserId(203L);
+        lateHold.setStatus(OpenPlayService.STATUS_HOLD);
+        lateHold.setIsExternal(true);
+        lateHold.setHoldExpiresAt(java.time.Instant.now().minusSeconds(5));
+        when(participantRepo.findBySessionIdAndUserId(5L, 203L)).thenReturn(java.util.Optional.of(lateHold));
+        assertThrows(IllegalStateException.class, () -> service.confirmPayment(5L, 203L, 9002L));
+        assertEquals(OpenPlayService.STATUS_EXPIRED, lateHold.getStatus());
+    }
+
+    @Test
     @DisplayName("Phase 6: EducationAdminService.listPublicInstitutions returns non-PII verified schools with links")
     void publicSchoolDirectory_filtersAndExcludesPii() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
