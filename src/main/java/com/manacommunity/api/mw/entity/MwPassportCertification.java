@@ -1,5 +1,6 @@
 package com.manacommunity.api.mw.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -21,6 +22,7 @@ public class MwPassportCertification {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "passport_id")
+    @JsonIgnore
     private MwSkillPassport passport;
 
     private String name;

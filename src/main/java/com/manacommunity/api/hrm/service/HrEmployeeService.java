@@ -294,6 +294,12 @@ public class HrEmployeeService {
         }
     }
 
+    @Transactional(readOnly = true)
+    public EmployeeResponse getMyProfile(Long orgId, Long manaUserId) {
+        return toResponse(findByOrgAndManaUser(orgId, manaUserId));
+    }
+
+    @Transactional(readOnly = true)
     public EmployeeResponse toEmployeeResponse(HrEmployee employee) {
         return toResponse(employee);
     }

@@ -35,8 +35,7 @@ public class HrEmployeeController {
             @PathVariable Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(employeeService.toEmployeeResponse(
-                employeeService.findByOrgAndManaUser(orgId, user.getId())));
+        return ResponseEntity.ok(employeeService.getMyProfile(orgId, user.getId()));
     }
 
     @PostMapping

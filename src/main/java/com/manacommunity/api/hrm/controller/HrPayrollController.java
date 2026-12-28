@@ -116,11 +116,17 @@ public class HrPayrollController {
     @GetMapping("/my-payslips")
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<List<HrPayslip>> getMyPayslips(
-            @RequestParam Long orgId,
+            @RequestParam(required = false) Long orgId,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
-        return ResponseEntity.ok(payrollService.getMyPayslips(emp.getId()));
+        if (orgId != null) {
+            HrEmployee emp = employeeService.findByOrgAndManaUser(orgId, user.getId());
+            return ResponseEntity.ok(payrollService.getMyPayslips(emp.getId()));
+        }
+        List<HrPayslip> all = employeeService.getEmployeesByManaUserId(user.getId()).stream()
+                .flatMap(emp -> payrollService.getMyPayslips(emp.getId()).stream())
+                .toList();
+        return ResponseEntity.ok(all);
     }
 
     @PostMapping("/organizations/{orgId}/employees/{employeeId}/salary-structure")

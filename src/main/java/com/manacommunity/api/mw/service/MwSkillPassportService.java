@@ -5,8 +5,10 @@ import com.manacommunity.api.mw.dto.*;
 import com.manacommunity.api.mw.entity.*;
 import com.manacommunity.api.mw.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.Hibernate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -20,17 +22,30 @@ public class MwSkillPassportService {
     private final MwPassportCertificationRepository certRepo;
     private final MwPassportWorkHistoryRepository workHistoryRepo;
 
+    private static MwSkillPassport initializeCollections(MwSkillPassport passport) {
+        if (passport != null) {
+            Hibernate.initialize(passport.getSkills());
+            Hibernate.initialize(passport.getCertifications());
+            Hibernate.initialize(passport.getWorkHistory());
+        }
+        return passport;
+    }
+
+    @Transactional
     public MwSkillPassport getOrCreatePassport(Long manaUserId) {
-        return passportRepo.findByManaUserId(manaUserId)
+        MwSkillPassport passport = passportRepo.findByManaUserId(manaUserId)
                 .orElseGet(() -> passportRepo.save(
                         MwSkillPassport.builder().manaUserId(manaUserId).build()
                 ));
+        return initializeCollections(passport);
     }
 
+    @Transactional
     public MwSkillPassport getMyPassport(Long manaUserId) {
         return getOrCreatePassport(manaUserId);
     }
 
+    @Transactional
     public MwSkillPassport updatePassport(Long manaUserId, PassportUpdateRequest req) {
         MwSkillPassport passport = getOrCreatePassport(manaUserId);
         if (req.getBio() != null) passport.setBio(req.getBio());
@@ -38,7 +53,7 @@ public class MwSkillPassportService {
         if (req.getPreferredRoles() != null) passport.setPreferredRoles(req.getPreferredRoles());
         if (req.getAvailability() != null) passport.setAvailability(req.getAvailability());
         if (req.getIsPublic() != null) passport.setIsPublic(req.getIsPublic());
-        return passportRepo.save(passport);
+        return initializeCollections(passportRepo.save(passport));
     }
 
     public MwPassportSkill addSkill(Long manaUserId, SkillRequest req) {
@@ -106,13 +121,14 @@ public class MwSkillPassportService {
         workHistoryRepo.delete(wh);
     }
 
+    @Transactional(readOnly = true)
     public MwSkillPassport getPublicPassport(Long manaUserId) {
         MwSkillPassport passport = passportRepo.findByManaUserId(manaUserId)
                 .orElseThrow(() -> new ResourceNotFoundException("Passport not found"));
         if (!Boolean.TRUE.equals(passport.getIsPublic())) {
             throw new AccessDeniedException("This passport is not public");
         }
-        return passport;
+        return initializeCollections(passport);
     }
 
     public List<MwPassportSkill> getUserSkills(Long manaUserId) {
