@@ -90,6 +90,16 @@ public class EducationStudentService {
         return jdbc.queryForList("SELECT * FROM manacommunity.education_parent_children_directory(?)", user(actor));
     }
 
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> childAttendance(UserPrincipal actor, long studentId) {
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_parent_child_attendance(?,?)", user(actor), studentId);
+    }
+
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> childAcademics(UserPrincipal actor, long studentId) {
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_parent_child_academics(?,?)", user(actor), studentId);
+    }
+
     @Transactional
     public Map<String,Object> issueIdCard(UserPrincipal actor,long institutionId,long studentId,Map<String,Object> body) {
         long cid=community(actor);requireAdmin(actor,institutionId);Map<String,Object>s=student(institutionId,studentId,cid);
@@ -304,7 +314,7 @@ public class EducationStudentService {
 
     @Transactional(readOnly=true)
     public List<Map<String,Object>> parentInbox(UserPrincipal actor) {
-        long cid=community(actor);return jdbc.queryForList("SELECT m.id,m.student_id,m.sender_user_id,m.subject,m.body,m.message_type,m.sent_at,m.read_at,s.given_name,s.family_name FROM manacommunity.education_parent_messages m JOIN manacommunity.education_student_guardians g ON g.student_id=m.student_id AND g.community_id=m.community_id AND g.guardian_user_id=m.recipient_user_id JOIN manacommunity.education_students s ON s.id=m.student_id AND s.community_id=m.community_id WHERE m.recipient_user_id=? AND m.community_id=? AND g.status='ACTIVE' AND g.portal_access=true ORDER BY m.sent_at DESC",user(actor),cid);
+        return jdbc.queryForList("SELECT * FROM manacommunity.education_parent_inbox(?)", user(actor));
     }
 
     @Transactional

@@ -30,6 +30,10 @@ public class EducationStudentController {
     public Map<String,Object> guardianConsent(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@PathVariable long guardianId,@RequestBody Map<String,Object> body){return service.guardianConsent(actor,institutionId,studentId,guardianId,body.getOrDefault("decision","").toString());}
     @GetMapping("/parents/me/children")
     public List<Map<String,Object>> children(@AuthenticationPrincipal UserPrincipal actor){return service.children(actor);}
+    @GetMapping("/parents/me/children/{studentId}/attendance")
+    public List<Map<String,Object>> childAttendance(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long studentId){return service.childAttendance(actor,studentId);}
+    @GetMapping("/parents/me/children/{studentId}/academics")
+    public List<Map<String,Object>> childAcademics(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long studentId){return service.childAcademics(actor,studentId);}
 
     @PostMapping("/institutions/{institutionId}/students/{studentId}/id-cards") @ResponseStatus(HttpStatus.CREATED)
     public Map<String,Object> issueIdCard(@AuthenticationPrincipal UserPrincipal actor,@PathVariable long institutionId,@PathVariable long studentId,@RequestBody Map<String,Object> body){return service.issueIdCard(actor,institutionId,studentId,body);}
