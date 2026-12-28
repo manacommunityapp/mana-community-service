@@ -102,6 +102,20 @@ public interface SocialCircleRepository extends JpaRepository<SocialCircle, Long
         JOIN SocialCircleMember m ON m.circleId = c.id
         WHERE m.user.id = :userId
           AND m.status = 'ACTIVE'
+          AND c.deletedAt IS NULL
+          AND c.status = 'ACTIVE'
+        ORDER BY c.createdAt DESC
+        """)
+    Page<SocialCircle> findMyAllCircles(
+            @Param("userId") Long userId,
+            Pageable pageable
+    );
+
+    @Query("""
+        SELECT c FROM SocialCircle c
+        JOIN SocialCircleMember m ON m.circleId = c.id
+        WHERE m.user.id = :userId
+          AND m.status = 'ACTIVE'
           AND c.community.id = :communityId
           AND c.deletedAt IS NULL
           AND c.status = 'ACTIVE'

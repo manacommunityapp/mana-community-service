@@ -56,13 +56,12 @@ public class SocialHubController {
     }
 
     @PostMapping("/circles")
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CircleResponse> createCircle(
             @Valid @RequestBody CreateCircleRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = currentUser(principal);
-        featureFlags.assertWriteAllowed(communityId(user));
+        featureFlags.assertWriteAllowed(optionalCommunityId(user));
         return ResponseEntity.status(HttpStatus.CREATED).body(circleService.createCircle(user, request));
     }
 
@@ -83,24 +82,22 @@ public class SocialHubController {
     }
 
     @GetMapping("/me/circles")
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Page<CircleResponse>> getMyCircles(
             @AuthenticationPrincipal UserPrincipal principal,
             @PageableDefault(size = 20) Pageable pageable
     ) {
         AppUser user = currentUser(principal);
-        featureFlags.assertReadAllowed(communityId(user));
+        featureFlags.assertReadAllowed(optionalCommunityId(user));
         return ResponseEntity.ok(circleService.getMyCircles(user, pageable));
     }
 
     @GetMapping("/circles/{circleId}")
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<CircleResponse> getCircle(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = currentUser(principal);
-        featureFlags.assertReadAllowed(communityId(user));
+        featureFlags.assertReadAllowed(optionalCommunityId(user));
         return ResponseEntity.ok(circleService.getCircleDetails(circleId, user));
     }
 
@@ -163,13 +160,12 @@ public class SocialHubController {
     }
 
     @GetMapping("/circles/{circleId}/members")
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<List<MemberResponse>> getMembers(
             @PathVariable Long circleId,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = currentUser(principal);
-        featureFlags.assertReadAllowed(communityId(user));
+        featureFlags.assertReadAllowed(optionalCommunityId(user));
         return ResponseEntity.ok(circleService.getMembers(circleId, user));
     }
 
@@ -272,16 +268,21 @@ public class SocialHubController {
     }
 
     @PostMapping("/circles/{circleId}/invitations")
-    @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<InvitationCreatedResponse> inviteMember(
             @PathVariable Long circleId,
             @Valid @RequestBody InvitationCreateRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         AppUser user = currentUser(principal);
-        featureFlags.assertWriteAllowed(communityId(user));
+        featureFlags.assertWriteAllowed(optionalCommunityId(user));
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(circleService.inviteMember(circleId, user, request));
+    }
+
+    private Long optionalCommunityId(AppUser user) {
+        return (user.getCommunity() != null && user.getCommunity().getId() != null)
+                ? user.getCommunity().getId()
+                : null;
     }
 
     @PostMapping("/invitations/accept")

@@ -21,7 +21,7 @@ public class SocialCircle {
     private Long id;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "community_id", nullable = false)
+    @JoinColumn(name = "community_id")
     private Community community;
 
     @Column(nullable = false, length = 150)

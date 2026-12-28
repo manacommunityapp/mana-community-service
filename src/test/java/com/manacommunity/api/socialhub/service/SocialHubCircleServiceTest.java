@@ -140,12 +140,24 @@ class SocialHubCircleServiceTest {
     }
 
     @Test
-    @DisplayName("Creating a circle requires a verified community context")
+    @DisplayName("Creating a circle without a community creates a standalone personal circle; null creator is denied")
     void createCircle_rejectsMissingCommunity() {
-        AppUser noCommunity = user(9L, "No Society", null);
-        CreateCircleRequest request = CreateCircleRequest.builder().name("Orphan Circle").build();
+        CreateCircleRequest request = CreateCircleRequest.builder().name("Personal Book Club").build();
+        assertThrows(SecurityException.class, () -> service.createCircle(null, request));
 
-        assertThrows(SecurityException.class, () -> service.createCircle(noCommunity, request));
+        AppUser noCommunity = user(9L, "No Society", null);
+        when(circleRepository.save(any(SocialCircle.class))).thenAnswer(inv -> {
+            SocialCircle saved = inv.getArgument(0);
+            saved.setId(999L);
+            return saved;
+        });
+        when(memberRepository.save(any(SocialCircleMember.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(capabilityRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        CircleResponse response = service.createCircle(noCommunity, request);
+        assertNull(response.getCommunityId());
+        assertTrue(Boolean.TRUE.equals(response.getAllowExternalMembers()));
+        assertEquals("OWNER", response.getCurrentUserRole());
     }
 
     @Test

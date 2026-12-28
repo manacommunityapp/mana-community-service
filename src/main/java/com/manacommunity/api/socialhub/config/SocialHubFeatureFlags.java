@@ -43,6 +43,7 @@ public class SocialHubFeatureFlags {
     private final boolean canonicalWriteEnabled;
     private final boolean compatReadEnabled;
     private final boolean dualRunEnabled;
+    private final boolean personalCirclesEnabled;
     private final Set<Long> allowedCommunities;
     private final Set<String> capabilityReadAllowed;
     private final Set<String> capabilityWriteAllowed;
@@ -99,6 +100,7 @@ public class SocialHubFeatureFlags {
         this.canonicalWriteEnabled = canonicalWriteEnabled;
         this.compatReadEnabled = compatReadEnabled;
         this.dualRunEnabled = dualRunEnabled;
+        this.personalCirclesEnabled = true;
         this.allowedCommunities = parseLongs(allowedCommunities);
         this.capabilityReadAllowed = parseCapabilities(capabilityReadAllowed);
         this.capabilityWriteAllowed = parseCapabilities(capabilityWriteAllowed);
@@ -117,7 +119,7 @@ public class SocialHubFeatureFlags {
 
     public boolean isCommunityEnabled(Long communityId) {
         if (communityId == null) {
-            return false;
+            return communityModuleService != null ? personalCirclesEnabled : enabled;
         }
         if (communityModuleService != null) {
             if (!isAdminHubModuleEnabled(communityId)) {

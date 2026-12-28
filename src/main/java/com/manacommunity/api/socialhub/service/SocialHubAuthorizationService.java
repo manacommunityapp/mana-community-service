@@ -53,16 +53,21 @@ public class SocialHubAuthorizationService {
         return user.getCommunity().getId();
     }
 
+    /** Returns the circle's owning community ID, or {@code null} for standalone personal circles. */
     public Long circleCommunityId(SocialCircle circle) {
-        if (circle.getCommunity() == null || circle.getCommunity().getId() == null) {
-            throw new IllegalStateException("Circle community is missing");
-        }
-        return circle.getCommunity().getId();
+        return circle.getCommunity() == null ? null : circle.getCommunity().getId();
     }
 
     public void assertSameCommunity(SocialCircle circle, AppUser user) {
+        Long circleCid = circleCommunityId(circle);
+        if (circleCid == null) {
+            if (user == null || user.getId() == null) {
+                throw new SecurityException("Authenticated user is required");
+            }
+            return;
+        }
         Long userCommunityId = requireCommunityId(user);
-        if (!Objects.equals(userCommunityId, circleCommunityId(circle))) {
+        if (!Objects.equals(userCommunityId, circleCid)) {
             throw new SecurityException("Circle belongs to another community");
         }
     }
@@ -120,12 +125,18 @@ public class SocialHubAuthorizationService {
      * COMMUNITY_PUBLIC circles in their own community.
      */
     public void assertCanViewCircle(SocialCircle circle, AppUser viewer) {
-        Long viewerCommunityId = requireCommunityId(viewer);
+        if (viewer == null || viewer.getId() == null) {
+            throw new SecurityException("Authenticated user is required");
+        }
         if (findActiveMember(circle.getId(), viewer.getId()).isPresent()) {
             return;
         }
-        if (!Objects.equals(viewerCommunityId, circleCommunityId(circle))) {
-            throw new SecurityException("Circle belongs to another community");
+        Long circleCid = circleCommunityId(circle);
+        if (circleCid != null) {
+            Long viewerCommunityId = requireCommunityId(viewer);
+            if (!Objects.equals(viewerCommunityId, circleCid)) {
+                throw new SecurityException("Circle belongs to another community");
+            }
         }
         if (!"COMMUNITY_PUBLIC".equalsIgnoreCase(circle.getPrivacyType())) {
             throw new SecurityException("User is not a member of this circle");

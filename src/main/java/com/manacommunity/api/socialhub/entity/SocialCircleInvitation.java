@@ -21,7 +21,7 @@ public class SocialCircleInvitation {
     @Column(name = "circle_id", nullable = false)
     private Long circleId;
 
-    @Column(name = "community_id", nullable = false)
+    @Column(name = "community_id")
     private Long communityId;
 
     @Column(name = "invited_user_id")

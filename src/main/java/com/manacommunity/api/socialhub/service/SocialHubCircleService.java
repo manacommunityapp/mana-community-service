@@ -80,10 +80,14 @@ public class SocialHubCircleService {
 
     @Transactional
     public CircleResponse createCircle(AppUser creator, CreateCircleRequest request) {
-        Long communityId = authorizationService.requireCommunityId(creator);
-        if (creator.getCommunity() == null) {
-            throw new SecurityException("Verified community context is required");
+        if (creator == null || creator.getId() == null) {
+            throw new SecurityException("Authenticated user is required");
         }
+        Long communityId = (creator.getCommunity() != null && creator.getCommunity().getId() != null)
+                ? creator.getCommunity().getId()
+                : null;
+        boolean personalCircle = communityId == null;
+        featureFlags.assertWriteAllowed(communityId);
         if (request == null || request.getName() == null || request.getName().isBlank()) {
             throw new IllegalArgumentException("Circle name is required");
         }
@@ -95,7 +99,7 @@ public class SocialHubCircleService {
         String category = normalizeCategory(request.getCategoryCode());
         String privacy = normalizePrivacy(request.getPrivacyType(), "PRIVATE");
         boolean approvalRequired = request.getApprovalRequired() == null || request.getApprovalRequired();
-        boolean allowExternal = Boolean.TRUE.equals(request.getAllowExternalMembers());
+        boolean allowExternal = personalCircle || Boolean.TRUE.equals(request.getAllowExternalMembers());
         int maxMembers = request.getMaxMembers() != null
                 ? request.getMaxMembers()
                 : (category.contains("KITTY") ? 20 : 50);
@@ -103,7 +107,7 @@ public class SocialHubCircleService {
 
         OffsetDateTime now = OffsetDateTime.now();
         SocialCircle circle = SocialCircle.builder()
-                .community(creator.getCommunity())
+                .community(personalCircle ? null : creator.getCommunity())
                 .name(name)
                 .description(trimToNull(request.getDescription()))
                 .categoryCode(category)
@@ -203,6 +207,17 @@ public class SocialHubCircleService {
 
     @Transactional(readOnly = true)
     public Page<CircleResponse> getMyCircles(AppUser viewer, Pageable pageable) {
+        if (viewer == null || viewer.getId() == null) {
+            throw new SecurityException("Authenticated user is required");
+        }
+        if (viewer.getCommunity() == null || viewer.getCommunity().getId() == null) {
+            Page<SocialCircle> mine = circleRepository.findMyAllCircles(viewer.getId(), pageable);
+            List<CircleResponse> allowed = mine.getContent().stream()
+                    .filter(c -> featureFlags.isReadEnabled(authorizationService.circleCommunityId(c)))
+                    .map(circle -> buildResponseForViewer(circle, viewer))
+                    .collect(Collectors.toList());
+            return new org.springframework.data.domain.PageImpl<>(allowed, pageable, allowed.size());
+        }
         Long communityId = authorizationService.requireCommunityId(viewer);
         return circleRepository.findMyCircles(viewer.getId(), communityId, pageable)
                 .map(circle -> buildResponseForViewer(circle, viewer));
@@ -666,8 +681,9 @@ public class SocialHubCircleService {
         AppUser applicant = userRepository.findById(request.getUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("User", request.getUserId()));
         Long circleCommunityId = authorizationService.circleCommunityId(circle);
-        boolean external = applicant.getCommunity() == null
-                || !Objects.equals(applicant.getCommunity().getId(), circleCommunityId);
+        boolean external = circleCommunityId != null
+                && (applicant.getCommunity() == null
+                    || !Objects.equals(applicant.getCommunity().getId(), circleCommunityId));
         if (external) {
             if (!Boolean.TRUE.equals(circle.getAllowExternalMembers())) {
                 throw new SecurityException("This circle does not allow external members");
@@ -747,9 +763,11 @@ public class SocialHubCircleService {
             invitedUser = userRepository.findByEmailIgnoreCase(email).orElse(null);
         }
 
-        boolean externalInvite = invitedUser != null
+        Long inviteCircleCommunityId = authorizationService.circleCommunityId(circle);
+        boolean externalInvite = inviteCircleCommunityId != null
+                && invitedUser != null
                 && invitedUser.getCommunity() != null
-                && !Objects.equals(invitedUser.getCommunity().getId(), authorizationService.circleCommunityId(circle));
+                && !Objects.equals(invitedUser.getCommunity().getId(), inviteCircleCommunityId);
         if (externalInvite) {
             if (!Boolean.TRUE.equals(circle.getAllowExternalMembers())) {
                 throw new IllegalStateException("This circle does not allow external members");
@@ -841,7 +859,8 @@ public class SocialHubCircleService {
         Long circleCommunityId = authorizationService.circleCommunityId(circle);
         featureFlags.assertWriteAllowed(circleCommunityId);
         Long actorCommunityId = actor.getCommunity() != null ? actor.getCommunity().getId() : null;
-        boolean external = actorCommunityId == null || !Objects.equals(actorCommunityId, circleCommunityId);
+        boolean external = circleCommunityId != null
+                && (actorCommunityId == null || !Objects.equals(actorCommunityId, circleCommunityId));
         if (external) {
             if (!Boolean.TRUE.equals(circle.getAllowExternalMembers())) {
                 throw new SecurityException("This circle does not allow external members");
