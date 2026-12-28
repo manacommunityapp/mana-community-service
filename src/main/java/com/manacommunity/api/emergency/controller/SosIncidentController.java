@@ -34,7 +34,7 @@ public class SosIncidentController {
     private final com.manacommunity.api.emergency.service.SosCaseworkService casework;
 
     @PostMapping("/broadcast")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<?> broadcast(
             @RequestBody java.util.Map<String, Object> req,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -65,7 +65,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/acknowledge")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<SosIncidentResponse> acknowledgeSos(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id
@@ -75,7 +75,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/dispatch")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<SosIncidentResponse> dispatchGuard(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -86,7 +86,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/arrived")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<SosIncidentResponse> recordArrival(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -109,7 +109,7 @@ public class SosIncidentController {
     }
 
     @GetMapping({"/sos/active", "/active"})
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<List<SosIncidentResponse>> getActiveIncidents(
             @AuthenticationPrincipal UserPrincipal principal
     ) {
@@ -126,7 +126,7 @@ public class SosIncidentController {
     }
 
     @GetMapping("/sos/history")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<Page<SosIncidentResponse>> getIncidentHistory(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(defaultValue = "0") int page,
@@ -158,7 +158,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/escalate")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<Map<String, Object>> escalateSos(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -171,7 +171,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/eta")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<SosIncidentResponse> updateEta(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -186,7 +186,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/sos/{id}/on-scene")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<SosIncidentResponse> recordOnScene(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -223,7 +223,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/evacuation/broadcast")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<com.manacommunity.api.emergency.service.CompactSosAndEvacuationService.EvacuationDispatchResult> triggerTowerEvacuation(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody Map<String, Object> body
@@ -241,7 +241,7 @@ public class SosIncidentController {
     }
 
     @GetMapping("/evacuation/{broadcastId}/muster")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<Map<String, Object>> getEvacuationMuster(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long broadcastId) {
@@ -251,7 +251,7 @@ public class SosIncidentController {
     }
 
     @PostMapping("/evacuation/muster/{entryId}/safe")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<com.manacommunity.api.emergency.entity.EvacuationMusterRoster> markSafe(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long entryId

@@ -68,7 +68,7 @@ public class VendorProductionController {
     }
 
     @GetMapping("/production-capacity")
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('VENDOR', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<List<VendorCapacityDto>> getCapacity(
             @RequestParam(required = false) String vendorId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
@@ -91,7 +91,7 @@ public class VendorProductionController {
     }
 
     @RequestMapping(value = "/production-capacity", method = {RequestMethod.POST, RequestMethod.PUT})
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('VENDOR', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<VendorCapacityDto> setCapacity(
             @Valid @RequestBody VendorCapacityDto request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -106,7 +106,7 @@ public class VendorProductionController {
     }
 
     @GetMapping("/production-manifest")
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('VENDOR', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<VendorDailyManifestDto> getManifest(
             @RequestParam(required = false) String vendorId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
@@ -118,7 +118,7 @@ public class VendorProductionController {
     }
 
     @GetMapping(value = "/production-manifest/export", produces = "text/csv")
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('VENDOR', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<String> exportManifestCsv(
             @RequestParam(required = false) String vendorId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
@@ -135,7 +135,7 @@ public class VendorProductionController {
     }
 
     @GetMapping("/batches")
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('VENDOR', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<List<ProductionBatchDto>> getBatches(
             @RequestParam(required = false) String vendorId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
@@ -158,7 +158,7 @@ public class VendorProductionController {
     }
 
     @PostMapping("/batches")
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('VENDOR', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<ProductionBatchDto> createBatch(
             @Valid @RequestBody ProductionBatchDto request,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -173,7 +173,7 @@ public class VendorProductionController {
     }
 
     @PostMapping("/batches/{batchNumber}/release")
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('VENDOR', 'VENDOR_ADMIN', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<ProductionBatchDto> releaseBatch(
             @PathVariable String batchNumber,
             @Valid @RequestBody BatchReleaseRequest request,

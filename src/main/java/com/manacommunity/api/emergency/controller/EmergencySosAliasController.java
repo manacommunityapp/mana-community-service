@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.*;
 public class EmergencySosAliasController {
 
     private static final String RESPONDERS = "hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN',"
-            + "'ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')";
+            + "'ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')";
 
     private final SosIncidentService sosService;
     private final LoggedInUserService loggedInUserService;

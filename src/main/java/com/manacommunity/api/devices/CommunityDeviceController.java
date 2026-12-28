@@ -34,7 +34,7 @@ public class CommunityDeviceController {
     /** Who may set up a counter: anyone who runs the clubhouse desk, guards included. */
     static final Set<String> COUNTER_ROLES = Set.of("SUPER_ADMIN", "ADMIN", "COMMUNITY_ADMIN", "ESTATE_MANAGER",
             "SECRETARY", "PRESIDENT", "FACILITY_MANAGER", "FACILITY_ADMIN", "BOOKINGS_ADMIN", "MANAGER", "STAFF",
-            "GUARD", "SECURITY");
+            "GUARD", "SECURITY", "SECURITY_GUARD", "SECURITY_STAFF");
     /** Who may set up a lobby display: the society's management only. */
     static final Set<String> DISPLAY_ROLES = Set.of("SUPER_ADMIN", "ADMIN", "COMMUNITY_ADMIN", "ESTATE_MANAGER",
             "SECRETARY", "PRESIDENT", "FACILITY_MANAGER", "FACILITY_ADMIN", "MANAGER");

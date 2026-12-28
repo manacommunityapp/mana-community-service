@@ -69,19 +69,19 @@ public class ChildSecurityController {
     }
 
     @GetMapping("/exit/dashboard")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SECURITY','GUARD','SECURITY_GUARD','SECURITY_STAFF','SUPER_ADMIN')")
     public ResponseEntity<?> getExitDashboard(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(escalationService.getDashboard(callerCommunity(principal)));
     }
 
     @GetMapping("/bus/dashboard")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SECURITY','GUARD','SECURITY_GUARD','SECURITY_STAFF','SUPER_ADMIN')")
     public ResponseEntity<?> getBusDashboard(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(busService.getDashboard(callerCommunity(principal)));
     }
 
     @PostMapping("/exit/request")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SECURITY','GUARD','SECURITY_GUARD','SECURITY_STAFF','SUPER_ADMIN')")
     public ResponseEntity<?> initiateExit(@RequestParam Long childId, @RequestParam String guard,
                                             @RequestParam String gate, @RequestParam String exitType,
                                             @RequestParam(required = false) String companionName,
@@ -118,14 +118,14 @@ public class ChildSecurityController {
     }
 
     @PostMapping("/exit/{requestId}/timeout")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SECURITY','GUARD','SECURITY_GUARD','SECURITY_STAFF','SUPER_ADMIN')")
     public ResponseEntity<?> processTimeout(@PathVariable Long requestId,
                                               @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(escalationService.processTimeout(callerCommunity(principal), requestId));
     }
 
     @PostMapping("/bus/rfid-scan")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SECURITY','GUARD','SECURITY_GUARD','SECURITY_STAFF','SUPER_ADMIN')")
     public ResponseEntity<?> rfidScan(@RequestParam String rfidTagId, @RequestParam String gateId,
                                         @RequestParam String guard,
                                         @AuthenticationPrincipal UserPrincipal principal) {
@@ -134,14 +134,14 @@ public class ChildSecurityController {
     }
 
     @PostMapping("/bus/boarding/{boardingId}/confirm")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SECURITY','GUARD','SECURITY_GUARD','SECURITY_STAFF','SUPER_ADMIN')")
     public ResponseEntity<?> confirmDropoff(@PathVariable Long boardingId, @RequestParam String confirmedBy,
                                               @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(busService.confirmDropoff(callerCommunity(principal), boardingId, confirmedBy));
     }
 
     @GetMapping("/children")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','SECURITY','GUARD','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','COMMUNITY_ADMIN','SECURITY','GUARD','SECURITY_GUARD','SECURITY_STAFF','SUPER_ADMIN')")
     public ResponseEntity<?> getAllChildren(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(childRepo.findByCommunityId(callerCommunity(principal)));
     }
