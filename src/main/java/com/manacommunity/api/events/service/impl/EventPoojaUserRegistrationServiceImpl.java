@@ -23,6 +23,7 @@ import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.user.model.AppUser;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -399,7 +400,19 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
     @Transactional(readOnly = true)
     public List<EventPoojaUserRegistration> getMyRegistrations(AppUser user, Long communityId) {
         if (user == null) return List.of();
-        return repository.findByUserIdOrderByCreatedAtDesc(user.getId());
+        return repository.findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
+                .map(EventPoojaUserRegistrationServiceImpl::withoutLinkedRecords)
+                .toList();
+    }
+
+    /**
+     * A copy of the booking's own details. The linked user, community and participants are loaded
+     * lazily, so writing them to JSON after the transaction has ended fails the whole request.
+     */
+    private static EventPoojaUserRegistration withoutLinkedRecords(EventPoojaUserRegistration registration) {
+        EventPoojaUserRegistration copy = new EventPoojaUserRegistration();
+        BeanUtils.copyProperties(registration, copy, "user", "community", "participants");
+        return copy;
     }
 
     @Override
