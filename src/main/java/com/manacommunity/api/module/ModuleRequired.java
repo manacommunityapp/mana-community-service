@@ -20,4 +20,10 @@ import java.lang.annotation.Target;
 @Retention(RetentionPolicy.RUNTIME)
 public @interface ModuleRequired {
     String value();
+    /**
+     * When true, standalone open users without a residential community
+     * ({@code communityId == null}) may invoke this consumer marketplace endpoint
+     * while residents of communities with the module disabled remain blocked.
+     */
+    boolean allowOpenUsers() default false;
 }

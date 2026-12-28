@@ -18,7 +18,9 @@ import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -50,6 +52,9 @@ public class MyManaPersonalController {
     private final UserAddressRepository userAddressRepository;
     private final EventActivityRegistrationRepository eventActivityRegistrationRepository;
     private final ResourceBookingRepository resourceBookingRepository;
+
+    @Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
 
     @GetMapping("/profile")
     @PreAuthorize("isAuthenticated()")
@@ -163,6 +168,18 @@ public class MyManaPersonalController {
             facilityBookings.add(row);
         }
 
+        List<Map<String, Object>> schoolEnquiries = List.of();
+        if (jdbcTemplate != null && ((user.getEmail() != null && !user.getEmail().isBlank())
+                || (user.getPhone() != null && !user.getPhone().isBlank()))) {
+            try {
+                schoolEnquiries = jdbcTemplate.queryForList(
+                        "SELECT * FROM manacommunity.education_applicant_enquiries(?,?)",
+                        user.getEmail(), user.getPhone());
+            } catch (Exception ignored) {
+                schoolEnquiries = List.of();
+            }
+        }
+
         Map<String, Object> counts = new LinkedHashMap<>();
         counts.put("pendingInvitations", pendingInvitations.size());
         counts.put("activeCircles", activeCircles.size());
@@ -170,6 +187,7 @@ public class MyManaPersonalController {
         counts.put("openPlaySessions", openPlaySessions.size());
         counts.put("eventRegistrations", eventRegistrations.size());
         counts.put("facilityBookings", facilityBookings.size());
+        counts.put("schoolEnquiries", schoolEnquiries.size());
         counts.put("savedAddresses", savedAddressCount);
 
         Map<String, Object> response = new LinkedHashMap<>();
@@ -179,6 +197,7 @@ public class MyManaPersonalController {
         response.put("openPlaySessions", openPlaySessions);
         response.put("eventRegistrations", eventRegistrations);
         response.put("facilityBookings", facilityBookings);
+        response.put("schoolEnquiries", schoolEnquiries);
         response.put("generatedAt", Instant.now().toString());
         return ResponseEntity.ok(response);
     }

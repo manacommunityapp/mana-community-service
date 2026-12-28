@@ -61,6 +61,13 @@ public class ResourceAccessPolicy {
     @Column(name = "allowed_pincodes", columnDefinition = "TEXT")
     private String allowedPincodes;
 
+    @Column(name = "is_promoted", nullable = false)
+    @Builder.Default
+    private Boolean isPromoted = false;
+
+    @Column(name = "promotion_tier", length = 24)
+    private String promotionTier;
+
     @Column(name = "updated_at", nullable = false)
     @Builder.Default
     private Instant updatedAt = Instant.now();

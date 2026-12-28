@@ -23,7 +23,7 @@ public class TripSearchAdapter implements SearchIndexAdapter {
     public List<SearchableItem> fetchAll(Long communityId) {
         return tripRepository.findAllByOrderByCreatedAtDesc()
                 .stream()
-                .filter(t -> communityId.equals(t.getCommunityId()))
+                .filter(t -> communityId == null ? t.getCommunityId() == null : communityId.equals(t.getCommunityId()))
                 .map(t -> new SearchableItem(
                         communityId,
                         SearchModule.TRIP,

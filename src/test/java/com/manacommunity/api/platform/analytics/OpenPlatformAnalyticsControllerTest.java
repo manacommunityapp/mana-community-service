@@ -25,7 +25,8 @@ class OpenPlatformAnalyticsControllerTest {
         when(jdbc.queryForObject(contains("is_external = TRUE AND status = 'JOINED'"), eq(Long.class))).thenReturn(22L);
         when(jdbc.queryForObject(contains("HOLD_PENDING_PAYMENT"), eq(Long.class))).thenReturn(3L);
         when(jdbc.queryForObject(contains("social_circle_member"), eq(Long.class))).thenReturn(18L);
-        when(jdbc.queryForObject(contains("resource_access_policy"), eq(Long.class))).thenReturn(9L);
+        when(jdbc.queryForObject(contains("visibility_tier = 'PUBLIC'"), eq(Long.class))).thenReturn(9L);
+        when(jdbc.queryForObject(contains("is_promoted = TRUE"), eq(Long.class))).thenReturn(4L);
 
         OpenPlatformAnalyticsController controller = new OpenPlatformAnalyticsController(jdbc);
         Map<String, Object> body = controller.getFunnelSummary().getBody();
@@ -39,6 +40,7 @@ class OpenPlatformAnalyticsControllerTest {
         Map<?, ?> discovery = (Map<?, ?>) body.get("discovery");
         assertEquals(310L, discovery.get("publicSearchListings"));
         assertEquals(9L, discovery.get("publicResourcePolicies"));
+        assertEquals(4L, discovery.get("promotedResourcePolicies"));
 
         Map<?, ?> engagement = (Map<?, ?>) body.get("engagement");
         assertEquals(0L, engagement.get("savedPersonalAddresses"));

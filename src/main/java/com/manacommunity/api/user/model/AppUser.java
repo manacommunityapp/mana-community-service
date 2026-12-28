@@ -66,10 +66,10 @@ public class AppUser {
     @Column(name = "password_hash", nullable = false, length = 255)
     private String passwordHash;
 
-    @Column(name = "date_of_birth", nullable = false)
+    @Column(name = "date_of_birth")
     private LocalDate dateOfBirth;
 
-    @Column(nullable = false, length = 10)
+    @Column(length = 10)
     private String gender; // MALE, FEMALE, OTHER
 
     // TEXT (not varchar(255)): the admin create-user form can upload a photo as

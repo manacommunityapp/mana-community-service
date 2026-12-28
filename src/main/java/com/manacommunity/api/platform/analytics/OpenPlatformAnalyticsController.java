@@ -39,6 +39,7 @@ public class OpenPlatformAnalyticsController {
         long openPlayActiveHolds = safeCount("SELECT COUNT(*) FROM manacommunity.open_play_participant WHERE status = 'HOLD_PENDING_PAYMENT'");
         long externalCircles = safeCount("SELECT COUNT(*) FROM manacommunity.social_circle_member WHERE is_external = TRUE AND status = 'ACTIVE'");
         long publicPolicies = safeCount("SELECT COUNT(*) FROM manacommunity.resource_access_policy WHERE visibility_tier = 'PUBLIC'");
+        long promotedPolicies = safeCount("SELECT COUNT(*) FROM manacommunity.resource_access_policy WHERE is_promoted = TRUE");
 
         Map<String, Object> users = new LinkedHashMap<>();
         users.put("total", totalUsers);
@@ -48,6 +49,7 @@ public class OpenPlatformAnalyticsController {
         Map<String, Object> discovery = new LinkedHashMap<>();
         discovery.put("publicSearchListings", publicListings);
         discovery.put("publicResourcePolicies", publicPolicies);
+        discovery.put("promotedResourcePolicies", promotedPolicies);
 
         Map<String, Object> engagement = new LinkedHashMap<>();
         engagement.put("savedPersonalAddresses", savedAddresses);

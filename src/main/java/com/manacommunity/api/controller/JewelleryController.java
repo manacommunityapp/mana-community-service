@@ -37,7 +37,7 @@ public class JewelleryController {
     // ── Vendors ───────────────────────────────────────────────────
 
     @GetMapping("/vendors/nearby")
-    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    @ModuleRequired(value = ModuleConstants.MODULE_JEWELLERY, allowOpenUsers = true)
     public ResponseEntity<List<JewelleryDto.VendorResponse>> getNearbyVendors(
             @RequestParam(required = false) String area) {
         return ResponseEntity.ok(jewelleryService.getNearbyVendors(area));
@@ -74,7 +74,7 @@ public class JewelleryController {
 
     /** Public storefront — used by the buyer vendor/[vendorId] screen. */
     @GetMapping("/vendors/{id}")
-    @ModuleRequired(ModuleConstants.MODULE_JEWELLERY)
+    @ModuleRequired(value = ModuleConstants.MODULE_JEWELLERY, allowOpenUsers = true)
     public ResponseEntity<JewelleryDto.VendorResponse> getVendorById(
             @PathVariable Long id) {
         return ResponseEntity.ok(jewelleryService.getVendorById(id));

@@ -46,6 +46,10 @@ public class ModuleRequiredAspect {
             return;
         }
         Long communityId = principal.getCommunityId();
+        if (communityId == null && moduleRequired.allowOpenUsers()) {
+            log.debug("Module guard: allowing standalone open user on '{}' (allowOpenUsers=true)", moduleKey);
+            return;
+        }
 
         log.debug("Module guard: checking '{}' for community {}", moduleKey, communityId);
         moduleService.assertEnabled(communityId, moduleKey);
