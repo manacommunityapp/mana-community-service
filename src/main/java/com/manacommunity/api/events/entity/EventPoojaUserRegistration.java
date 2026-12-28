@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.entity;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.manacommunity.api.events.enums.RegistrationSource;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.user.model.AppUser;
@@ -34,12 +35,16 @@ public class EventPoojaUserRegistration {
     @Column(name = "event_id")
     private Long eventId;
 
+    // The three linked records are left out of replies: they are not loaded, and reading them while
+    // the reply is written fails the whole request.
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id")
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private AppUser user;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id")
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private Community community;
 
     @Column(name = "participant_name", nullable = false, length = 255)
@@ -166,6 +171,7 @@ public class EventPoojaUserRegistration {
     /** Individual devotees for this booking — authoritative replacement for the attendingDevotees JSON blob. */
     @OneToMany(mappedBy = "registration", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     @Builder.Default
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private java.util.List<EventPoojaBookingParticipant> participants = new java.util.ArrayList<>();
 
     @Column(name = "created_at", updatable = false)
