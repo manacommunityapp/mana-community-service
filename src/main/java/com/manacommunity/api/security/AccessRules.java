@@ -147,11 +147,20 @@ public final class AccessRules {
         if (caller == null || isPlatformAdmin(caller) || (ownerId != null && ownerId.equals(caller.getId()))) {
             return;
         }
-        boolean staff = caller.getAuthorities().stream().anyMatch(a -> OFFICE_AUTHORITIES.contains(a.getAuthority())
-                || EVENT_STAFF_AUTHORITIES.contains(a.getAuthority()));
-        if (!staff || !isCallersSociety(communityId)) {
+        if (!isEventStaffOf(communityId)) {
             throw new ResourceNotFoundException(record + " not found");
         }
+    }
+
+    /** Whether the caller runs events, checks people in at them, or works in the office of this society. */
+    public static boolean isEventStaffOf(Long communityId) {
+        UserPrincipal caller = signedIn();
+        if (caller == null || isPlatformAdmin(caller)) {
+            return true;
+        }
+        return isCallersSociety(communityId) && caller.getAuthorities().stream()
+                .anyMatch(a -> OFFICE_AUTHORITIES.contains(a.getAuthority())
+                        || EVENT_STAFF_AUTHORITIES.contains(a.getAuthority()));
     }
 
     /** Whether the caller may change, or look into, another person's account. */

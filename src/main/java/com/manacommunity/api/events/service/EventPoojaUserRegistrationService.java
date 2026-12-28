@@ -19,7 +19,8 @@ public interface EventPoojaUserRegistrationService {
 
     List<EventPoojaUserRegistration> getRegistrationsByCommunity(Long communityId, Long poojaSevaId);
 
-    List<com.manacommunity.api.events.dto.PoojaRegistrationSummaryResponse> getRegistrationSummariesByCommunity(Long communityId, Long poojaSevaId);
+    /** The whole society's bookings for its event staff and office; for anyone else, only their own. */
+    List<com.manacommunity.api.events.dto.PoojaRegistrationSummaryResponse> getRegistrationSummaries(AppUser user, Long communityId, Long poojaSevaId);
 
     List<com.manacommunity.api.events.entity.EventPoojaBookingParticipant> getParticipantsByRegistrationId(Long registrationId, AppUser user);
 
