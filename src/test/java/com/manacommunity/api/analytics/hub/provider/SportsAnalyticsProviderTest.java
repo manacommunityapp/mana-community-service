@@ -145,9 +145,9 @@ class SportsAnalyticsProviderTest extends AnalyticsProviderTestBase {
     private long openPlaySession(long communityId, String sport, String status) {
         long id = nextId++;
         jdbc.update("INSERT INTO manacommunity.open_play_session (id, community_id, sport, court_id, session_date,"
-                        + " start_time, end_time, max_players, organizer_id, status, created_at)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                id, communityId, sport, 1L, TODAY.plusDays(1), "18:00:00", "19:00:00", 8, USER, status, Instant.now());
+                        + " start_time, end_time, max_players, allow_external_players, organizer_id, status, created_at)"
+                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                id, communityId, sport, 1L, TODAY.plusDays(1), "18:00:00", "19:00:00", 8, false, USER, status, Instant.now());
         return id;
     }
 
