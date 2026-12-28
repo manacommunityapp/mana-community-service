@@ -118,6 +118,9 @@ public class UserController {
             response.setEnabledModules(getEnabledModules(user, principal.getCommunityId()));
             response.setMenuPermissions(getMenuPermissions(user, principal.getCommunityId()));
         }
+        if (communityMembershipService != null) {
+            response.setCommunityName(communityMembershipService.communityName(response.getCommunityId()));
+        }
         return ResponseEntity.ok(response);
     }
 

@@ -1,6 +1,10 @@
 package com.manacommunity.api.dto;
 
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 import java.math.BigDecimal;
@@ -111,4 +115,19 @@ public class WaterDtos {
         private Long runningPumpsCount;
         private Boolean lowStorageAlert;
     }
+
+    public record CreateTankRequest(
+            @NotBlank @Size(max = 120) String name,
+            @NotBlank @Size(max = 50) String tankType,
+            @Size(max = 150) String location,
+            @NotNull @Positive BigDecimal capacityLiters,
+            @PositiveOrZero BigDecimal currentLevelLiters,
+            @PositiveOrZero BigDecimal lowLevelThresholdLiters) {}
+
+    public record CreatePumpRequest(
+            @NotBlank @Size(max = 120) String name,
+            @NotBlank @Size(max = 50) String pumpType,
+            @Size(max = 150) String location,
+            @NotNull @Positive BigDecimal ratedKw,
+            @PositiveOrZero BigDecimal totalRunHours) {}
 }

@@ -8,6 +8,7 @@ import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -27,6 +28,15 @@ public class GeneratorMaintenanceController {
     public ResponseEntity<List<GeneratorAsset>> getGenerators(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         return ResponseEntity.ok(generatorMaintenanceService.getGenerators(user.getCommunity().getId()));
+    }
+
+    @PostMapping("/generators")
+    @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<GeneratorAsset> createGenerator(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @Valid @RequestBody CreateGeneratorRequest request) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.status(HttpStatus.CREATED).body(generatorMaintenanceService.createGenerator(user.getCommunity().getId(), request));
     }
 
     @GetMapping("/generators/{id}")

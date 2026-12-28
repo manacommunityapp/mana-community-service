@@ -127,4 +127,18 @@ class UserControllerTest extends BaseWebMvcTest {
                     .andExpect(status().isBadRequest());
         }
     }
+
+    @Test
+    @DisplayName("GET /api/users/me names the community the person is signed in to")
+    void me_includesCommunityName() throws Exception {
+        AppUser user = AppUser.builder().id(4L).email("a@b.test").role("USER")
+                .community(Community.builder().id(2L).name("Green Meadows").build()).build();
+        when(loggedInUserService.resolve(any())).thenReturn(user);
+        when(communityMembershipService.communityName(2L)).thenReturn("Green Meadows");
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/users/me"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.communityId").value(2))
+                .andExpect(jsonPath("$.communityName").value("Green Meadows"));
+    }
 }

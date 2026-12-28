@@ -28,13 +28,39 @@ public class GeneratorMaintenanceService {
     private final GeneratorFuelRefillRepository generatorFuelRefillRepository;
     private final GeneratorAmcContractRepository generatorAmcContractRepository;
 
-    @Transactional
+    /** The community's registered generators. Empty until someone registers one; reading never creates any. */
+    @Transactional(readOnly = true)
     public List<GeneratorAsset> getGenerators(Long communityId) {
-        List<GeneratorAsset> list = generatorAssetRepository.findByCommunityIdOrderByNameAsc(communityId);
-        if (list.isEmpty()) {
-            list = seedInitialCommunityGenerators(communityId);
+        return generatorAssetRepository.findByCommunityIdOrderByNameAsc(communityId);
+    }
+
+    /** Registers a generator. Engine readings stay blank until someone records them. */
+    @Transactional
+    public GeneratorAsset createGenerator(Long communityId, CreateGeneratorRequest req) {
+        String serial = req.serialNumber().trim();
+        if (generatorAssetRepository.findByCommunityIdAndSerialNumber(communityId, serial).isPresent()) {
+            throw new IllegalArgumentException("A generator with serial number " + serial + " is already registered.");
         }
-        return list;
+        BigDecimal fuel = req.currentFuelLiters() == null ? BigDecimal.ZERO : req.currentFuelLiters();
+        if (fuel.compareTo(req.fuelTankCapacityLiters()) > 0) {
+            throw new IllegalArgumentException("The fuel level cannot be more than the tank holds.");
+        }
+        BigDecimal runHours = req.totalRunHours() == null ? BigDecimal.ZERO : req.totalRunHours();
+        return generatorAssetRepository.save(GeneratorAsset.builder()
+                .communityId(communityId)
+                .name(req.name().trim())
+                .makeModel(req.makeModel().trim())
+                .serialNumber(serial)
+                .capacityKva(req.capacityKva())
+                .location(req.location())
+                .fuelTankCapacityLiters(req.fuelTankCapacityLiters())
+                .currentFuelLiters(fuel)
+                .totalRunHours(runHours)
+                .lastServiceHours(runHours)
+                .batteryVoltage(null)
+                .coolantTempCelsius(null)
+                .oilPressureBar(null)
+                .build());
     }
 
     public GeneratorAsset getGenerator(Long communityId, Long id) {
@@ -326,84 +352,5 @@ public class GeneratorMaintenanceService {
                     .build());
         }
         return alerts;
-    }
-
-    private List<GeneratorAsset> seedInitialCommunityGenerators(Long communityId) {
-        log.info("Seeding standard default generators for communityId={}", communityId);
-        GeneratorAsset gen1 = GeneratorAsset.builder()
-                .communityId(communityId)
-                .name("Substation Main DG 1")
-                .makeModel("Cummins QSL9-G5 (380 kVA)")
-                .serialNumber("CUM-" + communityId + "-8841")
-                .capacityKva(380)
-                .location("Basement 2, Substation Room A")
-                .fuelTankCapacityLiters(BigDecimal.valueOf(800))
-                .currentFuelLiters(BigDecimal.valueOf(640))
-                .totalRunHours(BigDecimal.valueOf(1248.5))
-                .lastServiceHours(BigDecimal.valueOf(1020.0))
-                .serviceIntervalHours(250)
-                .batteryVoltage(BigDecimal.valueOf(12.8))
-                .coolantTempCelsius(65)
-                .oilPressureBar(BigDecimal.valueOf(4.2))
-                .status("STANDBY")
-                .amcVendor("Cummins India Authorized - Powertech Services")
-                .amcExpiryDate(LocalDate.now().plusMonths(10))
-                .meterSerialNumber("DG-BACKUP-01")
-                .build();
-
-        GeneratorAsset gen2 = GeneratorAsset.builder()
-                .communityId(communityId)
-                .name("Clubhouse & Lift DG 2")
-                .makeModel("Kirloskar Green KG125WS (160 kVA)")
-                .serialNumber("KIR-" + communityId + "-1192")
-                .capacityKva(160)
-                .location("Clubhouse Rear Utility Yard")
-                .fuelTankCapacityLiters(BigDecimal.valueOf(350))
-                .currentFuelLiters(BigDecimal.valueOf(290))
-                .totalRunHours(BigDecimal.valueOf(642.0))
-                .lastServiceHours(BigDecimal.valueOf(385.0))
-                .serviceIntervalHours(250)
-                .batteryVoltage(BigDecimal.valueOf(12.4))
-                .coolantTempCelsius(70)
-                .oilPressureBar(BigDecimal.valueOf(3.8))
-                .status("STANDBY")
-                .amcVendor("Kirloskar Care South Services")
-                .amcExpiryDate(LocalDate.now().plusMonths(6))
-                .meterSerialNumber("DG-CLUB-02")
-                .build();
-
-        gen1 = generatorAssetRepository.save(gen1);
-        gen2 = generatorAssetRepository.save(gen2);
-
-        // Seed initial AMC contracts
-        generatorAmcContractRepository.save(GeneratorAmcContract.builder()
-                .generator(gen1)
-                .vendorName("Cummins India Authorized - Powertech Services")
-                .contractNumber("CUM-AMC-" + communityId + "-778")
-                .startDate(LocalDate.now().minusMonths(2))
-                .endDate(LocalDate.now().plusMonths(10))
-                .annualCost(BigDecimal.valueOf(95000))
-                .visitsIncluded(4)
-                .visitsCompleted(2)
-                .emergencyHelpline("+91 80 4123 9900 / 1800-210-2525")
-                .slaHours(2)
-                .status("ACTIVE")
-                .build());
-
-        generatorAmcContractRepository.save(GeneratorAmcContract.builder()
-                .generator(gen2)
-                .vendorName("Kirloskar Care South Services")
-                .contractNumber("KOEL-AMC-" + communityId + "-412")
-                .startDate(LocalDate.now().minusMonths(6))
-                .endDate(LocalDate.now().plusMonths(6))
-                .annualCost(BigDecimal.valueOf(52000))
-                .visitsIncluded(4)
-                .visitsCompleted(3)
-                .emergencyHelpline("+91 80 2839 4400 / 1800-233-3344")
-                .slaHours(4)
-                .status("ACTIVE")
-                .build());
-
-        return List.of(gen1, gen2);
     }
 }
