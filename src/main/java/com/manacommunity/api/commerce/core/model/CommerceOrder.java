@@ -48,7 +48,7 @@ public class CommerceOrder extends BaseAuditEntity {
     private String vendorName;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "community_id", nullable = false)
+    @JoinColumn(name = "community_id")
     private Community community;
 
     @Column(name = "channel_reference_id", length = 64)

@@ -199,22 +199,54 @@ public class FreshOrderRouterService {
     @Transactional
     public Map<String, Object> routeAndCheckout(AppUser buyer, Long communityId, List<RoutedCartItem> items,
                                                 String deliveryAddress, String deliverySlot, String paymentMethod) {
+        return routeAndCheckoutInternal(buyer, communityId, null, null, null, items, deliveryAddress, deliverySlot, paymentMethod);
+    }
+
+    /**
+     * Zone/PIN-based checkout for standalone non-resident buyers (independent houses,
+     * villas, offices, hostels, pickup points) without requiring a residential community.
+     */
+    @Transactional
+    public Map<String, Object> routeAndCheckoutByZone(AppUser buyer, String postalCode, Double lat, Double lng,
+                                                      List<RoutedCartItem> items, String deliveryAddress,
+                                                      String deliverySlot, String paymentMethod) {
+        if ((postalCode == null || postalCode.isBlank()) && (lat == null || lng == null)) {
+            throw new IllegalArgumentException("postalCode or coordinates are required for standalone checkout.");
+        }
+        return routeAndCheckoutInternal(buyer, null, postalCode, lat, lng, items, deliveryAddress, deliverySlot, paymentMethod);
+    }
+
+    private Map<String, Object> routeAndCheckoutInternal(AppUser buyer, Long communityId,
+                                                         String postalCode, Double lat, Double lng,
+                                                         List<RoutedCartItem> items,
+                                                         String deliveryAddress, String deliverySlot, String paymentMethod) {
         if (items == null || items.isEmpty()) {
             throw new IllegalArgumentException("Cart cannot be empty.");
         }
         if (deliveryAddress == null || deliveryAddress.isBlank()) {
             throw new IllegalArgumentException("Delivery address is required.");
         }
-        Community community = communityRepository.findById(communityId)
-                .orElseThrow(() -> new IllegalArgumentException("Community not found: " + communityId));
+        Community community = null;
+        ServiceabilityResolutionDto serviceability;
+        if (communityId != null) {
+            community = communityRepository.findById(communityId)
+                    .orElseThrow(() -> new IllegalArgumentException("Community not found: " + communityId));
+            serviceability = cityService != null
+                    ? cityService.resolveServiceability(null, communityId)
+                    : null;
+        } else {
+            if (cityService == null) {
+                throw new IllegalArgumentException("Serviceability lookup is unavailable for zone checkout.");
+            }
+            serviceability = cityService.resolveServiceability(postalCode, null, lat, lng);
+            if (serviceability == null || !serviceability.isServiceable()) {
+                throw new IllegalArgumentException("Delivery location is not currently serviceable by Mana Fresh.");
+            }
+        }
 
         String normalizedPaymentMethod = (paymentMethod != null && !paymentMethod.isBlank())
                 ? paymentMethod.trim().toUpperCase()
                 : "WALLET";
-
-        ServiceabilityResolutionDto serviceability = cityService != null
-                ? cityService.resolveServiceability(null, communityId)
-                : null;
         if (serviceability != null && serviceability.isServiceable()) {
             List<String> allowed = serviceability.getAllowedPaymentMethods();
             if (allowed != null && !allowed.isEmpty()) {

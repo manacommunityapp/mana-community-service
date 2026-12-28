@@ -139,4 +139,36 @@ class OpenUserPhases567Test {
         assertEquals("Fresh Tomatoes", catalog.get(0).get("name"));
         verify(router, never()).getUnifiedCatalog(anyLong(), any(), any());
     }
+
+    @Test
+    @DisplayName("Phase 7: FreshStorefrontController.checkout routes standalone buyer by postalCode and rejects empty location")
+    void freshCheckout_routesStandaloneByPostalCodeAndRejectsMissingLocation() {
+        FreshOrderRouterService router = mock(FreshOrderRouterService.class);
+        AppUserRepository userRepo = mock(AppUserRepository.class);
+        FreshStorefrontController controller = new FreshStorefrontController(router, userRepo);
+
+        AppUser standalone = new AppUser();
+        standalone.setId(99L);
+        standalone.setCommunity(null);
+        com.manacommunity.api.user.security.UserPrincipal principal =
+                new com.manacommunity.api.user.security.UserPrincipal(99L, "open@mana.test", "", List.of(), standalone);
+        when(userRepo.findById(99L)).thenReturn(java.util.Optional.of(standalone));
+
+        List<FreshOrderRouterService.RoutedCartItem> items = List.of(new FreshOrderRouterService.RoutedCartItem(101L, "SKU-1", 2));
+        when(router.routeAndCheckoutByZone(eq(standalone), eq("500049"), isNull(), isNull(),
+                eq(items), eq("Plot 42, Miyapur"), eq("MORNING"), eq("COD")))
+                .thenReturn(Map.of("orderNumber", "FRSH-OPEN-1", "status", "CONFIRMED"));
+
+        // Missing communityId AND missing postalCode/coords -> 400
+        var bad = controller.checkout(new FreshStorefrontController.CheckoutRequest(
+                null, items, "Plot 42, Miyapur", "MORNING", "COD", null, null, null), principal);
+        assertEquals(400, bad.getStatusCode().value());
+
+        // Standalone postalCode checkout succeeds without any communityId fallback
+        var ok = controller.checkout(new FreshStorefrontController.CheckoutRequest(
+                null, items, "Plot 42, Miyapur", "MORNING", "COD", "500049", null, null), principal);
+        assertEquals(200, ok.getStatusCode().value());
+        assertEquals("FRSH-OPEN-1", ok.getBody().get("orderNumber"));
+        verify(router, never()).routeAndCheckout(any(), anyLong(), any(), any(), any(), any());
+    }
 }

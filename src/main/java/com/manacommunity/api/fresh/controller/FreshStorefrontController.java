@@ -70,7 +70,13 @@ public class FreshStorefrontController {
     }
 
     public record CheckoutRequest(Long communityId, List<FreshOrderRouterService.RoutedCartItem> items,
-                                  String deliveryAddress, String deliverySlot, String paymentMethod) {}
+                                  String deliveryAddress, String deliverySlot, String paymentMethod,
+                                  String postalCode, Double lat, Double lng) {
+        public CheckoutRequest(Long communityId, List<FreshOrderRouterService.RoutedCartItem> items,
+                               String deliveryAddress, String deliverySlot, String paymentMethod) {
+            this(communityId, items, deliveryAddress, deliverySlot, paymentMethod, null, null, null);
+        }
+    }
 
     @PostMapping("/checkout")
     public ResponseEntity<Map<String, Object>> checkout(
@@ -80,14 +86,21 @@ public class FreshStorefrontController {
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         Long cid = req.communityId() != null ? req.communityId()
                 : (buyer.getCommunity() != null ? buyer.getCommunity().getId() : null);
-        if (cid == null) {
+        boolean hasZoneCoords = (req.postalCode() != null && !req.postalCode().isBlank())
+                || (req.lat() != null && req.lng() != null);
+        if (cid == null && !hasZoneCoords) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of(
-                    "message", "communityId or a serviceable delivery zone is required for checkout"
+                    "message", "communityId or a serviceable postalCode/location is required for checkout"
             ));
         }
         try {
-            return ResponseEntity.ok(orderRouterService.routeAndCheckout(
-                    buyer, cid, req.items(), req.deliveryAddress(), req.deliverySlot(), req.paymentMethod()));
+            Map<String, Object> result = cid != null
+                    ? orderRouterService.routeAndCheckout(
+                            buyer, cid, req.items(), req.deliveryAddress(), req.deliverySlot(), req.paymentMethod())
+                    : orderRouterService.routeAndCheckoutByZone(
+                            buyer, req.postalCode(), req.lat(), req.lng(),
+                            req.items(), req.deliveryAddress(), req.deliverySlot(), req.paymentMethod());
+            return ResponseEntity.ok(result);
         } catch (FreshOutOfStockException oos) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
                     "message", oos.getMessage(),
