@@ -101,6 +101,7 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
     @Override
     @Transactional
     public EventPoojaUserRegistration createRegistration(EventPoojaUserRegistration registration, AppUser user, Long communityId, boolean adminOverride) {
+        registration.setId(null);
         if (user != null) {
             registration.setUser(user);
         }

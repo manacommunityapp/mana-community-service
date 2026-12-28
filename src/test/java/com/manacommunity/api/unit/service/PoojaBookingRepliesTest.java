@@ -23,6 +23,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -34,6 +35,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -192,6 +194,21 @@ class PoojaBookingRepliesTest {
 
         assertThat(booking.get("regCode").asText()).isEqualTo("PJ-2026-0032");
         assertThat(booking.has("user")).isFalse();
+    }
+
+    @Test
+    @DisplayName("a new booking gets its own number, whatever the request says")
+    void newBookingGetsItsOwnNumber() {
+        EventPoojaUserRegistration request = new EventPoojaUserRegistration();
+        request.setId(31L);
+        request.setRegCode("PJ-2026-0033");
+        request.setParticipantName("Ravi");
+
+        service.createRegistration(request, AppUser.builder().id(15L).build(), SOCIETY, true);
+
+        ArgumentCaptor<EventPoojaUserRegistration> saved = ArgumentCaptor.forClass(EventPoojaUserRegistration.class);
+        verify(repository).save(saved.capture());
+        assertThat(saved.getValue().getId()).isNull();
     }
 
     @Test
