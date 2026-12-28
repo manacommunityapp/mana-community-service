@@ -3,6 +3,8 @@ package com.manacommunity.api.publicapi;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.repository.CommunityRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +29,9 @@ import java.util.Map;
 public class PublicExploreController {
 
     private final CommunityRepository communityRepository;
+
+    @Value("${explore.public.base-url:https://manacommunity.app}")
+    private String publicBaseUrl;
 
     @GetMapping
     @Transactional(readOnly = true)
@@ -74,6 +79,48 @@ public class PublicExploreController {
                 .filter(c -> !Boolean.FALSE.equals(c.getActive()))
                 .map(c -> ResponseEntity.ok(toListing(c, mapModule(c.getType()))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/categories")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Long>> categories() {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        for (Community c : communityRepository.findAll()) {
+            if (Boolean.FALSE.equals(c.getActive())) continue;
+            counts.merge(mapModule(c.getType()), 1L, Long::sum);
+        }
+        return ResponseEntity.ok(counts);
+    }
+
+    @GetMapping(value = "/sitemap.xml", produces = MediaType.APPLICATION_XML_VALUE)
+    @Transactional(readOnly = true)
+    public ResponseEntity<String> sitemap() {
+        String base = publicBaseUrl.endsWith("/")
+                ? publicBaseUrl.substring(0, publicBaseUrl.length() - 1)
+                : publicBaseUrl;
+        StringBuilder xml = new StringBuilder(1024);
+        xml.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        xml.append("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+        appendUrl(xml, base + "/explore");
+        appendUrl(xml, base + "/explore/hyderabad");
+        for (Community c : communityRepository.findAll()) {
+            if (Boolean.FALSE.equals(c.getActive()) || c.getId() == null) continue;
+            appendUrl(xml, base + "/explore/listing/" + c.getId());
+        }
+        xml.append("</urlset>\n");
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_XML).body(xml.toString());
+    }
+
+    private static void appendUrl(StringBuilder xml, String loc) {
+        xml.append("  <url><loc>").append(escapeXml(loc)).append("</loc></url>\n");
+    }
+
+    private static String escapeXml(String value) {
+        return value.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;")
+                .replace("'", "&apos;");
     }
 
     private static Map<String, Object> toListing(Community c, String module) {

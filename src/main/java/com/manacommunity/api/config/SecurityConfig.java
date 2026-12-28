@@ -308,7 +308,7 @@ public class SecurityConfig { // BUG FIX: was package-private
                 // Education campus RFID/biometric device event ingestion: authenticated via X-Education-Device and X-Education-Secret headers.
                 .requestMatchers(HttpMethod.POST, "/api/education/institutions/*/campus/device-events").permitAll()
                 // Education public admission enquiry & guest micro-site portal (verified institutions only).
-                .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/education/public/institutions", "/api/education/public/institutions/*").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/education/public/institutions/*/microsite").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/education/public/institutions/*/enquiries").permitAll()
                 // Public check that a generated education document is genuine: GET only, 48-hex unguessable token, minimal fields returned.
