@@ -129,7 +129,7 @@ public class AdminController {
      * Returns headline counters for the admin dashboard.
      */
     @GetMapping("/stats")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN', 'MODERATOR')")
     public ResponseEntity<AdminStatsResponse> getStats(
             @AuthenticationPrincipal UserPrincipal principal) {
 
@@ -143,7 +143,7 @@ public class AdminController {
      * GET /api/admin/members?status=PENDING|ACTIVE|SUSPENDED|ALL&search=&page=0&size=20
      */
     @GetMapping("/members")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN', 'MODERATOR')")
     public ResponseEntity<PagedAdminResponse<AdminMemberResponse>> getMembers(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(defaultValue = "ALL")  String status,
@@ -160,7 +160,7 @@ public class AdminController {
      * Sets kycStatus=VERIFIED, isActive=true.
      */
     @PutMapping("/members/{id}/approve")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Void> approveMember(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
@@ -175,7 +175,7 @@ public class AdminController {
      * Optional body: { "reason": "..." }
      */
     @PutMapping("/members/{id}/reject")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Void> rejectMember(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -192,7 +192,7 @@ public class AdminController {
      * Optional body: { "reason": "..." }
      */
     @PutMapping("/members/{id}/suspend")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Void> suspendMember(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -208,7 +208,7 @@ public class AdminController {
      * Sets isActive=true, kycStatus=VERIFIED.
      */
     @PutMapping("/members/{id}/activate")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Void> activateMember(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
@@ -240,7 +240,7 @@ public class AdminController {
      * GET /api/admin/reports?status=PENDING|RESOLVED|DISMISSED|ALL&page=0&size=20
      */
     @GetMapping("/reports")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN', 'MODERATOR')")
     public ResponseEntity<PagedAdminResponse<ReportResponse>> getReports(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(defaultValue = "PENDING") String status,
@@ -256,7 +256,7 @@ public class AdminController {
      * type: post | comment
      */
     @DeleteMapping("/content/{type}/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN', 'MODERATOR')")
     public ResponseEntity<Void> removeContent(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable String type,
@@ -270,7 +270,7 @@ public class AdminController {
      * PUT /api/admin/reports/{id}/resolve
      */
     @PutMapping("/reports/{id}/resolve")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN', 'MODERATOR')")
     public ResponseEntity<Void> resolveReport(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
@@ -283,7 +283,7 @@ public class AdminController {
      * PUT /api/admin/reports/{id}/dismiss
      */
     @PutMapping("/reports/{id}/dismiss")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN', 'MODERATOR')")
     public ResponseEntity<Void> dismissReport(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
@@ -298,7 +298,7 @@ public class AdminController {
      * GET /api/admin/announcements?page=0&size=20
      */
     @GetMapping("/announcements")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'MODERATOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN', 'MODERATOR')")
     public ResponseEntity<PagedAdminResponse<AnnouncementResponse>> getAnnouncements(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(defaultValue = "0")  int page,
@@ -313,7 +313,7 @@ public class AdminController {
      * Body: CreateAnnouncementRequest
      */
     @PostMapping("/announcements")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<AnnouncementResponse> createAnnouncement(
             @AuthenticationPrincipal UserPrincipal principal,
             @Valid @RequestBody CreateAnnouncementRequest request) {
@@ -328,7 +328,7 @@ public class AdminController {
      * Body: { "pinned": true | false }
      */
     @PutMapping("/announcements/{id}/pin")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<AnnouncementResponse> pinAnnouncement(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
@@ -343,7 +343,7 @@ public class AdminController {
      * DELETE /api/admin/announcements/{id}
      */
     @DeleteMapping("/announcements/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Void> deleteAnnouncement(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
@@ -358,7 +358,7 @@ public class AdminController {
      * GET /api/admin/community/settings
      */
     @GetMapping("/community/settings")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<CommunitySettingsResponse> getCommunitySettings(
             @AuthenticationPrincipal UserPrincipal principal) {
 
@@ -370,7 +370,7 @@ public class AdminController {
      * Partial update — only non-null fields are applied.
      */
     @PutMapping("/community/settings")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<CommunitySettingsResponse> updateCommunitySettings(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody UpdateCommunitySettingsRequest request) {
@@ -385,7 +385,7 @@ public class AdminController {
      * Returns: { "inviteCode": "NEWCODE" }
      */
     @PostMapping("/community/regenerate-invite")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<Map<String, String>> regenerateInviteCode(
             @AuthenticationPrincipal UserPrincipal principal) {
 

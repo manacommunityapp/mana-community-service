@@ -169,7 +169,7 @@ public class KycController {
     }
 
     @GetMapping("/pending")
-    @PreAuthorize("hasAnyRole('FACILITY_MANAGER','ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('FACILITY_MANAGER','COMMUNITY_ADMIN','ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<List<KycVerificationRequest>>> getPending(@AuthenticationPrincipal UserPrincipal principal
 ) {
         Long communityId = principal.getCommunityId();
@@ -177,7 +177,7 @@ public class KycController {
     }
 
     @RequestMapping(value = "/{id}/approve", method = {RequestMethod.PUT, RequestMethod.POST})
-    @PreAuthorize("hasAnyRole('FACILITY_MANAGER','ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('FACILITY_MANAGER','COMMUNITY_ADMIN','ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<KycVerificationRequest>> approve(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -187,7 +187,7 @@ public class KycController {
     }
 
     @RequestMapping(value = "/{id}/reject", method = {RequestMethod.PUT, RequestMethod.POST})
-    @PreAuthorize("hasAnyRole('FACILITY_MANAGER','ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('FACILITY_MANAGER','COMMUNITY_ADMIN','ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<KycVerificationRequest>> reject(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal,
