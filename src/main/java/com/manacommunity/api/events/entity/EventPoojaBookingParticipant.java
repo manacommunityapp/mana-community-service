@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -19,6 +20,7 @@ public class EventPoojaBookingParticipant {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "registration_id", nullable = false)
+    @JsonIgnore
     private EventPoojaUserRegistration registration;
 
     @Column(name = "name", nullable = false, length = 255)
