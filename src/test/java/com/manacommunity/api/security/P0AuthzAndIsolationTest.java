@@ -396,7 +396,7 @@ class P0AuthzAndIsolationTest {
         fullSession.setStatus("OPEN");
         fullSession.setMaxPlayers(4);
         when(openPlaySessionRepo.findByIdForUpdate(5L)).thenReturn(Optional.of(fullSession));
-        when(openPlayParticipantRepo.countBySessionId(5L)).thenReturn(4);
+        when(openPlayParticipantRepo.countBySessionIdAndStatus(5L, OpenPlayService.STATUS_JOINED)).thenReturn(4);
         assertThrows(IllegalStateException.class, () -> openPlay.join(1L, 5L, 77L));
 
         MerchandiseService merchService = new MerchandiseService(merchItemRepo, merchOrderRepo);

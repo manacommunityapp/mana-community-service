@@ -153,8 +153,8 @@ class SportsAnalyticsProviderTest extends AnalyticsProviderTestBase {
 
     private void openPlayParticipant(long sessionId, long userId) {
         long id = nextId++;
-        jdbc.update("INSERT INTO manacommunity.open_play_participant (id, session_id, user_id, joined_at, confirmed)"
-                        + " VALUES (?,?,?,?,?)",
-                id, sessionId, userId, Instant.now(), false);
+        jdbc.update("INSERT INTO manacommunity.open_play_participant (id, session_id, user_id, joined_at, confirmed, status, is_external)"
+                        + " VALUES (?,?,?,?,?,?,?)",
+                id, sessionId, userId, Instant.now(), false, "JOINED", false);
     }
 }
