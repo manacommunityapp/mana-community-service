@@ -40,6 +40,7 @@ jobs:
             deploy/backend-dev.service
             deploy/deploy-backend.sh
             deploy/ensure-nginx-capacity.sh
+            deploy/show-pauses.sh
           retention-days: 1
 
   deploy-dev:
@@ -73,7 +74,7 @@ jobs:
           host: ${{ secrets.DEV_LIGHTSAIL_HOST }}
           username: ${{ secrets.DEV_LIGHTSAIL_USER }}
           key: ${{ secrets.DEV_LIGHTSAIL_SSH_KEY }}
-          source: "deploy/backend-dev.service,deploy/deploy-backend.sh,deploy/ensure-nginx-capacity.sh"
+          source: "deploy/backend-dev.service,deploy/deploy-backend.sh,deploy/ensure-nginx-capacity.sh,deploy/show-pauses.sh"
           target: "/tmp/dev"
 
       - name: Deploy Dev Application with Auto-Rollback
@@ -133,6 +134,9 @@ jobs:
               echo "WARNING: /etc/mana-community/env not found!"
               echo "Create it with at minimum: JASYPT_ENCRYPTOR_PASSWORD=<your-master-key>"
             fi
+
+            # How the version that is about to be replaced behaved. Never stops the deploy.
+            sudo bash /tmp/dev/deploy/show-pauses.sh backend-dev /var/log/mana-community-dev || true
 
             # Make deploy script executable and execute safe deployment with auto-rollback
             sudo bash /tmp/dev/deploy/ensure-nginx-capacity.sh
