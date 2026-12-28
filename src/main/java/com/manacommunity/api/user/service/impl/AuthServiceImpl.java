@@ -273,14 +273,19 @@ public class AuthServiceImpl implements AuthService {
         user.setFlatNo(request.getFlatNo());
         user.setBlock(request.getBlock());
 
-        String rawOccupancy = request.getUserType() != null && !request.getUserType().isBlank()
-                ? request.getUserType().trim()
-                : (request.getOccupancyStatus() != null && !request.getOccupancyStatus().isBlank()
-                        ? request.getOccupancyStatus().trim() : "Owner");
-        String normalizedOccupancy = "Tenant".equalsIgnoreCase(rawOccupancy) ? "Tenant" : "Owner";
-        user.setOccupancyStatus(normalizedOccupancy);
-        user.setResidentType(request.getResidentType() != null && !request.getResidentType().isBlank()
-                ? request.getResidentType().trim() : "Resident");
+        if (community == null) {
+            user.setOccupancyStatus("Member");
+            user.setResidentType("Non-Resident");
+        } else {
+            String rawOccupancy = request.getUserType() != null && !request.getUserType().isBlank()
+                    ? request.getUserType().trim()
+                    : (request.getOccupancyStatus() != null && !request.getOccupancyStatus().isBlank()
+                            ? request.getOccupancyStatus().trim() : "Owner");
+            String normalizedOccupancy = "Tenant".equalsIgnoreCase(rawOccupancy) ? "Tenant" : "Owner";
+            user.setOccupancyStatus(normalizedOccupancy);
+            user.setResidentType(request.getResidentType() != null && !request.getResidentType().isBlank()
+                    ? request.getResidentType().trim() : "Resident");
+        }
 
         AppUser saved = userRepository.save(user);
 
