@@ -8,7 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -16,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class HealthAnalyticsProviderTest extends AnalyticsProviderTestBase {
 
-    private static final LocalDateTime NOW = LocalDateTime.now();
+    private static final LocalDateTime NOW = TODAY_NOON;
     private long nextId = 1;
 
     @Override
@@ -101,8 +100,8 @@ class HealthAnalyticsProviderTest extends AnalyticsProviderTestBase {
         jdbc.update("INSERT INTO manacommunity.diagnostics_sla (id, community_id, partner_id, partner_name,"
                         + " test_category, sla_hours, report_due_at, report_delivered_at, order_id, patient_user_id,"
                         + " breach, breach_notified, escalated, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                id, communityId, 1L, "Lab Co", "Blood Panel", 24, Instant.now().plusSeconds(3600),
-                deliveredOnTime ? Instant.now() : null, id, USER, breach, false, escalated, Instant.now());
+                id, communityId, 1L, "Lab Co", "Blood Panel", 24, TODAY_NOON_INSTANT.plusSeconds(3600),
+                deliveredOnTime ? TODAY_NOON_INSTANT : null, id, USER, breach, false, escalated, TODAY_NOON_INSTANT);
     }
 
     private void policy(long communityId, String category, String status, BigDecimal sumInsured) {

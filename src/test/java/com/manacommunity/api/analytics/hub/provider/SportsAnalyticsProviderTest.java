@@ -7,7 +7,6 @@ import com.manacommunity.api.analytics.hub.AnalyticsSql;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -15,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class SportsAnalyticsProviderTest extends AnalyticsProviderTestBase {
 
-    private static final LocalDateTime NOW = LocalDateTime.now();
+    private static final LocalDateTime NOW = TODAY_NOON;
     private long nextId = 1;
 
     @Override
@@ -147,7 +146,7 @@ class SportsAnalyticsProviderTest extends AnalyticsProviderTestBase {
         jdbc.update("INSERT INTO manacommunity.open_play_session (id, community_id, sport, court_id, session_date,"
                         + " start_time, end_time, max_players, allow_external_players, organizer_id, status, created_at)"
                         + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                id, communityId, sport, 1L, TODAY.plusDays(1), "18:00:00", "19:00:00", 8, false, USER, status, Instant.now());
+                id, communityId, sport, 1L, TODAY.plusDays(1), "18:00:00", "19:00:00", 8, false, USER, status, TODAY_NOON_INSTANT);
         return id;
     }
 
@@ -155,6 +154,6 @@ class SportsAnalyticsProviderTest extends AnalyticsProviderTestBase {
         long id = nextId++;
         jdbc.update("INSERT INTO manacommunity.open_play_participant (id, session_id, user_id, joined_at, confirmed, status, is_external)"
                         + " VALUES (?,?,?,?,?,?,?)",
-                id, sessionId, userId, Instant.now(), false, "JOINED", false);
+                id, sessionId, userId, TODAY_NOON_INSTANT, false, "JOINED", false);
     }
 }

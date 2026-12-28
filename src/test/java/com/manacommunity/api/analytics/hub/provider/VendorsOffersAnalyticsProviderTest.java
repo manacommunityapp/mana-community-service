@@ -8,7 +8,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -16,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class VendorsOffersAnalyticsProviderTest extends AnalyticsProviderTestBase {
 
-    private static final LocalDateTime NOW = LocalDateTime.now();
+    private static final LocalDateTime NOW = TODAY_NOON;
     private long nextId = 1;
 
     @Override
@@ -179,20 +178,20 @@ class VendorsOffersAnalyticsProviderTest extends AnalyticsProviderTestBase {
         long id = nextId++;
         jdbc.update("INSERT INTO adtech.ad_community_inventory (id, community_id, placement_id,"
                         + " participation_status, updated_at) VALUES (?,?,?,?,?)",
-                id, communityId, placementId, status, Instant.now());
+                id, communityId, placementId, status, TODAY_NOON_INSTANT);
     }
 
     private void impression(long communityId, String placementId, long costPaise, boolean viewable) {
         jdbc.update("INSERT INTO adtech.ad_impressions (impression_id, campaign_id, user_id, society_id,"
                         + " placement_id, cost_paise, fired_at, viewable, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                 UUID.randomUUID(), UUID.randomUUID(), String.valueOf(USER), String.valueOf(communityId),
-                placementId, costPaise, Instant.now().minusSeconds(3600), viewable, NOW.minusHours(1));
+                placementId, costPaise, TODAY_NOON_INSTANT.minusSeconds(3600), viewable, NOW.minusHours(1));
     }
 
     private void adLead(long communityId, boolean consent) {
         long id = nextId++;
         jdbc.update("INSERT INTO adtech.ad_campaign_leads (id, lead_id, campaign_id, resident_id, community_id,"
                         + " consent_to_contact, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                id, UUID.randomUUID(), UUID.randomUUID(), USER, communityId, consent, "NEW", Instant.now());
+                id, UUID.randomUUID(), UUID.randomUUID(), USER, communityId, consent, "NEW", TODAY_NOON_INSTANT);
     }
 }

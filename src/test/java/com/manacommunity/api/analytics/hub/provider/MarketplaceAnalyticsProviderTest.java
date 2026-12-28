@@ -8,14 +8,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.time.LocalDateTime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class MarketplaceAnalyticsProviderTest extends AnalyticsProviderTestBase {
 
-    private static final LocalDateTime NOW = LocalDateTime.now();
+    private static final LocalDateTime NOW = TODAY_NOON;
     private long nextId = 1;
 
     @Override
@@ -98,7 +97,7 @@ class MarketplaceAnalyticsProviderTest extends AnalyticsProviderTestBase {
         jdbc.update("INSERT INTO manacommunity.commerce_settlement (id, settlement_number, vendor_id, community_id,"
                         + " cycle_start_date, cycle_end_date, total_orders_count, gross_amount, platform_fee,"
                         + " deductions, net_payout, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                id, "CS-" + id, vendorId, communityId, Instant.now().minusSeconds(86400), Instant.now(),
+                id, "CS-" + id, vendorId, communityId, TODAY_NOON_INSTANT.minusSeconds(86400), TODAY_NOON_INSTANT,
                 count, gross, gross.subtract(net), BigDecimal.ZERO, net, status, NOW.minusHours(1), NOW.minusHours(1));
     }
 }

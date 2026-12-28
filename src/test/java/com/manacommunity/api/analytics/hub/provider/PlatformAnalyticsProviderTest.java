@@ -10,7 +10,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -18,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PlatformAnalyticsProviderTest extends AnalyticsProviderTestBase {
 
-    private static final LocalDateTime NOW = LocalDateTime.now();
+    private static final LocalDateTime NOW = TODAY_NOON;
     private long nextId = 1;
 
     @Override
@@ -154,20 +153,20 @@ class PlatformAnalyticsProviderTest extends AnalyticsProviderTestBase {
         long id = nextId++;
         jdbc.update("INSERT INTO manacommunity.platform_alerts (id, alert_type, severity, title, resolved_at, created_at)"
                         + " VALUES (?,?,?,?,?,?)",
-                id, type, severity, "Alert " + id, resolved ? Instant.now() : null, Instant.now());
+                id, type, severity, "Alert " + id, resolved ? TODAY_NOON_INSTANT : null, TODAY_NOON_INSTANT);
     }
 
     private void outboxEvent(String status) {
         jdbc.update("INSERT INTO manacommunity.outbox_event (id, aggregate_type, aggregate_id, event_type, payload,"
                         + " status, created_at, retry_count) VALUES (?,?,?,?,?,?,?,?)",
-                UUID.randomUUID(), "ORDER", String.valueOf(nextId++), "CREATED", "{}", status, Instant.now(), 1);
+                UUID.randomUUID(), "ORDER", String.valueOf(nextId++), "CREATED", "{}", status, TODAY_NOON_INSTANT, 1);
     }
 
     private void deployEvent(String service, String version, String status) {
         long id = nextId++;
         jdbc.update("INSERT INTO manacommunity.platform_deploy_events (id, service_name, version, environment,"
                         + " status, started_at) VALUES (?,?,?,?,?,?)",
-                id, service, version, "PRODUCTION", status, Instant.now());
+                id, service, version, "PRODUCTION", status, TODAY_NOON_INSTANT);
     }
 
     private void dataRightsRequest(long communityId, String rightType, String status) {

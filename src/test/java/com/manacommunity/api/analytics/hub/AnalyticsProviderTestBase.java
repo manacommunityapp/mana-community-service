@@ -7,7 +7,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import javax.sql.DataSource;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -24,6 +27,9 @@ public abstract class AnalyticsProviderTestBase extends BaseRepositoryTest {
     protected static final long OTHER_COMMUNITY = 9002L;
     protected static final long USER = 9101L;
     protected static final LocalDate TODAY = LocalDate.now();
+    // Anchored at TODAY noon so tests run across 00:00 IST never insert timestamps >= :to (TODAY + 1).
+    protected static final LocalDateTime TODAY_NOON = TODAY.atTime(12, 0);
+    protected static final Instant TODAY_NOON_INSTANT = TODAY_NOON.atZone(ZoneId.systemDefault()).toInstant();
 
     @Autowired
     protected JdbcTemplate jdbc;
