@@ -537,11 +537,19 @@ public class AuthServiceImpl implements AuthService {
         return buildAuthResponse(user, message, null);
     }
 
-    private AuthResponse buildAuthResponse(AppUser user, String message, String sessionId) {
-        java.util.List<String> permissions = (rolePermissionService != null)
-                ? rolePermissionService.getEffectivePermissionsForUser(user)
-                : java.util.Collections.emptyList();
+    /** Society-internal permissions withheld from unlinked standalone users (communityId == null). */
+    private static final java.util.Set<String> SOCIETY_ONLY_PERMISSIONS = java.util.Set.of(
+            "View Visitors",
+            "View Amenities",
+            "View Notices",
+            "View Tickets",
+            "View Polls",
+            "Vote Poll",
+            "View Feed",
+            "Comment on Post"
+    );
 
+    private AuthResponse buildAuthResponse(AppUser user, String message, String sessionId) {
         java.util.List<String> rolesList = (user.getRole() == null || user.getRole().isBlank())
                 ? java.util.Collections.emptyList()
                 : java.util.Arrays.stream(user.getRole().split(","))
@@ -553,6 +561,15 @@ public class AuthServiceImpl implements AuthService {
         Long defaultCommunityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
         if (defaultCommunityId == null && communityMembershipService != null) {
             defaultCommunityId = communityMembershipService.resolveDefaultCommunityId(user);
+        }
+
+        java.util.List<String> permissions = (rolePermissionService != null)
+                ? rolePermissionService.getEffectivePermissionsForUser(user)
+                : java.util.Collections.emptyList();
+        if (defaultCommunityId == null && !user.hasRole(ROLE_SUPER_ADMIN) && !permissions.isEmpty()) {
+            permissions = permissions.stream()
+                    .filter(p -> !SOCIETY_ONLY_PERMISSIONS.contains(p))
+                    .toList();
         }
         var unit = (communityMembershipService != null && defaultCommunityId != null)
                 ? communityMembershipService.resolveDefaultUnitContext(user, defaultCommunityId)
@@ -608,7 +625,9 @@ public class AuthServiceImpl implements AuthService {
         }
         response.setEnabledModules(enabledModules);
         response.setOccupancyStatus(user.getOccupancyStatus());
-        response.setUserType(user.getOccupancyStatus() != null ? user.getOccupancyStatus() : "Owner");
+        response.setUserType(user.getOccupancyStatus() != null
+                ? user.getOccupancyStatus()
+                : (defaultCommunityId == null ? "Member" : "Owner"));
         response.setResidentType(user.getResidentType());
         
         return response;

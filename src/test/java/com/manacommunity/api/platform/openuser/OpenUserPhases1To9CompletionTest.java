@@ -5,16 +5,21 @@ import com.manacommunity.api.module.ModuleRequired;
 import com.manacommunity.api.module.ModuleRequiredAspect;
 import com.manacommunity.api.search.adapter.TripSearchAdapter;
 import com.manacommunity.api.service.CommunityModuleService;
+import com.manacommunity.api.service.RolePermissionService;
 import com.manacommunity.api.trip.repository.TripRepository;
+import com.manacommunity.api.user.dto.AuthResponse;
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.security.JwtTokenProvider;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
+import com.manacommunity.api.user.service.impl.AuthServiceImpl;
 import org.aspectj.lang.JoinPoint;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.lang.annotation.Annotation;
 import java.util.List;
@@ -83,5 +88,39 @@ class OpenUserPhases1To9CompletionTest {
         when(repo.findAllByOrderByCreatedAtDesc()).thenReturn(List.of());
         TripSearchAdapter adapter = new TripSearchAdapter(repo);
         assertTrue(adapter.fetchAll(null).isEmpty());
+    }
+
+    @Test
+    @DisplayName("Phase 1: buildAuthResponse strips society-only permissions and defaults userType=Member for standalone users")
+    void authResponse_stripsSocietyPermissionsForStandaloneUser() {
+        AuthServiceImpl authService = mock(AuthServiceImpl.class, CALLS_REAL_METHODS);
+        RolePermissionService rolePermService = mock(RolePermissionService.class);
+        JwtTokenProvider jwtProvider = mock(JwtTokenProvider.class);
+        ReflectionTestUtils.setField(authService, "rolePermissionService", rolePermService);
+        ReflectionTestUtils.setField(authService, "jwtTokenProvider", jwtProvider);
+
+        AppUser standalone = new AppUser();
+        standalone.setId(245L);
+        standalone.setFullName("Standalone User");
+        standalone.setEmail("open@mana.test");
+        standalone.setRole("USER");
+        standalone.setCommunity(null);
+        standalone.setOccupancyStatus(null);
+        standalone.setResidentType("Non-Resident");
+
+        when(rolePermService.getEffectivePermissionsForUser(standalone)).thenReturn(List.of(
+                "View Visitors", "View Amenities", "View Notices", "View Tickets",
+                "View Polls", "Vote Poll", "View Feed", "Comment on Post",
+                "View Events", "Register Event", "View Marketplace"
+        ));
+        when(jwtProvider.generateTokenForContext(eq(standalone), isNull(), isNull(), isNull(), anyList(), anyList()))
+                .thenReturn("jwt-access");
+        when(jwtProvider.generateRefreshTokenForContext(eq(standalone), isNull(), isNull(), isNull(), anyList()))
+                .thenReturn("jwt-refresh");
+
+        AuthResponse resp = ReflectionTestUtils.invokeMethod(authService, "buildAuthResponse", standalone, "ok", null);
+        assertNotNull(resp);
+        assertEquals("Member", resp.getUserType());
+        assertEquals(List.of("View Events", "Register Event", "View Marketplace"), resp.getPermissions());
     }
 }

@@ -94,6 +94,10 @@ app:
       bypass-localhost: ${AUTH_RATE_LIMIT_BYPASS_LOCALHOST:false}
     mock-auth-enabled: false
     require-distributed-blacklist: true
+    registration:
+      otp:
+        # Fail closed in production unless explicitly overridden via env var.
+        enabled: ${REGISTRATION_OTP_ENABLED:true}
     require-https: ${APP_REQUIRE_HTTPS:true}      # TLS termination handled by Nginx; set true only if directly exposed
     cookie:
       secure: ${APP_COOKIE_SECURE:true}
