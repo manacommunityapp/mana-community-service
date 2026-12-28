@@ -14,4 +14,8 @@ public interface PatrolService {
     PatrolLogResponse scanCheckpoint(PatrolScanRequest request, AppUser guard);
 
     List<PatrolLogResponse> getPatrolLogs(Long shiftId);
+
+    default List<PatrolLogResponse> getCommunityPatrolLogs(Long communityId) {
+        return List.of();
+    }
 }

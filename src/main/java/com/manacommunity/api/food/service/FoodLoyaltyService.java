@@ -42,7 +42,7 @@ public class FoodLoyaltyService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list(Long communityId) {
         List<FoodLoyaltyProgram> programs = programRepo.findByCommunityIdAndStatus(communityId,
-                FoodLoyaltyProgram.ProgramStatus.ACTIVE.name());
+                FoodLoyaltyProgram.ProgramStatus.ACTIVE);
         return programs.stream().map(this::toResponse).collect(Collectors.toList());
     }
 

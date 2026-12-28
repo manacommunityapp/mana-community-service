@@ -71,6 +71,18 @@ public class PatrolServiceImpl implements PatrolService {
                 .toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<PatrolLogResponse> getCommunityPatrolLogs(Long communityId) {
+        if (communityId == null) {
+            return List.of();
+        }
+        return patrolLogRepository.findByCommunityIdOrderByScannedAtDesc(communityId)
+                .stream()
+                .map(this::toLogResponse)
+                .toList();
+    }
+
     /** A checkpoint is found by the code on its tag or by id, and only within the guard's own society. */
     private PatrolCheckpoint resolve(PatrolScanRequest request, AppUser guard) {
         Long communityId = guard.getCommunity() == null ? null : guard.getCommunity().getId();

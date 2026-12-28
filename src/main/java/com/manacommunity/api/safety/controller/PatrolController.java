@@ -43,9 +43,13 @@ public class PatrolController {
 
     @GetMapping("/logs")
     public ResponseEntity<List<PatrolLogResponse>> getPatrolLogs(
-            @RequestParam Long shiftId,
+            @RequestParam(required = false) Long shiftId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        loggedInUserService.resolve(principal);
-        return ResponseEntity.ok(patrolService.getPatrolLogs(shiftId));
+        AppUser user = loggedInUserService.resolve(principal);
+        if (shiftId != null) {
+            return ResponseEntity.ok(patrolService.getPatrolLogs(shiftId));
+        }
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
+        return ResponseEntity.ok(patrolService.getCommunityPatrolLogs(communityId));
     }
 }

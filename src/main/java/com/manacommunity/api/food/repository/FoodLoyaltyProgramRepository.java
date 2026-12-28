@@ -7,5 +7,5 @@ import java.util.List;
 
 public interface FoodLoyaltyProgramRepository extends JpaRepository<FoodLoyaltyProgram, Long> {
 
-    List<FoodLoyaltyProgram> findByCommunityIdAndStatus(Long communityId, String status);
+    List<FoodLoyaltyProgram> findByCommunityIdAndStatus(Long communityId, FoodLoyaltyProgram.ProgramStatus status);
 }
