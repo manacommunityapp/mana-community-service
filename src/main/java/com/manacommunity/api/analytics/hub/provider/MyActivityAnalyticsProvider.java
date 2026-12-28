@@ -31,10 +31,10 @@ public class MyActivityAnalyticsProvider implements AnalyticsProvider {
             List.of(
                     new Page("overview", "Overview", "Personal activity across bookings, events, orders and helpdesk")));
 
-    private static final String BOOKINGS = " FROM manacommunity.resource_booking b WHERE b.user_id = :userId AND b.created_at >= :from AND b.created_at < :to ";
+    private static final String BOOKINGS = " FROM manacommunity.resource_booking b WHERE b.booked_by = :userId AND b.created_at >= :from AND b.created_at < :to ";
     private static final String EVENTS = " FROM manacommunity.event_booking_registrations r WHERE r.user_id = :userId AND r.created_at >= :from AND r.created_at < :to ";
     private static final String ORDERS = " FROM manacommunity.marketplace_orders o WHERE o.buyer_id = :userId AND o.created_at >= :from AND o.created_at < :to ";
-    private static final String TICKETS = " FROM manacommunity.helpdesk_ticket t WHERE t.user_id = :userId AND t.created_at >= :from AND t.created_at < :to ";
+    private static final String TICKETS = " FROM manacommunity.helpdesk_ticket t WHERE t.raised_by = :userId AND t.created_at >= :from AND t.created_at < :to ";
 
     private final AnalyticsSql sql;
 
