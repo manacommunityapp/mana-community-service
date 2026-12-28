@@ -22,6 +22,7 @@ import com.manacommunity.api.exception.AlreadyRegisteredException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.repository.CommunityRepository;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -281,8 +282,7 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
     @Override
     @Transactional
     public EventPoojaUserRegistration updateRegistration(Long id, EventPoojaUserRegistration patch, AppUser user) {
-        EventPoojaUserRegistration existing = repository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("PoojaRegistration", id));
+        EventPoojaUserRegistration existing = getRegistrationById(id, user);
 
         boolean isAdmin = isUserAdmin(user);
         if (!isAdmin && user != null && existing.getUser() != null && !existing.getUser().getId().equals(user.getId())) {
@@ -436,9 +436,18 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
 
     @Override
     @Transactional(readOnly = true)
-    public List<PoojaRegistrationSummaryResponse> getRegistrationSummariesByCommunity(Long communityId, Long poojaSevaId) {
-        List<EventPoojaUserRegistration> list = getRegistrationsByCommunity(communityId, poojaSevaId);
+    public List<PoojaRegistrationSummaryResponse> getRegistrationSummaries(AppUser user, Long communityId, Long poojaSevaId) {
+        List<EventPoojaUserRegistration> list = AccessRules.isEventStaffOf(communityId)
+                ? getRegistrationsByCommunity(communityId, poojaSevaId)
+                : getOwnRegistrations(user, poojaSevaId);
         return list.stream().map(this::toSummaryResponse).toList();
+    }
+
+    private List<EventPoojaUserRegistration> getOwnRegistrations(AppUser user, Long poojaSevaId) {
+        if (user == null) return List.of();
+        return repository.findByUserIdOrderByCreatedAtDesc(user.getId()).stream()
+                .filter(registration -> poojaSevaId == null || poojaSevaId.equals(registration.getPoojaSevaId()))
+                .toList();
     }
 
     @Override
@@ -482,8 +491,17 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
     @Override
     @Transactional(readOnly = true)
     public EventPoojaUserRegistration getRegistrationById(Long id, AppUser user) {
-        return repository.findById(id)
+        EventPoojaUserRegistration registration = repository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("PoojaRegistration", id));
+        requireOwnerOrEventStaff(registration);
+        return registration;
+    }
+
+    private static void requireOwnerOrEventStaff(EventPoojaUserRegistration registration) {
+        AccessRules.requireOwnerOrEventStaff(
+                registration.getUser() != null ? registration.getUser().getId() : null,
+                registration.getCommunity() != null ? registration.getCommunity().getId() : null,
+                "PoojaRegistration");
     }
 
     @Override
@@ -515,8 +533,7 @@ public class EventPoojaUserRegistrationServiceImpl implements EventPoojaUserRegi
     @Override
     @Transactional
     public EventPoojaUserRegistration reschedule(Long registrationId, Long newScheduleId, String idempotencyKey, AppUser user) {
-        EventPoojaUserRegistration reg = repository.findById(registrationId)
-                .orElseThrow(() -> new ResourceNotFoundException("PoojaRegistration", registrationId));
+        EventPoojaUserRegistration reg = getRegistrationById(registrationId, user);
 
         PoojaRegistrationStatus current = PoojaRegistrationStatus.parse(reg.getStatus(), PoojaRegistrationStatus.CONFIRMED);
         if (!current.isReschedulable()) {

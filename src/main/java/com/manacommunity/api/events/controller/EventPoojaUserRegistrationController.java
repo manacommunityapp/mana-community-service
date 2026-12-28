@@ -8,6 +8,7 @@ import com.manacommunity.api.events.entity.EventPoojaUserRegistration;
 import com.manacommunity.api.events.service.EventPoojaUserRegistrationService;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import jakarta.validation.Valid;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -143,7 +144,8 @@ public class EventPoojaUserRegistrationController {
                 user.hasRole("COMMUNITY_ADMIN") || user.hasRole("EVENT_ADMIN") || user.hasRole("EVENTS_ADMIN") ||
                 user.hasRole("ROLE_ADMIN") || user.hasRole("ROLE_SUPER_ADMIN") ||
                 user.hasRole("ROLE_COMMUNITY_ADMIN") || user.hasRole("ROLE_EVENT_ADMIN") || user.hasRole("ROLE_EVENTS_ADMIN"));
-        if (!isAdmin && user != null) {
+        // An administrator sees every booking of their own society, not of whichever one the header names.
+        if (user != null && !(isAdmin && AccessRules.isEventStaffOf(communityId))) {
             return ResponseEntity.ok(service.getMyRegistrations(user, communityId));
         }
         return ResponseEntity.ok(service.getRegistrationsByCommunity(communityId, poojaSevaId));
@@ -168,7 +170,7 @@ public class EventPoojaUserRegistrationController {
         if (communityId == null && user != null && user.getCommunity() != null) {
             communityId = user.getCommunity().getId();
         }
-        return ResponseEntity.ok(service.getRegistrationSummariesByCommunity(communityId, poojaSevaId));
+        return ResponseEntity.ok(service.getRegistrationSummaries(user, communityId, poojaSevaId));
     }
 
     /**
