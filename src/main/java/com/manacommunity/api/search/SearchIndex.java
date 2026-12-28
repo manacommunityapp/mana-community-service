@@ -61,6 +61,18 @@ public class SearchIndex {
     // search_vector is TSVECTOR managed by DB trigger — NOT mapped as a JPA field
     // to avoid trigger re-firing on every save
 
+    @Column(length = 120)
+    private String city;
+
+    @Column(length = 160)
+    private String area;
+
+    @Column
+    private Double latitude;
+
+    @Column
+    private Double longitude;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private boolean active = true;

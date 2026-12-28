@@ -113,6 +113,16 @@ class OpenUserPhases567Test {
         assertEquals("JOINED", promoted.getStatus());
         assertNull(promoted.getWaitlistPosition());
         assertNotNull(promoted.getGatePassCode());
+
+        // Previously CANCELLED participant can rejoin cleanly without Duplicate / Already joined error
+        OpenPlayParticipant cancelled = new OpenPlayParticipant();
+        cancelled.setSessionId(1L);
+        cancelled.setUserId(130L);
+        cancelled.setStatus("CANCELLED");
+        when(participantRepo.findBySessionIdAndUserId(1L, 130L)).thenReturn(java.util.Optional.of(cancelled));
+        OpenPlayParticipant rejoined = service.join(10L, 1L, 130L);
+        assertEquals("JOINED", rejoined.getStatus());
+        assertNull(rejoined.getGatePassCode());
     }
 
     @Test

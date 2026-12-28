@@ -63,7 +63,8 @@ public class OpenPlayService {
         if (count >= session.getMaxPlayers()) {
             throw new IllegalStateException("Session is full");
         }
-        if (participantRepo.findBySessionIdAndUserId(sessionId, userId).isPresent()) {
+        var existingOpt = participantRepo.findBySessionIdAndUserId(sessionId, userId);
+        if (existingOpt.isPresent() && !"CANCELLED".equalsIgnoreCase(existingOpt.get().getStatus())) {
             throw new IllegalStateException("Already joined");
         }
         boolean isExternalCaller = communityId == null || !communityId.equals(session.getCommunityId());
@@ -75,13 +76,17 @@ public class OpenPlayService {
                 throw new IllegalStateException("External player slots are full");
             }
         }
-        OpenPlayParticipant p = new OpenPlayParticipant();
+        OpenPlayParticipant p = existingOpt.orElseGet(OpenPlayParticipant::new);
         p.setSessionId(sessionId);
         p.setUserId(userId);
         p.setStatus("JOINED");
+        p.setWaitlistPosition(null);
         p.setIsExternal(isExternalCaller);
         if (isExternalCaller) {
             issueGatePass(p, session);
+        } else {
+            p.setGatePassCode(null);
+            p.setGatePassExpiresAt(null);
         }
         return participantRepo.save(p);
     }
@@ -96,7 +101,8 @@ public class OpenPlayService {
             .filter(s -> (communityId != null && communityId.equals(s.getCommunityId()))
                     || Boolean.TRUE.equals(s.getAllowExternalPlayers()))
             .orElseThrow(() -> new IllegalArgumentException("Session not available"));
-        if (participantRepo.findBySessionIdAndUserId(sessionId, userId).isPresent()) {
+        var existingOpt = participantRepo.findBySessionIdAndUserId(sessionId, userId);
+        if (existingOpt.isPresent() && !"CANCELLED".equalsIgnoreCase(existingOpt.get().getStatus())) {
             throw new IllegalStateException("Already joined or waitlisted");
         }
         boolean isExternalCaller = communityId == null || !communityId.equals(session.getCommunityId());
@@ -107,12 +113,14 @@ public class OpenPlayService {
                 .filter(Objects::nonNull)
                 .max(Integer::compareTo)
                 .orElse(0) + 1;
-        OpenPlayParticipant p = new OpenPlayParticipant();
+        OpenPlayParticipant p = existingOpt.orElseGet(OpenPlayParticipant::new);
         p.setSessionId(sessionId);
         p.setUserId(userId);
         p.setStatus("WAITLISTED");
         p.setIsExternal(isExternalCaller);
         p.setWaitlistPosition(nextPos);
+        p.setGatePassCode(null);
+        p.setGatePassExpiresAt(null);
         return participantRepo.save(p);
     }
 
