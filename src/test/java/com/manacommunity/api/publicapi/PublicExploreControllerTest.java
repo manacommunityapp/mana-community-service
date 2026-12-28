@@ -1,5 +1,6 @@
 package com.manacommunity.api.publicapi;
 
+import com.manacommunity.api.geospatial.engine.GeodesicDistanceCalculator;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.repository.CommunityRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -33,7 +34,7 @@ class PublicExploreControllerTest {
 
         when(repo.findAll()).thenReturn(List.of(active, inactive));
 
-        PublicExploreController controller = new PublicExploreController(repo);
+        PublicExploreController controller = new PublicExploreController(repo, new GeodesicDistanceCalculator());
         ReflectionTestUtils.setField(controller, "publicBaseUrl", "https://manacommunity.app/");
 
         Map<String, Long> cats = controller.categories().getBody();

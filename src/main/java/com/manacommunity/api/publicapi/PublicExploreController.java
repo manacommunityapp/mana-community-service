@@ -1,9 +1,12 @@
 package com.manacommunity.api.publicapi;
 
+import com.manacommunity.api.exception.ManaCommunityException;
+import com.manacommunity.api.geospatial.engine.GeodesicDistanceCalculator;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.repository.CommunityRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,7 +32,10 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PublicExploreController {
 
+    private static final double MAX_RADIUS_KM = 100;
+
     private final CommunityRepository communityRepository;
+    private final GeodesicDistanceCalculator distanceCalculator;
 
     @Value("${explore.public.base-url:https://manacommunity.app}")
     private String publicBaseUrl;
@@ -46,7 +53,6 @@ public class PublicExploreController {
         String typeUpper = type == null ? "" : type.trim().toUpperCase(Locale.ROOT);
 
         List<Map<String, Object>> results = new ArrayList<>();
-        Map<String, Integer> byModule = new LinkedHashMap<>();
 
         for (Community c : communityRepository.findAll()) {
             if (Boolean.FALSE.equals(c.getActive())) continue;
@@ -62,14 +68,42 @@ public class PublicExploreController {
                 continue;
             }
             results.add(toListing(c, module));
-            byModule.merge(module, 1, Integer::sum);
         }
+        return ResponseEntity.ok(toBody(results));
+    }
 
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("results", results);
-        body.put("total", results.size());
-        body.put("facets", Map.of("byModule", byModule));
-        return ResponseEntity.ok(body);
+    /**
+     * Active communities within {@code radiusKm} of a point, nearest first. A community that has
+     * not set its position is left out, because its distance is unknown.
+     */
+    @GetMapping("/nearby")
+    @Transactional(readOnly = true)
+    public ResponseEntity<Map<String, Object>> nearby(
+            @RequestParam double lat,
+            @RequestParam double lng,
+            @RequestParam(defaultValue = "15") double radiusKm,
+            @RequestParam(required = false) String type) {
+        // Written so that NaN is refused too.
+        if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) {
+            throw new ManaCommunityException("The location is not valid.", HttpStatus.BAD_REQUEST, "INVALID_LOCATION");
+        }
+        if (!(radiusKm > 0 && radiusKm <= MAX_RADIUS_KM)) {
+            throw new ManaCommunityException("Choose a distance of up to 100 km.", HttpStatus.BAD_REQUEST, "INVALID_RADIUS");
+        }
+        String typeWanted = type == null ? "" : type.trim();
+
+        record Nearby(Community community, String module, double meters) {}
+        List<Map<String, Object>> results = communityRepository.findAll().stream()
+                .filter(c -> !Boolean.FALSE.equals(c.getActive()))
+                .filter(c -> c.getLatitude() != null && c.getLongitude() != null)
+                .map(c -> new Nearby(c, mapModule(c.getType()),
+                        distanceCalculator.calculateDistanceMeters(lat, lng, c.getLatitude(), c.getLongitude())))
+                .filter(n -> n.meters() <= radiusKm * 1000)
+                .filter(n -> typeWanted.isEmpty() || typeWanted.equalsIgnoreCase(n.module()))
+                .sorted(Comparator.comparingDouble(Nearby::meters))
+                .map(n -> toListing(n.community(), n.module()))
+                .toList();
+        return ResponseEntity.ok(toBody(results));
     }
 
     @GetMapping("/listings/{id}")
@@ -121,6 +155,18 @@ public class PublicExploreController {
                 .replace(">", "&gt;")
                 .replace("\"", "&quot;")
                 .replace("'", "&apos;");
+    }
+
+    private static Map<String, Object> toBody(List<Map<String, Object>> results) {
+        Map<String, Integer> byModule = new LinkedHashMap<>();
+        for (Map<String, Object> item : results) {
+            byModule.merge((String) item.get("module"), 1, Integer::sum);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("results", results);
+        body.put("total", results.size());
+        body.put("facets", Map.of("byModule", byModule));
+        return body;
     }
 
     private static Map<String, Object> toListing(Community c, String module) {
