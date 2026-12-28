@@ -1,5 +1,9 @@
 package com.manacommunity.api.platform.mymana;
 
+import com.manacommunity.api.booking.entity.ResourceBooking;
+import com.manacommunity.api.booking.repository.ResourceBookingRepository;
+import com.manacommunity.api.events.entity.EventActivityRegistration;
+import com.manacommunity.api.events.repository.EventActivityRegistrationRepository;
 import com.manacommunity.api.fresh.fulfilment.service.FreshOrderRouterService;
 import com.manacommunity.api.socialhub.dto.SocialHubDtos.InvitationResponse;
 import com.manacommunity.api.socialhub.entity.SocialCircle;
@@ -44,6 +48,8 @@ public class MyManaPersonalController {
     private final OpenPlayParticipantRepository openPlayParticipantRepository;
     private final OpenPlaySessionRepository openPlaySessionRepository;
     private final UserAddressRepository userAddressRepository;
+    private final EventActivityRegistrationRepository eventActivityRegistrationRepository;
+    private final ResourceBookingRepository resourceBookingRepository;
 
     @GetMapping("/profile")
     @PreAuthorize("isAuthenticated()")
@@ -129,11 +135,41 @@ public class MyManaPersonalController {
         }
         long savedAddressCount = userAddressRepository.countByUserId(user.getId());
 
+        List<EventActivityRegistration> eventRegs = eventActivityRegistrationRepository.findByUserIdOrderByRegisteredAtDesc(user.getId());
+        List<Map<String, Object>> eventRegistrations = new ArrayList<>();
+        for (EventActivityRegistration reg : eventRegs) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", reg.getId());
+            row.put("communityId", reg.getCommunityId());
+            row.put("programId", reg.getProgram() != null ? reg.getProgram().getId() : null);
+            row.put("title", reg.getProgram() != null ? reg.getProgram().getTitle() : reg.getPrimaryName());
+            row.put("headCount", reg.getHeadCount());
+            row.put("status", reg.getStatus() != null ? reg.getStatus().name() : null);
+            row.put("registeredAt", reg.getRegisteredAt());
+            eventRegistrations.add(row);
+        }
+
+        List<ResourceBooking> rawBookings = resourceBookingRepository.findByBookedByIdOrderByBookingDateDescStartTimeDesc(user.getId());
+        List<Map<String, Object>> facilityBookings = new ArrayList<>();
+        for (ResourceBooking booking : rawBookings) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", booking.getId());
+            row.put("bookingNumber", booking.getBookingNumber());
+            row.put("resourceName", booking.getResource() != null ? booking.getResource().getName() : null);
+            row.put("bookingDate", booking.getBookingDate());
+            row.put("startTime", booking.getStartTime());
+            row.put("endTime", booking.getEndTime());
+            row.put("status", booking.getStatus() != null ? booking.getStatus().name() : null);
+            facilityBookings.add(row);
+        }
+
         Map<String, Object> counts = new LinkedHashMap<>();
         counts.put("pendingInvitations", pendingInvitations.size());
         counts.put("activeCircles", activeCircles.size());
         counts.put("freshOrders", freshOrders.size());
         counts.put("openPlaySessions", openPlaySessions.size());
+        counts.put("eventRegistrations", eventRegistrations.size());
+        counts.put("facilityBookings", facilityBookings.size());
         counts.put("savedAddresses", savedAddressCount);
 
         Map<String, Object> response = new LinkedHashMap<>();
@@ -141,6 +177,8 @@ public class MyManaPersonalController {
         response.put("pendingInvitations", pendingInvitations);
         response.put("freshOrders", freshOrders);
         response.put("openPlaySessions", openPlaySessions);
+        response.put("eventRegistrations", eventRegistrations);
+        response.put("facilityBookings", facilityBookings);
         response.put("generatedAt", Instant.now().toString());
         return ResponseEntity.ok(response);
     }

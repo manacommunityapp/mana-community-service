@@ -1,5 +1,12 @@
 package com.manacommunity.api.platform.mymana;
 
+import com.manacommunity.api.booking.entity.enums.BookingStatus;
+import com.manacommunity.api.booking.entity.Resource;
+import com.manacommunity.api.booking.entity.ResourceBooking;
+import com.manacommunity.api.booking.repository.ResourceBookingRepository;
+import com.manacommunity.api.events.entity.EventActivityRegistration;
+import com.manacommunity.api.events.entity.EventProgram;
+import com.manacommunity.api.events.repository.EventActivityRegistrationRepository;
 import com.manacommunity.api.fresh.fulfilment.service.FreshOrderRouterService;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.socialhub.dto.SocialHubDtos.InvitationResponse;
@@ -41,6 +48,8 @@ class MyManaPersonalControllerTest {
     @Mock private OpenPlayParticipantRepository openPlayParticipantRepository;
     @Mock private OpenPlaySessionRepository openPlaySessionRepository;
     @Mock private UserAddressRepository userAddressRepository;
+    @Mock private EventActivityRegistrationRepository eventActivityRegistrationRepository;
+    @Mock private ResourceBookingRepository resourceBookingRepository;
 
     private MyManaPersonalController controller;
 
@@ -54,7 +63,9 @@ class MyManaPersonalControllerTest {
                 freshOrderRouterService,
                 openPlayParticipantRepository,
                 openPlaySessionRepository,
-                userAddressRepository
+                userAddressRepository,
+                eventActivityRegistrationRepository,
+                resourceBookingRepository
         );
     }
 
@@ -94,6 +105,26 @@ class MyManaPersonalControllerTest {
         when(openPlaySessionRepository.findById(401L)).thenReturn(Optional.of(openPlaySession));
         when(userAddressRepository.countByUserId(99L)).thenReturn(2L);
 
+        EventProgram program = new EventProgram();
+        program.setId(701L);
+        program.setTitle("Community Yoga");
+        EventActivityRegistration eventReg = new EventActivityRegistration();
+        eventReg.setId(702L);
+        eventReg.setProgram(program);
+        eventReg.setCommunityId(10L);
+        eventReg.setHeadCount(2);
+        when(eventActivityRegistrationRepository.findByUserIdOrderByRegisteredAtDesc(99L)).thenReturn(List.of(eventReg));
+
+        Resource resource = new Resource();
+        resource.setId(801L);
+        resource.setName("Badminton Court 1");
+        ResourceBooking booking = new ResourceBooking();
+        booking.setId(802L);
+        booking.setBookingNumber("BK-802");
+        booking.setResource(resource);
+        booking.setStatus(BookingStatus.CONFIRMED);
+        when(resourceBookingRepository.findByBookedByIdOrderByBookingDateDescStartTimeDesc(99L)).thenReturn(List.of(booking));
+
         Map<String, Object> profile = controller.getMyProfile(principal).getBody();
         assertNotNull(profile);
         assertEquals(false, profile.get("hasResidentialCommunity"));
@@ -113,9 +144,13 @@ class MyManaPersonalControllerTest {
         assertEquals(1, counts.get("activeCircles"));
         assertEquals(1, counts.get("freshOrders"));
         assertEquals(1, counts.get("openPlaySessions"));
+        assertEquals(1, counts.get("eventRegistrations"));
+        assertEquals(1, counts.get("facilityBookings"));
         assertEquals(2L, counts.get("savedAddresses"));
         List<?> playRows = (List<?>) activity.get("openPlaySessions");
         assertEquals(1, playRows.size());
+        assertEquals(1, ((List<?>) activity.get("eventRegistrations")).size());
+        assertEquals(1, ((List<?>) activity.get("facilityBookings")).size());
     }
 
     @Test
