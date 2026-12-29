@@ -102,8 +102,9 @@ public class TurnstileAccessRuleEngine {
         if (startStr == null || startStr.isBlank() || endStr == null || endStr.isBlank()) return false;
         try {
             LocalTime start = LocalTime.parse(startStr, TIME_FORMATTER);
-            LocalTime end = LocalTime.parse(endStr, TIME_FORMATTER);
-            if (start.equals(end)) return false;
+            LocalTime parsedEnd = LocalTime.parse(endStr, TIME_FORMATTER);
+            LocalTime end = "23:59".equals(endStr.trim()) ? LocalTime.MAX : parsedEnd;
+            if (start.equals(parsedEnd)) return false;
             if (start.isBefore(end)) return !time.isBefore(start) && !time.isAfter(end);
             return !time.isBefore(start) || !time.isAfter(end);
         } catch (Exception e) {
