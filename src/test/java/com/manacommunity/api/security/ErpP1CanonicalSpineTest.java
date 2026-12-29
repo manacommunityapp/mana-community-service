@@ -230,6 +230,46 @@ class ErpP1CanonicalSpineTest {
         assertThat(myBills).hasSize(1);
         assertThat(myBills.get(0).getTotalAmount()).isEqualByComparingTo("4200.00");
         assertThat(myBills.get(0).getReceiptUrl()).isEqualTo("/api/finance/maintenance/receipt/77/pdf");
+
+        // Itemized charge breakdown from BillingRunLineItem in bills + filtered CSV statement
+        var lineItemRepo = mock(com.manacommunity.api.repository.BillingRunLineItemRepository.class);
+        controller.setLineItemRepository(lineItemRepo);
+        realInv.setGeneratedAt(LocalDateTime.of(2026, 5, 1, 10, 0));
+        Invoice waterOnlyInv = Invoice.builder()
+                .id(78L).invoiceNumber("INV-202605-0078").resident(res).community(comm)
+                .taxableAmount(new BigDecimal("3500.00")).cgst(new BigDecimal("315.00")).sgst(new BigDecimal("315.00"))
+                .totalAmount(new BigDecimal("4130.00")).status("UNPAID")
+                .dueDate(LocalDate.now().plusDays(10)).generatedAt(LocalDateTime.of(2026, 5, 2, 10, 0)).build();
+        when(invRepo.findByResidentIdOrderByGeneratedAtDesc(21L)).thenReturn(List.of(realInv, waterOnlyInv));
+        when(lineItemRepo.findByInvoiceIdIn(any())).thenReturn(List.of(BillingRunLineItem.builder()
+                .invoice(waterOnlyInv)
+                .maintenanceAmount(new BigDecimal("2500.00"))
+                .sinkingFund(new BigDecimal("500.00"))
+                .waterCharges(new BigDecimal("300.00"))
+                .parkingCharges(new BigDecimal("200.00"))
+                .penaltyAmount(new BigDecimal("50.00"))
+                .discountAmount(new BigDecimal("100.00"))
+                .totalAmount(new BigDecimal("4130.00"))
+                .dueDate(waterOnlyInv.getDueDate())
+                .build()));
+
+        var pendingBills = controller.getPendingBills(resPrincipal).getBody();
+        assertThat(pendingBills).hasSize(1);
+        assertThat(pendingBills.get(0).getMaintenanceAmount()).isEqualByComparingTo("2500.00");
+        assertThat(pendingBills.get(0).getWaterCharges()).isEqualByComparingTo("300.00");
+        assertThat(pendingBills.get(0).getSinkingFund()).isEqualByComparingTo("500.00");
+        assertThat(pendingBills.get(0).getParkingCharges()).isEqualByComparingTo("200.00");
+        assertThat(pendingBills.get(0).getPenaltyLateFee()).isEqualByComparingTo("50.00");
+        assertThat(pendingBills.get(0).getDiscountAmount()).isEqualByComparingTo("100.00");
+        assertThat(pendingBills.get(0).getCharges()).extracting(MaintenanceDuesController.BillChargeDto::getItem)
+                .contains("Maintenance Charge", "Sinking Fund Reserve", "Water Consumption Charges",
+                        "Parking Charges", "Late Penalty Surcharge", "Scheduled Discount");
+
+        byte[] csvBytes = controller.downloadStatement(null, null, null, "WATER", resPrincipal).getBody();
+        String csv = new String(csvBytes, java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(csv).contains("Maintenance,Sinking Fund,Water,Parking,Penalty,Discount");
+        assertThat(csv).contains("INV-202605-0078").contains("300.00");
+        assertThat(csv).doesNotContain("INV-202605-0077");
     }
 
     @Test

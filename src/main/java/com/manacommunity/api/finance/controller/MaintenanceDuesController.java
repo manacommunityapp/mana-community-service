@@ -124,6 +124,13 @@ public class MaintenanceDuesController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.office.BillingSettingsService billingSettings;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.manacommunity.api.repository.BillingRunLineItemRepository lineItemRepository;
+
+    public void setLineItemRepository(com.manacommunity.api.repository.BillingRunLineItemRepository lineItemRepository) {
+        this.lineItemRepository = lineItemRepository;
+    }
+
     /** The society's own letterhead, footer and payment QR, when it has set them up. */
     private com.manacommunity.api.finance.service.ErpPdfGeneratorService.InvoiceBranding brandingFor(Invoice invoice) {
         if (billingSettings == null || invoice.getCommunity() == null) {
@@ -155,6 +162,8 @@ public class MaintenanceDuesController {
         private BigDecimal maintenanceAmount;
         private BigDecimal waterCharges;
         private BigDecimal sinkingFund;
+        private BigDecimal parkingCharges;
+        private BigDecimal discountAmount;
         private BigDecimal penaltyLateFee;
         private BigDecimal totalAmount;
         private BigDecimal paidAmount;
@@ -254,10 +263,11 @@ public class MaintenanceDuesController {
 
         List<Invoice> invoices = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(userId);
         Map<Long, BigDecimal> paidSoFar = settlements.paidFor(invoices);
+        Map<Long, com.manacommunity.api.model.BillingRunLineItem> lineItems = lineItemsByInvoice(invoices);
         List<MaintenanceBillDto> pending = invoices.stream()
                 .filter(i -> !"PAID".equalsIgnoreCase(i.getStatus()))
                 .map(i -> {
-                    MaintenanceBillDto dto = toBillDto(i, paidSoFar.get(i.getId()));
+                    MaintenanceBillDto dto = toBillDto(i, paidSoFar.get(i.getId()), lineItems.get(i.getId()));
                     dto.setArrears(com.manacommunity.api.finance.service.ArrearsReport.before(i, invoices, paidSoFar));
                     return dto;
                 })
@@ -274,9 +284,10 @@ public class MaintenanceDuesController {
         }
         Long userId = principal.getId();
         List<Invoice> invoices = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(userId);
+        Map<Long, com.manacommunity.api.model.BillingRunLineItem> lineItems = lineItemsByInvoice(invoices);
         List<MaintenanceBillDto> paid = invoices.stream()
                 .filter(i -> "PAID".equalsIgnoreCase(i.getStatus()))
-                .map(i -> toBillDto(i, null))
+                .map(i -> toBillDto(i, null, lineItems.get(i.getId())))
                 .toList();
 
         return ResponseEntity.ok(paid);
@@ -292,6 +303,7 @@ public class MaintenanceDuesController {
             @RequestParam(required = false) LocalDate fromDate,
             @RequestParam(required = false) LocalDate toDate,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String category,
             @AuthenticationPrincipal UserPrincipal principal) {
         if (principal == null) {
             throw new AccessDeniedException("Authentication required.");
@@ -304,9 +316,15 @@ public class MaintenanceDuesController {
                 && !Set.of("PAID", "UNPAID", "PENDING", "OVERDUE", "PARTIAL").contains(normalizedStatus)) {
             throw new IllegalArgumentException("Unsupported invoice status filter.");
         }
+        String normalizedCategory = category == null || category.isBlank()
+                ? null : category.trim().toUpperCase(Locale.ROOT);
+        if (normalizedCategory != null
+                && !Set.of("MAINTENANCE", "SINKING_FUND", "WATER", "PARKING", "PENALTY", "DISCOUNT", "GST")
+                        .contains(normalizedCategory)) {
+            throw new IllegalArgumentException("Unsupported charge category filter.");
+        }
 
-        StringBuilder csv = new StringBuilder("Invoice Number,Issue Date,Due Date,Status,Charges,CGST,SGST,Total,Community\r\n");
-        invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(principal.getId()).stream()
+        List<Invoice> matching = invoiceRepository.findByResidentIdOrderByGeneratedAtDesc(principal.getId()).stream()
                 .filter(invoice -> {
                     LocalDate issueDate = invoice.getGeneratedAt() == null
                             ? null : invoice.getGeneratedAt().toLocalDate();
@@ -315,18 +333,40 @@ public class MaintenanceDuesController {
                             && (toDate == null || !issueDate.isAfter(toDate))
                             && (normalizedStatus == null || normalizedStatus.equalsIgnoreCase(invoice.getStatus()));
                 })
-                .forEach(invoice -> {
-                    csv.append(csvText(invoice.getInvoiceNumber()))
-                            .append(',').append(csvDate(invoice.getGeneratedAt() == null ? null : invoice.getGeneratedAt().toLocalDate()))
-                            .append(',').append(csvDate(invoice.getDueDate()))
-                            .append(',').append(csvText(invoice.getStatus()))
-                            .append(',').append(csvAmount(invoice.getTaxableAmount()))
-                            .append(',').append(csvAmount(invoice.getCgst()))
-                            .append(',').append(csvAmount(invoice.getSgst()))
-                            .append(',').append(csvAmount(invoice.getTotalAmount()))
-                            .append(',').append(csvText(invoice.getCommunity() == null ? null : invoice.getCommunity().getName()))
-                            .append("\r\n");
-                });
+                .toList();
+        Map<Long, com.manacommunity.api.model.BillingRunLineItem> items = lineItemsByInvoice(matching);
+
+        StringBuilder csv = new StringBuilder(
+                "Invoice Number,Issue Date,Due Date,Status,Charges,Maintenance,Sinking Fund,Water,Parking,Penalty,Discount,CGST,SGST,Total,Community\r\n");
+        for (Invoice invoice : matching) {
+            var line = items.get(invoice.getId());
+            if (normalizedCategory != null && !matchesCategory(invoice, line, normalizedCategory)) {
+                continue;
+            }
+            BigDecimal maintenance = line != null ? nonNull(line.getMaintenanceAmount()) : nonNull(invoice.getTaxableAmount());
+            BigDecimal sinking = line != null ? nonNull(line.getSinkingFund()) : BigDecimal.ZERO;
+            BigDecimal water = line != null ? nonNull(line.getWaterCharges()) : BigDecimal.ZERO;
+            BigDecimal parking = line != null ? nonNull(line.getParkingCharges()) : BigDecimal.ZERO;
+            BigDecimal penalty = line != null ? nonNull(line.getPenaltyAmount()) : BigDecimal.ZERO;
+            BigDecimal discount = line != null ? nonNull(line.getDiscountAmount()) : BigDecimal.ZERO;
+
+            csv.append(csvText(invoice.getInvoiceNumber()))
+                    .append(',').append(csvDate(invoice.getGeneratedAt() == null ? null : invoice.getGeneratedAt().toLocalDate()))
+                    .append(',').append(csvDate(invoice.getDueDate()))
+                    .append(',').append(csvText(invoice.getStatus()))
+                    .append(',').append(csvAmount(invoice.getTaxableAmount()))
+                    .append(',').append(csvAmount(maintenance))
+                    .append(',').append(csvAmount(sinking))
+                    .append(',').append(csvAmount(water))
+                    .append(',').append(csvAmount(parking))
+                    .append(',').append(csvAmount(penalty))
+                    .append(',').append(csvAmount(discount))
+                    .append(',').append(csvAmount(invoice.getCgst()))
+                    .append(',').append(csvAmount(invoice.getSgst()))
+                    .append(',').append(csvAmount(invoice.getTotalAmount()))
+                    .append(',').append(csvText(invoice.getCommunity() == null ? null : invoice.getCommunity().getName()))
+                    .append("\r\n");
+        }
 
         return ResponseEntity.ok()
                 .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
@@ -987,21 +1027,72 @@ public class MaintenanceDuesController {
         log.debug("No open maintenance bill exists for user {} — awaiting configured billing run.", userId);
     }
 
-    private MaintenanceBillDto toBillDto(Invoice inv, BigDecimal ledger) {
-        BigDecimal taxable = inv.getTaxableAmount() != null ? inv.getTaxableAmount() : BigDecimal.ZERO;
-        BigDecimal cgst = inv.getCgst() != null ? inv.getCgst() : BigDecimal.ZERO;
-        BigDecimal sgst = inv.getSgst() != null ? inv.getSgst() : BigDecimal.ZERO;
+    private Map<Long, com.manacommunity.api.model.BillingRunLineItem> lineItemsByInvoice(List<Invoice> invoices) {
+        if (lineItemRepository == null || invoices == null || invoices.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> ids = invoices.stream().map(Invoice::getId).filter(Objects::nonNull).toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return lineItemRepository.findByInvoiceIdIn(ids).stream()
+                .filter(l -> l.getInvoice() != null && l.getInvoice().getId() != null)
+                .collect(java.util.stream.Collectors.toMap(l -> l.getInvoice().getId(), l -> l, (a, b) -> a));
+    }
+
+    private static BigDecimal nonNull(BigDecimal value) {
+        return value != null ? value : BigDecimal.ZERO;
+    }
+
+    private static boolean matchesCategory(Invoice inv, com.manacommunity.api.model.BillingRunLineItem line,
+                                           String category) {
+        return switch (category) {
+            case "MAINTENANCE" -> (line != null ? nonNull(line.getMaintenanceAmount()) : nonNull(inv.getTaxableAmount()))
+                    .signum() > 0;
+            case "SINKING_FUND" -> line != null && nonNull(line.getSinkingFund()).signum() > 0;
+            case "WATER" -> line != null && nonNull(line.getWaterCharges()).signum() > 0;
+            case "PARKING" -> line != null && nonNull(line.getParkingCharges()).signum() > 0;
+            case "PENALTY" -> line != null && nonNull(line.getPenaltyAmount()).signum() > 0;
+            case "DISCOUNT" -> line != null && nonNull(line.getDiscountAmount()).signum() > 0;
+            case "GST" -> nonNull(inv.getCgst()).add(nonNull(inv.getSgst())).signum() > 0;
+            default -> true;
+        };
+    }
+
+    private MaintenanceBillDto toBillDto(Invoice inv, BigDecimal ledger, com.manacommunity.api.model.BillingRunLineItem line) {
+        BigDecimal taxable = nonNull(inv.getTaxableAmount());
+        BigDecimal cgst = nonNull(inv.getCgst());
+        BigDecimal sgst = nonNull(inv.getSgst());
         BigDecimal taxTotal = cgst.add(sgst);
         BigDecimal total = inv.getTotalAmount() != null ? inv.getTotalAmount() : taxable.add(taxTotal);
         boolean isPaid = "PAID".equalsIgnoreCase(inv.getStatus());
 
+        BigDecimal maintenanceAmt = line != null ? nonNull(line.getMaintenanceAmount()) : taxable;
+        BigDecimal waterAmt = line != null ? nonNull(line.getWaterCharges()) : BigDecimal.ZERO;
+        BigDecimal sinkingAmt = line != null ? nonNull(line.getSinkingFund()) : BigDecimal.ZERO;
+        BigDecimal parkingAmt = line != null ? nonNull(line.getParkingCharges()) : BigDecimal.ZERO;
+        BigDecimal penaltyAmt = line != null ? nonNull(line.getPenaltyAmount()) : BigDecimal.ZERO;
+        BigDecimal discountAmt = line != null ? nonNull(line.getDiscountAmount()) : BigDecimal.ZERO;
+
         List<BillChargeDto> charges = new ArrayList<>();
-        charges.add(new BillChargeDto("Maintenance & Community Charges", taxable));
+        if (line != null) {
+            if (maintenanceAmt.signum() > 0) charges.add(new BillChargeDto("Maintenance Charge", maintenanceAmt));
+            if (sinkingAmt.signum() > 0) charges.add(new BillChargeDto("Sinking Fund Reserve", sinkingAmt));
+            if (waterAmt.signum() > 0) charges.add(new BillChargeDto("Water Consumption Charges", waterAmt));
+            if (parkingAmt.signum() > 0) charges.add(new BillChargeDto("Parking Charges", parkingAmt));
+            if (penaltyAmt.signum() > 0) charges.add(new BillChargeDto("Late Penalty Surcharge", penaltyAmt));
+            if (discountAmt.signum() > 0) charges.add(new BillChargeDto("Scheduled Discount", discountAmt.negate()));
+            if (charges.isEmpty() && taxable.signum() > 0) {
+                charges.add(new BillChargeDto("Maintenance & Community Charges", taxable));
+            }
+        } else {
+            charges.add(new BillChargeDto("Maintenance & Community Charges", taxable));
+        }
         if (cgst.compareTo(BigDecimal.ZERO) > 0) {
-            charges.add(new BillChargeDto("CGST (9%)", cgst));
+            charges.add(new BillChargeDto("CGST", cgst));
         }
         if (sgst.compareTo(BigDecimal.ZERO) > 0) {
-            charges.add(new BillChargeDto("SGST (9%)", sgst));
+            charges.add(new BillChargeDto("SGST", sgst));
         }
 
         String monthYear = inv.getGeneratedAt() != null
@@ -1012,10 +1103,12 @@ public class MaintenanceDuesController {
                 .id(String.valueOf(inv.getId()))
                 .monthYear(monthYear)
                 .billNumber(inv.getInvoiceNumber() != null ? inv.getInvoiceNumber() : "BILL-" + inv.getId())
-                .maintenanceAmount(taxable)
-                .waterCharges(BigDecimal.ZERO)
-                .sinkingFund(BigDecimal.ZERO)
-                .penaltyLateFee(BigDecimal.ZERO)
+                .maintenanceAmount(maintenanceAmt)
+                .waterCharges(waterAmt)
+                .sinkingFund(sinkingAmt)
+                .parkingCharges(parkingAmt)
+                .discountAmount(discountAmt)
+                .penaltyLateFee(penaltyAmt)
                 .totalAmount(total)
                 .paidAmount(com.manacommunity.api.finance.service.InvoiceSettlementService.received(inv, ledger))
                 .dueAmount(com.manacommunity.api.finance.service.InvoiceSettlementService.owed(inv, ledger))
