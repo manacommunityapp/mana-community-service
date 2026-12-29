@@ -20,7 +20,7 @@ public class ParcelController {
     private final com.manacommunity.api.user.service.LoggedInUserService loggedInUserService;
 
     @PostMapping("/receive")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<ParcelLogResponse> receive(@RequestBody ParcelReceiveRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         var parcel = service.receive(
@@ -31,7 +31,7 @@ public class ParcelController {
     }
 
     @GetMapping("/pending")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<List<ParcelLogResponse>> pending(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(service.getPendingForCommunity(ErpTenantGuard.requireCommunityId(principal))
                 .stream().map(ParcelLogResponse::from).toList());
