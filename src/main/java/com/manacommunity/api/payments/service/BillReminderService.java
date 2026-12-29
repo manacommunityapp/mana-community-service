@@ -5,11 +5,13 @@ import com.manacommunity.api.payments.entity.BillReminder;
 import com.manacommunity.api.payments.repository.BillReminderRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 
 @Service
 @RequiredArgsConstructor
@@ -31,10 +33,13 @@ public class BillReminderService {
     }
 
     @Transactional
-    public BillReminder markPaid(Long communityId, Long id) {
+    public BillReminder markPaid(Long communityId, Long id, Long actorUserId, boolean isAdmin) {
         BillReminder r = repo.findById(id)
             .filter(x -> x.getCommunityId().equals(communityId))
             .orElseThrow(() -> new IllegalArgumentException("Reminder not found"));
+        if (!isAdmin && !Objects.equals(r.getUserId(), actorUserId)) {
+            throw new AccessDeniedException("Cannot modify another user's bill reminder");
+        }
         r.setPaid(true);
         r.setPaidAt(Instant.now());
         return repo.save(r);
