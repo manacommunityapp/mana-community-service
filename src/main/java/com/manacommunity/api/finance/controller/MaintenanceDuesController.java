@@ -83,6 +83,7 @@ public class MaintenanceDuesController {
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @GetMapping(value = "/receipt/{billId}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    @Transactional(readOnly = true)
     public ResponseEntity<byte[]> downloadReceiptPdf(
             @PathVariable String billId,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -104,6 +105,7 @@ public class MaintenanceDuesController {
     }
 
     @GetMapping(value = "/invoices/{billId}/pdf", produces = org.springframework.http.MediaType.APPLICATION_PDF_VALUE)
+    @Transactional(readOnly = true)
     public ResponseEntity<byte[]> downloadInvoicePdf(
             @PathVariable String billId,
             @AuthenticationPrincipal UserPrincipal principal) {
