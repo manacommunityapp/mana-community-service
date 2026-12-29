@@ -109,7 +109,7 @@ public class EducationWorkspaceAnalyticsProvider implements AnalyticsProvider {
         String exams = " FROM manacommunity.education_examinations ex WHERE ex.institution_id IN " + MY_INST_IDS
                 + " AND ex.created_at >= :from AND ex.created_at < :to ";
         String rcs = " FROM manacommunity.education_report_cards rc WHERE rc.institution_id IN " + MY_INST_IDS
-                + " AND rc.created_at >= :from AND rc.created_at < :to ";
+                + " AND rc.generated_at >= :from AND rc.generated_at < :to ";
         String holistic = " FROM manacommunity.education_holistic_assessments h WHERE h.institution_id IN " + MY_INST_IDS + " ";
         String surveys = " FROM manacommunity.education_survey_responses sr WHERE sr.institution_id IN " + MY_INST_IDS
                 + " AND sr.submitted_at >= :from AND sr.submitted_at < :to ";
