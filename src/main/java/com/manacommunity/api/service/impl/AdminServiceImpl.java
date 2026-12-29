@@ -17,6 +17,7 @@ import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -377,13 +378,14 @@ public class AdminServiceImpl implements AdminService {
 
     // ── Utilities ─────────────────────────────────────────────────────
 
+    private static final SecureRandom INVITE_CODE_RNG = new SecureRandom();
+
     private String generateInviteCode() {
         // 8-character alphanumeric code — readable and easy to share
         String chars   = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";   // no O/0/I/1 ambiguity
-        Random rng     = new Random();
         StringBuilder sb = new StringBuilder(8);
         for (int i = 0; i < 8; i++) {
-            sb.append(chars.charAt(rng.nextInt(chars.length())));
+            sb.append(chars.charAt(INVITE_CODE_RNG.nextInt(chars.length())));
         }
         return sb.toString();
     }
