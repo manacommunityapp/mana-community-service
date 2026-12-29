@@ -430,7 +430,7 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private boolean isAdmin(AppUser user) {
-        return user.getRole() != null && ADMIN_ROLES.contains(user.getRole().toUpperCase());
+        return user.hasAnyRole(ADMIN_ROLES);
     }
 
     @Override

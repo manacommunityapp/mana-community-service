@@ -115,8 +115,8 @@ public class RolePermissionServiceImpl implements RolePermissionService {
                     || (shared && !storedPermissions(globalRoles.get(roleName)).isEmpty());
 
             long userCount = communityId != null
-                    ? appUserRepo.findByCommunityIdAndUserRoleName(communityId, role.getName()).size()
-                    : appUserRepo.findByUserRoleName(role.getName()).size();
+                    ? appUserRepo.countByCommunityIdAndUserRoleName(communityId, role.getName())
+                    : appUserRepo.countByUserRoleName(role.getName());
 
             return RoleDetailsResponse.builder()
                     .id(role.getId())

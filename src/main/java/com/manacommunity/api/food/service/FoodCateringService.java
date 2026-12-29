@@ -180,10 +180,7 @@ public class FoodCateringService {
 
         FoodCateringRequest cateringRequest = quotation.getRequest();
         boolean requestOwner = cateringRequest.getUser().getId().equals(user.getId());
-        boolean adminLike = user.getRole() != null && (
-                user.getRole().equals("ADMIN")
-                        || user.getRole().equals("SUPER_ADMIN")
-                        || user.getRole().equals("COMMUNITY_ADMIN"));
+        boolean adminLike = user.hasRole("ADMIN") || user.hasRole("SUPER_ADMIN") || user.hasRole("COMMUNITY_ADMIN");
         if (!requestOwner && !adminLike) {
             throw new IllegalStateException("Only the request owner can accept this catering quotation");
         }

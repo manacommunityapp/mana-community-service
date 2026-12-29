@@ -206,46 +206,67 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long>, org.spr
     List<AppUser> findActiveStaffToAlert(@Param("communityId") Long communityId, @Param("roleName") String roleName);
 
     /**
-     * Returns every user in the given community who has the specified role
-     * assigned via the {@code app_user_roles} join table, or holds it for now only.
-     * Role comparison is case-insensitive.
+     * The account's role text ("ADMIN, USER") names the role. Some accounts hold a role only there,
+     * with no {@code app_user_roles} row.
      */
-    @Query("""
-            SELECT DISTINCT u FROM AppUser u
+    String ROLE_TEXT_NAMES_IT = """
+             LOCATE(CONCAT(',', REPLACE(UPPER(:roleName), ' ', ''), ','),
+                    CONCAT(',', REPLACE(UPPER(u.role), ' ', ''), ',')) > 0 """;
+
+    String HOLDS_ROLE_IN_COMMUNITY = """
+             FROM AppUser u
             LEFT JOIN u.userRoles r
             WHERE (UPPER(r.name) = UPPER(:roleName)
               AND (u.roleCommunityId = :communityId
                    OR (u.community.id = :communityId
                        AND (u.roleCommunityId IS NULL OR r.communityId = :communityId
                             OR UPPER(r.name) IN ('USER', 'MEMBER', 'RESIDENT')))))
+               OR (""" + ROLE_TEXT_NAMES_IT + """
+              AND (u.roleCommunityId = :communityId
+                   OR (u.community.id = :communityId
+                       AND (u.roleCommunityId IS NULL OR UPPER(:roleName) IN ('USER', 'MEMBER', 'RESIDENT')))))
                OR EXISTS (SELECT 1 FROM TemporaryRole t WHERE t.personId = u.id AND t.communityId = :communityId
                           AND UPPER(t.roleName) = UPPER(:roleName) AND t.closedAt IS NULL
                           AND t.startsAt <= LOCAL DATETIME AND t.endsAt > LOCAL DATETIME)
-            """)
+            """;
+
+    /**
+     * Returns every user in the given community who holds the specified role: by a link in
+     * {@code app_user_roles}, in the account's role text, or for now only. Case-insensitive.
+     */
+    @Query("SELECT DISTINCT u" + HOLDS_ROLE_IN_COMMUNITY)
     List<AppUser> findByCommunityIdAndUserRoleName(
             @Param("communityId") Long communityId,
             @Param("roleName")    String roleName);
 
     /**
-     * Returns every user (across all communities) who has the specified role
-     * assigned via the {@code app_user_roles} join table (SUPER_ADMIN view).
+     * Returns every user (across all communities) who holds the specified role, by a link in
+     * {@code app_user_roles} or in the account's role text (SUPER_ADMIN view).
      */
-    @Query("""
-            SELECT DISTINCT u FROM AppUser u
-            JOIN u.userRoles r
-            WHERE UPPER(r.name) = UPPER(:roleName)
-            """)
+    @Query("SELECT DISTINCT u FROM AppUser u LEFT JOIN u.userRoles r WHERE UPPER(r.name) = UPPER(:roleName) OR "
+            + ROLE_TEXT_NAMES_IT)
     List<AppUser> findByUserRoleName(@Param("roleName") String roleName);
 
+    /** How many people {@link #findByCommunityIdAndUserRoleName} finds, without loading them. */
+    @Query("SELECT COUNT(DISTINCT u.id)" + HOLDS_ROLE_IN_COMMUNITY)
+    long countByCommunityIdAndUserRoleName(
+            @Param("communityId") Long communityId,
+            @Param("roleName")    String roleName);
+
+    /** How many people {@link #findByUserRoleName} finds, without loading them. */
+    @Query("SELECT COUNT(DISTINCT u.id) FROM AppUser u LEFT JOIN u.userRoles r WHERE UPPER(r.name) = UPPER(:roleName) OR "
+            + ROLE_TEXT_NAMES_IT)
+    long countByUserRoleName(@Param("roleName") String roleName);
+
     /**
-     * Count users in a community by their primary {@code role} string field,
+     * Count users in a community whose {@code role} text names the given role, alone or among others,
      * case-insensitive.  Used by the Community Manager dashboard to split
      * residents into OWNER vs TENANT.
      */
-    @Query("SELECT COUNT(u) FROM AppUser u WHERE u.community.id = :communityId AND UPPER(u.role) = UPPER(:role)")
+    @Query("SELECT COUNT(u) FROM AppUser u WHERE u.community.id = :communityId AND " + ROLE_TEXT_NAMES_IT)
     long countByCommunityIdAndRoleIgnoreCase(
             @Param("communityId") Long communityId,
-            @Param("role") String role);
+            @Param("roleName") String role);
 
     @Query("SELECT u.community.id, COUNT(u.id) FROM AppUser u WHERE u.isActive = true AND u.community IS NOT NULL GROUP BY u.community.id")
     List<Object[]> countActiveMembersByCommunity();

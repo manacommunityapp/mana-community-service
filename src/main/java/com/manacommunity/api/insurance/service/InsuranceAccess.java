@@ -13,7 +13,7 @@ public final class InsuranceAccess {
     private InsuranceAccess() {}
 
     public static boolean isAdmin(AppUser u) {
-        return u != null && u.getRole() != null && ADMIN_ROLES.contains(u.getRole().toUpperCase());
+        return u != null && u.hasAnyRole(ADMIN_ROLES);
     }
 
     public static void requireAdmin(AppUser u) {

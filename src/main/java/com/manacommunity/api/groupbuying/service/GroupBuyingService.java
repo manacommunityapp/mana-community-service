@@ -816,7 +816,7 @@ public class GroupBuyingService {
 
     private boolean hasVendorRole(AppUser user) {
         if (user == null) return false;
-        if ("VENDOR".equalsIgnoreCase(user.getRole())) return true;
+        if (user.hasRole("VENDOR")) return true;
         return user.effectiveUserRoles() != null && user.effectiveUserRoles().stream()
                 .anyMatch(role -> role.getName() != null && "VENDOR".equalsIgnoreCase(role.getName()));
     }

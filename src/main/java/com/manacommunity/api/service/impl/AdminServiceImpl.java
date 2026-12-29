@@ -137,7 +137,7 @@ public class AdminServiceImpl implements AdminService {
         Long cid    = requireCommunityId(admin);
         AppUser target = requireMemberInCommunity(userId, cid);
         // Prevent suspending another ADMIN
-        if ("ADMIN".equalsIgnoreCase(target.getRole()) || "SUPER_ADMIN".equalsIgnoreCase(target.getRole())) {
+        if (target.hasRole("ADMIN") || target.hasRole("SUPER_ADMIN")) {
             throw new UnauthorizedActionException("Cannot suspend another admin.");
         }
         target.setIsActive(false);
