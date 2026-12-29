@@ -298,7 +298,7 @@ public class PrivacyController {
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<?> getAdminDataRightsRequests(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser admin = loggedInUserService.resolve(principal);
-        if ("SUPER_ADMIN".equalsIgnoreCase(admin.getRole())) return ResponseEntity.ok(rightsRepo.findByStatusOrderByCreatedAtAsc("PENDING"));
+        if (admin.hasRole("SUPER_ADMIN")) return ResponseEntity.ok(rightsRepo.findByStatusOrderByCreatedAtAsc("PENDING"));
         Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
         if (communityId == null) throw new org.springframework.security.access.AccessDeniedException("Community context is required.");
         return ResponseEntity.ok(rightsRepo.findByCommunityIdAndStatusOrderByCreatedAtAsc(communityId, "PENDING"));
@@ -312,7 +312,7 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser admin = loggedInUserService.resolve(principal);
         DataRightsRequest req = rightsRepo.findById(id).orElseThrow(() -> new IllegalArgumentException("Request not found: " + id));
-        if (!"SUPER_ADMIN".equalsIgnoreCase(admin.getRole())) {
+        if (!admin.hasRole("SUPER_ADMIN")) {
             Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
             if (communityId == null || !communityId.equals(req.getCommunityId())) throw new org.springframework.security.access.AccessDeniedException("Request is outside the administrator community.");
         }
@@ -365,7 +365,7 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        if ("SUPER_ADMIN".equalsIgnoreCase(user.getRole())) return ResponseEntity.ok(dataDeletionService.getAllPendingRequests());
+        if (user.hasRole("SUPER_ADMIN")) return ResponseEntity.ok(dataDeletionService.getAllPendingRequests());
         if (communityId == null) throw new org.springframework.security.access.AccessDeniedException("Community context is required.");
         return ResponseEntity.ok(dataDeletionService.getCommunityRequests(communityId));
     }
@@ -379,7 +379,7 @@ public class PrivacyController {
         AppUser user = loggedInUserService.resolve(principal);
         String notes = (body != null) ? body.get("notes") : null;
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        return ResponseEntity.ok(dataDeletionService.processDeletion(id, user.getId(), notes, communityId, "SUPER_ADMIN".equalsIgnoreCase(user.getRole())));
+        return ResponseEntity.ok(dataDeletionService.processDeletion(id, user.getId(), notes, communityId, user.hasRole("SUPER_ADMIN")));
     }
 
     @PostMapping("/admin/deletion-requests/{id}/reject")
@@ -391,7 +391,7 @@ public class PrivacyController {
         AppUser user = loggedInUserService.resolve(principal);
         String notes = (body != null) ? body.get("notes") : null;
         Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : null;
-        return ResponseEntity.ok(dataDeletionService.rejectRequest(id, user.getId(), notes, communityId, "SUPER_ADMIN".equalsIgnoreCase(user.getRole())));
+        return ResponseEntity.ok(dataDeletionService.rejectRequest(id, user.getId(), notes, communityId, user.hasRole("SUPER_ADMIN")));
     }
 
     // ── Retention Policies ─────────────────────────────────────────────────
@@ -413,7 +413,7 @@ public class PrivacyController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser admin = loggedInUserService.resolve(principal);
         Long communityId = admin.getCommunity() != null ? admin.getCommunity().getId() : null;
-        return ResponseEntity.ok(retentionService.updatePolicy(id, dto, communityId, "SUPER_ADMIN".equalsIgnoreCase(admin.getRole())));
+        return ResponseEntity.ok(retentionService.updatePolicy(id, dto, communityId, admin.hasRole("SUPER_ADMIN")));
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────

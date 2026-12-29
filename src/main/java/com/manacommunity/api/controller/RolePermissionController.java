@@ -115,13 +115,7 @@ public class RolePermissionController {
                 : appUserRepo.findByUserRoleName(roleName);
 
         List<UserRoleSummary> result = users.stream().map(u -> {
-            // Derive roles from the authoritative userRoles set
-            List<String> roleNames = u.getUserRoles() != null
-                    ? u.getUserRoles().stream()
-                            .map(com.manacommunity.api.model.Role::getName)
-                            .sorted()
-                            .toList()
-                    : java.util.Collections.emptyList();
+            List<String> roleNames = storedRoles(u);
 
             // Derive permissions: user-override rows first, then role templates
             List<String> perms = resolvePermissions(u);
@@ -241,6 +235,19 @@ public class RolePermissionController {
     /**
      * Returns the effective permissions for a user properly scoped to their community.
      */
+    /** The roles an account holds, from its role links and its role text: some accounts have only the text. */
+    private static List<String> storedRoles(AppUser user) {
+        java.util.Set<String> names = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        if (user.getUserRoles() != null) {
+            user.getUserRoles().forEach(role -> names.add(role.getName()));
+        }
+        if (user.accountRole() != null) {
+            java.util.Arrays.stream(user.accountRole().split(",")).map(String::trim)
+                    .filter(name -> !name.isEmpty()).forEach(names::add);
+        }
+        return List.copyOf(names);
+    }
+
     private List<String> resolvePermissions(AppUser user) {
         if (user == null || user.getId() == null) {
             return java.util.Collections.emptyList();

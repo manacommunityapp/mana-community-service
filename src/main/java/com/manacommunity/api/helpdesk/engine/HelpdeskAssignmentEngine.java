@@ -36,7 +36,7 @@ public class HelpdeskAssignmentEngine {
         }
         List<AppUser> activeUsers = userRepository.findByCommunityIdAndIsActiveTrue(communityId);
         List<AppUser> eligibleStaff = activeUsers.stream()
-                .filter(u -> u.getRole() != null && ELIGIBLE_STAFF_ROLES.contains(u.getRole().toUpperCase()))
+                .filter(u -> u.hasAnyRole(ELIGIBLE_STAFF_ROLES))
                 .toList();
 
         if (eligibleStaff.isEmpty()) {
@@ -56,7 +56,7 @@ public class HelpdeskAssignmentEngine {
 
         List<AppUser> activeUsers = userRepository.findByCommunityIdAndIsActiveTrue(community.getId());
         List<AppUser> eligibleStaff = activeUsers.stream()
-                .filter(u -> u.getRole() != null && ELIGIBLE_STAFF_ROLES.contains(u.getRole().toUpperCase()))
+                .filter(u -> u.hasAnyRole(ELIGIBLE_STAFF_ROLES))
                 .toList();
 
         if (eligibleStaff.isEmpty()) {

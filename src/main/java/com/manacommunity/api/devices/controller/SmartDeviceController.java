@@ -204,8 +204,7 @@ public class SmartDeviceController {
 
     private AppUser assertFmOrAdmin(UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        String role = user.getRole();
-        if (!"FM".equals(role) && !"ADMIN".equals(role) && !"SUPER_ADMIN".equals(role)) {
+        if (!user.hasRole("FM") && !user.hasRole("ADMIN") && !user.hasRole("SUPER_ADMIN")) {
             throw new AccessDeniedException("Only FM or ADMIN may manage devices");
         }
         return user;
@@ -215,7 +214,7 @@ public class SmartDeviceController {
         AppUser caller = loggedInUserService.resolve(principal);
         DeviceResponse device = deviceService.getDevice(deviceId);
         Long targetCommunityId = device.communityId();
-        if ("SUPER_ADMIN".equals(caller.getRole()) || targetCommunityId == null) {
+        if (caller.hasRole("SUPER_ADMIN") || targetCommunityId == null) {
             return device;
         }
         Long callerCid = (principal != null && principal.getCommunityId() != null)
@@ -228,7 +227,7 @@ public class SmartDeviceController {
     }
 
     private void assertSameCommunity(AppUser caller, Long targetCommunityId) {
-        if ("SUPER_ADMIN".equals(caller.getRole()) || targetCommunityId == null) {
+        if (caller.hasRole("SUPER_ADMIN") || targetCommunityId == null) {
             return;
         }
         Long callerCid = caller.getCommunity() != null ? caller.getCommunity().getId() : null;

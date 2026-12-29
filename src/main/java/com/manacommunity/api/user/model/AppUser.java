@@ -230,6 +230,11 @@ public class AppUser {
         return false;
     }
 
+    /** Whether this user holds at least one of the given roles. */
+    public boolean hasAnyRole(java.util.Collection<String> targetRoles) {
+        return targetRoles.stream().anyMatch(this::hasRole);
+    }
+
     // ── Which roles apply where ──────────────────────────────────────────
     // getRole(), hasRole() and effectiveUserRoles() answer for the society the account is in now. The stored
     // role string and role set are left alone, so nothing is lost by switching away and back.
