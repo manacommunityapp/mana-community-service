@@ -223,4 +223,26 @@ class PaymentAmountAuthorityTest {
         controller.createOrder(request(PaymentReferenceType.FOOD_ORDER, "500.00"), member(10));
         verify(orderService, never()).initiateWithFailover(any(), any());
     }
+
+    @Test
+    @DisplayName("PaymentAmountResolver delegates PayablePricing types with server pricing and owner isolation")
+    void gatewayResolverDelegatesToPayablePricing() {
+        var resolver = new com.manacommunity.api.payments.service.PaymentAmountResolver(
+                mock(com.manacommunity.api.groupbuying.repository.GroupBuyOrderRepository.class),
+                mock(CommerceOrderRepository.class),
+                mock(com.manacommunity.api.payments.repository.CashfreeOrderRepository.class),
+                mock(com.manacommunity.api.mobility.repository.MobilityTripRepository.class),
+                mock(com.manacommunity.api.mobility.repository.MobilityCarpoolBookingRepository.class));
+        resolver.setPayablePricing(pricing);
+
+        var resolved = resolver.resolve("FOOD_ORDER", 7L, 1L, 10L, new BigDecimal("1.00"));
+        assertThat(resolved.referenceType()).isEqualTo("FOOD_ORDER");
+        assertThat(resolved.amount()).isEqualByComparingTo("500.00");
+        assertThat(resolved.serverDerived()).isTrue();
+
+        assertThatThrownBy(() -> resolver.resolve("FOOD_ORDER", 7L, 1L, 11L, new BigDecimal("500.00")))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> resolver.resolve("MANUAL", 7L, 1L, 10L, new BigDecimal("10.00")))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

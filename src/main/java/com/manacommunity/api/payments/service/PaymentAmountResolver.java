@@ -12,6 +12,7 @@ import com.manacommunity.api.mobility.model.MobilityTrip;
 import com.manacommunity.api.mobility.model.MobilityTripStatus;
 import com.manacommunity.api.mobility.repository.MobilityCarpoolBookingRepository;
 import com.manacommunity.api.mobility.repository.MobilityTripRepository;
+import com.manacommunity.api.payments.model.PaymentReferenceType;
 import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
 import com.manacommunity.api.serviceplatform.interiors.entity.InteriorPaymentMilestone;
 import com.manacommunity.api.serviceplatform.interiors.repository.InteriorPaymentMilestoneRepository;
@@ -88,6 +89,14 @@ public class PaymentAmountResolver {
     @Autowired(required = false)
     private InteriorPaymentMilestoneRepository interiorPaymentMilestoneRepository;
 
+    @Autowired(required = false)
+    private PayablePricing payablePricing;
+
+    /** Setter for unit tests constructing the resolver outside Spring context. */
+    public void setPayablePricing(PayablePricing payablePricing) {
+        this.payablePricing = payablePricing;
+    }
+
     /**
      * The outcome of a resolution.
      *
@@ -142,7 +151,7 @@ public class PaymentAmountResolver {
             case "MOBILITY_TRIP"       -> mobilityTripAmount(referenceId, callerCommunityId, callerUserId);
             case "MOBILITY_CARPOOL"    -> mobilityCarpoolAmount(referenceId, callerCommunityId, callerUserId);
             case "INTERIORS_MILESTONE" -> interiorsMilestoneAmount(referenceId, callerCommunityId, callerUserId);
-            default -> null;
+            default -> resolveViaPayablePricing(type, referenceId, callerCommunityId, callerUserId);
         };
 
         if (serverAmount != null) {
@@ -169,8 +178,24 @@ public class PaymentAmountResolver {
                         + "communityId={} clientAmount=₹{}",
                 type, referenceId, callerUserId, callerCommunityId, clientAmount);
         throw new IllegalArgumentException(
-                "Payments for referenceType '" + referenceType + "' are not supported. "
-                        + "Supported types: GROUP_BUY_ORDER, COMMERCE_ORDER, SPORTS_REGISTRATION.");
+                "Payments for referenceType '" + referenceType + "' are not supported.");
+    }
+
+    private BigDecimal resolveViaPayablePricing(String type, Long referenceId,
+                                                Long callerCommunityId, Long callerUserId) {
+        if (payablePricing == null) {
+            return null;
+        }
+        PaymentReferenceType referenceType;
+        try {
+            referenceType = PaymentReferenceType.valueOf(type);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+        if (!payablePricing.supports(referenceType)) {
+            return null;
+        }
+        return payablePricing.priceForPayer(referenceType, referenceId, callerCommunityId, callerUserId);
     }
 
     // ─── Per-type resolution ──────────────────────────────────────────────────

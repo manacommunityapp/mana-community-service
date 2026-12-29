@@ -18,7 +18,7 @@ import java.util.Map;
 import static com.manacommunity.api.constants.permissions.AdminPermissions.VIEW_ADMIN;
 
 @RestController
-@RequestMapping("/api/finance")
+@RequestMapping({"/api/finance", "/api/v1/finance"})
 @RequiredArgsConstructor
 public class SocietyFinanceController {
 

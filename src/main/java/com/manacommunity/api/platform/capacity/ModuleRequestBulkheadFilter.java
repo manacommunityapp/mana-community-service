@@ -126,7 +126,7 @@ public class ModuleRequestBulkheadFilter extends OncePerRequestFilter {
                 "/api/admin/payments", "/api/v1/loans", "/api/v1/mf", "/api/v1/fd",
                 "/api/v1/recharge", "/api/v1/gold", "/api/v1/split", "/api/v1/bbps",
                 "/api/v1/personal-finance", "/personal-finance", "/api/compliance",
-                "/api/admin/ledger", "/api/api/finance", "/api/api/v1/finance")) {
+                "/api/admin/ledger", "/api/v1/finance")) {
             return Module.FINANCE;
         }
         if (matches(path, "/api/visitors", "/api/gate", "/api/v1/gate", "/api/anpr", "/api/biometric")) {
