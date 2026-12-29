@@ -34,6 +34,21 @@ public class HelpdeskSlaEngine {
         return createdAt.plusHours(defaultHours);
     }
 
+    /**
+     * Computes the minute-precision first-response SLA target matching the
+     * proposed service levels (CRITICAL: 30m, HIGH: 1h, MEDIUM: 4h, LOW: 24h).
+     */
+    public LocalDateTime calculateFirstResponseDueDate(LocalDateTime createdAt, Ticket.TicketPriority priority) {
+        LocalDateTime base = createdAt != null ? createdAt : LocalDateTime.now();
+        long defaultMinutes = switch (priority != null ? priority : Ticket.TicketPriority.MEDIUM) {
+            case CRITICAL -> 30;
+            case HIGH -> 60;
+            case MEDIUM -> 240;
+            case LOW -> 1440;
+        };
+        return base.plusMinutes(defaultMinutes);
+    }
+
     public boolean isSlaBreached(Ticket ticket, LocalDateTime currentTime) {
         if (ticket.getSlaDueAt() == null) {
             return false;

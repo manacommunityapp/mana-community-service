@@ -118,16 +118,26 @@ public class JewelleryPhotoWorker {
             }
         }
 
-        // If no product asset exists, use source object key as composite fallback
+        // Do NOT mark unrendered fallbacks or original uploads as COMPLETED.
+        // Without an actual image-compositing renderer, report UNAVAILABLE honestly.
         if (outputKey == null || outputKey.isBlank()) {
-            outputKey = job.getSourceObjectKey();
+            job.setOutputObjectKey(null);
+            job.setStatus("UNAVAILABLE");
+            job.setErrorCode("COMPOSITE_RENDERER_NOT_CONFIGURED");
+            job.setCompletedAt(LocalDateTime.now());
+            photoJobRepo.save(job);
+            log.warn("Jewellery try-on job id={} marked UNAVAILABLE (no approved try-on asset or renderer)", job.getId());
+            return;
         }
 
-        job.setOutputObjectKey(outputKey);
-        job.setStatus("COMPLETED");
+        // Even with an approved static SKU overlay asset, no composite photo was rendered here.
+        // Surface it truthfully as UNAVAILABLE unless an external compositing engine produces output.
+        job.setOutputObjectKey(null);
+        job.setStatus("UNAVAILABLE");
+        job.setErrorCode("COMPOSITE_RENDERER_NOT_CONFIGURED");
         job.setCompletedAt(LocalDateTime.now());
         photoJobRepo.save(job);
-        log.info("Jewellery try-on job id={} completed successfully", job.getId());
+        log.warn("Jewellery try-on job id={} marked UNAVAILABLE (static asset found but composite rendering is not configured)", job.getId());
     }
 
     @Transactional

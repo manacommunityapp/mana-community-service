@@ -36,6 +36,7 @@ public class SmsTemplateAdminController {
     }
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','COMMUNITY_ADMIN') or hasAuthority('Manage Admin')")
     public ResponseEntity<SmsTemplate> create(@Valid @RequestBody SmsTemplateRequest request) {
         SmsTemplate template = SmsTemplate.builder()
                 .templateCode(request.getTemplateCode())
@@ -51,6 +52,7 @@ public class SmsTemplateAdminController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','COMMUNITY_ADMIN') or hasAuthority('Manage Admin')")
     public ResponseEntity<SmsTemplate> update(@PathVariable Long id,
                                                @Valid @RequestBody SmsTemplateRequest request) {
         SmsTemplate template = findOrThrow(id);
@@ -63,6 +65,7 @@ public class SmsTemplateAdminController {
     }
 
     @PostMapping("/{id}/approve")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','COMMUNITY_ADMIN') or hasAuthority('Manage Admin')")
     public ResponseEntity<SmsTemplate> approve(@PathVariable Long id,
                                                 @AuthenticationPrincipal UserPrincipal principal) {
         SmsTemplate template = findOrThrow(id);
@@ -73,6 +76,7 @@ public class SmsTemplateAdminController {
     }
 
     @PostMapping("/{id}/activate")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','COMMUNITY_ADMIN') or hasAuthority('Manage Admin')")
     public ResponseEntity<SmsTemplate> activate(@PathVariable Long id) {
         SmsTemplate template = findOrThrow(id);
         if (template.getStatus() != TemplateStatus.APPROVED) {
@@ -84,6 +88,7 @@ public class SmsTemplateAdminController {
     }
 
     @PostMapping("/{id}/deactivate")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','COMMUNITY_ADMIN') or hasAuthority('Manage Admin')")
     public ResponseEntity<SmsTemplate> deactivate(@PathVariable Long id) {
         SmsTemplate template = findOrThrow(id);
         template.setStatus(TemplateStatus.INACTIVE);
@@ -91,6 +96,7 @@ public class SmsTemplateAdminController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN','COMMUNITY_ADMIN') or hasAuthority('Manage Admin')")
     public ResponseEntity<Void> delete(@PathVariable Long id) {
         templateRepository.delete(findOrThrow(id));
         return ResponseEntity.noContent().build();

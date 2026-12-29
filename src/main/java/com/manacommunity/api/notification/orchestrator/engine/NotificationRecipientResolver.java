@@ -32,6 +32,10 @@ public class NotificationRecipientResolver {
             case "DIRECT_USER" -> directUser(targetId);
             case "TOWER" -> targetId == null ? List.of()
                     : userRepository.findActiveMemberIdsInTower(societyOf(event), targetId);
+            case "FLAT" -> targetId == null ? List.of()
+                    : userRepository.findByCommunityIdAndFlatNoQuery(societyOf(event), targetId).stream()
+                            .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
+                            .map(AppUser::getId).toList();
             case "ROLE" -> targetId == null ? List.of()
                     : userRepository.findActiveStaffToAlert(societyOf(event), targetId).stream()
                             .map(AppUser::getId).toList();
