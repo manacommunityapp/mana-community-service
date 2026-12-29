@@ -238,6 +238,8 @@ public final class PermissionConstants {
     public static final String EDIT_VENUE_TIMING   = AdminPermissions.EDIT_VENUE_TIMING;
     public static final String VIEW_USER_DASHBOARD  = AdminPermissions.VIEW_USER_DASHBOARD;
     public static final String VIEW_FINANCE         = AdminPermissions.VIEW_FINANCE;
+    public static final String MANAGE_FINANCE       = AdminPermissions.MANAGE_FINANCE;
+    public static final String MANAGE_TREASURY      = AdminPermissions.MANAGE_TREASURY;
 
     // ──── SPORTS PERMISSION GROUPS (delegates) ──────────────────────
     public static final List<String> ALL_SPORTS_VIEW_PERMISSIONS = SportsPermissions.VIEW_ALL;
@@ -298,7 +300,8 @@ public final class PermissionConstants {
                     JobsPermissions.ALL,
                     List.of(AdminPermissions.VIEW_ADMIN, AdminPermissions.VERIFY_KYC,
                             AdminPermissions.BULK_UPLOAD, AdminPermissions.MANAGE_ROLES,
-                            AdminPermissions.EDIT_VENUE_TIMING, AdminPermissions.VIEW_FINANCE),
+                            AdminPermissions.EDIT_VENUE_TIMING, AdminPermissions.VIEW_FINANCE,
+                            AdminPermissions.MANAGE_FINANCE, AdminPermissions.MANAGE_TREASURY),
                     ServicePlatformPermissions.ALL,
                     VendorPermissions.ALL,
                     FoodPermissions.ALL
@@ -428,6 +431,8 @@ public final class PermissionConstants {
                     SportsPermissions.VIEW_ALL,
                     List.of(AdminPermissions.VIEW_ADMIN,
                             AdminPermissions.VIEW_FINANCE,
+                            AdminPermissions.MANAGE_FINANCE,
+                            AdminPermissions.MANAGE_TREASURY,
                             AdminPermissions.VIEW_ADMIN_DASHBOARD,
                             AdminPermissions.VIEW_USER_DASHBOARD,
                             EventPermissions.VIEW_EVENTS,

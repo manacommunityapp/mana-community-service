@@ -535,6 +535,8 @@ public final class ModuleConstants {
         EventPermissions.ALL.forEach(p           -> map.put(p, MODULE_EVENTS));
         AdminPermissions.ALL.forEach(p           -> map.put(p, MODULE_ADMIN_HUB));
         map.put(AdminPermissions.VIEW_FINANCE, MODULE_FINANCE_MGMT);
+        map.put(AdminPermissions.MANAGE_FINANCE, MODULE_FINANCE_MGMT);
+        map.put(AdminPermissions.MANAGE_TREASURY, MODULE_FINANCE_MGMT);
         ServicePlatformPermissions.ALL.forEach(p -> map.put(p, MODULE_SERVICE_PLATFORM));
         HomeServicePermissions.ALL.forEach(p     -> map.put(p, MODULE_HOME_SERVICES));
         CommercePermissions.ALL.forEach(p        -> map.put(p, MODULE_COMMERCE));
