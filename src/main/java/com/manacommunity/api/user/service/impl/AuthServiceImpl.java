@@ -95,6 +95,8 @@ public class AuthServiceImpl implements AuthService {
     private com.manacommunity.api.security.RsaKeyService rsaKeyService;
     @Autowired(required = false)
     private com.manacommunity.api.security.CommunityMembershipService communityMembershipService;
+    @org.springframework.beans.factory.annotation.Value("${mana.kyc.gov-id-storage-enabled:false}")
+    private boolean govIdStorageEnabled;
 
     @Override
     public void sendSignupOtp(String rawEmail, String phone) {
@@ -232,8 +234,9 @@ public class AuthServiceImpl implements AuthService {
                 community != null ? community.getName() : null
         ));
 
-        // 3. Mock Aadhaar masking
-        String maskedAadhar = maskAadharNumber(request.getAadharNumber());
+        // 3. Only mask/store Aadhaar when explicitly opted in via policy flag; never fabricate VERIFIED or INVALID_ID
+        String rawAadhar = request.getAadharNumber() != null ? request.getAadharNumber().trim() : null;
+        boolean storeAadhar = govIdStorageEnabled && rawAadhar != null && rawAadhar.length() >= 4;
 
         // 4. Build and save AppUser
         AppUser user = new AppUser();
@@ -243,9 +246,9 @@ public class AuthServiceImpl implements AuthService {
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         user.setDateOfBirth(request.getDateOfBirth());
         user.setGender(request.getGender());
-        user.setGovtIdNumber(maskedAadhar);
-        user.setGovtIdType("AADHAAR");
-        user.setKycStatus("VERIFIED");
+        user.setGovtIdNumber(storeAadhar ? maskAadharNumber(rawAadhar) : null);
+        user.setGovtIdType(storeAadhar ? "AADHAAR" : null);
+        user.setKycStatus("PENDING");
         user.setRole(ROLE_USER); // All new self-registrations start as USER
         Role userRole;
         if (community != null) {
@@ -342,7 +345,7 @@ public class AuthServiceImpl implements AuthService {
         }
 
         String sid = sessionService.startSessionAndReturnId(saved.getId(), saved.getEmail());
-        return buildAuthResponse(saved, "Registration & KYC successful!", sid);
+        return buildAuthResponse(saved, "Registration successful!", sid);
     }
 
     @Override
@@ -641,6 +644,13 @@ public class AuthServiceImpl implements AuthService {
         if (req.getConsentGiven() == null || !req.getConsentGiven())
             throw new ManaCommunityException("KYC consent is required to proceed.",
                     org.springframework.http.HttpStatus.BAD_REQUEST, "KYC_CONSENT_MISSING");
+
+        if (!govIdStorageEnabled && req.getGovtIdType() == KycRequest.GovtIdType.AADHAAR) {
+            throw new ManaCommunityException(
+                    "Aadhaar and PAN storage is disabled by platform policy.",
+                    org.springframework.http.HttpStatus.FORBIDDEN,
+                    "GOV_ID_STORAGE_DISABLED");
+        }
 
         user.setGovtIdType(req.getGovtIdType().name());
         user.setGovtIdNumber(fieldEncryptionService.encrypt(req.getGovtIdNumber()));

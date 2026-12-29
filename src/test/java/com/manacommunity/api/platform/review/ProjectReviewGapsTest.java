@@ -9,6 +9,18 @@ import com.manacommunity.api.model.JewelleryProduct;
 import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.helpdesk.engine.HelpdeskSlaEngine;
 import com.manacommunity.api.helpdesk.entity.Ticket;
+import com.manacommunity.api.kyc.dto.KycSubmitRequest;
+import com.manacommunity.api.kyc.entity.KycDocument;
+import com.manacommunity.api.kyc.repository.KycDocumentRepository;
+import com.manacommunity.api.kyc.repository.KycVerificationRequestRepository;
+import com.manacommunity.api.kyc.service.KycApiClient;
+import com.manacommunity.api.kyc.service.KycDocumentImageStore;
+import com.manacommunity.api.kyc.service.KycIdNumberProtector;
+import com.manacommunity.api.kyc.service.KycService;
+import com.manacommunity.api.kyc.service.KycVerificationService;
+import com.manacommunity.api.exception.ManaCommunityException;
+import com.manacommunity.api.user.dto.KycRequest;
+import com.manacommunity.api.user.service.impl.AuthServiceImpl;
 import com.manacommunity.api.notification.orchestrator.NotificationDtos.UnifiedNotificationResult;
 import com.manacommunity.api.notification.orchestrator.UnifiedNotificationService;
 import com.manacommunity.api.notification.orchestrator.engine.NotificationRecipientResolver;
@@ -28,6 +40,7 @@ import java.lang.reflect.Method;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -128,5 +141,56 @@ class ProjectReviewGapsTest {
         assertEquals("UNAVAILABLE", job.getStatus());
         assertEquals("COMPOSITE_RENDERER_NOT_CONFIGURED", job.getErrorCode());
         assertNull(job.getOutputObjectKey());
+    }
+
+    @Test
+    @DisplayName("#02 KYC services reject AADHAAR and PAN when gov-id storage policy is disabled (default)")
+    void kycServices_rejectAadhaarAndPanWhenDisabled() {
+        KycDocumentRepository docRepo = mock(KycDocumentRepository.class);
+        KycService kycService = new KycService(docRepo, mock(KycIdNumberProtector.class), mock(KycDocumentImageStore.class));
+
+        AppUser user = new AppUser();
+        user.setId(42L);
+
+        KycSubmitRequest aadhaarReq = new KycSubmitRequest();
+        aadhaarReq.setDocumentType("AADHAAR");
+        assertThrows(InvalidInputException.class, () -> kycService.submit(aadhaarReq, user));
+
+        KycSubmitRequest panReq = new KycSubmitRequest();
+        panReq.setDocumentType("pan");
+        assertThrows(InvalidInputException.class, () -> kycService.submit(panReq, user));
+
+        KycDocument existingAadhaar = KycDocument.builder().id(9L).user(user).documentType("AADHAAR").build();
+        when(docRepo.findById(9L)).thenReturn(Optional.of(existingAadhaar));
+        KycSubmitRequest passportReq = new KycSubmitRequest();
+        passportReq.setDocumentType("PASSPORT");
+        // Resubmit onto an existing AADHAAR doc must be blocked unless documentType is switched off AADHAAR/PAN
+        KycSubmitRequest blankTypeReq = new KycSubmitRequest();
+        blankTypeReq.setDocumentType("   ");
+        assertThrows(InvalidInputException.class, () -> kycService.resubmit(9L, blankTypeReq, user));
+
+        KycVerificationService verificationService = new KycVerificationService(
+                mock(KycVerificationRequestRepository.class),
+                mock(KycApiClient.class),
+                mock(KycIdNumberProtector.class));
+        assertThrows(InvalidInputException.class,
+                () -> verificationService.initiateAadhaarOtp(42L, 1L, "a".repeat(64), "1234"));
+        assertThrows(InvalidInputException.class,
+                () -> verificationService.submitDocumentForReview(42L, 1L, "PAN", "a".repeat(64), "1234", "https://example.com/doc"));
+        assertThrows(InvalidInputException.class,
+                () -> verificationService.submitUploadedDocument(42L, 1L, "AADHAAR", "https://example.com/doc"));
+
+        AppUserRepository userRepo = mock(AppUserRepository.class);
+        when(userRepo.findById(42L)).thenReturn(Optional.of(user));
+        AuthServiceImpl authService = new AuthServiceImpl();
+        ReflectionTestUtils.setField(authService, "userRepository", userRepo);
+        KycRequest legacyAadhaar = KycRequest.builder()
+                .govtIdType(KycRequest.GovtIdType.AADHAAR)
+                .govtIdNumber("123456789012")
+                .consentGiven(true)
+                .build();
+        ManaCommunityException ex = assertThrows(ManaCommunityException.class, () -> authService.submitKyc(42L, legacyAadhaar));
+        assertEquals("GOV_ID_STORAGE_DISABLED", ex.getErrorCode());
+        verify(userRepo, never()).save(any());
     }
 }

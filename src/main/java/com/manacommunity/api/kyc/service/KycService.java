@@ -7,10 +7,12 @@ import com.manacommunity.api.kyc.entity.KycDocument;
 import com.manacommunity.api.kyc.repository.KycDocumentRepository;
 import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
@@ -22,6 +24,9 @@ public class KycService {
     private final KycDocumentRepository repo;
     private final KycIdNumberProtector idNumberProtector;
     private final KycDocumentImageStore imageStore;
+
+    @Value("${mana.kyc.gov-id-storage-enabled:false}")
+    private boolean govIdStorageEnabled;
 
     @Transactional(readOnly = true)
     public KycSummaryResponse getStatus(AppUser user) {
@@ -96,6 +101,7 @@ public class KycService {
         // place rather than deleted — the old row's URL is the only audit trail of what an
         // earlier review looked at.
         String documentTypeForPath = doc.getDocumentType();
+        assertDocumentTypeAllowed(documentTypeForPath);
         String newFrontUrl = imageStore.store(req.getFrontImageBase64(), "frontImageBase64",
                 documentTypeForPath, user.getId(), "front");
         String newBackUrl = imageStore.store(req.getBackImageBase64(), "backImageBase64",
@@ -118,6 +124,17 @@ public class KycService {
         idNumberProtector.rejectRawIdNumber(req.getDocumentNumber(), "documentNumber", EXPECTED_FIELDS);
         if (req.getDocumentType() == null || req.getDocumentType().isBlank()) {
             throw new InvalidInputException("'documentType' is required.");
+        }
+        assertDocumentTypeAllowed(req.getDocumentType());
+    }
+
+    private void assertDocumentTypeAllowed(String documentType) {
+        if (govIdStorageEnabled || documentType == null) {
+            return;
+        }
+        String normalized = documentType.trim().toUpperCase(Locale.ROOT);
+        if (normalized.contains("AADHAAR") || normalized.contains("AADHAR") || "PAN".equals(normalized)) {
+            throw new InvalidInputException("Aadhaar and PAN storage is disabled by platform policy.");
         }
     }
 }

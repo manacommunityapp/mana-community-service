@@ -177,8 +177,9 @@ class AuthServiceTest {
         }
 
         @Test
-        @DisplayName("Aadhaar number is masked in saved user")
+        @DisplayName("Aadhaar number is masked and left PENDING when gov-id storage policy is enabled")
         void aadhaarMasked() {
+            org.springframework.test.util.ReflectionTestUtils.setField(authService, "govIdStorageEnabled", true);
             RegisterRequest req = TestDataBuilder.registerRequest();
             req.setAadharNumber("987654321099");
 
@@ -201,7 +202,41 @@ class AuthServiceTest {
             authService.registerUser(req);
 
             verify(userRepository).save(argThat(u ->
-                    u.getGovtIdNumber() != null && u.getGovtIdNumber().endsWith("1099")
+                    u.getGovtIdNumber() != null
+                            && u.getGovtIdNumber().endsWith("1099")
+                            && "AADHAAR".equals(u.getGovtIdType())
+                            && "PENDING".equals(u.getKycStatus())
+            ));
+        }
+
+        @Test
+        @DisplayName("Aadhaar number is not stored and KYC stays PENDING when gov-id storage policy is disabled")
+        void aadhaarNotStoredWhenPolicyDisabled() {
+            RegisterRequest req = TestDataBuilder.registerRequest();
+            req.setAadharNumber("987654321099");
+
+            when(communityRepository.findByInviteCode(anyString()))
+                    .thenReturn(Optional.of(TestDataBuilder.community()));
+            when(userRepository.existsByEmailIgnoreCase(anyString())).thenReturn(false);
+            when(userRepository.existsByPhone(anyString())).thenReturn(false);
+            when(blockConfigService.validateBlockAndFlat(anyLong(), any(), any())).thenReturn(true);
+            when(passwordEncoder.encode(anyString())).thenReturn("hashed");
+            when(roleRepository.findByNameIgnoreCaseAndCommunityId(anyString(), anyLong()))
+                    .thenReturn(Optional.of(TestDataBuilder.memberRole()));
+            when(jwtTokenProvider.generateTokenForContext(any(), any(), any(), any(), any(), any())).thenReturn("mock-token-123");
+            when(jwtTokenProvider.generateRefreshTokenForContext(any(), any(), any(), any(), any())).thenReturn("mock-refresh-123");
+            when(userRepository.save(any(AppUser.class))).thenAnswer(inv -> {
+                AppUser u = inv.getArgument(0);
+                u.setId(1L);
+                return u;
+            });
+
+            authService.registerUser(req);
+
+            verify(userRepository).save(argThat(u ->
+                    u.getGovtIdNumber() == null
+                            && u.getGovtIdType() == null
+                            && "PENDING".equals(u.getKycStatus())
             ));
         }
     }

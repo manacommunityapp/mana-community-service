@@ -1,16 +1,19 @@
 package com.manacommunity.api.kyc.service;
 
+import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.kyc.entity.KycVerificationRequest;
 import com.manacommunity.api.kyc.repository.KycVerificationRequestRepository;
 import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 @Slf4j
@@ -22,9 +25,13 @@ public class KycVerificationService {
     private final KycApiClient kycApiClient;
     private final KycIdNumberProtector idNumberProtector;
 
+    @Value("${mana.kyc.gov-id-storage-enabled:false}")
+    private boolean govIdStorageEnabled;
+
     @Transactional
     public KycVerificationRequest initiateAadhaarOtp(Long residentId, Long communityId,
                                                      String aadhaarHash, String aadhaarLast4) {
+        assertIdTypeAllowed("AADHAAR");
         // The authority is given the client digest it expects; only the stored copy is peppered.
         String clientDigest = idNumberProtector.requireClientDigest(aadhaarHash, "aadhaarHash");
         String externalRef = kycApiClient.initiateAadhaarOtp(clientDigest);
@@ -69,6 +76,7 @@ public class KycVerificationService {
     public KycVerificationRequest submitDocumentForReview(Long residentId, Long communityId,
                                                           String idType, String idNumberHash,
                                                           String idNumberLast4, String documentUrl) {
+        assertIdTypeAllowed(idType);
         KycVerificationRequest req = KycVerificationRequest.builder()
                 .residentId(residentId)
                 .communityId(communityId)
@@ -91,6 +99,7 @@ public class KycVerificationService {
     @Transactional
     public KycVerificationRequest submitUploadedDocument(Long residentId, Long communityId,
                                                          String idType, String documentUrl) {
+        assertIdTypeAllowed(idType);
         if (documentUrl == null || documentUrl.isBlank()) {
             throw new IllegalArgumentException("Document URL is required");
         }
@@ -145,6 +154,16 @@ public class KycVerificationService {
     private void syncVerifiedFlag(Long residentId) {
         // Placeholder: update id_verified on household_members once that entity is linked
         log.info("KYC verified for residentId={} — household flag sync pending FK wiring", residentId);
+    }
+
+    private void assertIdTypeAllowed(String idType) {
+        if (govIdStorageEnabled || idType == null) {
+            return;
+        }
+        String normalized = idType.trim().toUpperCase(Locale.ROOT);
+        if (normalized.contains("AADHAAR") || normalized.contains("AADHAR") || "PAN".equals(normalized)) {
+            throw new InvalidInputException("Aadhaar and PAN storage is disabled by platform policy.");
+        }
     }
 
     /** A verification code is entered by the person who asked for it, nobody else. */

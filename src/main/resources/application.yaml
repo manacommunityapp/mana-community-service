@@ -51,6 +51,8 @@ mana:
     # fallback. Rotating this value makes existing id_number_hash rows
     # unmatchable, so rotation means re-collecting the ID numbers.
     id-pepper: ${MANA_KYC_ID_PEPPER:}
+    # Disabled by default to enforce the no-Aadhaar/PAN-storage commitment.
+    gov-id-storage-enabled: ${MANA_KYC_GOV_ID_STORAGE_ENABLED:false}
   gate:
     # Signs the five-minute resident identity code shown at the gate
     # (com.manacommunity.api.gate.ops.ResidentIdCodeService). Use a long random
