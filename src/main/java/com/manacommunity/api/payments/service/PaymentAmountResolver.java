@@ -16,6 +16,8 @@ import com.manacommunity.api.payments.model.PaymentReferenceType;
 import com.manacommunity.api.payments.repository.CashfreeOrderRepository;
 import com.manacommunity.api.serviceplatform.interiors.entity.InteriorPaymentMilestone;
 import com.manacommunity.api.serviceplatform.interiors.repository.InteriorPaymentMilestoneRepository;
+import com.manacommunity.api.sports.model.SportsEvent;
+import com.manacommunity.api.sports.repository.SportsEventRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -97,6 +99,14 @@ public class PaymentAmountResolver {
         this.payablePricing = payablePricing;
     }
 
+    @Autowired(required = false)
+    private SportsEventRepository sportsEventRepository;
+
+    /** Setter for unit tests constructing the resolver outside Spring context. */
+    public void setSportsEventRepository(SportsEventRepository sportsEventRepository) {
+        this.sportsEventRepository = sportsEventRepository;
+    }
+
     /**
      * The outcome of a resolution.
      *
@@ -151,6 +161,7 @@ public class PaymentAmountResolver {
             case "MOBILITY_TRIP"       -> mobilityTripAmount(referenceId, callerCommunityId, callerUserId);
             case "MOBILITY_CARPOOL"    -> mobilityCarpoolAmount(referenceId, callerCommunityId, callerUserId);
             case "INTERIORS_MILESTONE" -> interiorsMilestoneAmount(referenceId, callerCommunityId, callerUserId);
+            case "SPORTS_REGISTRATION" -> sportsRegistrationAmount(referenceId, callerCommunityId);
             default -> resolveViaPayablePricing(type, referenceId, callerCommunityId, callerUserId);
         };
 
@@ -318,6 +329,29 @@ public class PaymentAmountResolver {
         }
 
         return requirePayable("INTERIORS_MILESTONE", referenceId, milestone.getAmount());
+    }
+
+    /**
+     * Resolves server-side pricing for a paid {@link SportsEvent} when {@code registrationFee > 0}.
+     * Always enforces community isolation when the referenced event exists. Returns {@code null}
+     * when {@code registrationFee} is unset/zero so free or ad-hoc events fall back cleanly.
+     */
+    private BigDecimal sportsRegistrationAmount(Long eventId, Long callerCommunityId) {
+        if (sportsEventRepository == null) {
+            return null;
+        }
+        SportsEvent event = sportsEventRepository.findById(eventId).orElse(null);
+        if (event == null) {
+            return null;
+        }
+        Long ownerCommunityId = event.getCommunity() != null ? event.getCommunity().getId() : null;
+        if (ownerCommunityId == null || !ownerCommunityId.equals(callerCommunityId)) {
+            log.warn("Rejected cross-community sports registration payment attempt: eventId={} communityId={} callerCommunityId={}",
+                    eventId, ownerCommunityId, callerCommunityId);
+            throw new AccessDeniedException("This item does not belong to your community.");
+        }
+        BigDecimal fee = event.getRegistrationFee();
+        return (fee != null && fee.compareTo(BigDecimal.ZERO) > 0) ? fee : null;
     }
 
     // ─── Shared guards ────────────────────────────────────────────────────────

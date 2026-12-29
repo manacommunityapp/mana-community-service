@@ -17,7 +17,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * Detects race conditions when a resident double-pays an invoice,
  * safely redirects excess funds to the Resident Advance Maintenance Wallet,
  * and maintains penny-exact General Ledger double-entry balance.
+ *
+ * @deprecated Pure in-memory prototype superseded in production by
+ * {@link com.manacommunity.api.payments.service.PaymentWebhookReconciliationService}
+ * and {@link com.manacommunity.api.payments.service.PaymentWebhookDispatchService}.
+ * Kept solely for unit-test reference ({@code PaymentReconciliationEngineTest}).
  */
+@Deprecated(forRemoval = false)
 @Service
 @Slf4j
 public class DelayedWebhookHandler {

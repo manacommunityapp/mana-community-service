@@ -245,4 +245,49 @@ class PaymentAmountAuthorityTest {
         assertThatThrownBy(() -> resolver.resolve("MANUAL", 7L, 1L, 10L, new BigDecimal("10.00")))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    @DisplayName("SPORTS_REGISTRATION enforces SportsEvent.registrationFee server-side when set and rejects cross-community access")
+    void sportsRegistrationServerPricingAndIsolation() {
+        var sportsRepo = mock(com.manacommunity.api.sports.repository.SportsEventRepository.class);
+        Community ownCommunity = mock(Community.class);
+        when(ownCommunity.getId()).thenReturn(1L);
+        Community otherCommunity = mock(Community.class);
+        when(otherCommunity.getId()).thenReturn(2L);
+
+        var paidEvent = com.manacommunity.api.sports.model.SportsEvent.builder()
+                .id(55L).name("Premier Badminton").community(ownCommunity)
+                .registrationFee(new BigDecimal("350.00")).build();
+        when(sportsRepo.findById(55L)).thenReturn(Optional.of(paidEvent));
+
+        var foreignEvent = com.manacommunity.api.sports.model.SportsEvent.builder()
+                .id(56L).name("Other Society Cup").community(otherCommunity)
+                .registrationFee(new BigDecimal("200.00")).build();
+        when(sportsRepo.findById(56L)).thenReturn(Optional.of(foreignEvent));
+
+        var unpricedEvent = com.manacommunity.api.sports.model.SportsEvent.builder()
+                .id(57L).name("Adhoc Friendly").community(ownCommunity)
+                .registrationFee(null).build();
+        when(sportsRepo.findById(57L)).thenReturn(Optional.of(unpricedEvent));
+
+        var resolver = new com.manacommunity.api.payments.service.PaymentAmountResolver(
+                mock(com.manacommunity.api.groupbuying.repository.GroupBuyOrderRepository.class),
+                mock(CommerceOrderRepository.class),
+                mock(com.manacommunity.api.payments.repository.CashfreeOrderRepository.class),
+                mock(com.manacommunity.api.mobility.repository.MobilityTripRepository.class),
+                mock(com.manacommunity.api.mobility.repository.MobilityCarpoolBookingRepository.class));
+        resolver.setPayablePricing(pricing);
+        resolver.setSportsEventRepository(sportsRepo);
+
+        var paidResolved = resolver.resolve("SPORTS_REGISTRATION", 55L, 1L, 10L, new BigDecimal("1.00"));
+        assertThat(paidResolved.amount()).isEqualByComparingTo("350.00");
+        assertThat(paidResolved.serverDerived()).isTrue();
+
+        assertThatThrownBy(() -> resolver.resolve("SPORTS_REGISTRATION", 56L, 1L, 10L, new BigDecimal("200.00")))
+                .isInstanceOf(AccessDeniedException.class);
+
+        var unpricedResolved = resolver.resolve("SPORTS_REGISTRATION", 57L, 1L, 10L, new BigDecimal("150.00"));
+        assertThat(unpricedResolved.amount()).isEqualByComparingTo("150.00");
+        assertThat(unpricedResolved.serverDerived()).isFalse();
+    }
 }

@@ -203,6 +203,7 @@ public class SportsEventServiceImpl implements SportsEventService {
                 .minPlayers(req.getMinPlayers())
                 .maxPlayers(req.getMaxPlayers())
                 .requiredTeams(req.getRequiredTeams())
+                .registrationFee(req.getRegistrationFee())
                 .gender(req.getGender())
                 .playersBorn(req.getPlayersBorn())
                 .contactName(req.getContactName())
@@ -2826,6 +2827,7 @@ public class SportsEventServiceImpl implements SportsEventService {
         event.setMinPlayers(req.getMinPlayers());
         event.setMaxPlayers(req.getMaxPlayers());
         event.setRequiredTeams(req.getRequiredTeams());
+        event.setRegistrationFee(req.getRegistrationFee());
         event.setGender(req.getGender());
         event.setPlayersBorn(req.getPlayersBorn());
         if (req.getFormat() != null) {

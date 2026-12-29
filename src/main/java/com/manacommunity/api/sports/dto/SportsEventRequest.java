@@ -3,11 +3,13 @@ import com.manacommunity.api.dto.ContactDto;
 import com.manacommunity.api.dto.SponsorDto;
 
 
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Min;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -52,6 +54,10 @@ public class SportsEventRequest {
     /** Optional target number of teams for the event. */
     @Min(1)
     private Integer requiredTeams;
+
+    /** Optional server-enforced registration fee (null or 0 keeps free/unpriced event behavior). */
+    @DecimalMin("0.00")
+    private BigDecimal registrationFee;
     private String gender;
     private LocalDate playersBorn;
     private List<SponsorDto> sponsors;

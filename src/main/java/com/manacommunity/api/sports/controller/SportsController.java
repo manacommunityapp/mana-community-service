@@ -1043,6 +1043,7 @@ public class SportsController {
                 .minPlayers(e.getMinPlayers())
                 .maxPlayers(e.getMaxPlayers())
                 .requiredTeams(e.getRequiredTeams())
+                .registrationFee(e.getRegistrationFee())
                 .gender(e.getGender())
                 .playersBorn(e.getPlayersBorn())
                 .active(e.getActive())

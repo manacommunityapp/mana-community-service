@@ -20,7 +20,13 @@ import java.util.regex.Pattern;
  * High-throughput automated T+1 Bank Statement & Settlement File Reconciliation Engine.
  * Matches bank settlement UTRs against internal payment intents, identifies orphan credits,
  * flags MDR fee discrepancies, and generates balanced double-entry accounting journal entries.
+ *
+ * @deprecated Pure in-memory prototype superseded in production by
+ * {@link com.manacommunity.api.cfbos.treasury.service.BankStatementReconciliationService}
+ * (DB-backed bank statement reconciliation). Kept solely for unit-test reference
+ * ({@code PaymentReconciliationEngineTest}); do not wire into live flows.
  */
+@Deprecated(forRemoval = false)
 @Service
 @Slf4j
 public class TPlusOneBankReconciliationEngine {

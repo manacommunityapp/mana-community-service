@@ -12,6 +12,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -65,6 +66,10 @@ public class SportsEvent {
      */
     @Column(name = "required_teams")
     private Integer requiredTeams;
+
+    /** Optional per-registration fee enforced server-side during payment creation when positive. */
+    @Column(name = "registration_fee", precision = 12, scale = 2)
+    private BigDecimal registrationFee;
 
     @Column(length = 20)
     private String gender;

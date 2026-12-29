@@ -6,6 +6,7 @@ import com.manacommunity.api.dto.SponsorDto;
 import lombok.Builder;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -23,6 +24,7 @@ public class SportsEventResponse {
     private Integer minPlayers;
     private Integer maxPlayers;
     private Integer requiredTeams;
+    private BigDecimal registrationFee;
     private String gender;
     private LocalDate playersBorn;
     private Boolean active;
