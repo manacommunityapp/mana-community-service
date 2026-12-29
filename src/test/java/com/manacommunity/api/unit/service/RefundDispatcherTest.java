@@ -5,6 +5,7 @@ import com.manacommunity.api.payments.model.PaymentGateway;
 import com.manacommunity.api.payments.model.PaymentOrderStatus;
 import com.manacommunity.api.payments.repository.PaymentOrderRepository;
 import com.manacommunity.api.payments.service.CashfreePaymentService;
+import com.manacommunity.api.payments.service.RazorpayPaymentService;
 import com.manacommunity.api.payments.service.RefundDispatcher;
 import com.manacommunity.api.payments.service.UnifiedPaymentOrderService;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,7 @@ class RefundDispatcherTest {
 
     private final PaymentOrderRepository orders = mock(PaymentOrderRepository.class);
     private final CashfreePaymentService cashfree = mock(CashfreePaymentService.class);
+    private final RazorpayPaymentService razorpay = mock(RazorpayPaymentService.class);
     private final UnifiedPaymentOrderService unified = mock(UnifiedPaymentOrderService.class);
     private RefundDispatcher dispatcher;
     private PaymentOrder order;
@@ -43,7 +45,7 @@ class RefundDispatcherTest {
     void setUp() {
         PlatformTransactionManager tx = mock(PlatformTransactionManager.class);
         when(tx.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        dispatcher = new RefundDispatcher(orders, provider(cashfree), provider(unified), tx);
+        dispatcher = new RefundDispatcher(orders, provider(cashfree), provider(razorpay), provider(unified), tx);
         order = PaymentOrder.builder().id(4L).gateway(PaymentGateway.CASHFREE).gatewayOrderId("MANA-ORD-4")
                 .status(PaymentOrderStatus.REFUND_PENDING).amount(BigDecimal.valueOf(800))
                 .pendingRefundAmount(BigDecimal.valueOf(500)).refundAttempts(0).build();
@@ -79,13 +81,28 @@ class RefundDispatcherTest {
     @DisplayName("A refund started without a recorded amount waits for the office")
     void unknownAmountIsNotSent() {
         order.setPendingRefundAmount(null);
-        for (PaymentGateway gateway : new PaymentGateway[] {PaymentGateway.CASHFREE, PaymentGateway.MANA_PAY}) {
+        for (PaymentGateway gateway : new PaymentGateway[] {PaymentGateway.CASHFREE, PaymentGateway.RAZORPAY, PaymentGateway.MANA_PAY}) {
             order.setGateway(gateway);
             assertThat(dispatcher.dispatch(4L)).as(gateway.name()).isFalse();
         }
         assertThat(order.getRefundAttempts()).isZero();
         assertThat(order.getStatus()).isEqualTo(PaymentOrderStatus.REFUND_PENDING);
-        verifyNoInteractions(cashfree, unified);
+        verifyNoInteractions(cashfree, razorpay, unified);
+    }
+
+    @Test
+    @DisplayName("A Razorpay refund is sent for the started amount and marked sent")
+    void sendsRazorpay() {
+        order.setGateway(PaymentGateway.RAZORPAY);
+        order.setGatewayOrderId("order_Rzp4");
+        assertThat(dispatcher.dispatch(4L)).isTrue();
+        verify(razorpay).initiateRefund(eq("order_Rzp4"), eq(BigDecimal.valueOf(500)), anyString());
+        assertThat(order.getRefundRequestedAt()).isNotNull();
+        assertThat(order.getRefundAttempts()).isEqualTo(1);
+        verifyNoInteractions(cashfree);
+
+        assertThat(dispatcher.dispatch(4L)).isFalse();
+        verify(razorpay, times(1)).initiateRefund(any(), any(), any());
     }
 
     @Test

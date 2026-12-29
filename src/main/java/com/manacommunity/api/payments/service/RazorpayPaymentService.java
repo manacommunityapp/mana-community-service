@@ -461,6 +461,8 @@ public class RazorpayPaymentService {
                                        .getJSONObject("refund")
                                        .getJSONObject("entity");
         String razorpayPaymentId = entity.optString("payment_id");
+        long refundedPaise       = entity.optLong("amount", -1L);
+        BigDecimal confirmed     = refundedPaise > 0 ? BigDecimal.valueOf(refundedPaise, 2) : null;
 
         orderRepository.findByRazorpayPaymentId(razorpayPaymentId).ifPresent(order -> {
             String prev = order.getStatus();
@@ -472,7 +474,62 @@ public class RazorpayPaymentService {
                     "RazorpayOrder", String.valueOf(order.getId()), prev, "REFUNDED");
             log.info("Webhook refund.processed: order {} REFUNDED for paymentId={}",
                     order.getId(), razorpayPaymentId);
+
+            if (unifiedOrders != null && order.getRazorpayOrderId() != null) {
+                unifiedOrders.completeGatewayRefund(
+                        com.manacommunity.api.payments.model.PaymentGateway.RAZORPAY,
+                        order.getRazorpayOrderId(),
+                        confirmed);
+            }
         });
+    }
+
+    // ─── Refunds ─────────────────────────────────────────────────────────────
+
+    /**
+     * Initiates a refund for a PAID Razorpay order via {@code payments.refund}.
+     * The final {@code REFUNDED} state is confirmed via the {@code refund.processed} webhook.
+     */
+    @Transactional
+    public PaymentOrderResponse initiateRefund(String razorpayOrderId, BigDecimal refundAmount, String reason) {
+        RazorpayOrder order = orderRepository.findByRazorpayOrderId(razorpayOrderId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment order", "razorpayOrderId", razorpayOrderId));
+
+        if (!"PAID".equals(order.getStatus())) {
+            throw new PaymentGatewayException("Only PAID orders can be refunded. Current status: " + order.getStatus());
+        }
+        if (order.getRazorpayPaymentId() == null || order.getRazorpayPaymentId().isBlank()) {
+            throw new PaymentGatewayException("Cannot refund Razorpay order without a captured payment ID");
+        }
+
+        BigDecimal maxRefund = order.getAmount();
+        if (refundAmount == null || refundAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            refundAmount = maxRefund;
+        } else if (refundAmount.compareTo(maxRefund) > 0) {
+            throw new PaymentGatewayException("Refund amount ₹" + refundAmount + " exceeds paid amount ₹" + maxRefund);
+        }
+
+        long amountInPaise = refundAmount.multiply(BigDecimal.valueOf(100)).longValueExact();
+        JSONObject refundReq = new JSONObject();
+        refundReq.put("amount", amountInPaise);
+        if (reason != null && !reason.isBlank()) {
+            refundReq.put("notes", new JSONObject().put("reason", reason));
+        }
+
+        try {
+            razorpayClient.payments.refund(order.getRazorpayPaymentId(), refundReq);
+            String prev = order.getStatus();
+            order.setStatus("REFUND_PENDING");
+            RazorpayOrder saved = orderRepository.save(order);
+            auditService.record(AuditAction.PAYMENT_REFUNDED, AuditModule.PAYMENT,
+                    "RazorpayOrder", String.valueOf(saved.getId()), prev, "REFUND_PENDING");
+            log.info("Razorpay refund requested: order={} paymentId={} amount=₹{}",
+                    razorpayOrderId, order.getRazorpayPaymentId(), refundAmount);
+            return toResponse(saved, false);
+        } catch (RazorpayException e) {
+            log.error("Failed to initiate Razorpay refund for order={}: {}", razorpayOrderId, e.getMessage(), e);
+            throw new PaymentGatewayException("Failed to initiate refund with Razorpay. Please try again.", e);
+        }
     }
 
     // ─── Queries ─────────────────────────────────────────────────────────────

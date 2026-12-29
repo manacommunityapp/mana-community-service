@@ -6,6 +6,7 @@ import com.manacommunity.api.payments.model.PaymentOrderStatus;
 import com.manacommunity.api.payments.repository.PaymentOrderRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -40,10 +41,12 @@ import java.util.Set;
 public class RefundDispatcher {
 
     static final int MAX_ATTEMPTS = 10;
-    static final Set<PaymentGateway> SENDABLE = Set.of(PaymentGateway.CASHFREE, PaymentGateway.MANA_PAY);
+    static final Set<PaymentGateway> SENDABLE = Set.of(
+            PaymentGateway.CASHFREE, PaymentGateway.RAZORPAY, PaymentGateway.MANA_PAY);
 
     private final PaymentOrderRepository orders;
     private final ObjectProvider<CashfreePaymentService> cashfree;
+    private final ObjectProvider<RazorpayPaymentService> razorpay;
     private final ObjectProvider<UnifiedPaymentOrderService> unified;
     private final TransactionTemplate newTx;
 
@@ -51,8 +54,18 @@ public class RefundDispatcher {
                             ObjectProvider<CashfreePaymentService> cashfree,
                             ObjectProvider<UnifiedPaymentOrderService> unified,
                             PlatformTransactionManager txManager) {
+        this(orders, cashfree, null, unified, txManager);
+    }
+
+    @Autowired
+    public RefundDispatcher(PaymentOrderRepository orders,
+                            ObjectProvider<CashfreePaymentService> cashfree,
+                            ObjectProvider<RazorpayPaymentService> razorpay,
+                            ObjectProvider<UnifiedPaymentOrderService> unified,
+                            PlatformTransactionManager txManager) {
         this.orders = orders;
         this.cashfree = cashfree;
+        this.razorpay = razorpay;
         this.unified = unified;
         this.newTx = new TransactionTemplate(txManager);
         this.newTx.setPropagationBehavior(TransactionTemplate.PROPAGATION_REQUIRES_NEW);
@@ -85,9 +98,14 @@ public class RefundDispatcher {
         BigDecimal amount = claimed.getPendingRefundAmount();
         try {
             if (claimed.getGateway() == PaymentGateway.CASHFREE) {
-                CashfreePaymentService cf = cashfree.getIfAvailable();
+                CashfreePaymentService cf = cashfree != null ? cashfree.getIfAvailable() : null;
                 if (cf == null) throw new IllegalStateException("Cashfree is not configured");
                 cf.initiateRefund(claimed.getGatewayOrderId(), amount, "Refund for payment order " + orderId);
+                newTx.executeWithoutResult(s -> recordSent(orderId));
+            } else if (claimed.getGateway() == PaymentGateway.RAZORPAY) {
+                RazorpayPaymentService rzp = razorpay != null ? razorpay.getIfAvailable() : null;
+                if (rzp == null) throw new IllegalStateException("Razorpay is not configured");
+                rzp.initiateRefund(claimed.getGatewayOrderId(), amount, "Refund for payment order " + orderId);
                 newTx.executeWithoutResult(s -> recordSent(orderId));
             } else {
                 // Mana Pay: markRefunded credits the wallet and completes the order in one step.
@@ -114,7 +132,8 @@ public class RefundDispatcher {
         PaymentOrder o = orders.findById(orderId).orElse(null);
         if (o == null || o.getStatus() != PaymentOrderStatus.REFUND_PENDING || o.getRefundRequestedAt() != null
                 || o.getPendingRefundAmount() == null
-                || !SENDABLE.contains(o.getGateway()) || (o.getGateway() == PaymentGateway.CASHFREE && o.getGatewayOrderId() == null)
+                || !SENDABLE.contains(o.getGateway())
+                || (o.getGateway() != PaymentGateway.MANA_PAY && o.getGatewayOrderId() == null)
                 || (o.getRefundAttempts() != null && o.getRefundAttempts() >= MAX_ATTEMPTS)) {
             return null;
         }

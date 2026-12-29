@@ -9,15 +9,19 @@ import com.manacommunity.api.payments.dto.VerifyPaymentRequest;
 import com.manacommunity.api.payments.entity.RazorpayOrder;
 import com.manacommunity.api.payments.exception.PaymentGatewayException;
 import com.manacommunity.api.payments.exception.PaymentVerificationException;
+import com.manacommunity.api.payments.model.PaymentGateway;
 import com.manacommunity.api.payments.repository.RazorpayOrderRepository;
 import com.manacommunity.api.payments.service.PaymentAmountResolver;
 import com.manacommunity.api.payments.service.RazorpayPaymentService;
+import com.manacommunity.api.payments.service.UnifiedPaymentOrderService;
 import com.manacommunity.api.security.AuditService;
 import com.manacommunity.api.user.model.AppUser;
 import com.razorpay.Order;
 import com.razorpay.OrderClient;
+import com.razorpay.PaymentClient;
 import com.razorpay.RazorpayClient;
 import com.razorpay.RazorpayException;
+import com.razorpay.Refund;
 import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -47,6 +51,8 @@ class RazorpayPaymentServiceTest {
     @Mock com.manacommunity.api.platform.outbox.DomainEventPublisher domainEventPublisher;
     @Mock PaymentAmountResolver   amountResolver;
     @Mock OrderClient              ordersApi;
+    @Mock PaymentClient            paymentsApi;
+    @Mock UnifiedPaymentOrderService unifiedOrders;
 
     RazorpayPaymentService service;
 
@@ -72,6 +78,8 @@ class RazorpayPaymentServiceTest {
                         inv.getArgument(4) != null ? inv.getArgument(4) : new BigDecimal("500.00"),
                         true));
         razorpayClient.orders = ordersApi;
+        razorpayClient.payments = paymentsApi;
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "unifiedOrders", unifiedOrders);
     }
 
     // ─── createOrder ─────────────────────────────────────────────────────────
@@ -253,15 +261,68 @@ class RazorpayPaymentServiceTest {
         }
 
         @Test
-        @DisplayName("skips duplicate webhook event (idempotency)")
-        void duplicateWebhook() {
-            // We can't easily mock Utils.verifyWebhookSignature (static), so we use a
-            // known-good HMAC computed with the test secret. For the idempotency test
-            // we focus on the repository check that happens AFTER signature passes.
-            // Since verifyWebhookSignature will fail with wrong sig, we verify the
-            // existsByWebhookEventId path separately via a service stub test.
-            // This test documents the expected behaviour; full integration testing
-            // requires a real Razorpay test-mode environment.
+        @DisplayName("propagates refund.processed webhook back to UnifiedPaymentOrderService")
+        void refundProcessedCompletesLedgerOrder() throws Exception {
+            String secret = "webhook_secret";
+            String payload = "{\"id\":\"evt_rfnd_1\",\"event\":\"refund.processed\",\"payload\":{\"refund\":{\"entity\":{\"payment_id\":\"pay_R1\",\"amount\":50000}}}}";
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] raw = mac.doFinal(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : raw) hex.append(String.format("%02x", b));
+
+            RazorpayOrder paid = RazorpayOrder.builder()
+                    .id(9L).razorpayOrderId("order_R1").razorpayPaymentId("pay_R1")
+                    .amount(new BigDecimal("500.00")).currency("INR").status("REFUND_PENDING")
+                    .user(user).community(community).createdAt(LocalDateTime.now()).version(0L).build();
+            when(properties.getWebhookSecret()).thenReturn(secret);
+            when(orderRepository.existsByWebhookEventId("evt_rfnd_1")).thenReturn(false);
+            when(orderRepository.findByRazorpayPaymentId("pay_R1")).thenReturn(Optional.of(paid));
+            when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            service.processWebhook(payload, hex.toString());
+
+            verify(orderRepository).save(argThat(o -> "REFUNDED".equals(o.getStatus()) && "evt_rfnd_1".equals(o.getWebhookEventId())));
+            verify(unifiedOrders).completeGatewayRefund(PaymentGateway.RAZORPAY, "order_R1", new BigDecimal("500.00"));
+        }
+    }
+
+    @Nested
+    @DisplayName("initiateRefund")
+    class InitiateRefund {
+
+        @Test
+        @DisplayName("dispatches paise amount to razorpayClient.payments.refund and marks REFUND_PENDING")
+        void initiatesRefundOnPaidOrder() throws Exception {
+            RazorpayOrder paid = RazorpayOrder.builder()
+                    .id(11L).razorpayOrderId("order_Pay11").razorpayPaymentId("pay_11")
+                    .amount(new BigDecimal("800.00")).currency("INR").status("PAID")
+                    .user(user).community(community).createdAt(LocalDateTime.now()).version(0L).build();
+            when(orderRepository.findByRazorpayOrderId("order_Pay11")).thenReturn(Optional.of(paid));
+            when(orderRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(paymentsApi.refund(eq("pay_11"), any(JSONObject.class))).thenReturn(new Refund(new JSONObject()));
+
+            PaymentOrderResponse resp = service.initiateRefund("order_Pay11", new BigDecimal("500.00"), "Booking cancelled");
+
+            assertThat(resp.getStatus()).isEqualTo("REFUND_PENDING");
+            verify(paymentsApi).refund(eq("pay_11"), argThat(req -> req.getLong("amount") == 50000L));
+        }
+
+        @Test
+        @DisplayName("rejects non-PAID order or refund exceeding paid amount")
+        void rejectsInvalidRefund() {
+            RazorpayOrder created = RazorpayOrder.builder()
+                    .id(12L).razorpayOrderId("order_New12").status("CREATED")
+                    .amount(new BigDecimal("200.00")).currency("INR")
+                    .user(user).community(community).createdAt(LocalDateTime.now()).version(0L).build();
+            when(orderRepository.findByRazorpayOrderId("order_New12")).thenReturn(Optional.of(created));
+            assertThatThrownBy(() -> service.initiateRefund("order_New12", new BigDecimal("100.00"), "nope"))
+                    .isInstanceOf(PaymentGatewayException.class);
+
+            created.setStatus("PAID");
+            created.setRazorpayPaymentId("pay_12");
+            assertThatThrownBy(() -> service.initiateRefund("order_New12", new BigDecimal("250.00"), "too much"))
+                    .isInstanceOf(PaymentGatewayException.class);
         }
     }
 }
