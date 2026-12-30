@@ -2667,4 +2667,74 @@ class SportsEventServiceRegistrationTest {
         verify(playerRepo).save(captor.capture());
         assertThat(captor.getValue().getStatsJson()).isEqualTo("{}");
     }
+
+    @Test
+    void registerUser_formatTheEventDoesNotOffer_isRefusedForMembers() {
+        RegistrationRequest req = formatRequest("SINGLES", SportsEvent.MatchFormat.MIXED_DOUBLES);
+
+        assertThatThrownBy(() -> service.registerUser(req, 2L))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("does not offer SINGLES");
+    }
+
+    @Test
+    void registerUser_formatTheEventDoesNotOffer_isLeftToAdministrators() {
+        RegistrationRequest req = formatRequest("SINGLES", SportsEvent.MatchFormat.DOUBLES);
+
+        org.assertj.core.api.Assertions.assertThat(service.registerUser(req, 2L, true)).isNotNull();
+    }
+
+    @Test
+    void registerUser_teamEvent_acceptsOnePersonAsSingles() {
+        RegistrationRequest req = formatRequest("SINGLES", SportsEvent.MatchFormat.TEAM);
+
+        org.assertj.core.api.Assertions.assertThat(service.registerUser(req, 2L)).isNotNull();
+    }
+
+    @Test
+    void registerUser_eventWithoutFormats_acceptsAny() {
+        RegistrationRequest req = formatRequest("SINGLES");
+
+        org.assertj.core.api.Assertions.assertThat(service.registerUser(req, 2L)).isNotNull();
+    }
+
+    /** A valid request by user 2 for an open event that offers the given formats. */
+    private RegistrationRequest formatRequest(String matchType, SportsEvent.MatchFormat... offered) {
+        SportsMeta sport = new SportsMeta();
+        sport.setId(2L);
+        sport.setName("Badminton");
+        SportsEvent event = new SportsEvent();
+        event.setId(5L);
+        event.setName("Badminton Open");
+        event.setStatus(SportsEventStatus.REGISTRATION_OPEN);
+        event.setSport(sport);
+        event.setFormat(List.of(offered));
+
+        AppUser user = new AppUser();
+        user.setId(2L);
+        user.setFullName("Format Tester");
+        user.setGender("MALE");
+        user.setEmail("tester@example.test");
+        user.setDateOfBirth(LocalDate.now().minusYears(25));
+
+        com.manacommunity.api.sports.model.SportsPlayerCategory category = new com.manacommunity.api.sports.model.SportsPlayerCategory();
+        category.setId(15L);
+        category.setName("Open");
+        category.setMinAge(18);
+        category.setMaxAge(60);
+        category.setGender("ALL");
+
+        when(eventRepo.findById(5L)).thenReturn(Optional.of(event));
+        when(userRepo.findById(2L)).thenReturn(Optional.of(user));
+        when(categoryRepo.findById(15L)).thenReturn(Optional.of(category));
+        when(regRepo.findByEventId(5L)).thenReturn(List.of());
+        when(regRepo.findByUserId(2L)).thenReturn(List.of());
+        when(regRepo.save(org.mockito.ArgumentMatchers.any())).thenAnswer(i -> i.getArgument(0));
+
+        RegistrationRequest req = new RegistrationRequest();
+        req.setEventId(5L);
+        req.setCategoryId(15L);
+        req.setMatchType(matchType);
+        return req;
+    }
 }
