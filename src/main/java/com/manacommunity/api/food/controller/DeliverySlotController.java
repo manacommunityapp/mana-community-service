@@ -1,5 +1,8 @@
 package com.manacommunity.api.food.controller;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.fresh.security.VendorAccess;
 import com.manacommunity.api.food.entity.DeliverySlot;
 import com.manacommunity.api.food.entity.DeliverySlotTemplate;
 import com.manacommunity.api.food.repository.DeliverySlotTemplateRepository;
@@ -21,6 +24,7 @@ public class DeliverySlotController {
 
     private final DeliverySlotService slotService;
     private final DeliverySlotTemplateRepository templateRepo;
+    private final VendorAccess vendorAccess;
 
     @GetMapping
     public ResponseEntity<List<DeliverySlot>> getAvailableSlots(
@@ -38,15 +42,20 @@ public class DeliverySlotController {
 
     @PostMapping("/templates")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FOOD_OS_ADMIN','VENDOR','VENDOR_MANAGEMENT_ADMIN')")
-    public ResponseEntity<DeliverySlotTemplate> createTemplate(@RequestBody DeliverySlotTemplate template) {
+    public ResponseEntity<DeliverySlotTemplate> createTemplate(@RequestBody DeliverySlotTemplate template,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireVendor(principal, template.getVendorId(), template.getCommunityId());
+        template.setId(null); // always a new one
         template.setActive(true);
         return ResponseEntity.status(201).body(templateRepo.save(template));
     }
 
     @PutMapping("/templates/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','FOOD_OS_ADMIN','VENDOR','VENDOR_MANAGEMENT_ADMIN')")
-    public ResponseEntity<DeliverySlotTemplate> updateTemplate(@PathVariable Long id, @RequestBody DeliverySlotTemplate body) {
+    public ResponseEntity<DeliverySlotTemplate> updateTemplate(@PathVariable Long id, @RequestBody DeliverySlotTemplate body,
+            @AuthenticationPrincipal UserPrincipal principal) {
         return templateRepo.findById(id).map(t -> {
+            vendorAccess.requireVendor(principal, t.getVendorId(), t.getCommunityId());
             t.setSlotStart(body.getSlotStart());
             t.setSlotEnd(body.getSlotEnd());
             t.setCapacity(body.getCapacity());

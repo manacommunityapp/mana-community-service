@@ -147,6 +147,27 @@ class EducationModuleFixesTest {
     }
 
     @Test
+    void refundOfAnOnlinePaymentWaitsWhileProviderRefundsAreOff() {
+        EducationFinanceService service = new EducationFinanceService(
+                jdbc, events, new ObjectMapper(), dashboard, walletService, razorpayProperties);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "gatewayRefundsEnabled", false);
+        when(jdbc.queryForObject(contains("SELECT status FROM manacommunity.education_institutions"), eq(String.class), eq(8L), eq(3L)))
+                .thenReturn("VERIFIED");
+        when(jdbc.queryForObject(contains("SELECT role FROM manacommunity.education_institution_members"), eq(String.class), eq(8L), eq(3L), eq(30L)))
+                .thenReturn("ADMIN");
+        when(jdbc.queryForMap(contains("FROM manacommunity.education_fee_refunds WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE"), eq(12L), eq(8L), eq(3L)))
+                .thenReturn(Map.of("id", 12L, "fee_invoice_id", 44L, "amount", new BigDecimal("500.00"), "status", "APPROVED"));
+        when(jdbc.queryForList(contains("FROM manacommunity.education_fee_payments"), eq(44L), eq(3L), eq(new BigDecimal("500.00"))))
+                .thenReturn(List.of(Map.of("gateway_payment_id", "pay_1")));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                        service.reviewRefund(actor(30L, 3L), 8L, 12L, Map.of("decision", "PAY")))
+                .hasMessageContaining("not switched on yet");
+        verify(jdbc, org.mockito.Mockito.never()).update(contains("education_fee_refunds SET status"), any(), any(), any());
+        verify(events, org.mockito.Mockito.never()).publishEvent(any(EducationLedgerPostingEvent.class));
+    }
+
+    @Test
     void ingestDeviceEventRejectsBadSecretAndSetsRlsContextOnValidEvent() throws Exception {
         EducationCampusService service = new EducationCampusService(jdbc, events);
         String rawSecret = "device-secret-123";

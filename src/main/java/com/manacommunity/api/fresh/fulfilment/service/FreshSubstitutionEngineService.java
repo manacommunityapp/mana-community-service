@@ -51,6 +51,9 @@ public class FreshSubstitutionEngineService {
         FreshFulfilmentItem fItem = fulfilmentItemId != null
                 ? fulfilmentItemRepository.findById(fulfilmentItemId).orElse(null)
                 : null;
+        if (fItem != null && fItem.getStatus() == FulfilmentItemStatus.CANCELLED) {
+            throw new IllegalStateException("This item was already cancelled."); // it would be refunded twice
+        }
 
         ProductSubstitute rule = substituteRepository.findAll().stream()
                 .filter(s -> s.isActive() && originalSku.equalsIgnoreCase(s.getOriginalSku()))

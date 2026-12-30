@@ -147,6 +147,7 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
     @MockitoBean private DeliverySlotService slotService;
     @MockitoBean private DeliverySlotTemplateRepository templateRepo;
     @MockitoBean private ProductStockService stockService;
+    @MockitoBean private com.manacommunity.api.fresh.security.VendorAccess vendorAccess;
     @MockitoBean private MaterialService materialService;
     @MockitoBean private PricingService pricingService;
     @MockitoBean private SchedulingService schedulingService;
