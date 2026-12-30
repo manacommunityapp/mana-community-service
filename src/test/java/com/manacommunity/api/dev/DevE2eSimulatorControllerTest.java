@@ -148,4 +148,87 @@ class DevE2eSimulatorControllerTest {
         assertThat(body).containsEntry("lineItemId", 30L);
         assertThat((BigDecimal) body.get("totalAmount")).isEqualByComparingTo("3700.00");
     }
+
+    @Test
+    @DisplayName("Dev simulator activates owner bank mandate, runs ANPR/wearables/campus device punch, and seeds Fresh test city")
+    void simulatorCoversHeldPartnerAndHardwareFlows() {
+        var env = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("app.launch.kitty-ledger-enabled", "true")
+                .withProperty("app.launch.bank-mandates-enabled", "true")
+                .withProperty("app.launch.fresh-new-city-enabled", "true")
+                .withProperty("app.bbps.enabled", "true")
+                .withProperty("app.recharge.enabled", "true");
+        var mandateRepo = mock(com.manacommunity.api.payment.repository.BankMandateRepository.class);
+        var anprService = mock(com.manacommunity.api.parking.anpr.service.AnprGateService.class);
+        var healthService = mock(com.manacommunity.api.healthguard.service.HealthDataService.class);
+        var freshCityService = mock(com.manacommunity.api.fresh.city.service.FreshCityService.class);
+        var campusService = mock(com.manacommunity.api.education.service.EducationCampusService.class);
+
+        DevE2eSimulatorController fullController = new DevE2eSimulatorController(
+                walletEngine, orderService, orderRepo, userRepo, runRepo, invoiceRepo, lineItemRepo,
+                env, mandateRepo, anprService, healthService, freshCityService, campusService);
+
+        UserPrincipal resident = new UserPrincipal(
+                232L, "qa.resident@example.test", "",
+                List.of(new SimpleGrantedAuthority("ROLE_USER")), null, 1L);
+        UserPrincipal admin = new UserPrincipal(
+                233L, "qa.community.admin@example.test", "",
+                List.of(new SimpleGrantedAuthority("ROLE_COMMUNITY_ADMIN")), null, 1L);
+
+        var statusBody = fullController.status().getBody();
+        assertThat(statusBody).containsKey("launchSwitches");
+        @SuppressWarnings("unchecked")
+        var switches = (java.util.Map<String, Object>) statusBody.get("launchSwitches");
+        assertThat(switches).containsEntry("kittyLedgerEnabled", true)
+                .containsEntry("bankMandatesEnabled", true)
+                .containsEntry("freshNewCityEnabled", true);
+
+        // #28 Bank mandate activation
+        var owner = AppUser.builder().id(232L).build();
+        var pendingMandate = com.manacommunity.api.payment.entity.BankMandate.builder()
+                .id(77L).user(owner).status("PENDING_VERIFICATION").mandateRef("MND-TEST").build();
+        when(mandateRepo.findById(77L)).thenReturn(Optional.of(pendingMandate));
+        when(mandateRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        assertThat(fullController.activateBankMandate(77L, resident).getBody()).containsEntry("status", "ACTIVE");
+
+        // #13 ANPR webhook simulation
+        when(anprService.processWebhook(eq(1L), any())).thenReturn(
+                new com.manacommunity.api.parking.anpr.dto.AnprWebhookResponse(
+                        11L, "TS09DEV001",
+                        com.manacommunity.api.parking.anpr.entity.AnprGateEvent.BarrierAction.OPEN,
+                        "QA Resident", "Simulated open"));
+        assertThat(fullController.simulateAnprPlateEvent(
+                new DevE2eSimulatorController.AnprSimulationRequest(1L, "GATE_1", "ENTRY", "ts09 dev 001", 0.99),
+                admin).getBody().plateNumber()).isEqualTo("TS09DEV001");
+
+        // #45 Wearable observation simulation
+        when(healthService.getConsents(232L)).thenReturn(List.of());
+        when(healthService.saveObservations(eq(232L), any())).thenReturn(1);
+        assertThat(fullController.simulateWearableSync(
+                new DevE2eSimulatorController.WearableSimulationRequest(null, "FITBIT", "HEART_RATE", new BigDecimal("162"), "bpm"),
+                resident).getBody()).containsEntry("ingestedCount", 1);
+        verify(healthService).saveConsents(eq(232L), any());
+
+        // #34 / #35 Fresh new city idempotent seed
+        when(freshCityService.getAllActiveCities()).thenReturn(List.of());
+        when(freshCityService.launchNewCity(eq("CHANDA_NAGAR_DEV"), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(com.manacommunity.api.fresh.city.dto.CityDto.builder().id(5L).code("CHANDA_NAGAR_DEV").name("Chanda Nagar (Dev Pilot)").build());
+        assertThat(fullController.seedFreshTestCity(null, admin).getBody().getCode()).isEqualTo("CHANDA_NAGAR_DEV");
+
+        // #42 Campus biometric/RFID punch simulation
+        when(campusService.registerDevice(eq(admin), eq(9L), any())).thenReturn(java.util.Map.of("deviceSecret", "sec-1"));
+        when(campusService.registerCredential(eq(admin), eq(9L), eq(100L), any())).thenReturn(java.util.Map.of("id", 1L));
+        when(campusService.ingestDeviceEvent(eq(9L), any(), eq("sec-1"), any())).thenReturn(java.util.Map.of("eventType", "IN"));
+        assertThat(fullController.simulateEducationCampusPunch(
+                new DevE2eSimulatorController.CampusDevicePunchRequest(9L, 2L, 100L, "RFID", "IN"),
+                admin).getBody()).containsEntry("eventType", "IN");
+
+        // Smart device Dev sandbox adapter
+        var devAdapter = new com.manacommunity.api.devices.adapter.DevSandboxSmartDeviceAdapter();
+        var device = new com.manacommunity.api.devices.entity.SmartDevice();
+        device.setId(5L);
+        device.setDeviceType("SMARTFI_METER");
+        device.setVendor("DevSandbox");
+        assertThat(devAdapter.execute(device, "STATUS").result()).isEqualTo("SUCCESS");
+    }
 }

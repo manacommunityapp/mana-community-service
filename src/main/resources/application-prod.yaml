@@ -180,6 +180,9 @@ app:
     currency: ${RAZORPAY_CURRENCY:INR}
 
   launch:
+    kitty-ledger-enabled: ${KITTY_LEDGER_ENABLED:false}
+    bank-mandates-enabled: ${BANK_MANDATES_ENABLED:false}
+    fresh-new-city-enabled: ${FRESH_NEW_CITY_ENABLED:false}
     gateway-refunds-enabled: ${GATEWAY_REFUNDS_ENABLED:false}
 
   cashfree:

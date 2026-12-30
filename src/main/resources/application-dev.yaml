@@ -76,6 +76,16 @@ server:
 app:
   cashfree:
     notify-url: ${CASHFREE_NOTIFY_URL:https://dev.manacommunityhub.com/api/payments/webhooks/cashfree}
+  # Temporary Dev-branch enablement for held features & sandbox testing (never enabled in application-prod.yaml).
+  launch:
+    kitty-ledger-enabled: ${KITTY_LEDGER_ENABLED:true}
+    bank-mandates-enabled: ${BANK_MANDATES_ENABLED:true}
+    fresh-new-city-enabled: ${FRESH_NEW_CITY_ENABLED:true}
+    gateway-refunds-enabled: ${GATEWAY_REFUNDS_ENABLED:true}
+  bbps:
+    enabled: ${BBPS_ENABLED:true}
+  recharge:
+    enabled: ${RECHARGE_ENABLED:true}
   #insert-sample-data: ${APP_INSERT_SAMPLE_DATA:false}
   insert-sample-data: false
   insert-sports-sample-data: ${APP_INSERT_SPORTS_SAMPLE_DATA:false}
