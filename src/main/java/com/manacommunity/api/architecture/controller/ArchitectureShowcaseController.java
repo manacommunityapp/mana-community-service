@@ -5,25 +5,40 @@ import com.manacommunity.api.architecture.service.PersonaDesignSystemService;
 import com.manacommunity.api.architecture.service.StranglerExtractionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 
+/**
+ * Architectural planning calculators and showcase simulations strictly restricted to SUPER_ADMIN.
+ * Responses include {@code X-Mana-Telemetry-Source: showcase-simulation} to distinguish them from live telemetry.
+ */
 @RestController
 @RequestMapping("/api/architecture")
+@PreAuthorize("hasRole('SUPER_ADMIN')")
 @RequiredArgsConstructor
 public class ArchitectureShowcaseController {
+
+    private static final String TELEMETRY_SOURCE_HEADER = "X-Mana-Telemetry-Source";
+    private static final String TELEMETRY_SOURCE_SIMULATION = "showcase-simulation";
 
     private final StranglerExtractionService stranglerService;
     private final BuildVsBuyAnalysisService buildVsBuyService;
     private final PersonaDesignSystemService personaService;
+
+    private static <T> ResponseEntity<T> okSimulation(T body) {
+        return ResponseEntity.ok()
+                .header(TELEMETRY_SOURCE_HEADER, TELEMETRY_SOURCE_SIMULATION)
+                .body(body);
+    }
 
     // === Monolith-to-Microservices ===
 
     @PostMapping("/strangler/plan")
     public ResponseEntity<StranglerExtractionService.ExtractionPlan> generateExtractionPlan(
             @RequestBody StranglerRequest req) {
-        return ResponseEntity.ok(stranglerService.generateExtractionPlan(
+        return okSimulation(stranglerService.generateExtractionPlan(
                 req.sourceDomain(), req.targetDomain(), req.sharedTables(),
                 req.dailyTransactions(), req.teamSize(), req.featureFreezeAllowed()));
     }
@@ -31,7 +46,7 @@ public class ArchitectureShowcaseController {
     @PostMapping("/strangler/simulate")
     public ResponseEntity<StranglerExtractionService.LatencySimulation> simulateLatency(
             @RequestBody LatencySimRequest req) {
-        return ResponseEntity.ok(stranglerService.simulateBillingImpact(
+        return okSimulation(stranglerService.simulateBillingImpact(
                 req.gateRequestsPerSec(), req.billingCronQueriesPerSec(),
                 req.sharedDbConnections(), req.extracted()));
     }
@@ -41,7 +56,7 @@ public class ArchitectureShowcaseController {
     @PostMapping("/build-vs-buy/analyze")
     public ResponseEntity<BuildVsBuyAnalysisService.BuildVsBuyDecision> analyzeBuildVsBuy(
             @RequestBody BuildVsBuyRequest req) {
-        return ResponseEntity.ok(buildVsBuyService.analyze(
+        return okSimulation(buildVsBuyService.analyze(
                 req.dailyCalls(), req.avgCallDurationSec(), req.engineeringTeamSize(),
                 req.traiDltRequired(), req.targetLatencyMs()));
     }
@@ -50,13 +65,13 @@ public class ArchitectureShowcaseController {
 
     @GetMapping("/personas/plan")
     public ResponseEntity<PersonaDesignSystemService.DesignSystemPlan> getDesignSystemPlan() {
-        return ResponseEntity.ok(personaService.generatePlan());
+        return okSimulation(personaService.generatePlan());
     }
 
     @PostMapping("/personas/api-analysis")
     public ResponseEntity<PersonaDesignSystemService.PersonaApiAnalysis> analyzeApi(
             @RequestBody ApiAnalysisRequest req) {
-        return ResponseEntity.ok(personaService.analyzeApiComplexity(
+        return okSimulation(personaService.analyzeApiComplexity(
                 req.persona(), req.totalEndpoints(), req.sharedEndpoints(), req.personaSpecific()));
     }
 
