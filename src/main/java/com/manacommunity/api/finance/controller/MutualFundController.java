@@ -69,8 +69,8 @@ public class MutualFundController {
         double units = Math.round((req.amount() / fund.nav()) * 1000.0) / 1000.0;
         String tr = "MANA-MF-" + System.currentTimeMillis();
         return ResponseEntity.ok(new InvestResult(
-            String.format("upi://pay?pa=mf@setu&pn=Mana+MF+%s&am=%.2f&cu=INR&tr=%s&tn=Mutual+Fund+%s", req.type(), req.amount(), tr, req.type()),
-            String.format("phonepe://pay?pa=mf@setu&pn=Mana+MF&am=%.2f&cu=INR&tr=%s", req.amount(), tr),
+            null,
+            null,
             tr, units, req.amount()
         ));
     }

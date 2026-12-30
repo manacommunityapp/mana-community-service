@@ -138,12 +138,6 @@ public class CommunityOffersController {
         return List.of();
     }
 
-    /** Market days are run by the market bazaar module; these old addresses are not used. */
-    @RequestMapping("/market-days/**")
-    public void marketDays() {
-        throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "Use the market bazaar for market days");
-    }
-
     private AppUser user(UserPrincipal principal) {
         return loggedInUserService.resolve(principal);
     }

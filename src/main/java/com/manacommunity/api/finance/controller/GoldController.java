@@ -67,11 +67,9 @@ public class GoldController {
         double price = "24K".equals(req.purity()) ? BASE_24K : BASE_22K;
         double grams = Math.round((req.amount_inr() / price) * 10000.0) / 10000.0;
         String tr = "MANA-GOLD-" + System.currentTimeMillis();
-        String pa = "gold@setu";
-        String pn = "Mana+Digital+Gold";
         return ResponseEntity.ok(new BuyResult(
-            String.format("upi://pay?pa=%s&pn=%s&am=%.2f&cu=INR&tr=%s&tn=Digital+Gold+Purchase", pa, pn, req.amount_inr(), tr),
-            String.format("phonepe://pay?pa=%s&pn=%s&am=%.2f&cu=INR&tr=%s", pa, pn, req.amount_inr(), tr),
+            null,
+            null,
             tr, grams, req.amount_inr()
         ));
     }

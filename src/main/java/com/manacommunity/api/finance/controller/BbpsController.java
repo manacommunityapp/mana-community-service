@@ -356,21 +356,11 @@ public class BbpsController {
                 billFetchRepository.save(f);
             });
 
-        String pa = "bbps@setu";
-        String pn = "Mana+Pay+BBPS";
         String tr = paymentOrder.getIdempotencyKey();
-        String tn = "Bill+Payment";
-
-        String upiUrl = String.format(
-            "upi://pay?pa=%s&pn=%s&am=%s&cu=INR&tr=%s&tn=%s",
-            pa, pn, amount.toPlainString(), tr, tn);
-        String phonePeUrl = String.format(
-            "phonepe://pay?pa=%s&pn=%s&am=%s&cu=INR&tr=%s",
-            pa, pn, amount.toPlainString(), tr);
 
         return ResponseEntity.ok(BillPaymentResponse.builder()
-            .upiIntentUrl(upiUrl)
-            .phonePeUrl(phonePeUrl)
+            .upiIntentUrl(null)
+            .phonePeUrl(null)
             .transactionRef(tr)
             .paymentOrderId(paymentOrder.getId())
             .amount(amount)

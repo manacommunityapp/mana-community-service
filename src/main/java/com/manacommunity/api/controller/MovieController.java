@@ -124,10 +124,8 @@ public class MovieController {
         String seatStr = String.join(",", req.seats());
         return new BookResult(
             bookingId,
-            "upi://pay?pa=movies@setu&pn=Mana+Movies&am=" + String.format("%.2f", req.amount())
-                + "&cu=INR&tr=" + tr + "&tn=Movie+Ticket+" + bookingId,
-            "phonepe://pay?pa=movies@setu&pn=Mana+Movies&am=" + String.format("%.2f", req.amount())
-                + "&cu=INR&tr=" + tr,
+            null,
+            null,
             tr, req.amount(), req.seats(),
             bookingId + "|" + seatStr + "|" + req.amount()
         );

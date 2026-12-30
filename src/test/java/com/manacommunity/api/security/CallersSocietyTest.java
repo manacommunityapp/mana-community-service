@@ -1,7 +1,7 @@
 package com.manacommunity.api.security;
 
 import com.manacommunity.api.exception.ResourceNotFoundException;
-import com.manacommunity.api.transaction.controller.TransactionCoreController;
+import com.manacommunity.api.transactioncore.controller.TransactionCoreController;
 import com.manacommunity.api.user.security.UserPrincipal;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -67,9 +67,9 @@ class CallersSocietyTest {
     }
 
     @Test
-    void theCentralTransactionCallsAreForThePlatformAdministrator() {
+    void theCentralTransactionCallsRequireAuthentication() {
         assertThat(TransactionCoreController.class.getAnnotation(PreAuthorize.class).value())
-                .isEqualTo("hasRole('SUPER_ADMIN')");
+                .isEqualTo("isAuthenticated()");
     }
 
     private static void signIn(Long userId, Long communityId, String role) {

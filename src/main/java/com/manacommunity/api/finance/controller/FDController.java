@@ -176,14 +176,10 @@ public class FDController {
         String fdNumber = "FD-" + req.getProductId().substring(0, Math.min(3, req.getProductId().length()))
             + "-" + (System.currentTimeMillis() % 1_000_000L);
         String tr = "MANAFD" + System.currentTimeMillis();
-        String pa = "fd@setu";
-        String pn = "Mana+FD+Booking";
-        String upiUrl = String.format("upi://pay?pa=%s&pn=%s&am=%d&cu=INR&tr=%s&tn=FD+Booking", pa, pn, req.getPrincipal(), tr);
-        String phonePeUrl = String.format("phonepe://pay?pa=%s&pn=%s&am=%d&cu=INR&tr=%s", pa, pn, req.getPrincipal(), tr);
         return ResponseEntity.ok(BookFDResponse.builder()
             .fdNumber(fdNumber)
-            .upiIntentUrl(upiUrl)
-            .phonePeUrl(phonePeUrl)
+            .upiIntentUrl(null)
+            .phonePeUrl(null)
             .transactionRef(tr)
             .principal(req.getPrincipal())
             .maturityAmount(maturity)

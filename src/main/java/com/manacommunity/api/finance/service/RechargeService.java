@@ -160,20 +160,12 @@ public class RechargeService {
 
     private RechargeResponse toResponse(RechargeTransaction txn) {
         double amount = txn.getAmount() != null ? txn.getAmount().doubleValue() : 0.0;
-        String pa = "recharge@manapay";
-        String pn = "Mana+Pay+Recharge";
-        String upiUrl = String.format(
-            "upi://pay?pa=%s&pn=%s&am=%.2f&cu=INR&tr=%s&tn=Mobile+Recharge",
-            pa, pn, amount, txn.getTransactionId());
-        String phonePeUrl = String.format(
-            "phonepe://pay?pa=%s&pn=%s&am=%.2f&cu=INR&tr=%s",
-            pa, pn, amount, txn.getTransactionId());
 
         return RechargeResponse.builder()
             .transactionId(txn.getTransactionId())
             .status(txn.getStatus())
-            .upiIntentUrl(upiUrl)
-            .phonePeUrl(phonePeUrl)
+            .upiIntentUrl(null)
+            .phonePeUrl(null)
             .amount(amount)
             .mobileNumber(txn.getMobileNumber())
             .operatorId(txn.getOperatorId())

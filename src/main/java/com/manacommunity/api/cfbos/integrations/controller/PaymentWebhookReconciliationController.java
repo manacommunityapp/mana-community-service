@@ -155,14 +155,4 @@ public class PaymentWebhookReconciliationController {
         }
         return ResponseEntity.ok(Map.of("status", "processed"));
     }
-
-    @PostMapping("/stripe")
-    public ResponseEntity<Map<String, String>> handleStripe(
-            @RequestBody String rawPayload,
-            @RequestHeader(value = "Stripe-Signature", required = false) String signature) {
-        // Handler is not implemented and signature is not verified: never acknowledge as processed.
-        log.error("[WEBHOOK][STRIPE] Handler not implemented - rejecting with 501");
-        return ResponseEntity.status(HttpStatus.NOT_IMPLEMENTED)
-                .body(Map.of("error", "Stripe webhook processing not implemented"));
-    }
 }
