@@ -39,8 +39,11 @@ public class PilotKpiController {
         if (targetCommunityId == null) {
             targetCommunityId = principal.getCommunityId();
         }
+        if (targetCommunityId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a community to see its pilot figures");
+        }
 
-        if (!isSuperAdmin && targetCommunityId != null && !targetCommunityId.equals(principal.getCommunityId())) {
+        if (!isSuperAdmin && !targetCommunityId.equals(principal.getCommunityId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Access denied: communityId does not match authenticated user's community");
         }
