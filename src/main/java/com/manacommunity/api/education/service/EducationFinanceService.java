@@ -37,6 +37,9 @@ public class EducationFinanceService {
     private final EducationDashboardService dashboard;
     private final CommunityWalletService walletService;
     private final RazorpayProperties razorpayProperties;
+    /** While off, an approved refund of an online payment waits, as other provider refunds do. */
+    @org.springframework.beans.factory.annotation.Value("${app.launch.gateway-refunds-enabled:true}")
+    private boolean gatewayRefundsEnabled = true;
     @Autowired(required = false)
     private RazorpayClient razorpayClient;
     @Autowired(required = false)
@@ -223,7 +226,7 @@ public class EducationFinanceService {
     @Transactional
     public Map<String,Object> requestRefund(UserPrincipal actor,long institutionId,long feeInvoiceId,Map<String,Object> body) {
         Scope s=admin(actor,institutionId);Map<String,Object> f=one("SELECT * FROM manacommunity.education_fee_invoices WHERE id=? AND institution_id=? AND community_id=? FOR UPDATE",feeInvoiceId,institutionId,s.communityId);
-        BigDecimal amount=money(body,"amount");BigDecimal already=jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM manacommunity.education_fee_refunds WHERE fee_invoice_id=? AND status IN ('PENDING','APPROVED','PAID')",BigDecimal.class,feeInvoiceId);
+        BigDecimal amount=money(body,"amount");BigDecimal already=jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM manacommunity.education_fee_refunds WHERE fee_invoice_id=? AND status IN ('PENDING','APPROVED','PROCESSING','PAID')",BigDecimal.class,feeInvoiceId);
         if(amount.signum()<=0||already.add(amount).compareTo((BigDecimal)f.get("paid_amount"))>0)throw bad("Refund amount exceeds verified payments available");
         long id=insert("INSERT INTO manacommunity.education_fee_refunds(institution_id,community_id,fee_invoice_id,amount,reason,requested_by) VALUES (?,?,?,?,?,?) RETURNING id",institutionId,s.communityId,feeInvoiceId,amount,required(body,"reason"),s.userId);
         jdbc.update("UPDATE manacommunity.education_fee_invoices SET status='REFUND_PENDING' WHERE id=?",feeInvoiceId);audit(s,institutionId,s.userId,"REQUEST","FEE_REFUND",id,body);return one("SELECT * FROM manacommunity.education_fee_refunds WHERE id=?",id);
@@ -240,6 +243,7 @@ public class EducationFinanceService {
             long feeInvoiceId=((Number)r.get("fee_invoice_id")).longValue();
             List<Map<String,Object>> sources=jdbc.queryForList("SELECT gateway_payment_id FROM manacommunity.education_fee_payments WHERE fee_invoice_id=? AND community_id=? AND status='VERIFIED' AND method='GATEWAY' AND gateway_payment_id IS NOT NULL AND amount>=? ORDER BY verified_at DESC",feeInvoiceId,s.communityId,r.get("amount"));
             if(!sources.isEmpty()){
+                if(!gatewayRefundsEnabled)throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Refunds through the payment provider are not switched on yet. The refund stays approved.");
                 if(razorpayClient==null||!walletService.isGatewayVerificationConfigured())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Verified gateway refund is unavailable");
                 long minor;try{minor=((BigDecimal)r.get("amount")).movePointRight(2).longValueExact();}catch(ArithmeticException e){throw bad("Refund amount must fit two decimal places");}
                 try{Refund gatewayRefund=razorpayClient.refunds.create(new JSONObject().put("payment_id",sources.get(0).get("gateway_payment_id")).put("amount",minor).put("notes",new JSONObject().put("institutionId",institutionId).put("educationRefundId",refundId).put("communityId",s.communityId)));String gatewayRefundId=gatewayRefund.get("id");if(gatewayRefundId==null||gatewayRefundId.isBlank())throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Gateway returned no refund reference");jdbc.update("UPDATE manacommunity.education_fee_refunds SET status='PROCESSING',reviewed_by=?,reviewed_at=NOW(),gateway_payment_id=?,gateway_refund_id=? WHERE id=?",s.userId,sources.get(0).get("gateway_payment_id"),gatewayRefundId,refundId);}

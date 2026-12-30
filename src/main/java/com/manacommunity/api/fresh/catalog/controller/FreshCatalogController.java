@@ -1,5 +1,8 @@
 package com.manacommunity.api.fresh.catalog.controller;
 
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.fresh.security.VendorAccess;
 import com.manacommunity.api.fresh.catalog.dto.*;
 import com.manacommunity.api.fresh.catalog.service.FreshCatalogService;
 import lombok.RequiredArgsConstructor;
@@ -15,18 +18,23 @@ import java.util.List;
 public class FreshCatalogController {
 
     private final FreshCatalogService catalogService;
+    private final VendorAccess vendorAccess;
 
     // --- Full catalog read for a product ---
     @GetMapping("/products/{productId}")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<FreshProductCatalogDto> getCatalog(@PathVariable Long productId) {
+    public ResponseEntity<FreshProductCatalogDto> getCatalog(@PathVariable Long productId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, productId);
         return ResponseEntity.ok(catalogService.getCatalog(productId));
     }
 
     // --- Catalog profile (shelf life, origin, certifications) ---
     @PostMapping("/products/profile")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<FreshProductCatalogDto> saveProfile(@RequestBody FreshCatalogProfileRequest request) {
+    public ResponseEntity<FreshProductCatalogDto> saveProfile(@RequestBody FreshCatalogProfileRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, request.getVendorProductId());
         return ResponseEntity.ok(catalogService.saveOrUpdateProfile(request));
     }
 
@@ -35,20 +43,26 @@ public class FreshCatalogController {
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<List<FreshProductAttributeDto>> saveAttributes(
             @PathVariable Long productId,
-            @RequestBody FreshProductAttributeRequest request) {
+            @RequestBody FreshProductAttributeRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, productId);
         return ResponseEntity.ok(catalogService.saveAttributes(productId, request));
     }
 
     @GetMapping("/products/{productId}/attributes")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<List<FreshProductAttributeDto>> getAttributes(@PathVariable Long productId) {
+    public ResponseEntity<List<FreshProductAttributeDto>> getAttributes(@PathVariable Long productId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, productId);
         return ResponseEntity.ok(catalogService.getAttributes(productId));
     }
 
     // --- Nutrition ---
     @PutMapping("/products/nutrition")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<FreshProductNutritionDto> saveNutrition(@RequestBody FreshProductNutritionDto dto) {
+    public ResponseEntity<FreshProductNutritionDto> saveNutrition(@RequestBody FreshProductNutritionDto dto,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, dto.getVendorProductId());
         return ResponseEntity.ok(catalogService.saveOrUpdateNutrition(dto));
     }
 
@@ -57,20 +71,26 @@ public class FreshCatalogController {
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<List<FreshProductAllergenDto>> saveAllergens(
             @PathVariable Long productId,
-            @RequestBody List<FreshProductAllergenDto> dtos) {
+            @RequestBody List<FreshProductAllergenDto> dtos,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, productId);
         return ResponseEntity.ok(catalogService.saveAllergens(productId, dtos));
     }
 
     // --- Pricing Simulator ---
     @PostMapping("/products/pricing/simulate")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<FreshProductPricingDto> simulatePricing(@RequestBody PricingSimulatorRequest request) {
+    public ResponseEntity<FreshProductPricingDto> simulatePricing(@RequestBody PricingSimulatorRequest request,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, request.getVendorProductId());
         return ResponseEntity.ok(catalogService.simulateAndSavePricing(request));
     }
 
     @GetMapping("/products/{productId}/pricing/active")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<FreshProductPricingDto> getActivePricing(@PathVariable Long productId) {
+    public ResponseEntity<FreshProductPricingDto> getActivePricing(@PathVariable Long productId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireProduct(principal, productId);
         return ResponseEntity.ok(catalogService.getActivePricing(productId));
     }
 

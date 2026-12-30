@@ -1,5 +1,9 @@
 package com.manacommunity.api.cfbos.unit.accounting;
 
+import com.manacommunity.api.cfbos.accounting.entity.JournalLine;
+import com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus;
+import com.manacommunity.api.cfbos.accounting.repository.JournalLineRepository;
+import org.springframework.test.util.ReflectionTestUtils;
 import com.manacommunity.api.cfbos.accounting.dto.TrialBalanceDto;
 import com.manacommunity.api.cfbos.accounting.entity.Account;
 import com.manacommunity.api.cfbos.accounting.entity.FiscalYear;
@@ -30,12 +34,13 @@ class TrialBalanceServiceTest {
 
     @Mock private AccountRepository accountRepository;
     @Mock private FiscalYearRepository fiscalYearRepository;
+    @Mock private JournalLineRepository journalLineRepository;
 
     @InjectMocks
     private TrialBalanceService trialBalanceService;
 
     @Test
-    @DisplayName("should produce a balanced trial balance from account balances")
+    @DisplayName("should produce a balanced trial balance from posted entries")
     void shouldGenerateBalancedTrialBalance() {
         FiscalYear fy = FiscalYear.builder().id(1L).name("2026-27")
                 .startDate(LocalDate.of(2026, 4, 1))
@@ -43,17 +48,22 @@ class TrialBalanceServiceTest {
 
         Account receivable = Account.builder().id(1L).code("1120")
                 .name("Resident Receivables").accountType(AccountType.ASSET)
-                .currentBalance(new BigDecimal("5000.00")).isActive(true).build();
+                .isActive(true).build();
         Account income = Account.builder().id(2L).code("4100")
                 .name("Maintenance Income").accountType(AccountType.INCOME)
-                .currentBalance(new BigDecimal("5000.00")).isActive(true).build();
+                .isActive(true).build();
         Account zeroBalance = Account.builder().id(3L).code("1000")
                 .name("Cash").accountType(AccountType.ASSET)
-                .currentBalance(BigDecimal.ZERO).isActive(true).build();
+                .isActive(true).build();
 
         when(fiscalYearRepository.findById(1L)).thenReturn(Optional.of(fy));
         when(accountRepository.findByIsActiveTrue())
                 .thenReturn(List.of(receivable, income, zeroBalance));
+        // The report adds up the entries posted in the year; the field is optional, so Mockito does not fill it.
+        ReflectionTestUtils.setField(trialBalanceService, "journalLineRepository", journalLineRepository);
+        when(journalLineRepository.findPostedLinesForFiscalYear(1L, null, JournalEntryStatus.POSTED)).thenReturn(List.of(
+                JournalLine.builder().account(receivable).debitAmount(new BigDecimal("5000.00")).build(),
+                JournalLine.builder().account(income).creditAmount(new BigDecimal("5000.00")).build()));
 
         TrialBalanceDto result = trialBalanceService.generate(1L);
 

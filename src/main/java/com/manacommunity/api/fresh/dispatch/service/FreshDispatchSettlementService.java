@@ -119,6 +119,18 @@ public class FreshDispatchSettlementService {
         return toPurchaseOrderDto(po);
     }
 
+    @Transactional(readOnly = true)
+    public Long vendorOfPurchaseOrder(Long poId) {
+        return poRepository.findById(poId).map(po -> po.getVendor().getId())
+                .orElseThrow(() -> new IllegalArgumentException("PO not found: " + poId));
+    }
+
+    @Transactional(readOnly = true)
+    public Long societyOfDeliveryItem(Long itemId) {
+        return deliveryItemRepository.findById(itemId).map(item -> item.getDeliveryBatch().getCommunity().getId())
+                .orElseThrow(() -> new IllegalArgumentException("Delivery item not found: " + itemId));
+    }
+
     public List<PurchaseOrderDto> getPurchaseOrdersByVendor(Long vendorId) {
         return poRepository.findByVendorIdOrderByTargetDeliveryDateDesc(vendorId).stream()
                 .map(this::toPurchaseOrderDto)

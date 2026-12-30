@@ -1,5 +1,7 @@
 package com.manacommunity.api.food.service;
 
+import com.manacommunity.api.food.entity.DeliverySlot;
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.food.entity.DeliveryBatch;
 import com.manacommunity.api.food.entity.DeliveryBatchOrder;
 import com.manacommunity.api.food.repository.DeliveryBatchOrderRepository;
@@ -40,6 +42,7 @@ public class DeliveryBatchService {
                 .createdAt(Instant.now()).build();
             DeliveryBatch saved = batchRepo.save(batch);
             for (DeliveryBatchOrder order : entry.getValue()) {
+                order.setId(null); // always a new one
                 order.setBatchId(saved.getId());
                 batchOrderRepo.save(order);
             }
@@ -59,6 +62,19 @@ public class DeliveryBatchService {
             o.setDeliveryNotes(notes);
             batchOrderRepo.save(o);
         });
+    }
+
+    public DeliverySlot slot(Long slotId) {
+        return slotRepo.findById(slotId).orElseThrow(() -> new ResourceNotFoundException("DeliverySlot", slotId));
+    }
+
+    public DeliveryBatch batch(Long batchId) {
+        return batchRepo.findById(batchId).orElseThrow(() -> new ResourceNotFoundException("DeliveryBatch", batchId));
+    }
+
+    public DeliveryBatch batchOfOrder(Long batchOrderId) {
+        return batch(batchOrderRepo.findById(batchOrderId)
+                .orElseThrow(() -> new ResourceNotFoundException("DeliveryBatchOrder", batchOrderId)).getBatchId());
     }
 
     public List<DeliveryBatch> getBatchesForSlot(Long slotId) {

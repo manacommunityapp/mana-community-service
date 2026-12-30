@@ -1,5 +1,6 @@
 package com.manacommunity.api.food.controller;
 
+import com.manacommunity.api.fresh.security.VendorAccess;
 import com.manacommunity.api.food.service.VendorPrepAnalyticsService;
 import com.manacommunity.api.food.service.VendorPrepAnalyticsService.VendorPrepSummary;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -19,14 +20,17 @@ import java.util.Map;
 public class VendorPrepAnalyticsController {
 
     private final VendorPrepAnalyticsService analyticsService;
+    private final VendorAccess vendorAccess;
 
     @PostMapping("/{orderId}/start")
     public ResponseEntity<Void> recordStart(
             @PathVariable Long orderId,
             @RequestBody Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
+        Long vendorId = Long.parseLong(body.get("vendorId").toString());
+        vendorAccess.requireVendor(principal, vendorId);
         analyticsService.recordPrepStart(
-            Long.parseLong(body.get("vendorId").toString()),
+            vendorId,
             principal.getCommunityId(), orderId,
             body.get("orderType").toString(),
             body.containsKey("orderPlacedAt") ? Instant.parse(body.get("orderPlacedAt").toString()) : Instant.now()
@@ -37,9 +41,12 @@ public class VendorPrepAnalyticsController {
     @PostMapping("/{orderId}/complete")
     public ResponseEntity<Void> recordComplete(
             @PathVariable Long orderId,
-            @RequestBody Map<String, Object> body) {
+            @RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long vendorId = Long.parseLong(body.get("vendorId").toString());
+        vendorAccess.requireVendor(principal, vendorId);
         analyticsService.recordPrepComplete(
-            Long.parseLong(body.get("vendorId").toString()),
+            vendorId,
             orderId, body.get("orderType").toString(),
             body.containsKey("slotId") ? Long.parseLong(body.get("slotId").toString()) : null
         );
@@ -50,7 +57,9 @@ public class VendorPrepAnalyticsController {
     public ResponseEntity<VendorPrepSummary> getAnalytics(
             @RequestParam Long vendorId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireVendor(principal, vendorId);
         return ResponseEntity.ok(analyticsService.getAnalytics(vendorId, from, to));
     }
 }
