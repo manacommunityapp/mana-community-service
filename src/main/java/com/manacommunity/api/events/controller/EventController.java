@@ -9,6 +9,9 @@ import com.manacommunity.api.events.dto.EventResponse;
 import com.manacommunity.api.events.dto.PendingActionItemDto;
 import com.manacommunity.api.events.dto.RegistrationResponse;
 import com.manacommunity.api.events.service.EventService;
+import com.manacommunity.api.exception.ResourceNotFoundException;
+import com.manacommunity.api.model.Community;
+import com.manacommunity.api.repository.CommunityRepository;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.user.service.LoggedInUserService;
@@ -29,6 +32,7 @@ public class EventController {
 
     private final EventService eventService;
     private final LoggedInUserService loggedInUserService;
+    private final CommunityRepository communityRepository;
 
     @GetMapping({"", "/dashboard-preview"})
     @PreAuthorize("hasAnyRole('USER','RESIDENT','OWNER','TENANT','MEMBER','ADMIN','COMMUNITY_ADMIN','EVENT_ADMIN','EVENTS_ADMIN','SUPER_ADMIN') or hasAnyAuthority('View Events', 'View Event Dashboard', 'View Event Schedule')")
@@ -88,8 +92,17 @@ public class EventController {
             @Valid @RequestBody EventRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        Long activeCommunityId = principal != null && principal.getCommunityId() != null
+                ? principal.getCommunityId()
+                : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : null);
+        Community targetCommunity = user != null ? user.getCommunity() : null;
+        if (activeCommunityId != null
+                && (targetCommunity == null || !activeCommunityId.equals(targetCommunity.getId()))) {
+            targetCommunity = communityRepository.findById(activeCommunityId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Community", activeCommunityId));
+        }
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(eventService.create(req, user, user.getCommunity()));
+                .body(eventService.create(req, user, targetCommunity));
     }
 
     @PutMapping("/{id}")
