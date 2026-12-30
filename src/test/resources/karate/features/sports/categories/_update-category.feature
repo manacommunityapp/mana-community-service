@@ -6,9 +6,8 @@ Feature: Update a player category
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: PUT /player-categories/{id}
     Given path '/player-categories/' + updateCatId
@@ -20,7 +19,7 @@ Feature: Update a player category
         "description":  "Open singles — updated description",
         "minAge":       16,
         "maxAge":       99,
-        "gender":       "MALE"
+        "gender":       "ALL"
       }
       """
     When method PUT

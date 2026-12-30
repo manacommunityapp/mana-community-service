@@ -6,8 +6,8 @@ Feature: Delete a tournament announcement
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'X-Community-Id': '' + communityId })
 
   Scenario: DELETE /tournaments/{tid}/announcements/{aid}
     Given path '/tournaments/' + delTournamentId + '/announcements/' + delAnnouncementId

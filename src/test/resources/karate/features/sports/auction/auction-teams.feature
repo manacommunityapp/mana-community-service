@@ -8,9 +8,8 @@ Feature: Auction teams — create teams and add players
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: POST /auction/teams — create Team Alpha
     Given path '/auction/teams'
@@ -30,7 +29,7 @@ Feature: Auction teams — create teams and add players
     * def teamAlphaId = response.id
     * print '✅ Team Alpha created — ID:', teamAlphaId
 
-  Scenario: POST /auction/teams — create Team Beta
+    # ── POST /auction/teams — create Team Beta
     Given path '/auction/teams'
     And request
       """
@@ -48,7 +47,7 @@ Feature: Auction teams — create teams and add players
     * def teamBetaId = response.id
     * print '✅ Team Beta created — ID:', teamBetaId
 
-  Scenario: POST /auction/players — add Player 1 (Batsman)
+    # ── POST /auction/players — add Player 1 (Batsman)
     Given path '/auction/players'
     And request
       """
@@ -70,7 +69,7 @@ Feature: Auction teams — create teams and add players
     * def player1Id = response.id
     * print '✅ Player 1 (Batsman) created — ID:', player1Id
 
-  Scenario: POST /auction/players — add Player 2 (Bowler)
+    # ── POST /auction/players — add Player 2 (Bowler)
     Given path '/auction/players'
     And request
       """
@@ -92,7 +91,7 @@ Feature: Auction teams — create teams and add players
     * def player2Id = response.id
     * print '✅ Player 2 (Bowler) created — ID:', player2Id
 
-  Scenario: POST /auction/players — add Player 3 (All-Rounder)
+    # ── POST /auction/players — add Player 3 (All-Rounder)
     Given path '/auction/players'
     And request
       """
@@ -115,8 +114,9 @@ Feature: Auction teams — create teams and add players
     * def player3Id = response.id
     * print '✅ Player 3 (All-Rounder) created — ID:', player3Id
 
-  Scenario: GET /auction/teams/{configId} — verify teams in roster
-    Given path '/auction/teams/' + auctionConfigId
+    # ── GET /auction/teams/{configId}/all — verify teams in roster
+    # (without /all the list leaves out teams that have no captain yet)
+    Given path '/auction/teams/' + auctionConfigId + '/all'
     When method GET
     Then status 200
     And match response == '#array'

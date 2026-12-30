@@ -9,8 +9,8 @@ Feature: Community Feed — comments, comment likes, and reactions
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' })
 
   Scenario: Add a comment to a post
     # Create parent post

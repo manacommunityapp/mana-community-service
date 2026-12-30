@@ -10,7 +10,7 @@ Feature: Database state verification — Sports module Karate tests
 
   Scenario: Sports event record persisted correctly
     * def rows = db.query("SELECT * FROM sports_event WHERE id = " + verifySportsEventId)
-    * match rows.length == 1
+    * assert rows.length == 1
     * def evt = rows[0]
     * match evt.name == 'Cricket Karate Test Tournament 2026'
     * print '✅ Sports event DB check — PASSED, name:', evt.name

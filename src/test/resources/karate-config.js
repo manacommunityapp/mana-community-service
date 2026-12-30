@@ -50,6 +50,12 @@ function fn() {
     config.dbPassword = karate.properties['db.password'];
   }
 
+  // A date the given number of days from today, as yyyy-MM-dd. Fixed dates go stale:
+  // registration windows close and events end, and the tests then fail for no real reason.
+  config.day = function(n) {
+    return Java.type('java.time.LocalDate').now().plusDays(n).toString();
+  };
+
   // Shared utility: phone pattern for bulk user creation
   config.testUserPhone = function(i) {
     return '90000' + ('0000' + i).slice(-5);   // 9000000001 … 9000000050

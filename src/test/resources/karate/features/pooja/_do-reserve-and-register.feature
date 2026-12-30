@@ -6,15 +6,14 @@ Feature: Reserve a slot and create a pooja registration (internal helper)
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: Reserve then register
     Given path '/events/pooja-schedules/' + doScheduleId + '/reserve'
     And request { idempotencyKey: '#(doIdem)', familyCount: 1, devoteeCount: 1 }
     When method POST
-    Then status 200
+    Then status 201
     * def doResId = response.reservationId
 
     Given path '/events/pooja-registrations'

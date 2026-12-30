@@ -5,8 +5,10 @@ Feature: Pooja schedule — available dates and single-schedule fetch
 
   Background:
     * url baseUrl
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * def auth  = callonce read('classpath:karate/features/auth/login.feature')
+    * def token = auth.authToken
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: GET /events/pooja-schedules/available-dates — dates with open capacity
     Given path '/events/pooja-schedules/available-dates'
@@ -19,7 +21,7 @@ Feature: Pooja schedule — available dates and single-schedule fetch
   Scenario: GET /events/pooja-schedules — schedules list for Sept 14
     Given path '/events/pooja-schedules'
     And param poojaId = seva14EveningId
-    And param date    = '2026-09-14'
+    And param date    = day(60)
     When method GET
     Then status 200
     And match response == '#array'

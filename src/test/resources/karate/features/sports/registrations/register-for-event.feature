@@ -6,11 +6,10 @@ Feature: Register a user for a sports event
 
   Background:
     * url baseUrl
-    * def userAuth = call read('classpath:karate/features/auth/user-login.feature')
+    * def userAuth = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(regUserEmail)', userPassword: '#(regUserPassword)' }
     * def token    = userAuth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: POST /sports/register — register user for event
     Given path '/sports/register'

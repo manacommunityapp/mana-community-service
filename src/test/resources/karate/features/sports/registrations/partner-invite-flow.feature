@@ -10,14 +10,18 @@ Feature: Partner invitation flow — mixed doubles registration with partner con
   #   - Duplicate block: Player 2 tries to register solo → 409
 
   Background:
+    # Do not inherit the caller's standing headers (its sign-in): they would replace the ones set here
+    * configure headers = null
     * url baseUrl
     * def adminAuth = callonce read('classpath:karate/features/auth/login.feature')
+    * configure cookies = null
     * def adminTok  = adminAuth.authToken
 
   Scenario: Sportsman1 registers for mixed doubles event with sportsman2 as partner
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature')
+    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = userAuth.authToken
 
     Given url baseUrl + '/sports/register'
@@ -41,7 +45,8 @@ Feature: Partner invitation flow — mixed doubles registration with partner con
   Scenario: Sportsman2 sees pending partner invitation
     * def userEmail    = 'sportsman2@sports.test'
     * def userPassword = 'Test@1234'
-    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature')
+    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s2Token      = userAuth.authToken
 
     Given url baseUrl + '/sports/registrations/partner-invitations'
@@ -60,7 +65,8 @@ Feature: Partner invitation flow — mixed doubles registration with partner con
   Scenario: Sportsman2 accepts the partner invitation
     * def userEmail    = 'sportsman2@sports.test'
     * def userPassword = 'Test@1234'
-    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature')
+    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s2Token      = userAuth.authToken
 
     # Re-fetch invitations to get current invite
@@ -92,10 +98,27 @@ Feature: Partner invitation flow — mixed doubles registration with partner con
     * if (hasReg) karate.call('classpath:karate/features/sports/registrations/admin-confirm-reg.feature', { confirmSportsRegId: eventRegs[0].id })
     * print '✅ Admin confirmation done, hasReg:', hasReg
 
+  Scenario: Duplicate block — sportsman2 is already a partner in mixed doubles → 409
+    * def userEmail    = 'sportsman2@sports.test'
+    * def userPassword = 'Test@1234'
+    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
+    * def s2Token      = userAuth.authToken
+
+    Given url baseUrl + '/sports/register'
+    And header Authorization  = 'Bearer ' + s2Token
+    And header Content-Type   = 'application/json'
+    And header X-Community-Id = communityId
+    And request { eventId: '#(mixedDoublesEventId)', categoryId: '#(mixedCategoryId)', matchType: 'MIXED_DOUBLES' }
+    When method POST
+    * match [400, 409] contains responseStatus
+    * print '✅ Second mixed doubles registration blocked:', responseStatus
+
   Scenario: Duplicate block — sportsman2 tries to register solo for same event → 409
     * def userEmail    = 'sportsman2@sports.test'
     * def userPassword = 'Test@1234'
-    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature')
+    * def userAuth     = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s2Token      = userAuth.authToken
 
     Given url baseUrl + '/sports/register'

@@ -6,6 +6,7 @@ import com.manacommunity.api.sports.service.*;
 import com.manacommunity.api.sports.scheduler.*;
 import com.manacommunity.api.sports.controller.*;
 
+import com.intuit.karate.Results;
 import com.intuit.karate.Runner;
 import com.intuit.karate.junit5.Karate;
 import org.junit.jupiter.api.AfterAll;
@@ -81,17 +82,28 @@ class KarateRunner {
     /** Wipe test data before any flow starts — prevents stale rows blocking re-runs. */
     @BeforeAll
     static void cleanBefore() {
-        Runner.path("classpath:karate/features/db/cleanup.feature")
-              .tags("@cleanup")
-              .parallel(1);
+        cleanUp("before");
     }
 
     /** Wipe test data after all flows finish — leaves the DB in a clean state. */
     @AfterAll
     static void cleanAfter() {
-        Runner.path("classpath:karate/features/db/cleanup.feature")
+        cleanUp("after");
+    }
+
+    /**
+     * Reports to a folder of its own, so that it does not replace the report of the tests, and says
+     * when something could not be deleted: a silent failure leaves test records behind.
+     */
+    private static void cleanUp(String when) {
+        Results results = Runner.path("classpath:karate/features/db/cleanup.feature")
               .tags("@cleanup")
+              .reportDir("target/karate-cleanup-" + when)
               .parallel(1);
+        if (results.getFailCount() > 0) {
+            System.err.println("WARNING: the Karate clean-up " + when + " the tests failed:\n"
+                    + results.getErrorMessages());
+        }
     }
 
     // ── Full suites ───────────────────────────────────────────────────────────
@@ -134,7 +146,7 @@ class KarateRunner {
      * Full event module flow:
      *   features/events/ — list, dashboard, pooja-types, event-registration, update-event
      *   features/pooja/  — create-sevas, register, admin-register, schedule-mgmt, reschedule
-     *   features/e2e/    — orchestrated full lifecycle (250 users → event → seva → register → DB verify)
+     *   features/e2e/    — orchestrated full lifecycle (devotee accounts → event → seva → register → DB verify)
      */
     @Karate.Test
     Karate poojaFlow() {

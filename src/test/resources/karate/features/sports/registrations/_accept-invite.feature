@@ -4,8 +4,8 @@ Feature: Accept a partner invitation
 
   Background:
     * url baseUrl
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: PUT /sports/registrations/{id}/partner-confirm?accept=true
     Given path '/sports/registrations/' + acceptRegId + '/partner-confirm'

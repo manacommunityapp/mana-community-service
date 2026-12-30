@@ -5,9 +5,8 @@ Feature: Player categories — CRUD via /api/player-categories
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: GET /player-categories — list categories
     Given path '/player-categories'
@@ -26,7 +25,7 @@ Feature: Player categories — CRUD via /api/player-categories
         "description":  "Open singles for all ages",
         "minAge":       18,
         "maxAge":       99,
-        "gender":       "MALE"
+        "gender":       "ALL"
       }
       """
     When method POST
@@ -45,7 +44,7 @@ Feature: Player categories — CRUD via /api/player-categories
         "description":  "Mixed doubles open category",
         "minAge":       18,
         "maxAge":       99,
-        "gender":       "MALE"
+        "gender":       "ALL"
       }
       """
     When method POST

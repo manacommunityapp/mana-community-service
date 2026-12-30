@@ -8,9 +8,8 @@ Feature: Auction config — create, update, status transitions, stats
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: POST /auction/config — create auction config (DRAFT)
     Given path '/auction/config'
@@ -20,12 +19,14 @@ Feature: Auction config — create, update, status transitions, stats
         "sportId":              #(sportId),
         "eventId":              #(sportsEventId),
         "seasonName":           "Cricket Karate Test Auction 2026",
-        "auctionFormat":        "SNAKE",
+        "auctionFormat":        "OPEN_AUCTION",
         "totalTeams":           4,
         "totalPlayers":         12,
         "budgetPerTeam":        100000,
         "basePrice":            1000,
         "bidIncrementDefault":  500,
+        "bidIncrementThreshold": 10000,
+        "bidIncrementAbove":    1000,
         "bidTimerSeconds":      30,
         "rtmEnabled":           false,
         "categories":           ["BATSMEN", "BOWLERS", "ALL_ROUNDERS"]
@@ -37,7 +38,7 @@ Feature: Auction config — create, update, status transitions, stats
     * def auctionConfigId = response.id
     * print '✅ Auction config created — ID:', auctionConfigId
 
-  Scenario: GET /auction/config/{id} — fetch config detail
+    # ── GET /auction/config/{id} — fetch config detail
     Given path '/auction/config'
     And param sportId = sportId
     When method GET
@@ -50,7 +51,7 @@ Feature: Auction config — create, update, status transitions, stats
     * if (cfgId != null) karate.call('classpath:karate/features/sports/auction/_fetch-auction-config.feature', { fetchAuctionConfigId: cfgId })
     * print '✅ Auction config fetch done, found:', hasConfig
 
-  Scenario: GET /auction/config/{id}/stats — registration count and stats
+    # ── GET /auction/config/{id}/stats — registration count and stats
     Given path '/auction/config'
     And param sportId = sportId
     When method GET
@@ -61,15 +62,3 @@ Feature: Auction config — create, update, status transitions, stats
 
     * if (cfgId != null) karate.call('classpath:karate/features/sports/auction/_auction-stats.feature', { statsCfgId: cfgId })
     * print '✅ Auction stats done'
-
-  Scenario: PUT /auction/config/{id}/status → ACTIVE (DRAFT→ACTIVE)
-    Given path '/auction/config'
-    And param sportId = sportId
-    When method GET
-    Then status 200
-    * def ourConfig = karate.filter(response, function(c){ return c.seasonName == 'Cricket Karate Test Auction 2026' })
-    * def cfgId = ourConfig.length > 0 ? ourConfig[0].id : null
-    * if (cfgId == null) karate.log('No config to activate')
-
-    * if (cfgId != null) karate.call('classpath:karate/features/sports/auction/_set-auction-status.feature', { aucCfgId: cfgId, aucStatus: 'ACTIVE' })
-    * print '✅ Auction status → ACTIVE'

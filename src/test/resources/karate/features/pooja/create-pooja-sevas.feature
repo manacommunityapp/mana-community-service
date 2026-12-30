@@ -15,9 +15,8 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
     # createdEventId must be set by the calling feature or e2e scenario
 
   # ── September 14 — Evening only (opening day) ───────────────────────────────
@@ -30,7 +29,7 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
         "mainEventId":       #(createdEventId),
         "name":              "Ganesh Pooja — Opening Evening",
         "type":              "Ganesh Pooja",
-        "date":              "2026-09-14",
+        "date":              "#(day(60))",
         "multiDay":          false,
         "duration":          60,
         "slots":             120,
@@ -38,7 +37,7 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
         "isFree":            true,
         "timeSlotConfig": [
           {
-            "slotDate":  "2026-09-14",
+            "slotDate":  "#(day(60))",
             "startTime": "19:00",
             "endTime":   "20:00",
             "title":     "Ganesh Pooja — Evening Aarti",
@@ -58,7 +57,7 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
 
   # ── September 15–18 — Morning and Evening (main festival days) ──────────────
 
-  Scenario: Sept 15–18 — Ganesh Pooja morning and evening (main days, multi-day)
+    # ── Sept 15–18 — Ganesh Pooja morning and evening (main days, multi-day)
     Given path '/events/pooja-sevas'
     And request
       """
@@ -66,8 +65,8 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
         "mainEventId":       #(createdEventId),
         "name":              "Ganesh Pooja — Main Festival Days",
         "type":              "Ganesh Pooja",
-        "date":              "2026-09-15",
-        "endDate":           "2026-09-18",
+        "date":              "#(day(61))",
+        "endDate":           "#(day(64))",
         "multiDay":          true,
         "startTimes":        ["10:00", "19:00"],
         "duration":          60,
@@ -80,9 +79,9 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
     Then status 201
     And match response.id != null
     # 4 days × 2 time slots = 8 generated time-slot records
-    And match response.timeSlotConfig.length == 8
+    * assert response.timeSlotConfig.length == 8
     # First slot should be Sept 15 morning
-    And match response.timeSlotConfig[0].slotDate  == '2026-09-15'
+    And match response.timeSlotConfig[0].slotDate  == day(61)
     And match response.timeSlotConfig[0].startTime == '10:00'
     And match response.timeSlotConfig[0].endTime   == '11:00'
     And match response.timeSlotConfig[0].slotCount == 120
@@ -94,7 +93,7 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
 
   # ── September 19 — Morning only (visarjan day) ──────────────────────────────
 
-  Scenario: Sept 19 — Ganesh Pooja morning only (visarjan closing day)
+    # ── Sept 19 — Ganesh Pooja morning only (visarjan closing day)
     Given path '/events/pooja-sevas'
     And request
       """
@@ -102,7 +101,7 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
         "mainEventId":       #(createdEventId),
         "name":              "Ganesh Pooja — Visarjan Morning",
         "type":              "Ganesh Pooja",
-        "date":              "2026-09-19",
+        "date":              "#(day(65))",
         "multiDay":          false,
         "duration":          60,
         "slots":             120,
@@ -110,7 +109,7 @@ Feature: Create Ganesh Pooja seva sub-events for Mahotsav 2026
         "isFree":            true,
         "timeSlotConfig": [
           {
-            "slotDate":  "2026-09-19",
+            "slotDate":  "#(day(65))",
             "startTime": "10:00",
             "endTime":   "11:00",
             "title":     "Ganesh Pooja — Visarjan Aarti",

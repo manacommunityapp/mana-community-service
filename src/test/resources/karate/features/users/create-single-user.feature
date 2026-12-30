@@ -5,6 +5,8 @@ Feature: Create a single user (parameterised helper)
   # Returns: userId, userToken
 
   Scenario: Register one devotee account (idempotent — 409 = already exists, skip)
+    # Do not inherit the caller's standing headers (its sign-in): they would replace the ones set here
+    * configure headers = null
     Given url baseUrl + '/auth/register'
     And header Content-Type = 'application/json'
     And request
@@ -19,11 +21,12 @@ Feature: Create a single user (parameterised helper)
         "dateOfBirth":  "#(dateOfBirth)",
         "gender":       "#(gender)",
         "flatNo":       "#(flatNo)",
-        "block":        "A",
+        "block":        "KT",
         "consentToPrivacyNotice": true
       }
       """
     When method POST
+    * configure cookies = null
     # 201 = created fresh; 409 = user already exists from a prior run — both are acceptable
     * match [201, 409] contains responseStatus
     * def created   = responseStatus == 201

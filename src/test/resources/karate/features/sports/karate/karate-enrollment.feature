@@ -5,8 +5,8 @@ Feature: Karate Enrollment & Attendance
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
     # Create and activate an enrollment test batch
     Given path '/sports/karate/programs'
