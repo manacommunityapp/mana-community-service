@@ -57,7 +57,7 @@ public class PaymentWebhookReconciliationController {
                     .body(Map.of("error", "Missing signature"));
         }
         String secret = cashfreeProperties != null ? cashfreeProperties.getWebhookSecret() : null;
-        if (secret == null || secret.isBlank()) {
+        if (secret == null || !cashfreeProperties.hasWebhookSecret()) {
             log.error("[WEBHOOK][CASHFREE] Webhook secret not configured — failing closed");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body(Map.of("error", "Cashfree webhook secret not configured"));
@@ -129,6 +129,11 @@ public class PaymentWebhookReconciliationController {
             log.warn("[WEBHOOK][RAZORPAY] Missing X-Razorpay-Signature — rejecting request");
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                     .body(Map.of("error", "Missing signature"));
+        }
+        if (!razorpayProperties.hasWebhookSecret()) {
+            log.error("[WEBHOOK][RAZORPAY] Webhook secret not configured — failing closed");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", "Razorpay webhook secret not configured"));
         }
         try {
             boolean valid = Utils.verifyWebhookSignature(rawPayload, signature,

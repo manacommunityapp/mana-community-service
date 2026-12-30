@@ -1,5 +1,6 @@
 package com.manacommunity.api.payments.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.payments.dto.CashfreeAdminSummaryResponse;
 import com.manacommunity.api.payments.dto.CashfreeCreateOrderRequest;
 import com.manacommunity.api.payments.dto.CashfreeOrderResponse;
@@ -179,6 +180,8 @@ public class CashfreePaymentController {
             @Valid @RequestBody CashfreeRefundRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         loggedInUserService.resolve(principal);
+        PaymentControllerAuth.requireFinanceStaff(principal);
+        AccessRules.requireCallersSociety(paymentService.societyOf(orderId), "Payment order");
         return ResponseEntity.ok(paymentService.initiateRefund(orderId, req.getAmount(), req.getReason()));
     }
 
@@ -265,6 +268,8 @@ public class CashfreePaymentController {
             @Valid @RequestBody CashfreeRefundRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         loggedInUserService.resolve(principal);
+        PaymentControllerAuth.requireFinanceStaff(principal);
+        AccessRules.requireCallersSociety(paymentService.societyOf(orderId), "Payment order");
         return ResponseEntity.ok(paymentService.initiateRefund(orderId, req.getAmount(), req.getReason()));
     }
 }

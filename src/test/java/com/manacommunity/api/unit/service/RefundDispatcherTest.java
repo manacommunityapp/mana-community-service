@@ -131,4 +131,24 @@ class RefundDispatcherTest {
         assertThat(dispatcher.dispatch(4L)).isFalse();
         verifyNoInteractions(cashfree, unified);
     }
+
+    @Test
+    @DisplayName("While provider refunds are off they wait untouched, and Mana Pay refunds still go out")
+    void heldUntilSwitchedOn() {
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatcher, "gatewayRefundsEnabled", false);
+        assertThat(dispatcher.dispatch(4L)).isFalse();
+        verify(cashfree, org.mockito.Mockito.never()).initiateRefund(any(), any(), any());
+        assertThat(order.getRefundAttempts()).isZero();
+
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatcher, "gatewayRefundsEnabled", true);
+        assertThat(dispatcher.dispatch(4L)).isTrue();
+
+        order.setStatus(PaymentOrderStatus.REFUND_PENDING);
+        order.setGateway(PaymentGateway.MANA_PAY);
+        order.setRefundRequestedAt(null);
+        order.setPendingRefundAmount(BigDecimal.valueOf(500));
+        when(unified.markRefunded(4L, BigDecimal.valueOf(500))).thenReturn(order);
+        org.springframework.test.util.ReflectionTestUtils.setField(dispatcher, "gatewayRefundsEnabled", false);
+        assertThat(dispatcher.dispatch(4L)).isTrue();
+    }
 }

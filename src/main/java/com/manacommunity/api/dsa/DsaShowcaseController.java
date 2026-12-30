@@ -1,5 +1,6 @@
 package com.manacommunity.api.dsa;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -10,6 +11,7 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping("/api/dsa")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('SUPER_ADMIN')") // demonstrations on live services, not for residents
 public class DsaShowcaseController {
 
     private final IntervalMergingService intervalService;

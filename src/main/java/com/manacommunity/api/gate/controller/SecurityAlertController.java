@@ -1,5 +1,6 @@
 package com.manacommunity.api.gate.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.gate.model.SecurityAlert;
 import com.manacommunity.api.gate.repository.SecurityAlertRepository;
 import jakarta.validation.constraints.NotBlank;
@@ -31,6 +32,7 @@ public class SecurityAlertController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size) {
 
+        AccessRules.requireCallersSociety(communityId, "Society");
         PageRequest pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
         Page<SecurityAlert> alerts = status != null
                 ? securityAlertRepository.findByCommunityIdAndAlertStatusOrderByCreatedAtDesc(
@@ -44,6 +46,7 @@ public class SecurityAlertController {
     @GetMapping("/{communityId}/open/count")
     @PreAuthorize("hasAnyAuthority('Manage Gate', 'View Gate')")
     public ResponseEntity<Long> openAlertCount(@PathVariable Long communityId) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(
                 securityAlertRepository.countByCommunityIdAndAlertStatus(
                         communityId, SecurityAlert.AlertStatus.OPEN));
@@ -56,6 +59,7 @@ public class SecurityAlertController {
             @PathVariable Long id,
             @AuthenticationPrincipal UserDetails principal) {
 
+        AccessRules.requireCallersSociety(communityId, "Society");
         return securityAlertRepository.findById(id)
                 .filter(a -> a.getCommunityId().equals(communityId))
                 .filter(a -> a.getAlertStatus() == SecurityAlert.AlertStatus.OPEN)
@@ -76,6 +80,7 @@ public class SecurityAlertController {
             @RequestBody ResolveRequest req,
             @AuthenticationPrincipal UserDetails principal) {
 
+        AccessRules.requireCallersSociety(communityId, "Society");
         return securityAlertRepository.findById(id)
                 .filter(a -> a.getCommunityId().equals(communityId))
                 .filter(a -> a.getAlertStatus() != SecurityAlert.AlertStatus.RESOLVED)

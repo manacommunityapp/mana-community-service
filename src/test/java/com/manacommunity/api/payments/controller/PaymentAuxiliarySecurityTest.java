@@ -56,6 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         PaymentMandateController.class
 })
 @Import(PaymentAuxiliarySecurityTest.MethodSecurityConfig.class)
+@org.springframework.test.context.TestPropertySource(properties = "app.launch.bank-mandates-enabled=true")
 class PaymentAuxiliarySecurityTest extends BaseWebMvcTest {
 
     @TestConfiguration

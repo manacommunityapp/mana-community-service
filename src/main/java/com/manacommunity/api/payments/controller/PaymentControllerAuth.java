@@ -47,4 +47,11 @@ final class PaymentControllerAuth {
         }
         return false;
     }
+
+    /** Money goes back only when the finance office decides so, never because the payer asked. */
+    static void requireFinanceStaff(UserPrincipal principal) {
+        if (!isFinanceStaff(principal)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the finance office can refund a payment");
+        }
+    }
 }

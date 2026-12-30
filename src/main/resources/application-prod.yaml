@@ -179,6 +179,9 @@ app:
     webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
     currency: ${RAZORPAY_CURRENCY:INR}
 
+  launch:
+    gateway-refunds-enabled: ${GATEWAY_REFUNDS_ENABLED:false}
+
   cashfree:
     enabled: ${CASHFREE_ENABLED:false}
     app-id: ${CASHFREE_APP_ID:}

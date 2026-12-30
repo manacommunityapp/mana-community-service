@@ -1,5 +1,6 @@
 package com.manacommunity.api.visitor.fraud;
 
+import com.manacommunity.api.security.AccessRules;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ public class GateRiskEvaluationController {
         log.debug("Evaluating gate entry risk for phone={} community={} flat={}",
                 req.phoneNumber(), req.communityId(), req.flatNumber());
 
+        AccessRules.requireCallersSociety(req.communityId(), "Society");
         GateRiskFeatureVector features = featureService.extractFeatures(
                 req.phoneNumber(), req.communityId(), req.flatNumber(), req.vehicleNumber());
 

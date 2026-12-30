@@ -229,7 +229,7 @@ public class KittyPartyLedgerController {
     }
 
     @PostMapping("/scheduler/trigger-reminders")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    @PreAuthorize("hasRole('SUPER_ADMIN')") // reminds the members of every society
     @ModuleRequired(ModuleConstants.MODULE_SOCIAL_CIRCLES)
     public ResponseEntity<Map<String, Object>> triggerScheduledReminders() {
         int count = reminderScheduler.runAutomatedReminders();

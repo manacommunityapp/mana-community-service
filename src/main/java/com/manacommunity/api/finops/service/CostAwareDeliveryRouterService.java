@@ -1,5 +1,6 @@
 package com.manacommunity.api.finops.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.finops.dto.FinOpsDtos.*;
 import com.manacommunity.api.finops.entity.DeliveryRoutingEventEntity;
@@ -140,6 +141,7 @@ public class CostAwareDeliveryRouterService {
         UUID alertId = UUID.fromString(alertIdStr);
         DeliveryRoutingEventEntity event = eventRepository.findById(alertId)
                 .orElseThrow(() -> new ResourceNotFoundException("DeliveryRoutingEvent", "alertId", alertIdStr));
+        AccessRules.requireCallersSociety(event.getSocietyId(), "Alert");
 
         if ("RESOLVED".equals(event.getStatus())) {
             return toEventDto(event);
@@ -179,6 +181,7 @@ public class CostAwareDeliveryRouterService {
         UUID alertId = UUID.fromString(alertIdStr);
         DeliveryRoutingEventEntity event = eventRepository.findById(alertId)
                 .orElseThrow(() -> new ResourceNotFoundException("DeliveryRoutingEvent", "alertId", alertIdStr));
+        AccessRules.requireCallersSociety(event.getSocietyId(), "Alert");
 
         if (!resolveAlertState(alertIdStr) && "RESOLVED".equals(event.getStatus())) {
             return toEventDto(event);

@@ -95,6 +95,9 @@ public class CashfreePaymentService {
     private final com.manacommunity.api.commerce.core.repository.CommerceOrderRepository commerceOrderRepository;
     private final PaymentAmountResolver            amountResolver;
 
+    @org.springframework.beans.factory.annotation.Value("${app.launch.gateway-refunds-enabled:true}")
+    private boolean gatewayRefundsEnabled = true;
+
     @Lazy @Autowired private UnifiedNotificationService notificationService;
 
     /** The ledger order a checkout was raised from, when there is one. */
@@ -584,6 +587,13 @@ public class CashfreePaymentService {
 
     // ─── Refund ──────────────────────────────────────────────────────────────
 
+    /** The society an order was paid in, or null when there is no such order. */
+    @Transactional(readOnly = true)
+    public Long societyOf(String manaOrderId) {
+        return orderRepository.findByManaOrderId(manaOrderId)
+                .map(order -> order.getCommunity().getId()).orElse(null);
+    }
+
     /**
      * Initiates a refund for a PAID Cashfree order.
      *
@@ -593,6 +603,9 @@ public class CashfreePaymentService {
      */
     @Transactional
     public CashfreeOrderResponse initiateRefund(String manaOrderId, BigDecimal refundAmount, String reason) {
+        if (!gatewayRefundsEnabled) {
+            throw new PaymentGatewayException("Refunds through the payment provider are not switched on yet.");
+        }
         CashfreeOrder order = orderRepository.findByManaOrderId(manaOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment order", "manaOrderId", manaOrderId));
 
@@ -935,7 +948,7 @@ public class CashfreePaymentService {
             return false;
         }
         String secret = properties != null ? properties.getWebhookSecret() : null;
-        if (secret == null || secret.isBlank()) {
+        if (secret == null || !properties.hasWebhookSecret()) {
             log.warn("Cashfree webhook secret is not configured; rejecting webhook");
             return false;
         }

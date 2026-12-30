@@ -1,5 +1,7 @@
 package com.manacommunity.api.config;
 
+import org.springframework.core.env.Environment;
+import com.manacommunity.api.security.HeldFeatureGuard;
 import com.manacommunity.api.config.datasource.TenantGuardInterceptor;
 import com.manacommunity.api.platform.idempotency.IdempotencyInterceptor;
 import com.manacommunity.api.versioning.AppVersionGatingInterceptor;
@@ -34,6 +36,7 @@ public class WebConfig implements WebMvcConfigurer {
     private final AppVersionGatingInterceptor appVersionGatingInterceptor;
     private final TenantGuardInterceptor tenantGuardInterceptor;
     private final ObjectProvider<EntityManagerFactory> entityManagerFactory;
+    private final Environment environment;
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
@@ -67,6 +70,7 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addInterceptor(rateLimitInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(deprecationHeaderInterceptor).addPathPatterns("/api/**");
         registry.addInterceptor(appVersionGatingInterceptor).addPathPatterns("/api/**");
+        registry.addInterceptor(new HeldFeatureGuard(environment)).addPathPatterns("/api/**");
         entityManagerFactory.ifAvailable(factory ->
                 registry.addInterceptor(new RecordSocietyGuard(factory)).addPathPatterns("/api/**"));
     }

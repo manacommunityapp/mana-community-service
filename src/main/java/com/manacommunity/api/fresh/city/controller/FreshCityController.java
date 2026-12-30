@@ -66,10 +66,12 @@ public class FreshCityController {
     }
 
     @PostMapping("/vendors/{vendorId}/service-zones")
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN') or @freshSecurity.isVendorStaff(#principal, #vendorId)")
     public ResponseEntity<Void> assignVendorZones(
             @PathVariable Long vendorId,
-            @RequestBody List<Long> serviceZoneIds) {
+            @RequestBody List<Long> serviceZoneIds,
+            @org.springframework.security.core.annotation.AuthenticationPrincipal
+            com.manacommunity.api.user.security.UserPrincipal principal) {
         cityService.assignVendorServiceZones(vendorId, serviceZoneIds);
         return ResponseEntity.ok().build();
     }

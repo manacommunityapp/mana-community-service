@@ -1,5 +1,6 @@
 package com.manacommunity.api.localization.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.localization.dto.LocalizationDtos.*;
 import com.manacommunity.api.localization.service.OtaLocalizationService;
@@ -14,6 +15,9 @@ import java.util.List;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class LocalizationVoiceController {
+
+    private static final String GATE_STAFF = "hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER',"
+            + "'FACILITY_MANAGER','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','SECURITY_HEAD','STAFF')";
 
     private final OtaLocalizationService localizationService;
     private final VoiceGateEntryService voiceGateEntryService;
@@ -41,11 +45,14 @@ public class LocalizationVoiceController {
         return ResponseEntity.ok(localizationService.synthesizeOrGetCached(request));
     }
 
+    @PreAuthorize(GATE_STAFF)
     @PostMapping("/gate/voice-entry")
     public ResponseEntity<VoiceGateEntryDto> createVoiceEntry(@RequestBody VoiceGateEntryRequest request) {
+        AccessRules.requireCallersSociety(request.societyId(), "Society");
         return ResponseEntity.ok(voiceGateEntryService.createVoiceEntry(request));
     }
 
+    @PreAuthorize(GATE_STAFF)
     @PostMapping("/gate/voice-entry/{entryId}/asr")
     public ResponseEntity<VoiceGateEntryDto> applyAsrTranscript(
             @PathVariable String entryId,
@@ -53,8 +60,10 @@ public class LocalizationVoiceController {
         return ResponseEntity.ok(voiceGateEntryService.applyAsrTranscript(entryId, request));
     }
 
+    @PreAuthorize(GATE_STAFF)
     @GetMapping("/gate/voice-entries")
     public ResponseEntity<List<VoiceGateEntryDto>> listVoiceEntries(@RequestParam long societyId) {
+        AccessRules.requireCallersSociety(societyId, "Society");
         return ResponseEntity.ok(voiceGateEntryService.listRecent(societyId));
     }
 }

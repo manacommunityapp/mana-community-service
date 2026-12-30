@@ -1,5 +1,6 @@
 package com.manacommunity.api.federationrisk.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.federationrisk.entity.CityRiskSignal;
 import com.manacommunity.api.federationrisk.entity.FederationTransitToken;
 import com.manacommunity.api.federationrisk.service.FederationGateRoutingService;
@@ -38,11 +39,13 @@ public class FederationAndRiskController {
 
     @GetMapping("/api/v1/federation/inner-gate/{societyId}/prewarmed")
     public ResponseEntity<List<FederationTransitToken>> listPrewarmed(@PathVariable Long societyId) {
+        AccessRules.requireCallersSociety(societyId, "Society");
         return ResponseEntity.ok(federationRoutingService.listPrewarmedForInnerGate(societyId, Instant.now()));
     }
 
     @PostMapping("/api/v1/federation/inner-gate/{societyId}/consume/{transitId}")
     public ResponseEntity<?> consumeTransit(@PathVariable Long societyId, @PathVariable String transitId) {
+        AccessRules.requireCallersSociety(societyId, "Society");
         try {
             return ResponseEntity.ok(federationRoutingService.consumeTransitAtInnerGate(transitId, societyId, Instant.now()));
         } catch (CrossSocietyIsolationException ex) {
@@ -53,6 +56,7 @@ public class FederationAndRiskController {
 
     @PostMapping("/api/v1/risk-network/report")
     public ResponseEntity<CityRiskSignal> reportRisk(@RequestBody Map<String, Object> body) {
+        AccessRules.requireCallersSociety(Long.valueOf(body.get("reportingSocietyId").toString()), "Society");
         return ResponseEntity.ok(riskNetworkService.reportRiskSignal(
                 body.get("cityCode").toString(),
                 Long.parseLong(body.get("reportingSocietyId").toString()),

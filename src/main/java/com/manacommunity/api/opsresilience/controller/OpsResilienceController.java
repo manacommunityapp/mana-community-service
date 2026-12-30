@@ -1,5 +1,6 @@
 package com.manacommunity.api.opsresilience.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.opsresilience.entity.GuardExpressCheckin;
 import com.manacommunity.api.opsresilience.entity.IncidentPostmortem;
 import com.manacommunity.api.opsresilience.entity.PostmortemGuardrail;
@@ -33,17 +34,20 @@ public class OpsResilienceController {
     @PostMapping("/guard-express/checkin")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','GUARD','STAFF')")
     public ResponseEntity<ExpressCheckinResponse> recordExpressCheckin(@RequestBody ExpressCheckinRequest req) {
+        AccessRules.requireCallersSociety(req.communityId(), "Society");
         return ResponseEntity.ok(guardExpressService.recordExpressCheckin(req));
     }
 
     @GetMapping("/guard-express/overrides")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','GUARD','STAFF')")
     public ResponseEntity<List<GuardExpressCheckin>> listPendingOverrides(@RequestParam Long communityId) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(guardExpressService.listPendingMcOverrides(communityId));
     }
 
     @PostMapping("/accounting-rules")
     public ResponseEntity<TenantAccountingRule> upsertAccountingRule(@RequestBody UpsertRuleRequest req) {
+        AccessRules.requireCallersSociety(req.communityId(), "Society");
         return ResponseEntity.ok(accountingConfigService.upsertRule(req));
     }
 
@@ -52,6 +56,7 @@ public class OpsResilienceController {
         Long communityId = Long.parseLong(body.get("communityId").toString());
         String ruleKey = body.get("ruleKey").toString();
         long basePaise = Long.parseLong(body.get("basePaise").toString());
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(accountingConfigService.evaluateRule(communityId, ruleKey, basePaise, Instant.now()));
     }
 

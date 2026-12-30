@@ -1,5 +1,6 @@
 package com.manacommunity.api.fm.ops;
 
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -17,6 +18,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot> snapshot(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId));
     }
 
@@ -24,6 +26,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot.ComplaintQueueMetrics> complaints(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId).complaintQueue());
     }
 
@@ -31,6 +34,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot.AmenityUtilizationMetrics> amenities(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId).amenityUtilization());
     }
 
@@ -38,6 +42,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot.DuesCollectionMetrics> dues(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId).duesCollection());
     }
 
@@ -45,6 +50,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot.EventPipelineMetrics> events(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId).eventPipeline());
     }
 
@@ -52,6 +58,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot.SecurityLogMetrics> security(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId).securityLog());
     }
 
@@ -59,6 +66,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot.StaffRosterMetrics> staff(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId).staffRoster());
     }
 
@@ -66,6 +74,7 @@ public class FmOpsDashboardController {
     public ResponseEntity<FmOpsDashboardSnapshot.BudgetHealthMetrics> budget(
         @RequestParam long communityId
     ) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         return ResponseEntity.ok(service.getSnapshot(communityId).budgetHealth());
     }
 }

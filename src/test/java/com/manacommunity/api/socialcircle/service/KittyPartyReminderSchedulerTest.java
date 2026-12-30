@@ -59,6 +59,7 @@ class KittyPartyReminderSchedulerTest {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(reminderScheduler, "unifiedNotificationService", unifiedNotificationService);
+        ReflectionTestUtils.setField(reminderScheduler, "ledgerEnabled", true);
 
         Community community = Community.builder().id(1L).name("Mana Residency").build();
         KittyPartyCircle circle = KittyPartyCircle.builder().id(10L).community(community).circleName("Gold Circle").build();

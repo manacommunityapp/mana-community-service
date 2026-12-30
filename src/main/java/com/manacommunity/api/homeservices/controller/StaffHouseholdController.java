@@ -1,5 +1,6 @@
 package com.manacommunity.api.homeservices.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.homeservices.model.DomesticStaff;
 import com.manacommunity.api.homeservices.model.StaffHouseholdLink;
 import com.manacommunity.api.homeservices.service.StaffHouseholdService;
@@ -26,6 +27,7 @@ public class StaffHouseholdController {
     public ResponseEntity<ApiResponse<StaffHouseholdLink>> link(
             @RequestBody LinkRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
+        AccessRules.requireCallersSociety(req.communityId, "Society");
         StaffHouseholdLink link = service.linkToHousehold(
                 req.communityId, req.staffId, principal.getId(),
                 req.flatNumber, req.schedule);

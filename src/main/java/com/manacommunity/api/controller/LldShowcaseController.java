@@ -1,5 +1,6 @@
 package com.manacommunity.api.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.billing.engine.FeeContext;
 import com.manacommunity.api.billing.engine.FeeEngine;
 import com.manacommunity.api.notification.router.NotificationRequest;
@@ -17,6 +18,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/lld")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('SUPER_ADMIN')") // demonstrations on live services, not for residents
 public class LldShowcaseController {
 
     private final FeeEngine feeEngine;

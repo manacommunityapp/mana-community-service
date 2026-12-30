@@ -50,6 +50,10 @@ public class RefundDispatcher {
     private final ObjectProvider<UnifiedPaymentOrderService> unified;
     private final TransactionTemplate newTx;
 
+    /** While off, refunds through a provider wait unsent, without using up their tries. */
+    @org.springframework.beans.factory.annotation.Value("${app.launch.gateway-refunds-enabled:true}")
+    private boolean gatewayRefundsEnabled = true;
+
     public RefundDispatcher(PaymentOrderRepository orders,
                             ObjectProvider<CashfreePaymentService> cashfree,
                             ObjectProvider<UnifiedPaymentOrderService> unified,
@@ -132,6 +136,7 @@ public class RefundDispatcher {
         PaymentOrder o = orders.findById(orderId).orElse(null);
         if (o == null || o.getStatus() != PaymentOrderStatus.REFUND_PENDING || o.getRefundRequestedAt() != null
                 || o.getPendingRefundAmount() == null
+                || (o.getGateway() != PaymentGateway.MANA_PAY && !gatewayRefundsEnabled)
                 || !SENDABLE.contains(o.getGateway())
                 || (o.getGateway() != PaymentGateway.MANA_PAY && o.getGatewayOrderId() == null)
                 || (o.getRefundAttempts() != null && o.getRefundAttempts() >= MAX_ATTEMPTS)) {

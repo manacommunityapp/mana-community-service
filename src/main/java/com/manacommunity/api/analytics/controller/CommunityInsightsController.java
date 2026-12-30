@@ -1,5 +1,6 @@
 package com.manacommunity.api.analytics.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.analytics.model.CommunityInsight;
 import com.manacommunity.api.analytics.model.CommunityMetricsSnapshot;
 import com.manacommunity.api.analytics.service.CommunityInsightsService;
@@ -27,8 +28,7 @@ public class CommunityInsightsController {
     public ResponseEntity<ApiResponse<List<CommunityInsight>>> getActiveInsights(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId) {
-        Long cid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId() : (communityId != null ? communityId : 1L);
+        Long cid = principal.getCommunityId() != null ? principal.getCommunityId() : AccessRules.callersSociety(communityId);
         return ResponseEntity.ok(ApiResponse.ok(insightsService.getActiveInsights(cid)));
     }
 
@@ -37,8 +37,7 @@ public class CommunityInsightsController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) Long communityId,
             @RequestParam(defaultValue = "30") int days) {
-        Long cid = (principal != null && principal.getCommunityId() != null)
-                ? principal.getCommunityId() : (communityId != null ? communityId : 1L);
+        Long cid = principal.getCommunityId() != null ? principal.getCommunityId() : AccessRules.callersSociety(communityId);
         return ResponseEntity.ok(ApiResponse.ok(insightsService.getMetricsTrend(cid, days)));
     }
 
