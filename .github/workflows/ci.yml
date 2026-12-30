@@ -51,6 +51,7 @@ jobs:
           mvn clean test --batch-mode --no-transfer-progress
           -Dtest='**/*Test,**/*Tests,!KarateRunner'
           -Dsurefire.failIfNoSpecifiedTests=false
+          -Djacoco.check.skip=false
 
       - name: Summarize JaCoCo Coverage
         if: always()
@@ -254,9 +255,10 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           format: table
-          exit-code: "0"
+          exit-code: "1"
 
       - name: Generate Trivy SARIF report
+        if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
@@ -310,10 +312,12 @@ jobs:
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
           format: table
-          exit-code: "0"
+          exit-code: "1"
 
       - name: Generate Trivy image SARIF report
+        if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
@@ -321,6 +325,7 @@ jobs:
           scanners: vuln,secret,misconfig
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
           format: sarif
           output: trivy-image-results.sarif
           exit-code: "0"
