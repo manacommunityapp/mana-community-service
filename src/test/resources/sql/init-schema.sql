@@ -11,3 +11,6 @@ CREATE SCHEMA IF NOT EXISTS adtech;
 -- matching Postgres's column at runtime since Hibernate binds the enum as a String.
 CREATE DOMAIN IF NOT EXISTS basket_frequency AS VARCHAR(20);
 CREATE DOMAIN IF NOT EXISTS basket_status AS VARCHAR(20);
+CREATE DOMAIN IF NOT EXISTS hs_service_category AS VARCHAR(40);
+CREATE DOMAIN IF NOT EXISTS hs_booking_type AS VARCHAR(40);
+CREATE DOMAIN IF NOT EXISTS hs_booking_status AS VARCHAR(40);
