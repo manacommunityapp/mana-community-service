@@ -1,5 +1,6 @@
 package com.manacommunity.api.events.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.events.dto.DashboardAnalyticsResponse;
 import com.manacommunity.api.events.dto.DashboardStatsResponse;
 import com.manacommunity.api.events.dto.EventRegistrationRequest;
@@ -37,6 +38,12 @@ public class EventController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long targetCommunityId = communityId != null ? communityId : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : null);
+        if (targetCommunityId == null && !AccessRules.isPlatformAdmin(user)) {
+            return ResponseEntity.ok(List.of()); // a personal account: public events are in Explore
+        }
+        if (communityId != null) {
+            AccessRules.requireCallersSociety(communityId, "Society");
+        }
         Long userId = user != null ? user.getId() : null;
         return ResponseEntity.ok(eventService.getUpcomingEvents(targetCommunityId, type, userId));
     }
@@ -48,6 +55,12 @@ public class EventController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         Long targetCommunityId = communityId != null ? communityId : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : null);
+        if (targetCommunityId == null && !AccessRules.isPlatformAdmin(user)) {
+            return ResponseEntity.ok(List.of()); // a personal account: public events are in Explore
+        }
+        if (communityId != null) {
+            AccessRules.requireCallersSociety(communityId, "Society");
+        }
         Long userId = user != null ? user.getId() : null;
         return ResponseEntity.ok(eventService.getAllEvents(targetCommunityId, userId));
     }

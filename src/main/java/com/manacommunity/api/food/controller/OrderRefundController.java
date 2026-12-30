@@ -1,5 +1,6 @@
 package com.manacommunity.api.food.controller;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import com.manacommunity.api.food.entity.OrderRefund;
 import com.manacommunity.api.food.entity.OrderRefund.RefundTrigger;
 import com.manacommunity.api.food.service.OrderRefundService;
@@ -18,13 +19,16 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class OrderRefundController {
 
+    private static final String REVIEWERS =
+            "hasAuthority('Manage Food Orders') or hasAnyRole('SUPER_ADMIN','ADMIN','COMMUNITY_ADMIN','FOOD_OS_ADMIN')";
+
     private final OrderRefundService refundService;
 
     @PostMapping
     public ResponseEntity<OrderRefund> initiate(
             @RequestBody Map<String, Object> body,
             @AuthenticationPrincipal UserPrincipal principal) {
-        return ResponseEntity.status(201).body(refundService.initiateRefund(
+        return ResponseEntity.status(201).body(refundService.requestRefund(
             principal.getCommunityId(),
             Long.parseLong(body.get("orderId").toString()),
             body.get("orderType").toString(),
@@ -37,6 +41,7 @@ public class OrderRefundController {
     }
 
     @GetMapping
+    @PreAuthorize(REVIEWERS)
     public ResponseEntity<List<OrderRefund>> list(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String status) {
@@ -47,6 +52,7 @@ public class OrderRefundController {
     }
 
     @PutMapping("/{id}/review")
+    @PreAuthorize(REVIEWERS)
     public ResponseEntity<OrderRefund> review(
             @PathVariable Long id,
             @RequestBody Map<String, Object> body,

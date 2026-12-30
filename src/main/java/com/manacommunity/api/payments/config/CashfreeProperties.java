@@ -51,4 +51,10 @@ public class CashfreeProperties {
 
     /** ISO 4217 currency code. Default is INR. */
     private String currency = "INR";
+
+    /** False when no webhook secret is set, or only the sample one that ships with the public code. */
+    public boolean hasWebhookSecret() {
+        return webhookSecret != null && !webhookSecret.isBlank()
+                && !webhookSecret.toLowerCase(java.util.Locale.ROOT).contains("placeholder");
+    }
 }

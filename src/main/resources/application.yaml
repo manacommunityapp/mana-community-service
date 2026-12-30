@@ -280,6 +280,15 @@ app:
     webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:placeholder_webhook_secret}
     currency: ${RAZORPAY_CURRENCY:INR}
 
+  # Built, but waiting for a sign-off. Leave off until it arrives (see HeldFeatureGuard).
+  launch:
+    kitty-ledger-enabled: ${KITTY_LEDGER_ENABLED:false}        # legal sign-off
+    bank-mandates-enabled: ${BANK_MANDATES_ENABLED:false}      # bank or provider mandate set up
+    fresh-new-city-enabled: ${FRESH_NEW_CITY_ENABLED:false}
+    # Sending refunds back through Cashfree or Razorpay. Off in production until a live test has passed;
+    # refunds that were started wait, and are sent once this is on.
+    gateway-refunds-enabled: ${GATEWAY_REFUNDS_ENABLED:true}
+
   cashfree:
     enabled: ${CASHFREE_ENABLED:false}
     app-id: ${CASHFREE_APP_ID:TEST_APP_ID_PLACEHOLDER}

@@ -59,6 +59,9 @@ import java.time.LocalDateTime;
 @ConditionalOnProperty(name = "app.razorpay.enabled", havingValue = "true")
 public class RazorpayPaymentService {
 
+    @org.springframework.beans.factory.annotation.Value("${app.launch.gateway-refunds-enabled:true}")
+    private boolean gatewayRefundsEnabled = true;
+
     private final RazorpayOrderRepository orderRepository;
     private final RazorpayProperties      properties;
     private final RazorpayClient          razorpayClient;
@@ -492,6 +495,9 @@ public class RazorpayPaymentService {
      */
     @Transactional
     public PaymentOrderResponse initiateRefund(String razorpayOrderId, BigDecimal refundAmount, String reason) {
+        if (!gatewayRefundsEnabled) {
+            throw new PaymentGatewayException("Refunds through the payment provider are not switched on yet.");
+        }
         RazorpayOrder order = orderRepository.findByRazorpayOrderId(razorpayOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment order", "razorpayOrderId", razorpayOrderId));
 
@@ -577,6 +583,10 @@ public class RazorpayPaymentService {
     }
 
     private boolean verifyWebhookSignature(String payload, String signature) {
+        if (!properties.hasWebhookSecret()) {
+            log.warn("Razorpay webhook secret is not configured; rejecting webhook");
+            return false;
+        }
         try {
             return Utils.verifyWebhookSignature(payload, signature, properties.getWebhookSecret());
         } catch (RazorpayException e) {

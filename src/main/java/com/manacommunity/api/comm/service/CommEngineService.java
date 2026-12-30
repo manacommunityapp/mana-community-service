@@ -1,5 +1,6 @@
 package com.manacommunity.api.comm.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.chat.engine.ChatModerationEngine;
 import com.manacommunity.api.comm.dto.CommConversationDtos;
 import com.manacommunity.api.comm.dto.CommMessageDtos;
@@ -1086,6 +1087,7 @@ public class CommEngineService {
         Long resolvedCommunity = communityId != null ? communityId
                 : (actor.getCommunity() != null ? actor.getCommunity().getId() : null);
         if (resolvedCommunity == null) return List.of();
+        AccessRules.requireCallersSociety(resolvedCommunity, "Society");
         List<AppUser> matches = (query == null || query.isBlank())
                 ? userRepository.findByCommunityIdAndIsActiveTrue(resolvedCommunity)
                 : userRepository.searchCommunityMembers(resolvedCommunity, query.trim());

@@ -1,5 +1,7 @@
 package com.manacommunity.api.socialcircle.service;
 
+import com.manacommunity.api.security.HeldFeatureGuard;
+import org.springframework.beans.factory.annotation.Value;
 import com.manacommunity.api.model.Notification;
 import com.manacommunity.api.model.NotificationCategory;
 import com.manacommunity.api.model.NotificationType;
@@ -50,12 +52,19 @@ public class KittyPartyReminderScheduler {
     @Autowired(required = false)
     private UnifiedNotificationService unifiedNotificationService;
 
+    /** Off until savings rounds have their legal sign-off; see HeldFeatureGuard. */
+    @Value("${" + HeldFeatureGuard.KITTY_LEDGER + ":false}")
+    private boolean ledgerEnabled;
+
     /**
      * Daily background job at 09:00 AM.
      */
     @Scheduled(cron = "${app.kitty-party.reminder-cron:0 0 9 * * ?}")
     @Transactional
     public int runAutomatedReminders() {
+        if (!ledgerEnabled) {
+            return 0;
+        }
         log.info("Starting KittyParty automated scheduled payment reminder job...");
         List<KittyPartyCycle> activeCycles = cycleRepository.findByStatus("ACTIVE");
         if (activeCycles.isEmpty()) {

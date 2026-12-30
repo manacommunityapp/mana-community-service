@@ -1,5 +1,7 @@
 package com.manacommunity.api.safety.controller;
 
+import org.springframework.security.access.AccessDeniedException;
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.safety.dto.TrustAndSafetyDtos.*;
 import com.manacommunity.api.safety.model.LocationConsent;
 import com.manacommunity.api.safety.service.TrustAndSafetyService;
@@ -56,8 +58,9 @@ public class TrustAndSafetyController {
             @RequestBody Map<String, Object> payload,
             @AuthenticationPrincipal UserPrincipal principal,
             HttpServletRequest request) {
-        Long userId = principal != null ? principal.getId() : Long.valueOf(payload.get("userId").toString());
-        Long communityId = payload.containsKey("communityId") ? Long.valueOf(payload.get("communityId").toString()) : 1L;
+        Long userId = principal.getId();
+        Long communityId = AccessRules.callersSociety(
+                payload.get("communityId") != null ? Long.valueOf(payload.get("communityId").toString()) : null);
         LocationConsentPurpose purpose = LocationConsentPurpose.valueOf(payload.get("purpose").toString());
         boolean granted = Boolean.parseBoolean(payload.get("granted").toString());
         String clientIp = request.getRemoteAddr();
@@ -69,7 +72,10 @@ public class TrustAndSafetyController {
     public ResponseEntity<List<LocationConsent>> getUserLocationConsents(
             @RequestParam(required = false) Long userId,
             @AuthenticationPrincipal UserPrincipal principal) {
-        Long targetUserId = (userId != null) ? userId : (principal != null ? principal.getId() : 101L);
+        Long targetUserId = principal.getId();
+        if (userId != null && !userId.equals(targetUserId)) {
+            throw new AccessDeniedException("You can only see your own location choices");
+        }
         return ResponseEntity.ok(trustAndSafetyService.getUserConsents(targetUserId));
     }
 }

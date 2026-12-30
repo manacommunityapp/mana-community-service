@@ -71,6 +71,7 @@ class RazorpayPaymentServiceTest {
         user.setCommunity(community);
 
         lenient().when(properties.getCurrency()).thenReturn("INR");
+        lenient().when(properties.hasWebhookSecret()).thenReturn(true);
         lenient().when(properties.getKeyId()).thenReturn("rzp_test_key");
         lenient().when(amountResolver.resolve(any(), any(), any(), any(), any()))
                 .thenAnswer(inv -> new PaymentAmountResolver.ResolvedAmount(

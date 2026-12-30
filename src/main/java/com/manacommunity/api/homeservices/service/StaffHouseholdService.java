@@ -28,6 +28,10 @@ public class StaffHouseholdService {
 
     public StaffHouseholdLink linkToHousehold(Long communityId, Long staffId, Long residentUserId,
                                                String flatNumber, String schedule) {
+        // The link opens the helper's details, so the helper has to work in this society.
+        staffRepo.findById(staffId)
+                .filter(s -> s.getCommunity() != null && s.getCommunity().getId().equals(communityId))
+                .orElseThrow(() -> new IllegalArgumentException("Staff member not found"));
         linkRepo.findByStaffIdAndResidentUserIdAndActiveTrue(staffId, residentUserId)
                 .ifPresent(l -> { throw new IllegalStateException("Link already exists"); });
         Community community = em.getReference(Community.class, communityId);

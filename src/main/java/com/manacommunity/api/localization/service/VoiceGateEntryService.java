@@ -1,5 +1,6 @@
 package com.manacommunity.api.localization.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.localization.dto.LocalizationDtos.*;
 import com.manacommunity.api.localization.entity.VoiceGateEntryEntity;
@@ -68,6 +69,7 @@ public class VoiceGateEntryService {
         VoiceGateEntryEntity entity = entryRepository.findById(UUID.fromString(entryId))
                 .orElseThrow(() -> new ResourceNotFoundException("VoiceGateEntry", "entryId", entryId));
 
+        AccessRules.requireCallersSociety(entity.getSocietyId(), "Voice entry");
         entity.setTranscriptRaw(req.transcriptRaw());
         entity.setTranscriptTranslated(req.transcriptTranslated());
         entity.setDetectedVisitorName(req.detectedVisitorName());

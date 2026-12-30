@@ -290,4 +290,20 @@ class PaymentAmountAuthorityTest {
         assertThat(unpricedResolved.amount()).isEqualByComparingTo("150.00");
         assertThat(unpricedResolved.serverDerived()).isFalse();
     }
+
+    @Test
+    @DisplayName("a payer cannot refund their own payment; the finance office can")
+    void payerCannotRefundThemselves() {
+        when(ledger.findById(3L)).thenReturn(Optional.of(paid("500.00", PaymentOrderStatus.SUCCESS)));
+        var body = new com.manacommunity.api.payments.dto.InitiateRefundRequest();
+        body.setAmount(new BigDecimal("500.00"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.initiateRefund(3L, body, member(10)))
+                .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
+        org.mockito.Mockito.verify(orderService, org.mockito.Mockito.never()).initiateRefund(any(), any());
+
+        when(orderService.initiateRefund(any(), any())).thenReturn(paid("500.00", PaymentOrderStatus.REFUND_PENDING));
+        controller.initiateRefund(3L, body, new UserPrincipal(11L, "t@x.test", "",
+                List.of(new SimpleGrantedAuthority("ROLE_TREASURER"), new SimpleGrantedAuthority("ROLE_ADMIN")), null, 1L));
+        org.mockito.Mockito.verify(orderService).initiateRefund(any(), any());
+    }
 }

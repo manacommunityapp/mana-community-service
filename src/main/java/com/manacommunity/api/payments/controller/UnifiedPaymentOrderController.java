@@ -313,6 +313,7 @@ public class UnifiedPaymentOrderController {
 
         PaymentOrder order = loadAndAssertAccess(id, principal);
 
+        PaymentControllerAuth.requireFinanceStaff(principal);
         PaymentOrder updated = orderService.initiateRefund(order.getId(), body.getAmount());
         return ResponseEntity.ok(UnifiedPaymentOrderResponse.from(updated));
     }

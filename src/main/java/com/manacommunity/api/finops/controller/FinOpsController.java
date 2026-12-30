@@ -1,5 +1,6 @@
 package com.manacommunity.api.finops.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.finops.dto.FinOpsDtos.*;
 import com.manacommunity.api.finops.service.CostAwareDeliveryRouterService;
 import com.manacommunity.api.finops.service.FinOpsStorageService;
@@ -21,6 +22,7 @@ public class FinOpsController {
 
     @PostMapping("/delivery/dispatch")
     public ResponseEntity<DeliveryRoutePlanDto> dispatchAlert(@RequestBody DispatchAlertRequest request) {
+        AccessRules.requireCallersSociety(request.societyId(), "Society");
         return ResponseEntity.ok(deliveryRouterService.dispatchAlert(request));
     }
 
@@ -38,11 +40,13 @@ public class FinOpsController {
 
     @GetMapping("/delivery/summary")
     public ResponseEntity<TelecomFinOpsSummaryDto> getTelecomSummary(@RequestParam long societyId) {
+        AccessRules.requireCallersSociety(societyId, "Society");
         return ResponseEntity.ok(deliveryRouterService.getSummary(societyId));
     }
 
     @GetMapping("/delivery/events")
     public ResponseEntity<List<DeliveryEventDto>> listEvents(@RequestParam long societyId) {
+        AccessRules.requireCallersSociety(societyId, "Society");
         return ResponseEntity.ok(deliveryRouterService.listEvents(societyId));
     }
 
@@ -53,11 +57,13 @@ public class FinOpsController {
 
     @PostMapping("/storage/compression-audit")
     public ResponseEntity<StorageFinOpsSummaryDto> recordCompressionAudit(@RequestBody RecordCompressionAuditRequest request) {
+        AccessRules.requireCallersSociety(request.societyId(), "Society");
         return ResponseEntity.ok(storageService.recordCompressionAudit(request));
     }
 
     @GetMapping("/storage/summary")
     public ResponseEntity<StorageFinOpsSummaryDto> getStorageSummary(@RequestParam long societyId) {
+        AccessRules.requireCallersSociety(societyId, "Society");
         return ResponseEntity.ok(storageService.getStorageSummary(societyId));
     }
 }

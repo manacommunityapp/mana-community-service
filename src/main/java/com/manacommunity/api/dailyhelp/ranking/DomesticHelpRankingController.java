@@ -1,5 +1,6 @@
 package com.manacommunity.api.dailyhelp.ranking;
 
+import com.manacommunity.api.security.AccessRules;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -26,6 +27,7 @@ public class DomesticHelpRankingController {
             @Valid @RequestBody DomesticHelpRankingRequest request) {
         log.info("Searching domestic helpers for communityId={} category={} tower={}",
                 request.communityId(), request.category(), request.residentTower());
+        AccessRules.requireCallersSociety(request.communityId(), "Society");
         return ResponseEntity.ok(rankingService.rankDomesticHelp(request));
     }
 
@@ -45,6 +47,7 @@ public class DomesticHelpRankingController {
                 .residentTower(tower)
                 .limit(limit)
                 .build();
+        AccessRules.requireCallersSociety(request.communityId(), "Society");
         return ResponseEntity.ok(rankingService.rankDomesticHelp(request));
     }
 }

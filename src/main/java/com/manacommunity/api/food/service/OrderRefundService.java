@@ -1,5 +1,6 @@
 package com.manacommunity.api.food.service;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.food.entity.OrderRefund;
 import com.manacommunity.api.food.entity.OrderRefund.RefundStatus;
 import com.manacommunity.api.food.entity.OrderRefund.RefundTrigger;
@@ -61,6 +62,24 @@ public class OrderRefundService {
         return refundRepo.save(refund);
     }
 
+    /** A refund somebody asks for. It always waits for a review: nothing is credited on the asker's word. */
+    @Transactional
+    public OrderRefund requestRefund(Long communityId, Long orderId, String orderType,
+            Long userId, RefundTrigger trigger, BigDecimal amount, String itemDetails, String photoEvidenceUrl) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new IllegalArgumentException("Refund amount must be more than zero.");
+        }
+        if (trigger == RefundTrigger.QUALITY_ISSUE && (photoEvidenceUrl == null || photoEvidenceUrl.isBlank())) {
+            throw new IllegalArgumentException("Photo evidence URL is required for quality issue refunds.");
+        }
+        return refundRepo.save(OrderRefund.builder()
+            .communityId(communityId).orderId(orderId).orderType(orderType)
+            .userId(userId).triggerType(trigger).amount(amount).itemDetails(itemDetails)
+            .photoEvidenceUrl(photoEvidenceUrl)
+            .refundChannel("BANK_TRANSFER_3_5_DAYS").slaDays(4)
+            .status(RefundStatus.INITIATED).autoApproved(false).createdAt(Instant.now()).build());
+    }
+
     private void creditWalletIfPresent(Long userId, Long communityId, BigDecimal amount) {
         if (walletRepository == null || userId == null || communityId == null || amount == null) return;
         try {
@@ -74,6 +93,7 @@ public class OrderRefundService {
     @Transactional
     public OrderRefund processRefund(Long refundId, Long adminId, boolean approve, String notes) {
         OrderRefund refund = refundRepo.findById(refundId).orElseThrow();
+        AccessRules.requireCallersSociety(refund.getCommunityId(), "Refund");
         refund.setReviewedBy(adminId);
         refund.setReviewedAt(Instant.now());
         refund.setNotes(notes);

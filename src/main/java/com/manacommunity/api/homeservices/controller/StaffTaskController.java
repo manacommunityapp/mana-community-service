@@ -1,5 +1,6 @@
 package com.manacommunity.api.homeservices.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.homeservices.model.StaffTask;
 import com.manacommunity.api.homeservices.service.StaffTaskService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -28,6 +29,7 @@ public class StaffTaskController {
     public ResponseEntity<ApiResponse<StaffTask>> createTask(
             @RequestBody CreateTaskRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
+        AccessRules.requireCallersSociety(req.communityId, "Society");
         StaffTask task = service.createTask(
                 req.communityId, req.staffId, principal.getId(),
                 req.title, req.description, req.dueDate);
@@ -40,6 +42,7 @@ public class StaffTaskController {
             @RequestParam Long communityId,
             @RequestParam StaffTask.TaskStatus status,
             @AuthenticationPrincipal UserPrincipal principal) {
+        AccessRules.requireCallersSociety(communityId, "Society");
         StaffTask task = service.updateStatus(taskId, communityId, status);
         return ResponseEntity.ok(ApiResponse.ok(task));
     }

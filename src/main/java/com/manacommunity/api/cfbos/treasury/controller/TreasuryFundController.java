@@ -1,5 +1,6 @@
 package com.manacommunity.api.cfbos.treasury.controller;
 
+import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.cfbos.treasury.dto.FundAccountDto;
 import com.manacommunity.api.cfbos.treasury.dto.FundExpenditureRequest;
 import com.manacommunity.api.cfbos.treasury.entity.FundContribution;
@@ -29,7 +30,7 @@ public class TreasuryFundController {
     @GetMapping("/accounts")
     public ResponseEntity<List<FundAccountDto>> getAccounts(@AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
-        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : 1L;
+        Long communityId = user.getCommunity() != null ? user.getCommunity().getId() : AccessRules.callersSociety(null);
         return ResponseEntity.ok(fundService.getFundAccounts(communityId));
     }
 
