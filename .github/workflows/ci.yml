@@ -185,21 +185,22 @@ jobs:
         id: karate_cfg
         env:
           KARATE_DB_URL: ${{ vars.KARATE_DB_URL }}
+          KARATE_DB_PASSWORD: ${{ secrets.KARATE_DB_PASSWORD }}
           KARATE_ADMIN_IDENTIFIER: ${{ secrets.KARATE_ADMIN_IDENTIFIER }}
           KARATE_ADMIN_PASSWORD: ${{ secrets.KARATE_ADMIN_PASSWORD }}
         run: |
           set -euo pipefail
           ready=false
-          if [ -n "${KARATE_BASE_URL:-}" ] && [ -n "${KARATE_DB_URL:-}" ] && [ -n "${KARATE_ADMIN_IDENTIFIER:-}" ] && [ -n "${KARATE_ADMIN_PASSWORD:-}" ]; then
+          if [ -n "${KARATE_BASE_URL:-}" ] && [ -n "${KARATE_DB_URL:-}" ] && [ -n "${KARATE_DB_PASSWORD:-}" ] && [ -n "${KARATE_ADMIN_IDENTIFIER:-}" ] && [ -n "${KARATE_ADMIN_PASSWORD:-}" ]; then
             ready=true
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
           if [ "$ready" != "true" ]; then
-            echo "::warning title=Karate live smoke skipped::Set KARATE_BASE_URL/KARATE_DB_URL vars and KARATE_ADMIN_IDENTIFIER/KARATE_ADMIN_PASSWORD secrets to execute KarateRunner#${KARATE_METHOD} in CI."
+            echo "::warning title=Karate live smoke skipped::Set KARATE_BASE_URL/KARATE_DB_URL vars and KARATE_DB_PASSWORD/KARATE_ADMIN_IDENTIFIER/KARATE_ADMIN_PASSWORD secrets to execute KarateRunner#${KARATE_METHOD} in CI."
             {
               echo "### Karate API Suite"
               echo "Karate feature inventory and \`KarateRunner\` compilation passed, but live execution (\`KarateRunner#${KARATE_METHOD}\`) was **SKIPPED**."
-              echo "Configure \`KARATE_BASE_URL\`, \`KARATE_DB_URL\`, \`KARATE_ADMIN_IDENTIFIER\`, and \`KARATE_ADMIN_PASSWORD\` to enable live runs."
+              echo "Configure \`KARATE_BASE_URL\`, \`KARATE_DB_URL\`, \`KARATE_DB_PASSWORD\`, \`KARATE_ADMIN_IDENTIFIER\`, and \`KARATE_ADMIN_PASSWORD\` to enable live runs."
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
