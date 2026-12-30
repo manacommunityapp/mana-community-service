@@ -11,7 +11,7 @@ Feature: User Registration — full signup flow
   Scenario: Successful new user registration returns token
     * def ts        = java.lang.System.currentTimeMillis()
     * def testEmail = 'newuser_' + ts + '@signup.test'
-    * def testPhone = '800' + (ts + '').slice(-8)
+    * def testPhone = '800' + (ts + '').slice(-7)
     Given path '/auth/register'
     And request
       """
@@ -25,7 +25,8 @@ Feature: User Registration — full signup flow
         "dateOfBirth":  "1990-06-15",
         "gender":       "MALE",
         "flatNo":       "101-A",
-        "block":        "A"
+        "block":        "A",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST
@@ -40,7 +41,7 @@ Feature: User Registration — full signup flow
   Scenario: Duplicate email returns 409 Conflict
     * def ts        = java.lang.System.currentTimeMillis()
     * def testEmail = 'dup_' + ts + '@signup.test'
-    * def testPhone = '811' + (ts + '').slice(-8)
+    * def testPhone = '811' + (ts + '').slice(-7)
     # First registration
     Given path '/auth/register'
     And request
@@ -54,14 +55,15 @@ Feature: User Registration — full signup flow
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1985-03-20",
         "gender":       "FEMALE",
-        "flatNo":       "202-B"
+        "flatNo":       "202-B",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST
     Then status 201
     # Second registration with same email
     * def ts2       = java.lang.System.currentTimeMillis()
-    * def newPhone  = '822' + (ts2 + '').slice(-8)
+    * def newPhone  = '822' + (ts2 + '').slice(-7)
     Given path '/auth/register'
     And request
       """
@@ -74,7 +76,8 @@ Feature: User Registration — full signup flow
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1992-07-10",
         "gender":       "MALE",
-        "flatNo":       "303-C"
+        "flatNo":       "303-C",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST

@@ -48,5 +48,5 @@ Feature: List and retrieve events
     * if (hasEvents) karate.log('Testing single-event fetch for ID:', allEvents[0].id)
 
     # Only run the single-event fetch if there are events; else skip gracefully
-    * def singleResp = hasEvents ? karate.call(read('classpath:karate/features/events/_fetch-single-event.feature'), { fetchId: allEvents[0].id }) : null
+    * def singleResp = hasEvents ? karate.call('classpath:karate/features/events/_fetch-single-event.feature', { fetchId: allEvents[0].id }) : null
     * print '✅ Single-event fetch skipped (no events):', !hasEvents

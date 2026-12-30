@@ -114,11 +114,41 @@ if (-not $adminPassword) { throw "KARATE_ADMIN_PASSWORD is required." }
 if (-not $SkipLoginCheck) {
   Write-Host "`nVerifying admin login against $baseUrl/auth/login ..." -ForegroundColor Cyan
   $body = @{ identifier = $adminId; password = $adminPassword } | ConvertTo-Json
-  $res = Invoke-RestMethod -Method Post -Uri "$baseUrl/auth/login" -ContentType "application/json" -Body $body
+  try {
+    $res = Invoke-RestMethod -Method Post -Uri "$baseUrl/auth/login" -ContentType "application/json" -Body $body
+  } catch {
+    $serverMsg = ""
+    if ($_.Exception.Response) {
+      try {
+        $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
+        $rawBody = $reader.ReadToEnd()
+        $reader.Dispose()
+        if ($rawBody) {
+          try {
+            $parsed = $rawBody | ConvertFrom-Json
+            $serverMsg = if ($parsed.message) { $parsed.message } elseif ($parsed.error) { $parsed.error } else { $rawBody }
+          } catch {
+            $serverMsg = $rawBody
+          }
+        }
+      } catch {}
+      throw "Login failed (HTTP $([int]$_.Exception.Response.StatusCode)): $serverMsg"
+    }
+    throw
+  }
   $data = if ($res.data) { $res.data } else { $res }
   $token = if ($data.token) { $data.token } else { $data.accessToken }
   if (-not $token) { throw "Login succeeded but no JWT was returned for $adminId" }
-  Write-Host "Admin login verified." -ForegroundColor Green
+
+  try {
+    $me = Invoke-RestMethod -Uri "$baseUrl/users/me" -Headers @{ Authorization = "Bearer $token" }
+    Write-Host "Admin login verified: email=$($me.email) | role=$($me.role) | communityId=$($me.communityId) | communityName=$($me.communityName)" -ForegroundColor Green
+    if ($me.communityId -and ([string]$me.communityId -ne [string]$communityId)) {
+      Write-Warning "You entered KARATE_COMMUNITY_ID=$communityId, but this admin belongs to communityId=$($me.communityId)."
+    }
+  } catch {
+    Write-Host "Admin login verified (could not read /users/me)." -ForegroundColor Green
+  }
 }
 
 # 5. Summary (non-secret values only)

@@ -30,7 +30,7 @@ Feature: Reschedule and cancel a pooja registration
 
     # Reserve a slot on Sept 15 for the throwaway registration
     * def idem1 = java.util.UUID.randomUUID().toString()
-    * if (hasSchedule) karate.call(read('classpath:karate/features/pooja/_do-reserve-and-register.feature'), { doScheduleId: schedules[0].id, doSlotId: schedules[0].timeSlotConfigId, doEventId: eventId, doIdem: idem1, doDate: '2026-09-15', doTime: '10:00', doName: 'Throwaway Devotee' })
+    * if (hasSchedule) karate.call('classpath:karate/features/pooja/_do-reserve-and-register.feature', { doScheduleId: schedules[0].id, doSlotId: schedules[0].timeSlotConfigId, doEventId: eventId, doIdem: idem1, doDate: '2026-09-15', doTime: '10:00', doName: 'Throwaway Devotee' })
     * print '✅ Throwaway registration created for reschedule test, hasSchedule:', hasSchedule
 
   Scenario: Reschedule the throwaway registration to Sept 15 evening
@@ -53,7 +53,7 @@ Feature: Reschedule and cancel a pooja registration
     * def sched15 = response
     * def hasSched = sched15.length > 0 && hasReg
 
-    * if (hasSched) karate.call(read('classpath:karate/features/pooja/_do-reschedule.feature'), { rsRegId: regs[0].id, rsNewScheduleId: sched15[0].id })
+    * if (hasSched) karate.call('classpath:karate/features/pooja/_do-reschedule.feature', { rsRegId: regs[0].id, rsNewScheduleId: sched15[0].id })
     * print '✅ Reschedule step done, hasSched:', hasSched
 
   Scenario: Cancel (soft-delete) the throwaway registration
@@ -64,5 +64,5 @@ Feature: Reschedule and cancel a pooja registration
     * def regs = response
     * if (regs.length == 0) karate.log('No registrations to cancel — skipping')
 
-    * if (regs.length > 0) karate.call(read('classpath:karate/features/pooja/_do-cancel.feature'), { cancelRegId: regs[0].id })
+    * if (regs.length > 0) karate.call('classpath:karate/features/pooja/_do-cancel.feature', { cancelRegId: regs[0].id })
     * print '✅ Cancel step done'

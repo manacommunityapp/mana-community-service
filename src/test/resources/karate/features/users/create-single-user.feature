@@ -19,7 +19,8 @@ Feature: Create a single user (parameterised helper)
         "dateOfBirth":  "#(dateOfBirth)",
         "gender":       "#(gender)",
         "flatNo":       "#(flatNo)",
-        "block":        "A"
+        "block":        "A",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST

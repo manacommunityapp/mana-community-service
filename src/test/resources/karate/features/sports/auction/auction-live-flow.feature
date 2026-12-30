@@ -42,7 +42,7 @@ Feature: Auction live flow — LIVE status, random player, bidding, sold/pass, c
     * def curPlayer = (responseStatus == 200) ? response : null
     * if (curPlayer == null) karate.log('No current player — bid scenario skipped')
 
-    * if (curPlayer != null) karate.call(read('classpath:karate/features/sports/auction/_place-bid.feature'), { bidConfigId: auctionConfigId, bidPlayerId: curPlayer.id, bidTeamId: teamAlphaId, bidAmount: 2500 })
+    * if (curPlayer != null) karate.call('classpath:karate/features/sports/auction/_place-bid.feature', { bidConfigId: auctionConfigId, bidPlayerId: curPlayer.id, bidTeamId: teamAlphaId, bidAmount: 2500 })
     * print '✅ Team Alpha bid placed'
 
   Scenario: POST /auction/live/bid — Team Beta counter-bids higher
@@ -51,7 +51,7 @@ Feature: Auction live flow — LIVE status, random player, bidding, sold/pass, c
     * match [200, 404] contains responseStatus
     * def curPlayer = (responseStatus == 200) ? response : null
 
-    * if (curPlayer != null) karate.call(read('classpath:karate/features/sports/auction/_place-bid.feature'), { bidConfigId: auctionConfigId, bidPlayerId: curPlayer.id, bidTeamId: teamBetaId, bidAmount: 3000 })
+    * if (curPlayer != null) karate.call('classpath:karate/features/sports/auction/_place-bid.feature', { bidConfigId: auctionConfigId, bidPlayerId: curPlayer.id, bidTeamId: teamBetaId, bidAmount: 3000 })
     * print '✅ Team Beta counter-bid placed'
 
   Scenario: GET /auction/live/bids/{playerId} — bid history for the active player
@@ -61,7 +61,7 @@ Feature: Auction live flow — LIVE status, random player, bidding, sold/pass, c
     * def curPlayer = (responseStatus == 200) ? response : null
     * if (curPlayer == null) karate.log('No current player — bid history skipped')
 
-    * if (curPlayer != null) karate.call(read('classpath:karate/features/sports/auction/_bid-history.feature'), { bidHistoryPlayerId: curPlayer.id })
+    * if (curPlayer != null) karate.call('classpath:karate/features/sports/auction/_bid-history.feature', { bidHistoryPlayerId: curPlayer.id })
     * print '✅ Bid history fetched'
 
   Scenario: POST /auction/live/sold — sell player to highest bidder (Team Beta)
@@ -71,7 +71,7 @@ Feature: Auction live flow — LIVE status, random player, bidding, sold/pass, c
     * def curPlayer = (responseStatus == 200) ? response : null
     * if (curPlayer == null) karate.log('No current player — sold skipped')
 
-    * if (curPlayer != null) karate.call(read('classpath:karate/features/sports/auction/_sell-player.feature'), { sellConfigId: auctionConfigId, sellPlayerId: curPlayer.id, sellTeamId: teamBetaId, soldPrice: 3000 })
+    * if (curPlayer != null) karate.call('classpath:karate/features/sports/auction/_sell-player.feature', { sellConfigId: auctionConfigId, sellPlayerId: curPlayer.id, sellTeamId: teamBetaId, soldPrice: 3000 })
     * print '✅ Player sold to Team Beta'
 
   Scenario: GET /auction/live/{configId}/random-player — pick next player to pass
@@ -83,7 +83,7 @@ Feature: Auction live flow — LIVE status, random player, bidding, sold/pass, c
     * print '✅ Next player for pass — ID:', nextPlayerId
 
     # Pass the next player (unsold this round)
-    * if (nextPlayerId != null) karate.call(read('classpath:karate/features/sports/auction/_pass-player.feature'), { passPlayerId: nextPlayerId })
+    * if (nextPlayerId != null) karate.call('classpath:karate/features/sports/auction/_pass-player.feature', { passPlayerId: nextPlayerId })
 
   Scenario: GET /auction/live/{configId}/teams — verify team roster and remaining budgets
     Given path '/auction/live/' + auctionConfigId + '/teams'

@@ -47,7 +47,7 @@ Feature: Auction config — create, update, status transitions, stats
     * def hasConfig = ourConfig.length > 0
     * def cfgId     = hasConfig ? ourConfig[0].id : null
 
-    * if (cfgId != null) karate.call(read('classpath:karate/features/sports/auction/_fetch-auction-config.feature'), { fetchAuctionConfigId: cfgId })
+    * if (cfgId != null) karate.call('classpath:karate/features/sports/auction/_fetch-auction-config.feature', { fetchAuctionConfigId: cfgId })
     * print '✅ Auction config fetch done, found:', hasConfig
 
   Scenario: GET /auction/config/{id}/stats — registration count and stats
@@ -59,7 +59,7 @@ Feature: Auction config — create, update, status transitions, stats
     * def cfgId = ourConfig.length > 0 ? ourConfig[0].id : null
     * if (cfgId == null) karate.log('No auction config found — skipping stats')
 
-    * if (cfgId != null) karate.call(read('classpath:karate/features/sports/auction/_auction-stats.feature'), { statsCfgId: cfgId })
+    * if (cfgId != null) karate.call('classpath:karate/features/sports/auction/_auction-stats.feature', { statsCfgId: cfgId })
     * print '✅ Auction stats done'
 
   Scenario: PUT /auction/config/{id}/status → ACTIVE (DRAFT→ACTIVE)
@@ -71,5 +71,5 @@ Feature: Auction config — create, update, status transitions, stats
     * def cfgId = ourConfig.length > 0 ? ourConfig[0].id : null
     * if (cfgId == null) karate.log('No config to activate')
 
-    * if (cfgId != null) karate.call(read('classpath:karate/features/sports/auction/_set-auction-status.feature'), { aucCfgId: cfgId, aucStatus: 'ACTIVE' })
+    * if (cfgId != null) karate.call('classpath:karate/features/sports/auction/_set-auction-status.feature', { aucCfgId: cfgId, aucStatus: 'ACTIVE' })
     * print '✅ Auction status → ACTIVE'

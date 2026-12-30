@@ -43,7 +43,7 @@ Feature: Tournament content — announcements, gallery, timeline
     When method GET
     Then status 200
     * def announcements = response
-    * if (announcements.length > 0) karate.call(read('classpath:karate/features/sports/tournament/_delete-announcement.feature'), { delTournamentId: tournamentId, delAnnouncementId: announcements[0].id })
+    * if (announcements.length > 0) karate.call('classpath:karate/features/sports/tournament/_delete-announcement.feature', { delTournamentId: tournamentId, delAnnouncementId: announcements[0].id })
     * print '✅ Announcement delete step done'
 
   # ── Gallery ───────────────────────────────────────────────────────────────

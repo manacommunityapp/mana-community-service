@@ -17,7 +17,7 @@ Feature: Community Feed — create and manage posts
       """
       {
         "content":    "Hello community! Testing Karate automation for the feed module.",
-        "type":       "TEXT",
+        "type":       "GENERAL",
         "visibility": "COMMUNITY"
       }
       """
@@ -41,7 +41,7 @@ Feature: Community Feed — create and manage posts
       """
     When method POST
     Then status 200
-    And match response.type == 'ANNOUNCEMENT'
+    And match response.postType == 'ANNOUNCEMENT'
     * def announcementPostId = response.id
     * print '✅ Announcement post ID:', announcementPostId
 
@@ -59,14 +59,14 @@ Feature: Community Feed — create and manage posts
       """
     When method POST
     Then status 200
-    And match response.type == 'POLL'
+    And match response.postType == 'POLL'
     * def pollPostId = response.id
     * print '✅ Poll post ID:', pollPostId
 
   Scenario: Update (PATCH) a post
     # Create post first
     Given path '/posts'
-    And request { content: 'Original text.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Original text.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def editPostId = response.id
@@ -80,7 +80,7 @@ Feature: Community Feed — create and manage posts
 
   Scenario: Like a post (toggle)
     Given path '/posts'
-    And request { content: 'Like me!', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Like me!', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def likePostId = response.id
@@ -93,7 +93,7 @@ Feature: Community Feed — create and manage posts
 
   Scenario: React to a post with LOVE
     Given path '/posts'
-    And request { content: 'React to me!', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'React to me!', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def reactPostId = response.id
@@ -106,7 +106,7 @@ Feature: Community Feed — create and manage posts
 
   Scenario: Bookmark a post (toggle)
     Given path '/posts'
-    And request { content: 'Bookmark me!', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Bookmark me!', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def bookmarkPostId = response.id
@@ -118,7 +118,7 @@ Feature: Community Feed — create and manage posts
 
   Scenario: Delete a post
     Given path '/posts'
-    And request { content: 'Delete me.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Delete me.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def deletePostId = response.id

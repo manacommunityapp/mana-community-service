@@ -74,7 +74,7 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * def configId  = ourConfig.length > 0 ? ourConfig[0].id : null
     * if (configId == null) karate.log('Scheduler config not found — skipping schedule generation')
 
-    * if (configId != null) karate.call(read('classpath:karate/features/sports/tournament/_generate-schedule.feature'), { genConfigId: configId })
+    * if (configId != null) karate.call('classpath:karate/features/sports/tournament/_generate-schedule.feature', { genConfigId: configId })
     * print '✅ Schedule generation step done, configId:', configId
 
   Scenario: GET /tournament/match/{configId}/schedule — fetch generated schedule
@@ -85,7 +85,7 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * def configId  = ourConfig.length > 0 ? ourConfig[0].id : null
     * if (configId == null) karate.log('No config — skipping schedule fetch')
 
-    * if (configId != null) karate.call(read('classpath:karate/features/sports/tournament/_fetch-schedule.feature'), { schedConfigId: configId })
+    * if (configId != null) karate.call('classpath:karate/features/sports/tournament/_fetch-schedule.feature', { schedConfigId: configId })
     * print '✅ Schedule fetch done, configId:', configId
 
   Scenario: GET /tournament/logs/config/{configId} — schedule generation logs
@@ -96,5 +96,5 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * def configId  = ourConfig.length > 0 ? ourConfig[0].id : null
     * if (configId == null) karate.log('No config — skipping logs fetch')
 
-    * if (configId != null) karate.call(read('classpath:karate/features/sports/tournament/_fetch-logs.feature'), { logConfigId: configId })
+    * if (configId != null) karate.call('classpath:karate/features/sports/tournament/_fetch-logs.feature', { logConfigId: configId })
     * print '✅ Logs fetch done'

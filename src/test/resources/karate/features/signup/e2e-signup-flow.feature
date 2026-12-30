@@ -6,7 +6,7 @@ Feature: End-to-end signup and auth lifecycle
   Scenario: Full user onboarding lifecycle
     * def ts        = java.lang.System.currentTimeMillis()
     * def testEmail = 'e2e_user_' + ts + '@signup.test'
-    * def testPhone = '700' + (ts + '').slice(-8)
+    * def testPhone = '700' + (ts + '').slice(-7)
 
     # 1. Register
     Given url baseUrl + '/auth/register'
@@ -22,7 +22,8 @@ Feature: End-to-end signup and auth lifecycle
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1995-09-10",
         "gender":       "MALE",
-        "flatNo":       "404-D"
+        "flatNo":       "404-D",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST

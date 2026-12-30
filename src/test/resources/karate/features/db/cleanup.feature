@@ -25,11 +25,11 @@ Feature: Test data cleanup — wipe all Karate-generated data before and after r
     * print '  [cleanup] pooja registrations deleted:', r1
 
     # 3. Schedule reservations (FK → schedules)
-    * def r1b = db.execute("DELETE FROM event_pooja_schedule_reservations WHERE schedule_id IN (SELECT id FROM event_pooja_schedules WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')))")
+    * def r1b = db.execute("DELETE FROM event_pooja_slot_reservation WHERE schedule_id IN (SELECT id FROM event_pooja_schedule WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')))")
     * print '  [cleanup] schedule reservations deleted:', r1b
 
     # 4. Admin-created pooja schedules (FK → sevas)
-    * def r1c = db.execute("DELETE FROM event_pooja_schedules WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026'))")
+    * def r1c = db.execute("DELETE FROM event_pooja_schedule WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026'))")
     * print '  [cleanup] pooja schedules deleted:', r1c
 
     # 5. Time slots for those sevas
@@ -99,7 +99,7 @@ Feature: Test data cleanup — wipe all Karate-generated data before and after r
     * def f6 = db.execute("DELETE FROM post_like WHERE user_id IN (SELECT id FROM app_user WHERE email LIKE 'feeduser\\_%@feed.test')")
     * def f7 = db.execute("DELETE FROM post_reaction WHERE user_id IN (SELECT id FROM app_user WHERE email LIKE 'feeduser\\_%@feed.test')")
     * def f8 = db.execute("DELETE FROM post_bookmark WHERE user_id IN (SELECT id FROM app_user WHERE email LIKE 'feeduser\\_%@feed.test')")
-    * def f9 = db.execute("DELETE FROM post_poll_vote WHERE user_id IN (SELECT id FROM app_user WHERE email LIKE 'feeduser\\_%@feed.test')")
+    * def f9 = db.execute("DELETE FROM poll_vote WHERE user_id IN (SELECT id FROM app_user WHERE email LIKE 'feeduser\\_%@feed.test')")
 
     # posts themselves
     * def f10 = db.execute("DELETE FROM post WHERE user_id IN (SELECT id FROM app_user WHERE email LIKE 'feeduser\\_%@feed.test')")
@@ -133,13 +133,13 @@ Feature: Test data cleanup — wipe all Karate-generated data before and after r
     * print '  [cleanup] sports auction configs deleted:', sa4
 
     # ── Tournament scheduler (matches, groups, standings, config) ──
-    * def st1 = db.execute("DELETE FROM sports_match_ball_event WHERE match_id IN (SELECT id FROM sports_tournament_match WHERE community_id = " + communityId + " AND home_team_id IN (SELECT id FROM sports_auction_team WHERE team_name LIKE '%Karate Test%'))")
+    * def st1 = db.execute("DELETE FROM sports_match_ball_event WHERE match_id IN (SELECT id FROM sports_tournament_match WHERE community_id = " + communityId + " AND (team_a_id IN (SELECT id FROM sports_auction_team WHERE team_name LIKE '%Karate Test%') OR team_b_id IN (SELECT id FROM sports_auction_team WHERE team_name LIKE '%Karate Test%')))")
     * print '  [cleanup] ball events deleted:', st1
 
-    * def st2 = db.execute("DELETE FROM sports_match_result WHERE match_id IN (SELECT id FROM sports_tournament_match WHERE id IN (SELECT match_id FROM sports_tournament_group WHERE config_id IN (SELECT id FROM sports_tournament_config WHERE tournament_name LIKE '%Karate Test%')))")
+    * def st2 = db.execute("DELETE FROM sports_match_result WHERE match_id IN (SELECT id FROM sports_tournament_match WHERE config_id IN (SELECT id FROM sports_tournament_config WHERE tournament_name LIKE '%Karate Test%'))")
     * print '  [cleanup] match results deleted:', st2
 
-    * def st3 = db.execute("DELETE FROM sports_tournament_match WHERE id IN (SELECT match_id FROM sports_tournament_group WHERE config_id IN (SELECT id FROM sports_tournament_config WHERE tournament_name LIKE '%Karate Test%'))")
+    * def st3 = db.execute("DELETE FROM sports_tournament_match WHERE config_id IN (SELECT id FROM sports_tournament_config WHERE tournament_name LIKE '%Karate Test%')")
     * print '  [cleanup] tournament matches deleted:', st3
 
     * def st4 = db.execute("DELETE FROM sports_group_team_standing WHERE group_id IN (SELECT id FROM sports_tournament_group WHERE config_id IN (SELECT id FROM sports_tournament_config WHERE tournament_name LIKE '%Karate Test%'))")

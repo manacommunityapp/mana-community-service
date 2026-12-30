@@ -34,7 +34,7 @@ Feature: Community Feed — read, search, and bookmarks
   Scenario: Search posts by keyword
     # Seed a searchable post first
     Given path '/posts'
-    And request { content: 'Karate search keyword unique_xyz_2026', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Karate search keyword unique_xyz_2026', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
 
@@ -50,7 +50,7 @@ Feature: Community Feed — read, search, and bookmarks
   Scenario: Get bookmarked posts
     # Seed and bookmark a post
     Given path '/posts'
-    And request { content: 'Bookmark feed test post.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Bookmark feed test post.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def bkPostId = response.id

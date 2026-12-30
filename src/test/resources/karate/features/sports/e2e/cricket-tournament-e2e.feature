@@ -133,7 +133,7 @@ Feature: Cricket Tournament — End-to-end sports module flow
     * def sports1UserId = response.length > 0 ? response[0].id : null
 
     * def mixedDoublesEventId = createEventResult.mixedDoublesEventId
-    * if (sports1UserId != null && sports2UserId != null && mixedDoublesEventId != null) karate.call(read('classpath:karate/features/sports/registrations/partner-invite-flow.feature'))
+    * if (sports1UserId != null && sports2UserId != null && mixedDoublesEventId != null) karate.call('classpath:karate/features/sports/registrations/partner-invite-flow.feature')
     * print '✅ Step 8 — Partner invite flow done'
 
     # ── 9. Create tournament ───────────────────────────────────────────────
@@ -142,7 +142,7 @@ Feature: Cricket Tournament — End-to-end sports module flow
     * print '✅ Step 9 — Tournament ID:', tournamentId
 
     # ── 10. Tournament content ─────────────────────────────────────────────
-    * if (tournamentId != null) karate.call(read('classpath:karate/features/sports/tournament/tournament-content.feature'))
+    * if (tournamentId != null) karate.call('classpath:karate/features/sports/tournament/tournament-content.feature')
     * print '✅ Step 10 — Tournament content (announcements/gallery/timeline) done'
 
     # ── 11. Tournament scheduler ───────────────────────────────────────────
@@ -160,7 +160,7 @@ Feature: Cricket Tournament — End-to-end sports module flow
     * def teamBetaId  = teamResult.teamBetaId
     * print '✅ Step 12b — Teams: Alpha=', teamAlphaId, '| Beta=', teamBetaId
 
-    * if (auctionConfigId != null && teamAlphaId != null && teamBetaId != null) karate.call(read('classpath:karate/features/sports/auction/auction-live-flow.feature'))
+    * if (auctionConfigId != null && teamAlphaId != null && teamBetaId != null) karate.call('classpath:karate/features/sports/auction/auction-live-flow.feature')
     * print '✅ Step 12c — Auction live flow done'
 
     # ── 13. DB verify ──────────────────────────────────────────────────────

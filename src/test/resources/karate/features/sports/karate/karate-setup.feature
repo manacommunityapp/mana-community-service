@@ -17,7 +17,7 @@ Feature: Karate Belt & Program Setup
     And match response == '#[9]'
     And match response[0].name == 'White'
     And match response[8].name == 'Black'
-    And match each response == { id: '#number', name: '#string', sortOrder: '#number', colorHex: '#string' }
+    And match each response == { id: '#number', name: '#string', sortOrder: '#number', colorHex: '#string', description: '##string' }
     * print '✅ 9 karate belts returned'
 
   @karate-setup

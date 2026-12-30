@@ -15,7 +15,7 @@ Feature: Community Feed — comments, comment likes, and reactions
   Scenario: Add a comment to a post
     # Create parent post
     Given path '/posts'
-    And request { content: 'Post for commenting.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Post for commenting.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def commentParentId = response.id
@@ -31,7 +31,7 @@ Feature: Community Feed — comments, comment likes, and reactions
 
   Scenario: Get all comments on a post
     Given path '/posts'
-    And request { content: 'Post with comments.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Post with comments.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def fetchPostId = response.id
@@ -55,7 +55,7 @@ Feature: Community Feed — comments, comment likes, and reactions
 
   Scenario: Like a comment
     Given path '/posts'
-    And request { content: 'Post for comment like.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Post for comment like.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def likePostId = response.id
@@ -74,7 +74,7 @@ Feature: Community Feed — comments, comment likes, and reactions
 
   Scenario: React to a comment with HELPFUL
     Given path '/posts'
-    And request { content: 'Post for comment react.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Post for comment react.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def reactParentId = response.id
@@ -93,7 +93,7 @@ Feature: Community Feed — comments, comment likes, and reactions
 
   Scenario: Delete a comment
     Given path '/posts'
-    And request { content: 'Post for comment delete.', type: 'TEXT', visibility: 'COMMUNITY' }
+    And request { content: 'Post for comment delete.', type: 'GENERAL', visibility: 'COMMUNITY' }
     When method POST
     Then status 200
     * def deleteParentId = response.id

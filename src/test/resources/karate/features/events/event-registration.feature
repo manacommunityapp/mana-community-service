@@ -39,7 +39,7 @@ Feature: General event registration (non-pooja) for a community event
 
     * def confirmed = false
     * if (hasReg) karate.set('confirmed', true)
-    * if (hasReg) karate.call(read('classpath:karate/features/events/_confirm-registration.feature'), { confirmRegId: regs[0].id })
+    * if (hasReg) karate.call('classpath:karate/features/events/_confirm-registration.feature', { confirmRegId: regs[0].id })
     * print '✅ Registration confirm step done, hasReg:', hasReg
 
   Scenario: Check-in a registration (PUT /events/registrations/{regId}/check-in)
@@ -47,7 +47,7 @@ Feature: General event registration (non-pooja) for a community event
     When method GET
     Then status 200
     * def regs = response
-    * if (regs.length > 0) karate.call(read('classpath:karate/features/events/_checkin-registration.feature'), { checkInRegId: regs[0].id })
+    * if (regs.length > 0) karate.call('classpath:karate/features/events/_checkin-registration.feature', { checkInRegId: regs[0].id })
     * print '✅ Check-in step done'
 
   Scenario: Unregister from event (DELETE /events/{id}/register)

@@ -60,7 +60,7 @@ Feature: Sports meta (sport types) — CRUD via GET/POST/PUT/DELETE /api/sports/
     * def hasSport = cricketSport.length > 0
     * if (!hasSport) karate.log('Cricket Karate Test not found — skipping update')
 
-    * if (hasSport) karate.call(read('classpath:karate/features/sports/meta/_update-sport.feature'), { updateId: cricketSport[0].id })
+    * if (hasSport) karate.call('classpath:karate/features/sports/meta/_update-sport.feature', { updateId: cricketSport[0].id })
     * print '✅ Sport update step done, found:', hasSport
 
   Scenario: GET /sports/meta — updated sport appears with new icon
@@ -77,5 +77,5 @@ Feature: Sports meta (sport types) — CRUD via GET/POST/PUT/DELETE /api/sports/
     Then status 200
     * def badminton = karate.filter(response, function(s){ return s.name == 'Badminton Karate Test' })
     * if (badminton.length == 0) karate.log('Badminton Karate Test not found — skipping delete')
-    * if (badminton.length > 0) karate.call(read('classpath:karate/features/sports/meta/_delete-sport.feature'), { deleteId: badminton[0].id })
+    * if (badminton.length > 0) karate.call('classpath:karate/features/sports/meta/_delete-sport.feature', { deleteId: badminton[0].id })
     * print '✅ Soft-delete step done'

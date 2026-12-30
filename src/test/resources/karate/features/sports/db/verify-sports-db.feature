@@ -44,7 +44,7 @@ Feature: Database state verification — Sports module Karate tests
   Scenario: Auction teams created (at least 2)
     * def auctions = db.query("SELECT id FROM sports_auction_config WHERE season_name LIKE '%Cricket Karate Test Auction%'")
     * if (auctions.length > 0) karate.set('auctionCfgId', auctions[0].id)
-    * if (auctions.length > 0) karate.call(read('classpath:karate/features/sports/db/_verify-teams.feature'), { dbAuctionConfigId: auctions[0].id })
+    * if (auctions.length > 0) karate.call('classpath:karate/features/sports/db/_verify-teams.feature', { dbAuctionConfigId: auctions[0].id })
     * print '✅ Auction teams DB check done, hasAuction:', auctions.length > 0
 
   Scenario: No sports data leaked into wrong tables

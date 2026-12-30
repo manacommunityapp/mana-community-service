@@ -16,13 +16,14 @@ Feature: Create 2 sports test users (sportsman1 + sportsman2) for sports module 
       {
         "fullName":     "Sports User One",
         "email":        "sportsman1@sports.test",
-        "phone":        "80000000001",
+        "phone":        "8000000001",
         "password":     "Test@1234",
         "aadharNumber": "200000000001",
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1995-06-15",
         "gender":       "MALE",
-        "flatNo":       "101-S"
+        "flatNo":       "101-S",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST
@@ -39,13 +40,14 @@ Feature: Create 2 sports test users (sportsman1 + sportsman2) for sports module 
       {
         "fullName":     "Sports User Two",
         "email":        "sportsman2@sports.test",
-        "phone":        "80000000002",
+        "phone":        "8000000002",
         "password":     "Test@1234",
         "aadharNumber": "200000000002",
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1997-03-22",
         "gender":       "FEMALE",
-        "flatNo":       "102-S"
+        "flatNo":       "102-S",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST

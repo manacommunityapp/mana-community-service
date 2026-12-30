@@ -15,13 +15,14 @@ Feature: Helper — register and login karate test users
       {
         "fullName":     "Karate Student One",
         "email":        "karateuser1@karate.test",
-        "phone":        "90000000011",
+        "phone":        "9000000011",
         "password":     "Test@1234",
         "aadharNumber": "300000000011",
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "2005-04-10",
         "gender":       "MALE",
-        "flatNo":       "201-K"
+        "flatNo":       "201-K",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST

@@ -7,7 +7,7 @@ Feature: End-to-end Community Feed flow
     # 1. Register a fresh user for this flow
     * def ts        = java.lang.System.currentTimeMillis()
     * def feedEmail = 'feeduser_' + ts + '@feed.test'
-    * def feedPhone = '600' + (ts + '').slice(-8)
+    * def feedPhone = '600' + (ts + '').slice(-7)
 
     Given url baseUrl + '/auth/register'
     And header Content-Type = 'application/json'
@@ -22,7 +22,8 @@ Feature: End-to-end Community Feed flow
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1993-04-12",
         "gender":       "FEMALE",
-        "flatNo":       "505-E"
+        "flatNo":       "505-E",
+        "consentToPrivacyNotice": true
       }
       """
     When method POST
@@ -38,7 +39,7 @@ Feature: End-to-end Community Feed flow
       """
       {
         "content":    "Jai Ganesh! 🪔 Happy to join the Mana Community. Excited for Mahotsav!",
-        "type":       "TEXT",
+        "type":       "GENERAL",
         "visibility": "COMMUNITY"
       }
       """

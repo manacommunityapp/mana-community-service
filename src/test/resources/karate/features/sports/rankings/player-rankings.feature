@@ -9,9 +9,14 @@ Feature: Player rankings — GET/POST/PUT/DELETE /api/sports/rankings
     * header Content-Type   = 'application/json'
     * header X-Community-Id = communityId
 
-  Scenario: GET /sports/rankings — list rankings (no sport filter)
+  Scenario: GET /sports/rankings — list rankings (for first available sport)
+    Given path '/sports/meta'
+    When method GET
+    Then status 200
+    * def firstSportId = response.length > 0 ? response[0].id : 1
     Given path '/sports/rankings'
     And param communityId = communityId
+    And param sportId     = firstSportId
     And param season      = 'CURRENT'
     When method GET
     Then status 200
@@ -49,12 +54,17 @@ Feature: Player rankings — GET/POST/PUT/DELETE /api/sports/rankings
     * def sports1Id    = sports1Users.length > 0 ? sports1Users[0].id : null
     * if (sports1Id == null) karate.log('sportsman1 user not found — ranking upsert skipped')
 
-    * if (sportId != null && sports1Id != null) karate.call(read('classpath:karate/features/sports/rankings/_upsert-ranking.feature'), { rankUserId: sports1Id, rankSportId: sportId })
+    * if (sportId != null && sports1Id != null) karate.call('classpath:karate/features/sports/rankings/_upsert-ranking.feature', { rankUserId: sports1Id, rankSportId: sportId })
     * print '✅ Ranking upsert done, sportId:', sportId, '| userId:', sports1Id
 
   Scenario: GET /sports/rankings — verify ranking appears
+    Given path '/sports/meta'
+    When method GET
+    Then status 200
+    * def firstSportId = response.length > 0 ? response[0].id : 1
     Given path '/sports/rankings'
     And param communityId = communityId
+    And param sportId     = firstSportId
     And param season      = 'CURRENT'
     When method GET
     Then status 200

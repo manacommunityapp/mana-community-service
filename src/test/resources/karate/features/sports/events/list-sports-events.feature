@@ -15,8 +15,8 @@ Feature: List and query sports events — GET /api/sports/events/*
     And param size = 20
     When method GET
     Then status 200
-    And match response == '#array'
-    * print '✅ All sports events:', response.length
+    And match response.content == '#array'
+    * print '✅ All sports events:', response.content.length
 
   Scenario: GET /sports/events/open?communityId= — open events
     Given path '/sports/events/open'
@@ -77,7 +77,7 @@ Feature: List and query sports events — GET /api/sports/events/*
     And param size = 1
     When method GET
     Then status 200
-    * def events  = response
+    * def events  = response.content
     * def hasEvt  = events.length > 0
-    * if (hasEvt) karate.call(read('classpath:karate/features/sports/events/_fetch-single-event.feature'), { fetchSportEventId: events[0].id })
+    * if (hasEvt) karate.call('classpath:karate/features/sports/events/_fetch-single-event.feature', { fetchSportEventId: events[0].id })
     * print '✅ Single event fetch done, hasEvt:', hasEvt

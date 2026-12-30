@@ -49,7 +49,7 @@ Feature: Create a sports tournament wrapping a sports event
     * def hasTournament = ourTournament.length > 0
     * if (!hasTournament) karate.log('Tournament not found in list')
 
-    * if (hasTournament) karate.call(read('classpath:karate/features/sports/tournament/_fetch-tournament.feature'), { fetchTournamentId: ourTournament[0].id })
+    * if (hasTournament) karate.call('classpath:karate/features/sports/tournament/_fetch-tournament.feature', { fetchTournamentId: ourTournament[0].id })
     * print '✅ Tournament fetch done, found:', hasTournament
 
   Scenario: GET /tournaments/all — list all tournaments

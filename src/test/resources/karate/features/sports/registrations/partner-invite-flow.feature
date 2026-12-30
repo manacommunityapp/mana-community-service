@@ -75,7 +75,7 @@ Feature: Partner invitation flow — mixed doubles registration with partner con
     * def hasInvite   = invitations.length > 0
     * if (!hasInvite) karate.log('No pending invitations to accept — skipping')
 
-    * if (hasInvite) karate.call(read('classpath:karate/features/sports/registrations/_accept-invite.feature'), { acceptRegId: invitations[0].id, userToken: s2Token })
+    * if (hasInvite) karate.call('classpath:karate/features/sports/registrations/_accept-invite.feature', { acceptRegId: invitations[0].id, userToken: s2Token })
     * print '✅ Partner acceptance step done, hasInvite:', hasInvite
 
   Scenario: Admin confirms the mixed doubles registration
@@ -89,7 +89,7 @@ Feature: Partner invitation flow — mixed doubles registration with partner con
     * def hasReg    = eventRegs.length > 0
     * if (!hasReg) karate.log('No registrations to confirm for mixed doubles event')
 
-    * if (hasReg) karate.call(read('classpath:karate/features/sports/registrations/admin-confirm-reg.feature'), { confirmSportsRegId: eventRegs[0].id })
+    * if (hasReg) karate.call('classpath:karate/features/sports/registrations/admin-confirm-reg.feature', { confirmSportsRegId: eventRegs[0].id })
     * print '✅ Admin confirmation done, hasReg:', hasReg
 
   Scenario: Duplicate block — sportsman2 tries to register solo for same event → 409

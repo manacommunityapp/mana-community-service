@@ -60,7 +60,7 @@ Feature: Player categories — CRUD via /api/player-categories
     Then status 200
     * def openCat = karate.filter(response, function(c){ return c.name == 'Open Karate Test' })
     * if (openCat.length == 0) karate.log('Open Karate Test category not found — skipping update')
-    * if (openCat.length > 0) karate.call(read('classpath:karate/features/sports/categories/_update-category.feature'), { updateCatId: openCat[0].id })
+    * if (openCat.length > 0) karate.call('classpath:karate/features/sports/categories/_update-category.feature', { updateCatId: openCat[0].id })
     * print '✅ Category update step done'
 
   Scenario: GET /player-categories — updated category is visible
