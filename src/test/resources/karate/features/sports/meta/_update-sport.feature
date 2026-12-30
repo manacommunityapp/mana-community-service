@@ -4,11 +4,12 @@ Feature: Update a sport meta entry
 
   Background:
     * url baseUrl
-    * def auth  = callonce read('classpath:karate/features/auth/login.feature')
-    * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * def auth      = karate.get('callerToken') ? null : karate.callSingle('classpath:karate/features/auth/login.feature')
+    * def token     = karate.get('callerToken') || auth.authToken
+    * def xsrfToken = auth && auth.xsrfToken ? auth.xsrfToken : null
+    * def hdrs      = { Authorization: '#("Bearer " + token)', 'Content-Type': 'application/json', 'X-Community-Id': '#(communityId + "")' }
+    * if (xsrfToken) hdrs['X-XSRF-TOKEN'] = xsrfToken
+    * configure headers = hdrs
 
   Scenario: PUT /sports/meta/{id}
     Given path '/sports/meta/' + updateId

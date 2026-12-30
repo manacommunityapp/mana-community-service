@@ -43,7 +43,7 @@
     <properties>
         <lombok.version>1.18.36</lombok.version>
         <java.version>17</java.version>
-        <spring-ai.version>1.0.0</spring-ai.version>
+        <spring-ai.version>1.0.9</spring-ai.version>
         <!-- Enforced in ci.yml full unit+slice run (-Djacoco.check.skip=false); skipped on slim deploy builds. -->
         <jacoco.check.skip>true</jacoco.check.skip>
         <postgresql.version>42.7.14</postgresql.version>

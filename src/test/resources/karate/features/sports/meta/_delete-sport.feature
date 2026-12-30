@@ -4,10 +4,12 @@ Feature: Soft-delete a sport meta entry (sets active=false)
 
   Background:
     * url baseUrl
-    * def auth  = callonce read('classpath:karate/features/auth/login.feature')
-    * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header X-Community-Id = communityId
+    * def auth      = karate.get('callerToken') ? null : karate.callSingle('classpath:karate/features/auth/login.feature')
+    * def token     = karate.get('callerToken') || auth.authToken
+    * def xsrfToken = auth && auth.xsrfToken ? auth.xsrfToken : null
+    * def hdrs      = { Authorization: '#("Bearer " + token)', 'X-Community-Id': '#(communityId + "")' }
+    * if (xsrfToken) hdrs['X-XSRF-TOKEN'] = xsrfToken
+    * configure headers = hdrs
 
   Scenario: DELETE /sports/meta/{id}
     Given path '/sports/meta/' + deleteId

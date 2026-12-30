@@ -10,3 +10,4 @@ Feature: Admin login helper — call this from other features to obtain a Bearer
     And match response.token != null
     * def authToken    = response.token
     * def refreshToken = response.refreshToken
+    * def xsrfToken    = responseCookies && responseCookies['XSRF-TOKEN'] ? responseCookies['XSRF-TOKEN'].value : null

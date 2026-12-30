@@ -41,7 +41,7 @@ Feature: Test data cleanup — wipe all Karate-generated data before and after r
     * print '  [cleanup] pooja sevas deleted:', r3
 
     # 7. Event registrations (general, non-pooja)
-    * def r3b = db.execute("DELETE FROM event_booking_registrations WHERE event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')")
+    * def r3b = db.execute("DELETE FROM event_booking_registrations WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')")
     * print '  [cleanup] general event registrations deleted:', r3b
 
     # 8. Parent event record

@@ -29,11 +29,3 @@ vulnerabilities:
   - id: CVE-2026-59313
     expired_at: 2027-03-31
     statement: "spring-webmvc 6.2.19: OSS fix requires Spring Framework 7.0.9 (Spring Boot 4 upgrade tracked in pending module 31)."
-
-  # ── Spring AI 1.0.0 (short expiry; upgrade spring-ai.version to 1.0.7+ / 1.1.6+) ──
-  - id: CVE-2026-41712
-    expired_at: 2027-01-31
-    statement: "spring-ai-client-chat/spring-ai-model 1.0.0: temporary ignore pending verified spring-ai 1.0.7+/1.1.6+ upgrade (module 30)."
-  - id: CVE-2026-41713
-    expired_at: 2027-01-31
-    statement: "spring-ai-client-chat 1.0.0: temporary ignore pending verified spring-ai 1.0.7+/1.1.6+ upgrade (module 30)."
