@@ -5,8 +5,8 @@ Feature: Karate Grading Exam & Belt Promotion
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
     # Fetch belt list to resolve Yellow Belt id
     Given path '/sports/karate/belts'
@@ -39,6 +39,7 @@ Feature: Karate Grading Exam & Belt Promotion
 
     # Student user setup
     * def students     = call read('classpath:karate/features/sports/karate/_create-karate-users.feature')
+    * configure cookies = null
     * def userToken    = students.karateUserToken
     * def studentId    = students.karateUserId
 

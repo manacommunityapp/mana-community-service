@@ -5,10 +5,10 @@ Feature: User profile update and password change
 
   Background:
     * url baseUrl
-    * header Content-Type = 'application/json'
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization = 'Bearer ' + token
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' })
 
   Scenario: Update profile fields
     Given path '/profile'

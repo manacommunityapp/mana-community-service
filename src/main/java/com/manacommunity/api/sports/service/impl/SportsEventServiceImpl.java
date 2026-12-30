@@ -316,6 +316,13 @@ public class SportsEventServiceImpl implements SportsEventService {
         return registerUser(req, participant.getId(), admin);
     }
 
+    /** Events without a list of formats take any. In a team event, people sign up one by one as SINGLES. */
+    private static boolean acceptsFormat(SportsEvent event, SportsEvent.MatchFormat requested) {
+        List<com.manacommunity.api.sports.model.SportsEventFormat> offered = event.getEventFormats();
+        return offered == null || offered.isEmpty() || offered.stream().anyMatch(f -> f.getFormat() == requested
+                || (f.getFormat() == SportsEvent.MatchFormat.TEAM && requested == SportsEvent.MatchFormat.SINGLES));
+    }
+
     @Override
     @Transactional
     public SportsEventRegistration registerUser(RegistrationRequest req, Long userId) {
@@ -499,6 +506,7 @@ public class SportsEventServiceImpl implements SportsEventService {
         }
 
         SportsEvent.MatchFormat matchFormat = null;
+        boolean formatRequested = false;
         com.manacommunity.api.sports.model.SportsEventFormat selectedFormat = null;
 
         if (req.getFormatId() != null) {
@@ -511,6 +519,7 @@ public class SportsEventServiceImpl implements SportsEventService {
         } else if (req.getMatchType() != null && !req.getMatchType().isBlank()) {
             try {
                 matchFormat = SportsEvent.MatchFormat.valueOf(req.getMatchType().trim());
+                formatRequested = true;
             } catch (IllegalArgumentException ignored) {}
         }
 
@@ -535,6 +544,11 @@ public class SportsEventServiceImpl implements SportsEventService {
             }
             if (selectedFormat == null) {
                 selectedFormat = formatRepo.findByEventIdAndFormat(event.getId(), targetFmt).orElse(null);
+            }
+            // Administrators may still place a player in another format, as the player import does.
+            if (selectedFormat == null && formatRequested && !admin && !acceptsFormat(event, targetFmt)) {
+                throw new InvalidInputException("The event '" + event.getName() + "' does not offer "
+                        + targetFmt.name().replace('_', ' ') + ".");
             }
         }
 

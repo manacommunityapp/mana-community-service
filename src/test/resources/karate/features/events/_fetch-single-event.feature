@@ -6,8 +6,8 @@ Feature: Fetch a single event by ID
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'X-Community-Id': '' + communityId })
 
   Scenario: GET /events/{id}
     Given path '/events/' + fetchId

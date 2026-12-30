@@ -11,14 +11,13 @@ Feature: Admin registers a devotee for a Pooja slot on their behalf
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: Admin fetches available schedules
     Given path '/events/pooja-schedules'
     And param poojaId = seva14EveningId
-    And param date    = '2026-09-14'
+    And param date    = day(60)
     When method GET
     Then status 200
     And match response[0].status == 'OPEN'
@@ -30,7 +29,7 @@ Feature: Admin registers a devotee for a Pooja slot on their behalf
     # Fetch schedule first
     Given path '/events/pooja-schedules'
     And param poojaId = seva14EveningId
-    And param date    = '2026-09-14'
+    And param date    = day(60)
     When method GET
     Then status 200
     * def adminScheduleId       = response[0].id
@@ -49,7 +48,7 @@ Feature: Admin registers a devotee for a Pooja slot on their behalf
         "participantName":     "Devotee User 2",
         "gotram":              "Bharadwaja",
         "devoteeCount":        1,
-        "poojaSlotDate":       "2026-09-14",
+        "poojaSlotDate":       "#(day(60))",
         "poojaSlotTime":       "19:00",
         "paymentMethod":       "MANUAL",
         "paymentStatus":       "PENDING"

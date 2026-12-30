@@ -10,14 +10,16 @@ Feature: Reschedule and cancel a pooja registration
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: Create a throwaway registration on Sept 15 morning (to reschedule)
+    # The previous step ended with the admin leaving the main event
+    * def step = call read('classpath:karate/features/events/_register-for-main-event.feature') { mainEventId: '#(eventId)', regToken: '#(token)' }
+
     Given path '/events/pooja-schedules'
     And param poojaId = sevaMainDaysId
-    And param date    = '2026-09-15'
+    And param date    = day(61)
     When method GET
     Then status 200
     * def schedules = response
@@ -30,7 +32,7 @@ Feature: Reschedule and cancel a pooja registration
 
     # Reserve a slot on Sept 15 for the throwaway registration
     * def idem1 = java.util.UUID.randomUUID().toString()
-    * if (hasSchedule) karate.call('classpath:karate/features/pooja/_do-reserve-and-register.feature', { doScheduleId: schedules[0].id, doSlotId: schedules[0].timeSlotConfigId, doEventId: eventId, doIdem: idem1, doDate: '2026-09-15', doTime: '10:00', doName: 'Throwaway Devotee' })
+    * if (hasSchedule) karate.call('classpath:karate/features/pooja/_do-reserve-and-register.feature', { doScheduleId: schedules[0].id, doSlotId: schedules[0].timeSlotConfigId, doEventId: eventId, doIdem: idem1, doDate: day(61), doTime: '10:00', doName: 'Throwaway Devotee' })
     * print '✅ Throwaway registration created for reschedule test, hasSchedule:', hasSchedule
 
   Scenario: Reschedule the throwaway registration to Sept 15 evening
@@ -47,7 +49,7 @@ Feature: Reschedule and cancel a pooja registration
     # Find a Sept 15 evening schedule to reschedule to
     Given path '/events/pooja-schedules'
     And param poojaId = sevaMainDaysId
-    And param date    = '2026-09-15'
+    And param date    = day(61)
     When method GET
     Then status 200
     * def sched15 = response

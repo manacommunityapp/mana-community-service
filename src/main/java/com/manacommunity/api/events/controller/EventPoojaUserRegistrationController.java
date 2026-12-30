@@ -1,6 +1,7 @@
 package com.manacommunity.api.events.controller;
 
 import com.manacommunity.api.events.dto.AdminPoojaRegistrationRequest;
+import com.manacommunity.api.events.dto.EventUserSearchResult;
 import com.manacommunity.api.events.dto.PoojaRegistrationSummaryResponse;
 import com.manacommunity.api.events.dto.PoojaRescheduleRequest;
 import com.manacommunity.api.events.entity.EventPoojaBookingParticipant;
@@ -106,7 +107,7 @@ public class EventPoojaUserRegistrationController {
      */
     @GetMapping("/admin/user-search")
     @PreAuthorize("hasAnyRole('ADMIN','COMMUNITY_ADMIN','EVENT_ADMIN','EVENTS_ADMIN','SUPER_ADMIN')")
-    public ResponseEntity<List<AppUser>> searchUsers(
+    public ResponseEntity<List<EventUserSearchResult>> searchUsers(
             @RequestParam(value = "q", defaultValue = "") String query,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = principal.getCommunityId();
@@ -123,7 +124,7 @@ public class EventPoojaUserRegistrationController {
             return ResponseEntity.badRequest().build();
         }
         List<AppUser> users = userRepository.findByCommunityIdAndFullNameContainingIgnoreCase(communityId, query);
-        return ResponseEntity.ok(users);
+        return ResponseEntity.ok(users.stream().map(EventUserSearchResult::of).toList());
     }
 
     @GetMapping

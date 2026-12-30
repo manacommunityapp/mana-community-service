@@ -1,7 +1,7 @@
 @feed @e2e @smoke
 Feature: End-to-end Community Feed flow
 
-  # Orchestrates: register user → post → comment → like → bookmark → search → verify
+  # Orchestrates: register user → admin posts → comment → like → bookmark → search → verify
 
   Scenario: Full community feed lifecycle
     # 1. Register a fresh user for this flow
@@ -22,18 +22,30 @@ Feature: End-to-end Community Feed flow
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1993-04-12",
         "gender":       "FEMALE",
-        "flatNo":       "505-E",
+        "flatNo":       "KT-105",
+        "block":        "KT",
         "consentToPrivacyNotice": true
       }
       """
     When method POST
+    * configure cookies = null
     Then status 201
     * def feedToken = response.token
     * print '✅ Step 1 — Feed user registered'
 
-    # 2. Create a community post
+    # 2. Only administrators post to the community feed: a resident is refused
     Given url baseUrl + '/posts'
     And header Authorization = 'Bearer ' + feedToken
+    And header Content-Type  = 'application/json'
+    And request { content: 'A resident may not post here.', type: 'GENERAL', visibility: 'COMMUNITY' }
+    When method POST
+    Then status 403
+
+    # The administrator creates the post that the resident then comments on
+    * def adminAuth = call read('classpath:karate/features/auth/login.feature')
+    * configure cookies = null
+    Given url baseUrl + '/posts'
+    And header Authorization = 'Bearer ' + adminAuth.authToken
     And header Content-Type  = 'application/json'
     And request
       """

@@ -18,16 +18,18 @@ Feature: Devotee registers for Ganesh Pooja slot
   Background:
     * url baseUrl
     # Log in as the devotee user
-    * def userAuth = call read('classpath:karate/features/auth/user-login.feature')
+    * def userAuth = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
     * def token    = userAuth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
+
+  Scenario: Register for the main event first (required before booking a pooja)
+    * def step = call read('classpath:karate/features/events/_register-for-main-event.feature') { mainEventId: '#(createdEventId)', regToken: '#(token)' }
 
   Scenario: Fetch available schedules for Sept 14 evening seva
     Given path '/events/pooja-schedules'
     And param poojaId = seva14EveningId
-    And param date    = '2026-09-14'
+    And param date    = day(60)
     When method GET
     Then status 200
     * assert response.length > 0
@@ -40,7 +42,7 @@ Feature: Devotee registers for Ganesh Pooja slot
     # Re-fetch schedules; timeSlotConfigId comes from PoojaScheduleDto.timeSlotConfigId
     Given path '/events/pooja-schedules'
     And param poojaId = seva14EveningId
-    And param date    = '2026-09-14'
+    And param date    = day(60)
     When method GET
     Then status 200
     And match response[0].status == 'OPEN'
@@ -52,7 +54,7 @@ Feature: Devotee registers for Ganesh Pooja slot
     Given path '/events/pooja-schedules/' + scheduleId + '/reserve'
     And request { idempotencyKey: '#(idemKey)', familyCount: 1, devoteeCount: 1 }
     When method POST
-    Then status 200
+    Then status 201
     And match response.reservationId != null
     And match response.tokenNumber   != null
     * def reservationId = response.reservationId
@@ -62,7 +64,7 @@ Feature: Devotee registers for Ganesh Pooja slot
     # Re-fetch schedule and re-reserve (shared state not carried across scenarios)
     Given path '/events/pooja-schedules'
     And param poojaId = seva14EveningId
-    And param date    = '2026-09-14'
+    And param date    = day(60)
     When method GET
     Then status 200
     * def scheduleId       = response[0].id
@@ -72,7 +74,7 @@ Feature: Devotee registers for Ganesh Pooja slot
     Given path '/events/pooja-schedules/' + scheduleId + '/reserve'
     And request { idempotencyKey: '#(idemKey)', familyCount: 1, devoteeCount: 1 }
     When method POST
-    Then status 200
+    Then status 201
     * def reservationId = response.reservationId
 
     # Create the pooja registration (saved in event_pooja_user_registrations)
@@ -88,7 +90,7 @@ Feature: Devotee registers for Ganesh Pooja slot
         "participantName":      "Devotee User 1",
         "gotram":               "Kashyapa",
         "devoteeCount":         1,
-        "poojaSlotDate":        "2026-09-14",
+        "poojaSlotDate":        "#(day(60))",
         "poojaSlotTime":        "19:00",
         "paymentMethod":        "MANUAL",
         "paymentStatus":        "PENDING",
@@ -108,38 +110,20 @@ Feature: Devotee registers for Ganesh Pooja slot
     # Same user attempting same slot again must get a conflict
     Given path '/events/pooja-schedules'
     And param poojaId = seva14EveningId
-    And param date    = '2026-09-14'
+    And param date    = day(60)
     When method GET
     Then status 200
     * def scheduleId       = response[0].id
     * def timeSlotConfigId = response[0].timeSlotConfigId
 
+    # The server already refuses to reserve a second place in the same slot
     * def idemKey2 = java.util.UUID.randomUUID().toString()
     Given path '/events/pooja-schedules/' + scheduleId + '/reserve'
     And request { idempotencyKey: '#(idemKey2)', familyCount: 1, devoteeCount: 1 }
     When method POST
-    Then status 200
-    * def reservationId2 = response.reservationId
-
-    Given path '/events/pooja-registrations'
-    And request
-      """
-      {
-        "eventId":              #(createdEventId),
-        "poojaSevaTimeSlotsId": #(timeSlotConfigId),
-        "scheduleId":           #(scheduleId),
-        "reservationId":        #(reservationId2),
-        "participantName":      "Devotee User 1",
-        "gotram":               "Kashyapa",
-        "devoteeCount":         1,
-        "poojaSlotDate":        "2026-09-14",
-        "poojaSlotTime":        "19:00",
-        "paymentMethod":        "MANUAL"
-      }
-      """
-    When method POST
-    * match [409, 400] contains responseStatus
-    * print '✅ Duplicate registration correctly rejected:', response
+    Then status 409
+    And match response.error == 'ALREADY_REGISTERED'
+    * print '✅ Duplicate registration correctly rejected:', response.message
 
   Scenario: Verify registration appears in My Registrations
     Given path '/events/pooja-registrations/my'

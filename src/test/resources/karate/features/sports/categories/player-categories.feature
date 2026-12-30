@@ -5,7 +5,8 @@ Feature: Player categories — CRUD via /api/player-categories
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * configure headers = { Authorization: '#("Bearer " + token)', 'Content-Type': 'application/json', 'X-Community-Id': '#(communityId + "")' }
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: GET /player-categories — list categories
     Given path '/player-categories'
@@ -24,7 +25,7 @@ Feature: Player categories — CRUD via /api/player-categories
         "description":  "Open singles for all ages",
         "minAge":       18,
         "maxAge":       99,
-        "gender":       "MALE"
+        "gender":       "ALL"
       }
       """
     When method POST
@@ -43,7 +44,7 @@ Feature: Player categories — CRUD via /api/player-categories
         "description":  "Mixed doubles open category",
         "minAge":       18,
         "maxAge":       99,
-        "gender":       "MALE"
+        "gender":       "ALL"
       }
       """
     When method POST
@@ -58,7 +59,7 @@ Feature: Player categories — CRUD via /api/player-categories
     Then status 200
     * def openCat = karate.filter(response, function(c){ return c.name == 'Open Karate Test' })
     * if (openCat.length == 0) karate.log('Open Karate Test category not found — skipping update')
-    * if (openCat.length > 0) karate.call('classpath:karate/features/sports/categories/_update-category.feature', { updateCatId: openCat[0].id, callerToken: token })
+    * if (openCat.length > 0) karate.call('classpath:karate/features/sports/categories/_update-category.feature', { updateCatId: openCat[0].id })
     * print '✅ Category update step done'
 
   Scenario: GET /player-categories — updated category is visible

@@ -8,7 +8,8 @@ Feature: Community Feed — read, search, and bookmarks
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * configure headers = { Authorization: '#("Bearer " + token)', 'Content-Type': 'application/json' }
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' })
 
   Scenario: Get paginated feed (first page)
     Given path '/posts'

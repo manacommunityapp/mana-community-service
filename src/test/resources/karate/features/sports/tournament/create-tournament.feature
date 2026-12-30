@@ -8,9 +8,8 @@ Feature: Create a sports tournament wrapping a sports event
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: POST /tournaments — create tournament
     Given path '/tournaments'
@@ -19,10 +18,10 @@ Feature: Create a sports tournament wrapping a sports event
       {
         "name":                  "Cricket Karate Test Open 2026",
         "communityId":           #(communityId),
-        "eventDateStart":        "2026-10-01",
-        "eventDateEnd":          "2026-10-07",
-        "registrationDateStart": "2026-09-15",
-        "registrationDateEnd":   "2026-09-30",
+        "eventDateStart":        "#(day(11))",
+        "eventDateEnd":          "#(day(17))",
+        "registrationDateStart": "#(day(-5))",
+        "registrationDateEnd":   "#(day(10))",
         "sportsEventIds":        [#(sportsEventId)],
         "description":           "Karate automation test tournament",
         "contactName":           "Test Admin",
@@ -38,7 +37,7 @@ Feature: Create a sports tournament wrapping a sports event
     * def tournamentId = response.id
     * print '✅ Tournament created — ID:', tournamentId
 
-  Scenario: GET /tournaments/{id} — verify tournament detail
+    # ── GET /tournaments/{id} — verify tournament detail
     # Re-fetch by listing community tournaments to get our tournament id
     Given path '/tournaments/community'
     And param communityId = communityId
@@ -52,7 +51,7 @@ Feature: Create a sports tournament wrapping a sports event
     * if (hasTournament) karate.call('classpath:karate/features/sports/tournament/_fetch-tournament.feature', { fetchTournamentId: ourTournament[0].id })
     * print '✅ Tournament fetch done, found:', hasTournament
 
-  Scenario: GET /tournaments/all — list all tournaments
+    # ── GET /tournaments/all — list all tournaments
     Given path '/tournaments/all'
     When method GET
     Then status 200

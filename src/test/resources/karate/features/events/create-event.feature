@@ -8,9 +8,8 @@ Feature: Create Ganesh Mahotsav 2026 — multi-day community event
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: Create the main Ganesh Mahotsav event (Sept 14–19)
     # Build contacts array for 8 committee members
@@ -27,26 +26,27 @@ Feature: Create Ganesh Mahotsav 2026 — multi-day community event
         { "name": "Kavitha Rao",   "role": "Media & PR",          "phone": "9000000008", "email": "kavitha@community.org" }
       ]
       """
-    * def contactsJsonStr = karate.toJson(contacts)
+    # "string", not "def": the server takes the contacts as text, and Karate would turn it back into a list
+    * string contactsJsonStr = contacts
 
     Given path '/events'
     And request
       """
       {
-        "title":                "Ganesh Mahotsav 2026",
+        "title":                "Ganesh Mahotsav Karate Test",
         "description":          "Annual Ganesh festival featuring devotional pooja services, cultural programs and community gatherings. All residents are welcome.",
         "type":                 "CULTURAL",
-        "startDate":            "2026-09-14",
-        "endDate":              "2026-09-19",
+        "startDate":            "#(day(60))",
+        "endDate":              "#(day(65))",
         "locationType":         "IN_PERSON",
         "location":             "Community Maidan & Mandap",
         "city":                 "Hyderabad",
-        "priceType":            "PAID",
+        "priceType":            "FREE",
         "paymentModes":         "MANUAL",
         "paymentInstructions":  "Pay by cash at the registration desk. Receipts issued for all payments. Contact the finance committee for bank transfer details.",
         "capacity":             120,
         "maxAttendees":         120,
-        "registrationDeadline": "2026-09-13",
+        "registrationDeadline": "#(day(59))",
         "category":             "GENERAL",
         "status":               "PUBLISHED",
         "notes":                "Dress code: traditional attire preferred. No footwear inside the mandap. Prasadam distributed after each pooja.",
@@ -56,9 +56,9 @@ Feature: Create Ganesh Mahotsav 2026 — multi-day community event
     When method POST
     Then status 201
     And match response.id          != null
-    And match response.title        == 'Ganesh Mahotsav 2026'
-    And match response.startDate    == '2026-09-14'
-    And match response.endDate      == '2026-09-19'
+    And match response.title        == 'Ganesh Mahotsav Karate Test'
+    And match response.startDate    == day(60)
+    And match response.endDate      == day(65)
     And match response.capacity     == 120
     And match response.status       == 'PUBLISHED'
     And match response.paymentModes == 'MANUAL'

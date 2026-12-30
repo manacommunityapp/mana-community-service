@@ -22,11 +22,13 @@ Feature: End-to-end signup and auth lifecycle
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1995-09-10",
         "gender":       "MALE",
-        "flatNo":       "404-D",
+        "flatNo":       "KT-104",
+        "block":        "KT",
         "consentToPrivacyNotice": true
       }
       """
     When method POST
+    * configure cookies = null
     Then status 201
     * def userId    = response.userId
     * def userToken = response.token
@@ -37,6 +39,7 @@ Feature: End-to-end signup and auth lifecycle
     And header Content-Type = 'application/json'
     And request { identifier: '#(testEmail)', password: 'Test@1234' }
     When method POST
+    * configure cookies = null
     Then status 200
     And match response.token != null
     * def refreshToken = response.refreshToken
@@ -65,6 +68,7 @@ Feature: End-to-end signup and auth lifecycle
     And header Content-Type = 'application/json'
     And request { refreshToken: '#(refreshToken)' }
     When method POST
+    * configure cookies = null
     Then status 200
     And match response.token != null
     * def freshToken = response.token

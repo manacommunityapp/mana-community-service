@@ -14,10 +14,11 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     * url baseUrl
     * def adminAuth = callonce read('classpath:karate/features/auth/login.feature')
     * def adminTok  = adminAuth.authToken
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
     # Ensure test users exist (idempotent — accepts 201 or 409)
-    * call read('classpath:karate/features/users/create-sports-users.feature')
+    # Once per run: the server allows ten sign-ups an hour from one address
+    * def step = karate.callSingle('classpath:karate/features/users/create-sports-users.feature')
 
   # ── 1. SINGLES auto-confirm ─────────────────────────────────────────────────
   @sports-registration @smoke
@@ -36,8 +37,7 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def singlesCatId = response.id
-    * def catArray     = [singlesCatId]
-
+    * def catArray     = ([singlesCatId])
     Given path '/sports/events'
     And header Authorization = 'Bearer ' + adminTok
     And request
@@ -46,10 +46,10 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
         "name": "RegTest Singles Event",
         "sportId": #(singlesId),
         "communityId": #(communityId),
-        "eventDateStart": "2026-11-01",
-        "eventDateEnd": "2026-11-03",
-        "registrationDateStart": "2026-10-01",
-        "registrationDateEnd": "2026-10-31",
+        "eventDateStart": "#(day(17))",
+        "eventDateEnd": "#(day(19))",
+        "registrationDateStart": "#(day(-14))",
+        "registrationDateEnd": "#(day(16))",
         "maxParticipants": 32,
         "format": "SINGLES",
         "tournamentType": "KNOCKOUT",
@@ -63,10 +63,13 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def singlesEventId = response.id
+    # A new event is a draft; people can register once an administrator opens it
+    * def opened = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(singlesEventId)', newStatus: 'REGISTRATION_OPEN' }
 
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = s1Auth.authToken
 
     Given path '/sports/register'
@@ -95,8 +98,7 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def doublesCatId  = response.id
-    * def doublesCatArr = [doublesCatId]
-
+    * def doublesCatArr = ([doublesCatId])
     # Look up sportsman2 user ID for partner invite
     Given url baseUrl + '/events/pooja-registrations/admin/user-search'
     And header Authorization = 'Bearer ' + adminTok
@@ -115,10 +117,10 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
         "name": "RegTest Doubles Event",
         "sportId": #(doublesSportId),
         "communityId": #(communityId),
-        "eventDateStart": "2026-11-05",
-        "eventDateEnd": "2026-11-07",
-        "registrationDateStart": "2026-10-01",
-        "registrationDateEnd": "2026-10-31",
+        "eventDateStart": "#(day(21))",
+        "eventDateEnd": "#(day(23))",
+        "registrationDateStart": "#(day(-14))",
+        "registrationDateEnd": "#(day(16))",
         "maxParticipants": 16,
         "format": "DOUBLES",
         "tournamentType": "ROUND_ROBIN",
@@ -133,10 +135,13 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def doublesEventId = response.id
+    # A new event is a draft; people can register once an administrator opens it
+    * def opened = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(doublesEventId)', newStatus: 'REGISTRATION_OPEN' }
 
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = s1Auth.authToken
 
     # sportsman1 registers with sportsman2 as partner
@@ -159,7 +164,8 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     # sportsman2 checks pending invitations
     * def userEmail    = 'sportsman2@sports.test'
     * def userPassword = 'Test@1234'
-    * def s2Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s2Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s2Token      = s2Auth.authToken
 
     Given path '/sports/registrations/partner-invitations'
@@ -173,7 +179,8 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
 
     # sportsman2 accepts the invite
     * def pendingId = doublesInvites.length > 0 ? doublesInvites[0].id : doublesRegId
-    * call read('classpath:karate/features/sports/registrations/_accept-invite.feature') { acceptRegId: '#(pendingId)', userToken: '#(s2Token)' }
+    * def step = call read('classpath:karate/features/sports/registrations/_accept-invite.feature') { acceptRegId: '#(pendingId)', userToken: '#(s2Token)' }
+    * configure cookies = null
     * print '✅ DOUBLES invite accepted by sportsman2'
 
     # Admin confirms
@@ -200,8 +207,7 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def mixedCatId  = response.id
-    * def mixedCatArr = [mixedCatId]
-
+    * def mixedCatArr = ([mixedCatId])
     # Look up sportsman2 user ID
     Given url baseUrl + '/events/pooja-registrations/admin/user-search'
     And header Authorization = 'Bearer ' + adminTok
@@ -219,10 +225,10 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
         "name": "RegTest MixedD Rejection Event",
         "sportId": #(mixedSportId),
         "communityId": #(communityId),
-        "eventDateStart": "2026-11-10",
-        "eventDateEnd": "2026-11-12",
-        "registrationDateStart": "2026-10-01",
-        "registrationDateEnd": "2026-10-31",
+        "eventDateStart": "#(day(26))",
+        "eventDateEnd": "#(day(28))",
+        "registrationDateStart": "#(day(-14))",
+        "registrationDateEnd": "#(day(16))",
         "maxParticipants": 16,
         "format": "MIXED_DOUBLES",
         "tournamentType": "ROUND_ROBIN",
@@ -237,10 +243,13 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def mixedEventId = response.id
+    # A new event is a draft; people can register once an administrator opens it
+    * def opened = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(mixedEventId)', newStatus: 'REGISTRATION_OPEN' }
 
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = s1Auth.authToken
 
     Given path '/sports/register'
@@ -262,7 +271,8 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     # sportsman2 fetches their pending invitations
     * def userEmail    = 'sportsman2@sports.test'
     * def userPassword = 'Test@1234'
-    * def s2Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s2Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s2Token      = s2Auth.authToken
 
     Given path '/sports/registrations/partner-invitations'
@@ -308,8 +318,7 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def approvalCatId  = response.id
-    * def approvalCatArr = [approvalCatId]
-
+    * def approvalCatArr = ([approvalCatId])
     Given path '/sports/events'
     And header Authorization = 'Bearer ' + adminTok
     And request
@@ -318,10 +327,10 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
         "name": "RegTest Admin Approval Event",
         "sportId": #(approvalSportId),
         "communityId": #(communityId),
-        "eventDateStart": "2026-11-15",
-        "eventDateEnd": "2026-11-17",
-        "registrationDateStart": "2026-10-01",
-        "registrationDateEnd": "2026-10-31",
+        "eventDateStart": "#(day(31))",
+        "eventDateEnd": "#(day(33))",
+        "registrationDateStart": "#(day(-14))",
+        "registrationDateEnd": "#(day(16))",
         "maxParticipants": 32,
         "format": "SINGLES",
         "tournamentType": "KNOCKOUT",
@@ -335,10 +344,13 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def approvalEventId = response.id
+    # A new event is a draft; people can register once an administrator opens it
+    * def opened = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(approvalEventId)', newStatus: 'REGISTRATION_OPEN' }
 
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = s1Auth.authToken
 
     # Register — should land as PENDING (admin must approve)
@@ -386,8 +398,7 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def closedCatId  = response.id
-    * def closedCatArr = [closedCatId]
-
+    * def closedCatArr = ([closedCatId])
     Given path '/sports/events'
     And header Authorization = 'Bearer ' + adminTok
     And request
@@ -396,10 +407,10 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
         "name": "RegTest Closed Event",
         "sportId": #(closedSportId),
         "communityId": #(communityId),
-        "eventDateStart": "2026-11-20",
-        "eventDateEnd": "2026-11-22",
-        "registrationDateStart": "2026-10-01",
-        "registrationDateEnd": "2026-10-31",
+        "eventDateStart": "#(day(36))",
+        "eventDateEnd": "#(day(38))",
+        "registrationDateStart": "#(day(-14))",
+        "registrationDateEnd": "#(day(16))",
         "maxParticipants": 32,
         "format": "SINGLES",
         "tournamentType": "KNOCKOUT",
@@ -413,15 +424,18 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def closedEventId = response.id
+    # A new event is a draft; people can register once an administrator opens it
+    * def opened = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(closedEventId)', newStatus: 'REGISTRATION_OPEN' }
 
     # Close registration
-    * call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(closedEventId)', newStatus: 'REGISTRATION_CLOSED' }
+    * def step = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(closedEventId)', newStatus: 'REGISTRATION_CLOSED' }
     * print '📌 Event status set to REGISTRATION_CLOSED'
 
     # Attempt registration — must be rejected
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = s1Auth.authToken
 
     Given path '/sports/register'
@@ -448,8 +462,7 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def capCatId  = response.id
-    * def capCatArr = [capCatId]
-
+    * def capCatArr = ([capCatId])
     # Event with maxParticipants=1
     Given path '/sports/events'
     And header Authorization = 'Bearer ' + adminTok
@@ -459,10 +472,10 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
         "name": "RegTest Capacity Event",
         "sportId": #(capSportId),
         "communityId": #(communityId),
-        "eventDateStart": "2026-11-25",
-        "eventDateEnd": "2026-11-27",
-        "registrationDateStart": "2026-10-01",
-        "registrationDateEnd": "2026-10-31",
+        "eventDateStart": "#(day(41))",
+        "eventDateEnd": "#(day(43))",
+        "registrationDateStart": "#(day(-14))",
+        "registrationDateEnd": "#(day(16))",
         "maxParticipants": 1,
         "format": "SINGLES",
         "tournamentType": "KNOCKOUT",
@@ -476,11 +489,14 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def capEventId = response.id
+    # A new event is a draft; people can register once an administrator opens it
+    * def opened = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(capEventId)', newStatus: 'REGISTRATION_OPEN' }
 
     # sportsman1 registers — should succeed (slot 1 of 1)
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = s1Auth.authToken
 
     Given path '/sports/register'
@@ -493,7 +509,8 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     # sportsman2 registers — must be blocked (event full)
     * def userEmail    = 'sportsman2@sports.test'
     * def userPassword = 'Test@1234'
-    * def s2Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s2Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s2Token      = s2Auth.authToken
 
     Given path '/sports/register'
@@ -520,8 +537,7 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def dupCatId  = response.id
-    * def dupCatArr = [dupCatId]
-
+    * def dupCatArr = ([dupCatId])
     Given path '/sports/events'
     And header Authorization = 'Bearer ' + adminTok
     And request
@@ -530,10 +546,10 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
         "name": "RegTest Duplicate Event",
         "sportId": #(dupSportId),
         "communityId": #(communityId),
-        "eventDateStart": "2026-12-01",
-        "eventDateEnd": "2026-12-03",
-        "registrationDateStart": "2026-10-01",
-        "registrationDateEnd": "2026-10-31",
+        "eventDateStart": "#(day(47))",
+        "eventDateEnd": "#(day(49))",
+        "registrationDateStart": "#(day(-14))",
+        "registrationDateEnd": "#(day(16))",
         "maxParticipants": 32,
         "format": "SINGLES",
         "tournamentType": "KNOCKOUT",
@@ -547,10 +563,13 @@ Feature: Sports Event Registration — singles, doubles, mixed-doubles, validati
     When method POST
     * match [200, 201] contains responseStatus
     * def dupEventId = response.id
+    # A new event is a draft; people can register once an administrator opens it
+    * def opened = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(dupEventId)', newStatus: 'REGISTRATION_OPEN' }
 
     * def userEmail    = 'sportsman1@sports.test'
     * def userPassword = 'Test@1234'
-    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature')
+    * def s1Auth       = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def s1Token      = s1Auth.authToken
 
     # First registration — success

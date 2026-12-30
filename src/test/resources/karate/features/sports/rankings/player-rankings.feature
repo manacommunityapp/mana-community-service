@@ -5,7 +5,8 @@ Feature: Player rankings — GET/POST/PUT/DELETE /api/sports/rankings
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * configure headers = { Authorization: '#("Bearer " + token)', 'Content-Type': 'application/json', 'X-Community-Id': '#(communityId + "")' }
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: GET /sports/rankings — list rankings (for first available sport)
     Given path '/sports/meta'

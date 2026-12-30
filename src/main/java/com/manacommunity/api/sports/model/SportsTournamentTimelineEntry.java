@@ -1,6 +1,6 @@
 package com.manacommunity.api.sports.model;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -27,7 +27,8 @@ public class SportsTournamentTimelineEntry {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "tournament_id", nullable = false)
-    @JsonIgnoreProperties({"sportsEvents", "sponsors", "contacts"})
+    // Not part of the answer: the caller named the tournament, and it is not loaded when the answer is written
+    @JsonIgnore
     private SportsTournament tournament;
 
     /** Concrete date of the milestone; formatted for display when present. */

@@ -5,6 +5,8 @@ Feature: Helper — register and login karate test users
   # Idempotent: 409 on re-register is treated as success.
 
   Scenario:
+    # Do not inherit the caller's standing headers (its sign-in): they would replace the ones set here
+    * configure headers = null
     * url baseUrl
 
     # Register student user
@@ -21,17 +23,20 @@ Feature: Helper — register and login karate test users
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "2005-04-10",
         "gender":       "MALE",
-        "flatNo":       "201-K",
+        "flatNo":       "KT-203",
+        "block":        "KT",
         "consentToPrivacyNotice": true
       }
       """
     When method POST
+    * configure cookies = null
     * match [201, 409] contains responseStatus
 
     # Login as student and capture userId
     * def userEmail    = 'karateuser1@karate.test'
     * def userPassword = 'Test@1234'
-    * def userAuth = call read('classpath:karate/features/auth/user-login.feature')
+    * def userAuth = call read('classpath:karate/features/auth/user-login.feature') { userEmail: '#(userEmail)', userPassword: '#(userPassword)' }
+    * configure cookies = null
     * def karateUserToken  = userAuth.authToken
 
     # Fetch userId via /users/me

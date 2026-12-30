@@ -31,12 +31,12 @@
               </p>
 
               <!-- Unit info (shown only when flatNo or block are present) -->
-              <div th:if="${flatNo or block}" style="margin:0 0 24px;padding:16px;background-color:#f5f3ff;border-left:4px solid #4f46e5;border-radius:6px;">
+              <div th:if="${!#strings.isEmpty(flatNo) or !#strings.isEmpty(block)}" style="margin:0 0 24px;padding:16px;background-color:#f5f3ff;border-left:4px solid #4f46e5;border-radius:6px;">
                 <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#6d28d9;margin-bottom:6px;">Your Residence</div>
                 <div style="font-size:15px;font-weight:600;color:#1e1b4b;">
-                  <span th:if="${block}">Block <span th:text="${block}">A</span></span>
-                  <span th:if="${block and flatNo}"> · </span>
-                  <span th:if="${flatNo}">Flat <span th:text="${flatNo}">101</span></span>
+                  <span th:if="${!#strings.isEmpty(block)}">Block <span th:text="${block}">A</span></span>
+                  <span th:if="${!#strings.isEmpty(block) and !#strings.isEmpty(flatNo)}"> · </span>
+                  <span th:if="${!#strings.isEmpty(flatNo)}">Flat <span th:text="${flatNo}">101</span></span>
                 </div>
               </div>
 

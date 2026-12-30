@@ -7,9 +7,8 @@ Feature: Tournament content — announcements, gallery, timeline
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   # ── Announcements ─────────────────────────────────────────────────────────
 
@@ -80,7 +79,7 @@ Feature: Tournament content — announcements, gallery, timeline
       """
       {
         "title":       "Registration Opens",
-        "entryDate":   "2026-09-15",
+        "entryDate":   "#(day(-5))",
         "dateLabel":   "15 Sep 2026",
         "description": "Online registration portal goes live at 10:00 AM",
         "sortOrder":   1
@@ -97,7 +96,7 @@ Feature: Tournament content — announcements, gallery, timeline
       """
       {
         "title":       "Tournament Begins",
-        "entryDate":   "2026-10-01",
+        "entryDate":   "#(day(11))",
         "dateLabel":   "1 Oct 2026",
         "description": "Group stage matches start at 9:00 AM",
         "sortOrder":   2

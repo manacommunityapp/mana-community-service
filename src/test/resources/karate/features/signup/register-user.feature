@@ -6,7 +6,8 @@ Feature: User Registration — full signup flow
 
   Background:
     * url baseUrl
-    * header Content-Type = 'application/json'
+    * configure cookies = null
+    * configure headers = ({ 'Content-Type': 'application/json' })
 
   Scenario: Successful new user registration returns token
     * def ts        = java.lang.System.currentTimeMillis()
@@ -24,12 +25,13 @@ Feature: User Registration — full signup flow
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1990-06-15",
         "gender":       "MALE",
-        "flatNo":       "101-A",
-        "block":        "A",
+        "flatNo":       "KT-101",
+        "block":        "KT",
         "consentToPrivacyNotice": true
       }
       """
     When method POST
+    * configure cookies = null
     Then status 201
     And match response.token    != null
     And match response.userId   != null
@@ -55,11 +57,13 @@ Feature: User Registration — full signup flow
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1985-03-20",
         "gender":       "FEMALE",
-        "flatNo":       "202-B",
+        "flatNo":       "KT-102",
+        "block":        "KT",
         "consentToPrivacyNotice": true
       }
       """
     When method POST
+    * configure cookies = null
     Then status 201
     # Second registration with same email
     * def ts2       = java.lang.System.currentTimeMillis()
@@ -76,11 +80,13 @@ Feature: User Registration — full signup flow
         "inviteCode":   "#(inviteCode)",
         "dateOfBirth":  "1992-07-10",
         "gender":       "MALE",
-        "flatNo":       "303-C",
+        "flatNo":       "KT-103",
+        "block":        "KT",
         "consentToPrivacyNotice": true
       }
       """
     When method POST
+    * configure cookies = null
     Then status 409
     And match response.error == 'DUPLICATE_RESOURCE'
     * print '✅ Duplicate email rejected:', response
@@ -89,5 +95,6 @@ Feature: User Registration — full signup flow
     Given path '/auth/register'
     And request { "email": "incomplete@test.com", "password": "Test@1234" }
     When method POST
+    * configure cookies = null
     Then status 400
     * print '✅ Validation rejection confirmed'

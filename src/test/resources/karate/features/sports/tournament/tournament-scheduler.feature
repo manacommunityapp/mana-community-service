@@ -8,9 +8,8 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header Content-Type   = 'application/json'
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Community-Id': '' + communityId })
 
   Scenario: GET /tournament/types — verify supported tournament types
     Given path '/tournament/types'
@@ -20,7 +19,7 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * assert response.length > 0
     * print '✅ Tournament types:', response
 
-  Scenario: POST /tournament/config — create KNOCKOUT config in DRAFT
+    # ── POST /tournament/config — create KNOCKOUT config in DRAFT
     Given path '/tournament/config'
     And request
       """
@@ -31,8 +30,8 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
         "eventId":         #(sportsEventId),
         "tournamentType":  "KNOCKOUT",
         "totalTeams":      4,
-        "startDate":       "2026-10-01",
-        "endDate":         "2026-10-07",
+        "startDate":       "#(day(11))",
+        "endDate":         "#(day(17))",
         "thirdPlaceMatch": true,
         "hasSeeding":      false,
         "pointsForWin":    3,
@@ -46,7 +45,7 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * def schedulerConfigId = response.id
     * print '✅ Scheduler config created — ID:', schedulerConfigId
 
-  Scenario: GET /tournament/config/{id} — verify config
+    # ── GET /tournament/config/{id} — verify config
     # Re-fetch configs for the event
     Given path '/tournament/configs'
     When method GET
@@ -57,14 +56,14 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * def configId  = hasConfig ? ourConfig[0].id : null
     * print '✅ Configs list count:', response.length, '| ourConfig found:', hasConfig
 
-  Scenario: GET /tournament/events — events dropdown for scheduler forms
+    # ── GET /tournament/events — events dropdown for scheduler forms
     Given path '/tournament/events'
     When method GET
     Then status 200
     And match response == '#array'
     * print '✅ Tournament events dropdown:', response.length
 
-  Scenario: POST /tournament/schedule — generate schedule (stateless preview)
+    # ── POST /tournament/schedule — generate schedule (stateless preview)
     # Fetch config to get teams (they may be empty in a fresh config)
     Given path '/tournament/configs'
     When method GET
@@ -77,7 +76,7 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * if (configId != null) karate.call('classpath:karate/features/sports/tournament/_generate-schedule.feature', { genConfigId: configId })
     * print '✅ Schedule generation step done, configId:', configId
 
-  Scenario: GET /tournament/match/{configId}/schedule — fetch generated schedule
+    # ── GET /tournament/match/{configId}/schedule — fetch generated schedule
     Given path '/tournament/configs'
     When method GET
     Then status 200
@@ -88,7 +87,7 @@ Feature: Tournament scheduler — config, generate schedule, record result, lead
     * if (configId != null) karate.call('classpath:karate/features/sports/tournament/_fetch-schedule.feature', { schedConfigId: configId })
     * print '✅ Schedule fetch done, configId:', configId
 
-  Scenario: GET /tournament/logs/config/{configId} — schedule generation logs
+    # ── GET /tournament/logs/config/{configId} — schedule generation logs
     Given path '/tournament/configs'
     When method GET
     Then status 200

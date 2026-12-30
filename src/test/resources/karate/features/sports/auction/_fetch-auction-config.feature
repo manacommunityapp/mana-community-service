@@ -6,8 +6,8 @@ Feature: Fetch single auction config
     * url baseUrl
     * def auth  = callonce read('classpath:karate/features/auth/login.feature')
     * def token = auth.authToken
-    * header Authorization  = 'Bearer ' + token
-    * header X-Community-Id = communityId
+    * configure cookies = null
+    * configure headers = ({ 'Authorization': 'Bearer ' + token, 'X-Community-Id': '' + communityId })
 
   Scenario: GET /auction/config/{id}
     Given path '/auction/config/' + fetchAuctionConfigId

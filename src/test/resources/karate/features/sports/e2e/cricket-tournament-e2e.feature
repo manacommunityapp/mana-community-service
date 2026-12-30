@@ -22,12 +22,14 @@ Feature: Cricket Tournament — End-to-end sports module flow
     * configure continueOnStepFailure = true
 
     # ── 1. Sports test users ───────────────────────────────────────────────
-    * call read('classpath:karate/features/users/create-sports-users.feature')
+    # Once per run: the server allows ten sign-ups an hour from one address
+    * def step = karate.callSingle('classpath:karate/features/users/create-sports-users.feature')
     * print '✅ Step 1 — Sports users created'
 
     # ── 2. Sport meta ──────────────────────────────────────────────────────
     * url baseUrl
     * def adminAuth = callonce read('classpath:karate/features/auth/login.feature')
+    * configure cookies = null
     * def adminTok  = adminAuth.authToken
     * header Authorization  = 'Bearer ' + adminTok
     * header Content-Type   = 'application/json'
@@ -55,7 +57,7 @@ Feature: Cricket Tournament — End-to-end sports module flow
     And header Authorization  = 'Bearer ' + adminTok
     And header Content-Type   = 'application/json'
     And header X-Community-Id = communityId
-    And request { name: 'Open Karate Test', categoryType: 'SINGLES', description: 'Open singles', minAge: 16, maxAge: 99, gender: 'MALE' }
+    And request { name: 'Open Karate Test Cricket', categoryType: 'SINGLES', description: 'Open singles', minAge: 16, maxAge: 99, gender: 'ALL' }
     When method POST
     * match [200, 201] contains responseStatus
     * def categoryId = response.id
@@ -65,7 +67,7 @@ Feature: Cricket Tournament — End-to-end sports module flow
     And header Authorization  = 'Bearer ' + adminTok
     And header Content-Type   = 'application/json'
     And header X-Community-Id = communityId
-    And request { name: 'Mixed Doubles Karate Test', categoryType: 'MIXED_DOUBLES', description: 'Mixed doubles', minAge: 16, maxAge: 99, gender: 'MALE' }
+    And request { name: 'Mixed Doubles Karate Test Cricket', categoryType: 'MIXED_DOUBLES', description: 'Mixed doubles', minAge: 16, maxAge: 99, gender: 'ALL' }
     When method POST
     * match [200, 201] contains responseStatus
     * def mixedCategoryId = response.id
@@ -108,7 +110,7 @@ Feature: Cricket Tournament — End-to-end sports module flow
     * print '✅ Step 6b — Confirmed count:', response
 
     # ── 7. Update event status → REGISTRATION_CLOSED ──────────────────────
-    * call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(sportsEventId)', newStatus: 'REGISTRATION_CLOSED' }
+    * def step = call read('classpath:karate/features/sports/events/update-event-status.feature') { sportsEventId: '#(sportsEventId)', newStatus: 'REGISTRATION_CLOSED' }
     * print '✅ Step 7 — Event status → REGISTRATION_CLOSED'
 
     # ── 8. Partner invite flow (Mixed Doubles Badminton) ───────────────────
@@ -165,7 +167,7 @@ Feature: Cricket Tournament — End-to-end sports module flow
 
     # ── 13. DB verify ──────────────────────────────────────────────────────
     * def verifySportsEventId = sportsEventId
-    * call read('classpath:karate/features/sports/db/verify-sports-db.feature')
+    * def step = call read('classpath:karate/features/sports/db/verify-sports-db.feature')
 
     * print ''
     * print '═══════════════════════════════════════════════════════════'
