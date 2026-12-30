@@ -12,7 +12,7 @@ Feature: Database state verification — Ganesh Mahotsav 2026
     * def rows = db.query("SELECT * FROM event_community WHERE id = " + verifyEventId)
     * assert rows.length == 1
     * def evt = rows[0]
-    * match evt.title                   == 'Ganesh Mahotsav 2026'
+    * match evt.title                   == 'Ganesh Mahotsav Karate Test'
     * match evt.start_date.toString()   == day(60)
     * match evt.end_date.toString()     == day(65)
     * match evt.capacity                == 150

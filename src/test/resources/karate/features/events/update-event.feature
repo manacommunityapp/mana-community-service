@@ -15,7 +15,7 @@ Feature: Update an event (PUT /api/events/{id})
     And request
       """
       {
-        "title":       "Ganesh Mahotsav 2026",
+        "title":       "Ganesh Mahotsav Karate Test",
         "notes":       "Updated: Dress code traditional. No footwear in mandap. Prasadam after each pooja. Online registration closes Sept 13.",
         "capacity":    150,
         "maxAttendees": 150

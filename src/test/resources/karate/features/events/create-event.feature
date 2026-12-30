@@ -33,7 +33,7 @@ Feature: Create Ganesh Mahotsav 2026 — multi-day community event
     And request
       """
       {
-        "title":                "Ganesh Mahotsav 2026",
+        "title":                "Ganesh Mahotsav Karate Test",
         "description":          "Annual Ganesh festival featuring devotional pooja services, cultural programs and community gatherings. All residents are welcome.",
         "type":                 "CULTURAL",
         "startDate":            "#(day(60))",
@@ -56,7 +56,7 @@ Feature: Create Ganesh Mahotsav 2026 — multi-day community event
     When method POST
     Then status 201
     And match response.id          != null
-    And match response.title        == 'Ganesh Mahotsav 2026'
+    And match response.title        == 'Ganesh Mahotsav Karate Test'
     And match response.startDate    == day(60)
     And match response.endDate      == day(65)
     And match response.capacity     == 120

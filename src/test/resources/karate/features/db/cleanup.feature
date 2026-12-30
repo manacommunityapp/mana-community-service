@@ -2,6 +2,8 @@
 Feature: Test data cleanup — wipe all Karate-generated data before and after runs
 
   # Deletes in FK-safe order (children before parents).
+  # Runs on a shared server too: every condition must match test names only, never something a
+  # person could have typed (addresses ending in .test, names with "Karate Test" or "RegTest ").
   # Safe on an empty DB — DELETE of 0 rows is never an error.
   # Table name: app_user (singular) as per @Table(name="app_user") JPA mapping.
   # Called from KarateRunner @BeforeAll and @AfterAll.
@@ -29,38 +31,38 @@ Feature: Test data cleanup — wipe all Karate-generated data before and after r
     # ── FK order: participants → registrations → schedule-reservations → schedules → time-slots → sevas → event
 
     # 1. Booking participants (FK → registrations)
-    * def r0 = db.execute("DELETE FROM event_pooja_booking_participants WHERE registration_id IN (SELECT id FROM event_pooja_user_registrations WHERE event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026'))")
+    * def r0 = db.execute("DELETE FROM event_pooja_booking_participants WHERE registration_id IN (SELECT id FROM event_pooja_user_registrations WHERE event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test'))")
     * print '  [cleanup] booking participants deleted:', r0
 
     # 2. Pooja registrations
-    * def r1 = db.execute("DELETE FROM event_pooja_user_registrations WHERE event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')")
+    * def r1 = db.execute("DELETE FROM event_pooja_user_registrations WHERE event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test')")
     * print '  [cleanup] pooja registrations deleted:', r1
 
     # 3. Schedule reservations (FK → schedules)
-    * def r1b = db.execute("DELETE FROM event_pooja_slot_reservation WHERE schedule_id IN (SELECT id FROM event_pooja_schedule WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')))")
+    * def r1b = db.execute("DELETE FROM event_pooja_slot_reservation WHERE schedule_id IN (SELECT id FROM event_pooja_schedule WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test')))")
     * print '  [cleanup] schedule reservations deleted:', r1b
 
     # 4. Admin-created pooja schedules (FK → sevas)
-    * def r1c = db.execute("DELETE FROM event_pooja_schedule WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026'))")
+    * def r1c = db.execute("DELETE FROM event_pooja_schedule WHERE pooja_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test'))")
     * print '  [cleanup] pooja schedules deleted:', r1c
 
     # 5. Time slots for those sevas
-    * def r2 = db.execute("DELETE FROM event_pooja_seva_time_slots WHERE pooja_seva_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026'))")
+    * def r2 = db.execute("DELETE FROM event_pooja_seva_time_slots WHERE pooja_seva_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test'))")
     * print '  [cleanup] time slots deleted:', r2
 
-    * db.execute("DELETE FROM event_pooja_seva_start_times WHERE pooja_seva_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026'))")
+    * db.execute("DELETE FROM event_pooja_seva_start_times WHERE pooja_seva_id IN (SELECT id FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test'))")
 
     # 6. Pooja sevas
-    * def r3 = db.execute("DELETE FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')")
+    * def r3 = db.execute("DELETE FROM event_pooja_sevas WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test')")
     * print '  [cleanup] pooja sevas deleted:', r3
 
     # 7. Event registrations (general, non-pooja)
-    * def r3b = db.execute("DELETE FROM event_booking_registrations WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')")
+    * def r3b = db.execute("DELETE FROM event_booking_registrations WHERE main_event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test')")
     * print '  [cleanup] general event registrations deleted:', r3b
 
     # 8. Parent event record
-    * db.execute("DELETE FROM event_contacts WHERE event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav 2026')")
-    * def r4 = db.execute("DELETE FROM event_community WHERE title = 'Ganesh Mahotsav 2026'")
+    * db.execute("DELETE FROM event_contacts WHERE event_id IN (SELECT id FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test')")
+    * def r4 = db.execute("DELETE FROM event_community WHERE title = 'Ganesh Mahotsav Karate Test'")
     * print '  [cleanup] events deleted:', r4
 
     * print '✅ Event module cleanup complete'
@@ -214,7 +216,7 @@ Feature: Test data cleanup — wipe all Karate-generated data before and after r
   # 5. SIGNUP / GENERAL TEST USERS
   # ═══════════════════════════════════════════════════════════
   Scenario: Wipe accumulated signup test accounts
-    * def s2 = forgetAccounts("email LIKE '%@signup.test' OR email LIKE 'signup\\_%@%' OR email LIKE 'testuser\\_%@%'")
+    * def s2 = forgetAccounts("email LIKE '%@signup.test'")
     * print '  [cleanup] signup test accounts deleted:', s2
 
     * print '✅ Signup account cleanup complete'
