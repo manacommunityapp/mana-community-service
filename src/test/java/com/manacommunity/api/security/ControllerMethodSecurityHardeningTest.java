@@ -3,6 +3,10 @@ package com.manacommunity.api.security;
 import com.manacommunity.api.adtech.service.AdServingService;
 import com.manacommunity.api.adtech.service.AdTechCampaignManagementService;
 import com.manacommunity.api.adtech.controller.AdTechController;
+import com.manacommunity.api.architecture.controller.ArchitectureShowcaseController;
+import com.manacommunity.api.architecture.service.BuildVsBuyAnalysisService;
+import com.manacommunity.api.architecture.service.PersonaDesignSystemService;
+import com.manacommunity.api.architecture.service.StranglerExtractionService;
 import com.manacommunity.api.user.service.LoggedInUserService;
 import com.manacommunity.api.capacityplanning.controller.CapacityPlanningController;
 import com.manacommunity.api.capacityplanning.service.CapacityPlanningService;
@@ -81,6 +85,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest({
         OrganizationController.class,
+        ArchitectureShowcaseController.class,
         ReleaseSafetyAndChaosController.class,
         OpsResilienceController.class,
         FinOpsController.class,
@@ -113,6 +118,9 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
     }
 
     @MockitoBean private OrganizationRepository organizationRepository;
+    @MockitoBean private StranglerExtractionService stranglerService;
+    @MockitoBean private BuildVsBuyAnalysisService buildVsBuyService;
+    @MockitoBean private PersonaDesignSystemService personaService;
     @MockitoBean private CommunityRepository communityRepository;
     @MockitoBean private TenantCanaryRolloutService rolloutService;
     @MockitoBean private GateChaosGameDayService chaosService;
@@ -147,6 +155,7 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
     @MockitoBean private DeliverySlotService slotService;
     @MockitoBean private DeliverySlotTemplateRepository templateRepo;
     @MockitoBean private ProductStockService stockService;
+    @MockitoBean private com.manacommunity.api.fresh.security.VendorAccess vendorAccess;
     @MockitoBean private MaterialService materialService;
     @MockitoBean private PricingService pricingService;
     @MockitoBean private SchedulingService schedulingService;
@@ -241,6 +250,25 @@ class ControllerMethodSecurityHardeningTest extends BaseWebMvcTest {
         mockMvc.perform(post("/api/v1/release/chaos/start").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"experimentCode\":\"C1\",\"communityId\":1}"))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/architecture/personas/plan")).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/architecture/strangler/simulate").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"gateRequestsPerSec\":10}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUserPrincipal(id = 99L, role = "SUPER_ADMIN")
+    void superAdminCanAccessArchitectureShowcaseWithSimulationHeader() throws Exception {
+        mockMvc.perform(get("/api/architecture/personas/plan"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("X-Mana-Telemetry-Source", "showcase-simulation"));
+        mockMvc.perform(post("/api/architecture/strangler/simulate").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"gateRequestsPerSec\":10,\"billingCronQueriesPerSec\":5,\"sharedDbConnections\":10,\"extracted\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("X-Mana-Telemetry-Source", "showcase-simulation"));
     }
 
     @Test

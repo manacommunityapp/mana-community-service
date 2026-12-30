@@ -1,0 +1,31 @@
+# Time-bound Trivy container-image vulnerability ignores for mana-community-service.
+# Policy:
+#   - Every entry MUST cite the upstream fix version, local exploitability check, and an expiry date.
+#   - Any NEW HIGH/CRITICAL CVE, OS package vuln, secret, or misconfig fails CI immediately (exit-code: 1).
+#   - Reference: documents/pending/30-backend-ci-security-hardening-and-qa-webhook-plan.md
+#   - Reference: documents/pending/31-production-cutover-and-go-live-pending.md
+
+vulnerabilities:
+  # ── Spring Framework 6.2.19 (OSS fix requires Spring Framework 7.0.9 / Spring Boot 4) ──
+  # Review before 2027-03-31 and remove upon Spring Boot 4 migration.
+  - id: CVE-2026-47884
+    expired_at: 2027-03-31
+    statement: "spring-webmvc 6.2.19: OSS fix requires Spring Framework 7.0.9 (Spring Boot 4 upgrade tracked in pending module 31)."
+  - id: CVE-2026-47889
+    expired_at: 2027-03-31
+    statement: "spring-web 6.2.19: OSS fix requires Spring Framework 7.0.9 (Spring Boot 4 upgrade tracked in pending module 31)."
+  - id: CVE-2026-47890
+    expired_at: 2027-03-31
+    statement: "spring-webmvc/spring-webflux 6.2.19: OSS fix requires Spring Framework 7.0.9 (Spring Boot 4 upgrade tracked in pending module 31)."
+  - id: CVE-2026-47892
+    expired_at: 2027-03-31
+    statement: "spring-webflux 6.2.19: no RouterFunction/WebFilter/reactive server imports in src/main/java (servlet Tomcat app); fix in 7.0.9."
+  - id: CVE-2026-47893
+    expired_at: 2027-03-31
+    statement: "spring-webflux 6.2.19: no RouterFunction/WebFilter/reactive server imports in src/main/java (servlet Tomcat app); fix in 7.0.9."
+  - id: CVE-2026-59282
+    expired_at: 2027-03-31
+    statement: "spring-beans 6.2.19: OSS fix requires Spring Framework 7.0.9 (Spring Boot 4 upgrade tracked in pending module 31)."
+  - id: CVE-2026-59313
+    expired_at: 2027-03-31
+    statement: "spring-webmvc 6.2.19: OSS fix requires Spring Framework 7.0.9 (Spring Boot 4 upgrade tracked in pending module 31)."

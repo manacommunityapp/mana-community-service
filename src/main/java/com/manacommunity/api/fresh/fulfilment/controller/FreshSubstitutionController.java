@@ -1,5 +1,6 @@
 package com.manacommunity.api.fresh.fulfilment.controller;
 
+import com.manacommunity.api.fresh.security.VendorAccess;
 import com.manacommunity.api.fresh.fulfilment.model.FreshSubstitutionOffer;
 import com.manacommunity.api.fresh.fulfilment.service.FreshSubstitutionEngineService;
 import com.manacommunity.api.user.security.UserPrincipal;
@@ -18,13 +19,18 @@ import java.util.Map;
 public class FreshSubstitutionController {
 
     private final FreshSubstitutionEngineService substitutionService;
+    private final VendorAccess vendorAccess;
 
     @PostMapping("/evaluate")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<Map<String, Object>> evaluate(@RequestBody Map<String, Object> body) {
+    public ResponseEntity<Map<String, Object>> evaluate(@RequestBody Map<String, Object> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        Long orderId = Long.valueOf(body.get("orderId").toString());
+        Long itemId = body.get("fulfilmentItemId") != null ? Long.valueOf(body.get("fulfilmentItemId").toString()) : null;
+        vendorAccess.requireOrderItem(principal, orderId, itemId);
         return ResponseEntity.ok(substitutionService.handleUnavailableItem(
-                Long.valueOf(body.get("orderId").toString()),
-                body.get("fulfilmentItemId") != null ? Long.valueOf(body.get("fulfilmentItemId").toString()) : null,
+                orderId,
+                itemId,
                 (String) body.get("originalSku"),
                 (String) body.get("originalName"),
                 Boolean.TRUE.equals(body.get("residentOptedInAutoSwap"))

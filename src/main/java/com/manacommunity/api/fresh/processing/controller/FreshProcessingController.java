@@ -1,5 +1,6 @@
 package com.manacommunity.api.fresh.processing.controller;
 
+import com.manacommunity.api.fresh.security.VendorAccess;
 import com.manacommunity.api.fresh.processing.dto.*;
 import com.manacommunity.api.fresh.processing.model.BatchStatus;
 import com.manacommunity.api.fresh.processing.service.FreshProcessingService;
@@ -18,6 +19,7 @@ import java.util.List;
 public class FreshProcessingController {
 
     private final FreshProcessingService processingService;
+    private final VendorAccess vendorAccess;
 
     // ----- Recipes -----
 
@@ -49,8 +51,11 @@ public class FreshProcessingController {
 
     @GetMapping("/batches/{batchId}")
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
-    public ResponseEntity<BatchDto> getBatch(@PathVariable Long batchId) {
-        return ResponseEntity.ok(processingService.getBatch(batchId));
+    public ResponseEntity<BatchDto> getBatch(@PathVariable Long batchId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        BatchDto batch = processingService.getBatch(batchId);
+        vendorAccess.requireVendor(principal, batch.getVendorId());
+        return ResponseEntity.ok(batch);
     }
 
     @GetMapping("/batches")
@@ -69,7 +74,9 @@ public class FreshProcessingController {
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<BatchDto> recordOutput(
             @PathVariable Long batchId,
-            @RequestBody RecordOutputRequest req) {
+            @RequestBody RecordOutputRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        requireBatch(principal, batchId);
         return ResponseEntity.ok(processingService.recordOutput(batchId, req));
     }
 
@@ -81,6 +88,7 @@ public class FreshProcessingController {
             @PathVariable Long batchId,
             @RequestBody AddQualityCheckRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
+        requireBatch(principal, batchId);
         if (principal != null && principal.getId() != null) {
             req.setCheckedByUserId(principal.getId());
         }
@@ -95,6 +103,7 @@ public class FreshProcessingController {
             @PathVariable Long batchId,
             @RequestBody BatchReleaseRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
+        requireBatch(principal, batchId);
         if (principal != null && principal.getId() != null) {
             req.setReleasedByUserId(principal.getId());
         }
@@ -109,9 +118,14 @@ public class FreshProcessingController {
             @PathVariable Long batchId,
             @RequestBody LogTemperatureRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
+        requireBatch(principal, batchId);
         if (principal != null && principal.getId() != null) {
             req.setLoggedByUserId(principal.getId());
         }
         return ResponseEntity.ok(processingService.logTemperature(batchId, req));
+    }
+
+    private void requireBatch(UserPrincipal principal, Long batchId) {
+        vendorAccess.requireVendor(principal, processingService.getBatch(batchId).getVendorId());
     }
 }

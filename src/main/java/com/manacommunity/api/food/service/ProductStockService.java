@@ -1,5 +1,6 @@
 package com.manacommunity.api.food.service;
 
+import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.food.entity.ProductStockStatus;
 import com.manacommunity.api.food.entity.ProductSubstitute;
 import com.manacommunity.api.food.repository.ProductStockStatusRepository;
@@ -52,9 +53,14 @@ public class ProductStockService {
 
     @Transactional
     public ProductSubstitute addSubstitute(ProductSubstitute sub) {
+        sub.setId(null); // always a new one
         sub.setActive(true);
         sub.setCreatedAt(Instant.now());
         return substituteRepo.save(sub);
+    }
+
+    public ProductSubstitute substitute(Long id) {
+        return substituteRepo.findById(id).orElseThrow(() -> new ResourceNotFoundException("ProductSubstitute", id));
     }
 
     @Transactional

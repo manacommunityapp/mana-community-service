@@ -1,5 +1,6 @@
 package com.manacommunity.api.fresh.dispatch.controller;
 
+import com.manacommunity.api.fresh.security.VendorAccess;
 import com.manacommunity.api.fresh.dispatch.dto.*;
 import com.manacommunity.api.fresh.dispatch.model.DeliveryBatchStatus;
 import com.manacommunity.api.fresh.dispatch.model.PurchaseOrderStatus;
@@ -22,6 +23,7 @@ import java.util.List;
 public class FreshDispatchSettlementController {
 
     private final FreshDispatchSettlementService dispatchService;
+    private final VendorAccess vendorAccess;
 
     // ----- Purchase Orders -----
 
@@ -45,7 +47,9 @@ public class FreshDispatchSettlementController {
     @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<PurchaseOrderDto> updatePurchaseOrderStatus(
             @PathVariable Long poId,
-            @RequestParam PurchaseOrderStatus status) {
+            @RequestParam PurchaseOrderStatus status,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireVendor(principal, dispatchService.vendorOfPurchaseOrder(poId));
         return ResponseEntity.ok(dispatchService.updatePurchaseOrderStatus(poId, status));
     }
 
@@ -57,11 +61,14 @@ public class FreshDispatchSettlementController {
         return ResponseEntity.ok(dispatchService.createDeliveryBatch(req));
     }
 
+    /** A run mixes every vendor's customers, so it is for the society's office. Vendors use /fulfilment/my-deliveries. */
     @GetMapping("/delivery-batches")
-    @PreAuthorize("hasAnyRole('VENDOR', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<List<DeliveryBatchDto>> getDeliveryBatches(
             @RequestParam Long communityId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireOffice(principal, communityId);
         return ResponseEntity.ok(dispatchService.getDeliveryBatches(communityId, date));
     }
 
@@ -74,10 +81,12 @@ public class FreshDispatchSettlementController {
     }
 
     @PutMapping("/delivery-items/{itemId}/handover")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
     public ResponseEntity<DeliveryItemDto> updateHandover(
             @PathVariable Long itemId,
-            @RequestBody UpdateHandoverRequest req) {
+            @RequestBody UpdateHandoverRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        vendorAccess.requireOffice(principal, dispatchService.societyOfDeliveryItem(itemId));
         return ResponseEntity.ok(dispatchService.updateHandover(itemId, req));
     }
 

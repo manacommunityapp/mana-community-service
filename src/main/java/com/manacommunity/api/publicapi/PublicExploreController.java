@@ -22,10 +22,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Public, unauthenticated discovery endpoint powering /explore and My Mana discovery.
- * Returns only non-sensitive active community metadata (no emails, phones, or invite codes).
+ * Returns only non-sensitive active public community metadata (no emails, phones, or invite codes).
  */
 @RestController
 @RequestMapping("/api/public/v1/explore")
@@ -33,6 +34,9 @@ import java.util.Map;
 public class PublicExploreController {
 
     private static final double MAX_RADIUS_KM = 100;
+    private static final Set<String> EXCLUDED_PUBLIC_SUBTYPES = Set.of(
+            "PRIVATE", "DRAFT", "UNPUBLISHED", "INTERNAL", "INVITE_ONLY", "HIDDEN", "ARCHIVED", "EXPIRED"
+    );
 
     private final CommunityRepository communityRepository;
     private final GeodesicDistanceCalculator distanceCalculator;
@@ -55,7 +59,7 @@ public class PublicExploreController {
         List<Map<String, Object>> results = new ArrayList<>();
 
         for (Community c : communityRepository.findAll()) {
-            if (Boolean.FALSE.equals(c.getActive())) continue;
+            if (!isPubliclyDiscoverable(c)) continue;
             if (!cityLower.isEmpty() && !contains(c.getCity(), cityLower)) continue;
             if (!areaLower.isEmpty() && !contains(c.getArea(), areaLower)) continue;
             String module = mapModule(c.getType());
@@ -94,7 +98,7 @@ public class PublicExploreController {
 
         record Nearby(Community community, String module, double meters) {}
         List<Map<String, Object>> results = communityRepository.findAll().stream()
-                .filter(c -> !Boolean.FALSE.equals(c.getActive()))
+                .filter(PublicExploreController::isPubliclyDiscoverable)
                 .filter(c -> c.getLatitude() != null && c.getLongitude() != null)
                 .map(c -> new Nearby(c, mapModule(c.getType()),
                         distanceCalculator.calculateDistanceMeters(lat, lng, c.getLatitude(), c.getLongitude())))
@@ -110,7 +114,7 @@ public class PublicExploreController {
     @Transactional(readOnly = true)
     public ResponseEntity<Map<String, Object>> getListing(@PathVariable Long id) {
         return communityRepository.findById(id)
-                .filter(c -> !Boolean.FALSE.equals(c.getActive()))
+                .filter(PublicExploreController::isPubliclyDiscoverable)
                 .map(c -> ResponseEntity.ok(toListing(c, mapModule(c.getType()))))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
@@ -120,7 +124,7 @@ public class PublicExploreController {
     public ResponseEntity<Map<String, Long>> categories() {
         Map<String, Long> counts = new LinkedHashMap<>();
         for (Community c : communityRepository.findAll()) {
-            if (Boolean.FALSE.equals(c.getActive())) continue;
+            if (!isPubliclyDiscoverable(c)) continue;
             counts.merge(mapModule(c.getType()), 1L, Long::sum);
         }
         return ResponseEntity.ok(counts);
@@ -138,11 +142,24 @@ public class PublicExploreController {
         appendUrl(xml, base + "/explore");
         appendUrl(xml, base + "/explore/hyderabad");
         for (Community c : communityRepository.findAll()) {
-            if (Boolean.FALSE.equals(c.getActive()) || c.getId() == null) continue;
+            if (!isPubliclyDiscoverable(c) || c.getId() == null) continue;
             appendUrl(xml, base + "/explore/listing/" + c.getId());
         }
         xml.append("</urlset>\n");
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_XML).body(xml.toString());
+    }
+
+    private static boolean isPubliclyDiscoverable(Community c) {
+        if (c == null || Boolean.FALSE.equals(c.getActive())) {
+            return false;
+        }
+        if (c.getOrganization() != null && Boolean.FALSE.equals(c.getOrganization().getActive())) {
+            return false;
+        }
+        if (c.getSubtype() != null && EXCLUDED_PUBLIC_SUBTYPES.contains(c.getSubtype().trim().toUpperCase(Locale.ROOT))) {
+            return false;
+        }
+        return true;
     }
 
     private static void appendUrl(StringBuilder xml, String loc) {

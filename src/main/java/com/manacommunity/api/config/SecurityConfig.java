@@ -278,6 +278,7 @@ public class SecurityConfig { // BUG FIX: was package-private
                         "/api/admin/ops/**",
                         "/api/platform/ops/**",
                         "/api/v1/platform/**",
+                        "/api/architecture/**",
                         "/api/admin/logs/**",
                         "/api/admin/log-types",
                         "/api/admin/system-stats",
