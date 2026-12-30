@@ -12,4 +12,5 @@ public interface CoClaimRepository extends JpaRepository<CoClaim, Long> {
     Optional<CoClaim> findByIdAndCommunityId(Long id, Long communityId);
     Optional<CoClaim> findByVoucherCodeAndCommunityId(String voucherCode, Long communityId);
     long countByOfferId(Long offerId);
+    List<CoClaim> findByCommunityIdAndRedeemedAtIsNotNullOrderByRedeemedAtDesc(Long communityId);
 }

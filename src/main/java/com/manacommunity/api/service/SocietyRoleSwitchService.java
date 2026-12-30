@@ -67,7 +67,7 @@ public class SocietyRoleSwitchService {
             societyRoleRepo.save(r);
         });
 
-        List<String> permissions = rolePermissionService.getEffectivePermissionsForUser(user);
+        List<String> permissions = rolePermissionService.getEffectivePermissionsForUser(user, communityId);
 
         return Map.of(
                 "communityId", communityId,

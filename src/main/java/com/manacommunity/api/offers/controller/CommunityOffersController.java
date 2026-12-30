@@ -132,10 +132,16 @@ public class CommunityOffersController {
         return ResponseEntity.noContent().build();
     }
 
-    /** Paying businesses needs a commission rule that has not been agreed, so there are no payout batches. */
+    /** Calculates society-scoped business payout batches using the locked platform commission rule. */
     @GetMapping("/settlements")
-    public List<Object> settlements() {
-        return List.of();
+    public List<SettlementBatchView> settlements(@AuthenticationPrincipal UserPrincipal p) {
+        return service.settlements(user(p));
+    }
+
+    /** Pilot commercial configuration: society SaaS + flat commissions, promoted-listing tiers disabled. */
+    @GetMapping("/commercial-policy")
+    public CommercialPolicyView commercialPolicy() {
+        return service.commercialPolicy();
     }
 
     private AppUser user(UserPrincipal principal) {

@@ -105,7 +105,7 @@ public class MultiCommunityAuthController {
         }
 
         List<String> scopedRoles = membershipService.resolveRolesForCommunity(user, targetCommunityId);
-        List<String> effectivePerms = rolePermissionService.getEffectivePermissionsForUser(user);
+        List<String> effectivePerms = rolePermissionService.getEffectivePermissionsForUser(user, targetCommunityId);
 
         CommunityMembershipService.ResidentUnitContext unit = null;
         if (request.flatId() != null) {

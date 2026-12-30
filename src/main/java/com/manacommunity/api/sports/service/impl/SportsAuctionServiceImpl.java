@@ -2000,6 +2000,10 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 || config.getStatus() == SportsAuctionConfig.AuctionStatus.CANCELLED) {
             throw new AuctionStateException("Cannot re-queue players for a " + config.getStatus() + " auction");
         }
+        if (config.getUnsoldRule() == SportsAuctionConfig.UnsoldRule.RESERVE_POOL) {
+            throw new AuctionStateException(
+                    "Players under RESERVE_POOL stay in the standby reserve pool and must be allocated via reserve replacement.");
+        }
         List<SportsAuctionPlayer> passed = playerRepo.findByConfigIdAndStatusOrderByQueueOrderAsc(
                 configId, SportsAuctionPlayer.PlayerStatus.PASSED);
         if (passed.isEmpty()) {
@@ -2027,6 +2031,12 @@ public class SportsAuctionServiceImpl implements SportsAuctionService {
                 .notes("Re-queued " + passed.size() + " unsold player(s) under rule " + config.getUnsoldRule())
                 .build());
         return passed.size();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<SportsAuctionPlayerResponse> getReservePool(Long configId) {
+        return getPlayerResponses(configId, null, SportsAuctionPlayer.PlayerStatus.PASSED.name());
     }
 
     @Override

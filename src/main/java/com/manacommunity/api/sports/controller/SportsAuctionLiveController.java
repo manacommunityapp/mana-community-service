@@ -191,6 +191,16 @@ public class SportsAuctionLiveController {
         return ResponseEntity.ok(java.util.Map.of("requeuedCount", count));
     }
 
+    @GetMapping("/{configId}/reserve-pool")
+    public ResponseEntity<List<SportsAuctionPlayerResponse>> getReservePool(
+            @PathVariable Long configId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        permissionCheckService.requireAnyPermission(principal, VIEW_LIVE_AUCTION);
+        AppUser loggedInUser = loggedInUserService.resolve(principal);
+        auctionService.requireConfigAccess(configId, loggedInUser);
+        return ResponseEntity.ok(auctionService.getReservePool(configId));
+    }
+
     @PostMapping("/{configId}/reset")
     public ResponseEntity<java.util.Map<String, Object>> resetAuction(
             @PathVariable Long configId,

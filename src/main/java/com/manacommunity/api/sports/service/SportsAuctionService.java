@@ -58,6 +58,7 @@ public interface SportsAuctionService {
     java.util.Map<String, Object> resetAuction(Long configId, Long adminUserId);
     SportsAuctionPlayer withdrawPlayer(Long playerId, Long adminUserId);
     int requeueUnsoldPlayers(Long configId, Long adminUserId);
+    List<SportsAuctionPlayerResponse> getReservePool(Long configId);
     // History and Lists
     SportsAuctionStatsResponse getAuctionStats(Long configId);
     List<SportsAuctionTeamResponse> getTeamResponses(Long configId, boolean participatingOnly);

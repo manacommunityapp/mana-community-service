@@ -4,6 +4,7 @@ import com.manacommunity.api.exception.InvalidInputException;
 import com.manacommunity.api.exception.ResourceNotFoundException;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Community;
+import com.manacommunity.api.offers.entity.CoBusiness;
 import com.manacommunity.api.offers.entity.CoClaim;
 import com.manacommunity.api.offers.entity.CoCoupon;
 import com.manacommunity.api.offers.entity.CoOffer;
@@ -115,5 +116,39 @@ class CommunityOffersServiceTest {
         assertThatThrownBy(() -> service.addBusiness(user(1, "ADMIN"),
                 new CommunityOffersService.BusinessInput("Cafe", "CASINO", null, null, null, null, null, null)))
                 .isInstanceOf(InvalidInputException.class);
+    }
+
+    @Test
+    @DisplayName("computes society offer settlements with 3% platform commission and locks pilot commercial policy")
+    void offerSettlementsAndCommercialPolicy() {
+        java.time.LocalDateTime redeemedAt = java.time.LocalDateTime.of(2026, 12, 30, 12, 0);
+        CoBusiness shop = CoBusiness.builder().id(2L).communityId(7L).name("Sri Udupi Kitchen").categoryCode("FOOD").active(true).build();
+        CoOffer paidOffer = CoOffer.builder().id(3L).communityId(7L).businessId(2L).title("Combo Meal")
+                .dealType("COMMUNITY_PRICE").originalPrice(new BigDecimal("600.00"))
+                .communityPrice(new BigDecimal("500.00")).validUntil(LocalDate.now().plusDays(5)).active(true).build();
+
+        when(claims.findByCommunityIdAndRedeemedAtIsNotNullOrderByRedeemedAtDesc(7L)).thenReturn(java.util.List.of(
+                CoClaim.builder().id(11L).communityId(7L).offerId(3L).userId(5L).voucherCode("MANA-1").counterPin("123456").claimedAt(redeemedAt.minusHours(1)).redeemedAt(redeemedAt).build(),
+                CoClaim.builder().id(12L).communityId(7L).offerId(3L).userId(6L).voucherCode("MANA-2").counterPin("654321").claimedAt(redeemedAt.minusHours(1)).redeemedAt(redeemedAt).build()
+        ));
+        when(businesses.findByCommunityIdAndActiveTrueOrderByName(7L)).thenReturn(java.util.List.of(shop));
+        when(offers.findByIdAndCommunityId(3L, 7L)).thenReturn(Optional.of(paidOffer));
+
+        java.util.List<CommunityOffersService.SettlementBatchView> batches = service.settlements(user(1, "ADMIN"));
+        assertThat(batches).hasSize(1);
+        CommunityOffersService.SettlementBatchView batch = batches.get(0);
+        assertThat(batch.businessName()).isEqualTo("Sri Udupi Kitchen");
+        assertThat(batch.totalRedemptions()).isEqualTo(2);
+        assertThat(batch.grossSalesAmount()).isEqualByComparingTo("1000.00");
+        assertThat(batch.totalCommissionAmount()).isEqualByComparingTo("30.00");
+        assertThat(batch.netPayoutAmount()).isEqualByComparingTo("970.00");
+        assertThat(batch.status()).isEqualTo("PENDING");
+
+        CommunityOffersService.CommercialPolicyView policy = service.commercialPolicy();
+        assertThat(policy.saasSubscriptionEnabled()).isTrue();
+        assertThat(policy.marketplaceCommissionPct()).isEqualByComparingTo("2.00");
+        assertThat(policy.groupBuyPlatformCommissionPct()).isEqualByComparingTo("3.00");
+        assertThat(policy.offersCommissionPct()).isEqualByComparingTo("3.00");
+        assertThat(policy.promotedListingsEnabled()).isFalse();
     }
 }

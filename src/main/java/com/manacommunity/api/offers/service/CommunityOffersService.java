@@ -8,6 +8,7 @@ import com.manacommunity.api.offers.repository.*;
 import com.manacommunity.api.user.model.AppUser;
 import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,6 +45,11 @@ public class CommunityOffersService {
     private static final String VOUCHER_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    private static final BigDecimal HUNDRED = new BigDecimal("100");
+    private static final BigDecimal MARKETPLACE_COMMISSION_PCT = new BigDecimal("2.00");
+    private static final BigDecimal GROUP_BUY_PLATFORM_PCT = new BigDecimal("3.00");
+    private static final BigDecimal GROUP_BUY_RESERVE_PCT = new BigDecimal("1.00");
+
     private final CoBusinessRepository businesses;
     private final CoOfferRepository offers;
     private final CoClaimRepository claims;
@@ -51,6 +57,9 @@ public class CommunityOffersService {
     private final CoDemandPoolRepository pools;
     private final CoDemandSupporterRepository supporters;
     private final AppUserRepository users;
+
+    @Value("${app.offers.platform-commission-pct:3.00}")
+    private BigDecimal offersCommissionPct = new BigDecimal("3.00");
 
     // ── What the app shows ───────────────────────────────────────────────
 
@@ -94,6 +103,19 @@ public class CommunityOffersService {
                        BigDecimal regularPrice, BigDecimal discountedPrice, int targetCount, int currentSupporters,
                        LocalDate deadline, boolean userSupported, String status, BigDecimal minimumSavingsAmount,
                        String initiatorName, String initiatorFlat) {
+    }
+
+    public record SettlementBatchView(String id, String settlementNumber, String businessId, String businessName,
+                                      LocalDate periodStart, LocalDate periodEnd, int totalRedemptions,
+                                      BigDecimal grossSalesAmount, BigDecimal totalCommissionAmount,
+                                      BigDecimal netPayoutAmount, String status, String payoutReference,
+                                      LocalDateTime settledAt) {
+    }
+
+    public record CommercialPolicyView(String businessModel, boolean saasSubscriptionEnabled,
+                                       BigDecimal marketplaceCommissionPct, BigDecimal groupBuyPlatformCommissionPct,
+                                       BigDecimal groupBuyCommunityReservePct, BigDecimal offersCommissionPct,
+                                       boolean promotedListingsEnabled) {
     }
 
     // ── What is sent in ──────────────────────────────────────────────────
@@ -397,6 +419,81 @@ public class CommunityOffersService {
     private CoBusiness requireBusiness(Long id, Long communityId) {
         return businesses.findByIdAndCommunityId(id, communityId)
                 .orElseThrow(() -> new ResourceNotFoundException("Business", id));
+    }
+
+    /** Returns society-scoped offer settlements calculated with the configured platform commission rate. */
+    @Transactional(readOnly = true)
+    public List<SettlementBatchView> settlements(AppUser user) {
+        Long communityId = FinanceOffice.communityOf(user);
+        List<CoClaim> redeemed = claims.findByCommunityIdAndRedeemedAtIsNotNullOrderByRedeemedAtDesc(communityId);
+        if (redeemed.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, CoBusiness> shops = shops(communityId);
+        Map<Long, CoOffer> offerCache = new HashMap<>();
+        Map<Long, List<CoClaim>> byBusiness = new LinkedHashMap<>();
+        Map<Long, BigDecimal> grossByBusiness = new LinkedHashMap<>();
+
+        for (CoClaim claim : redeemed) {
+            CoOffer offer = offerCache.computeIfAbsent(claim.getOfferId(),
+                    id -> offers.findByIdAndCommunityId(id, communityId).orElse(null));
+            if (offer == null) continue;
+            BigDecimal txAmount = offer.getCommunityPrice() != null && offer.getCommunityPrice().signum() > 0
+                    ? offer.getCommunityPrice()
+                    : (offer.getOriginalPrice() != null && offer.getOriginalPrice().signum() > 0
+                    ? offer.getOriginalPrice() : BigDecimal.ZERO);
+            if (txAmount.signum() <= 0) continue;
+
+            byBusiness.computeIfAbsent(offer.getBusinessId(), k -> new ArrayList<>()).add(claim);
+            grossByBusiness.merge(offer.getBusinessId(), txAmount, BigDecimal::add);
+        }
+
+        BigDecimal rate = offersCommissionPct != null ? offersCommissionPct : new BigDecimal("3.00");
+        List<SettlementBatchView> batches = new ArrayList<>();
+        for (Map.Entry<Long, List<CoClaim>> entry : byBusiness.entrySet()) {
+            Long businessId = entry.getKey();
+            List<CoClaim> bizClaims = entry.getValue();
+            BigDecimal gross = grossByBusiness.getOrDefault(businessId, BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal commission = gross.multiply(rate).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+            BigDecimal netPayout = gross.subtract(commission);
+
+            LocalDate start = bizClaims.stream().map(c -> c.getRedeemedAt().toLocalDate()).min(LocalDate::compareTo).orElse(LocalDate.now());
+            LocalDate end = bizClaims.stream().map(c -> c.getRedeemedAt().toLocalDate()).max(LocalDate::compareTo).orElse(LocalDate.now());
+            CoBusiness shop = shops.get(businessId);
+            String businessName = shop != null ? shop.getName() : ("Business #" + businessId);
+
+            batches.add(new SettlementBatchView(
+                    "OFR-" + communityId + "-" + businessId,
+                    "STL-OFR-" + communityId + "-" + businessId,
+                    String.valueOf(businessId),
+                    businessName,
+                    start,
+                    end,
+                    bizClaims.size(),
+                    gross,
+                    commission,
+                    netPayout,
+                    "PENDING",
+                    null,
+                    null
+            ));
+        }
+        return List.copyOf(batches);
+    }
+
+    /** Locked pilot commercial rules: SaaS + flat commissions, promoted-listing tiers off. */
+    @Transactional(readOnly = true)
+    public CommercialPolicyView commercialPolicy() {
+        BigDecimal rate = offersCommissionPct != null ? offersCommissionPct : new BigDecimal("3.00");
+        return new CommercialPolicyView(
+                "SAAS_SUBSCRIPTION_AND_FLAT_COMMISSION",
+                true,
+                MARKETPLACE_COMMISSION_PCT,
+                GROUP_BUY_PLATFORM_PCT,
+                GROUP_BUY_RESERVE_PCT,
+                rate,
+                false
+        );
     }
 
     private static Business view(CoBusiness b, int deals) {
