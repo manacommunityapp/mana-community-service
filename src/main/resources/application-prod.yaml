@@ -85,7 +85,7 @@ app:
   ai:
     enabled: ${AI_ENABLED:false}
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://prod.manacommunityhub.com}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://manacommunityhub.com,https://www.manacommunityhub.com,https://prod.manacommunityhub.com,https://resident.manacommunityhub.com,https://community-admin.manacommunityhub.com,https://vendor.manacommunityhub.com,https://sports.manacommunityhub.com,https://health.manacommunityhub.com,https://partners.manacommunityhub.com,https://ops.manacommunityhub.com,https://platform.manacommunityhub.com,https://workforce.manacommunityhub.com,https://education.manacommunityhub.com}
   security:
     rate-limit:
       trust-forwarded-header: ${RATE_LIMIT_TRUST_XFF:true}
