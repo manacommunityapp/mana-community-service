@@ -46,6 +46,8 @@
         <spring-ai.version>1.0.9</spring-ai.version>
         <!-- Enforced in ci.yml full unit+slice run (-Djacoco.check.skip=false); skipped on slim deploy builds. -->
         <jacoco.check.skip>true</jacoco.check.skip>
+        <surefire.excludedGroups>integration</surefire.excludedGroups>
+        <skipSurefire>false</skipSurefire>
         <postgresql.version>42.7.14</postgresql.version>
         <aws.sdk.version>2.54.20</aws.sdk.version>
         <poi.version>6.0.0</poi.version>
@@ -485,7 +487,8 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <excludedGroups>integration</excludedGroups>
+                    <skip>${skipSurefire}</skip>
+                    <excludedGroups>${surefire.excludedGroups}</excludedGroups>
                     <!-- The server runs on India time (ManaCommunityServiceApplication). H2 keeps the clock it first sees,
                          so on a UTC machine the tests that ran before Spring started left times 5.5 hours out. -->
                     <!-- Each differently set up Spring test keeps a whole application in memory. Spring keeps 32 of them by
@@ -512,6 +515,11 @@
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <groups>integration</groups>
+                    <includes>
+                        <include>**/*IntegrationTest.java</include>
+                        <include>**/*ApplicationTests.java</include>
+                        <include>**/*IT.java</include>
+                    </includes>
                 </configuration>
                 <executions>
                     <execution>

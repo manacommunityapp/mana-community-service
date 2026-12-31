@@ -100,7 +100,7 @@ jobs:
           cache: maven
 
       - name: Run Integration Tests (Failsafe)
-        run: mvn verify -DskipUnitTests --batch-mode --no-transfer-progress
+        run: mvn verify -DskipSurefire=true -Djacoco.skip=true --batch-mode --no-transfer-progress
 
   startup:
     name: Start the Whole Server
