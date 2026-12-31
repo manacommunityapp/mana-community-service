@@ -148,3 +148,94 @@ jobs:
             rm -rf /tmp/dev
 
             exit $DEPLOY_STATUS
+
+  karate-smoke:
+    name: Live Karate Smoke (Post-Deploy)
+    needs: deploy-dev
+    runs-on: ubuntu-latest
+    # Only one live Karate suite hits the shared Dev DB at a time; a newer completed deploy supersedes an older test run.
+    concurrency:
+      group: karate-live-develop
+      cancel-in-progress: true
+    env:
+      KARATE_BASE_URL: ${{ vars.KARATE_BASE_URL }}
+      KARATE_METHOD: smoke
+
+    steps:
+      - name: Checkout Source
+        uses: actions/checkout@v7
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: maven
+
+      - name: Check Karate live environment configuration
+        id: karate_cfg
+        env:
+          KARATE_DB_URL: ${{ vars.KARATE_DB_URL }}
+          KARATE_DB_PASSWORD: ${{ secrets.KARATE_DB_PASSWORD }}
+          KARATE_ADMIN_IDENTIFIER: ${{ secrets.KARATE_ADMIN_IDENTIFIER }}
+          KARATE_ADMIN_PASSWORD: ${{ secrets.KARATE_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ready=false
+          if [ -n "${KARATE_BASE_URL:-}" ] && [ -n "${KARATE_DB_URL:-}" ] && [ -n "${KARATE_DB_PASSWORD:-}" ] && [ -n "${KARATE_ADMIN_IDENTIFIER:-}" ] && [ -n "${KARATE_ADMIN_PASSWORD:-}" ]; then
+            ready=true
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [ "$ready" != "true" ]; then
+            echo "::warning title=Post-deploy Karate smoke skipped::Configure KARATE_BASE_URL/KARATE_DB_URL vars and KARATE_DB_PASSWORD/KARATE_ADMIN_IDENTIFIER/KARATE_ADMIN_PASSWORD secrets."
+          fi
+
+      - name: Wait for Dev API health
+        if: steps.karate_cfg.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          health_url="${KARATE_BASE_URL%/api}/actuator/health"
+          echo "Polling ${health_url} ..."
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "${health_url}" || true)
+            if [ "$code" = "200" ]; then
+              echo "Dev API healthy (HTTP 200) on attempt ${i}."
+              exit 0
+            fi
+            echo "Attempt ${i}/30: HTTP ${code:-000}, waiting 5s..."
+            sleep 5
+          done
+          echo "::error::Dev API did not return HTTP 200 at ${health_url} within 150s."
+          exit 1
+
+      - name: Run Karate Suite Against Live Dev Backend
+        if: steps.karate_cfg.outputs.ready == 'true'
+        env:
+          KARATE_DB_URL: ${{ vars.KARATE_DB_URL }}
+          KARATE_DB_USER: ${{ vars.KARATE_DB_USER || 'postgres' }}
+          KARATE_DB_PASSWORD: ${{ secrets.KARATE_DB_PASSWORD }}
+          KARATE_COMMUNITY_ID: ${{ vars.KARATE_COMMUNITY_ID || '1' }}
+          KARATE_INVITE_CODE: ${{ vars.KARATE_INVITE_CODE || 'TESTINVITE' }}
+          KARATE_ADMIN_IDENTIFIER: ${{ secrets.KARATE_ADMIN_IDENTIFIER }}
+          KARATE_ADMIN_PASSWORD: ${{ secrets.KARATE_ADMIN_PASSWORD }}
+        run: >-
+          mvn test --batch-mode --no-transfer-progress
+          -Dtest="KarateRunner#${KARATE_METHOD}"
+          -Dkarate.env=ci
+          -Dkarate.baseUrl="${KARATE_BASE_URL}"
+          -Ddb.url="${KARATE_DB_URL}"
+          -Ddb.user="${KARATE_DB_USER}"
+          -Ddb.password="${KARATE_DB_PASSWORD}"
+          -Dcommunity.id="${KARATE_COMMUNITY_ID}"
+          -Dinvite.code="${KARATE_INVITE_CODE}"
+          -Dadmin.identifier="${KARATE_ADMIN_IDENTIFIER}"
+          -Dadmin.password="${KARATE_ADMIN_PASSWORD}"
+
+      - name: Upload Karate Report
+        if: always() && steps.karate_cfg.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: karate-report-dev-post-deploy
+          if-no-files-found: ignore
+          retention-days: 14
+          path: target/karate-reports/

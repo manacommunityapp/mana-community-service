@@ -192,11 +192,19 @@ jobs:
         run: |
           set -euo pipefail
           ready=false
-          if [ -n "${KARATE_BASE_URL:-}" ] && [ -n "${KARATE_DB_URL:-}" ] && [ -n "${KARATE_DB_PASSWORD:-}" ] && [ -n "${KARATE_ADMIN_IDENTIFIER:-}" ] && [ -n "${KARATE_ADMIN_PASSWORD:-}" ]; then
+          deferred=false
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/develop" ]; then
+            deferred=true
+            echo "Skipping live Karate execution in CI on develop push; it runs in Dev-Server.yml after Deploy Dev Application completes."
+            {
+              echo "### Karate API Suite"
+              echo "Feature inventory and \`KarateRunner\` compilation passed. Live execution is deferred to **Deployment to New DEV-SERVER** (\`karate-smoke\`) so it runs strictly after the Dev backend restart finishes."
+            } >> "$GITHUB_STEP_SUMMARY"
+          elif [ -n "${KARATE_BASE_URL:-}" ] && [ -n "${KARATE_DB_URL:-}" ] && [ -n "${KARATE_DB_PASSWORD:-}" ] && [ -n "${KARATE_ADMIN_IDENTIFIER:-}" ] && [ -n "${KARATE_ADMIN_PASSWORD:-}" ]; then
             ready=true
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
-          if [ "$ready" != "true" ]; then
+          if [ "$ready" != "true" ] && [ "$deferred" != "true" ]; then
             echo "::warning title=Karate live smoke skipped::Set KARATE_BASE_URL/KARATE_DB_URL vars and KARATE_DB_PASSWORD/KARATE_ADMIN_IDENTIFIER/KARATE_ADMIN_PASSWORD secrets to execute KarateRunner#${KARATE_METHOD} in CI."
             {
               echo "### Karate API Suite"
