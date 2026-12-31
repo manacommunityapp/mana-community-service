@@ -7,11 +7,14 @@ Feature: Create or reuse a disposable resident account for Karate smoke & RBAC c
 
   Scenario: Provision smoke resident and return JWT + userId
     * def ts = java.lang.System.currentTimeMillis()
+    * def uuid8 = java.util.UUID.randomUUID().toString().replaceAll('-', '').substring(0, 8).toUpperCase()
     * def rand = Math.floor(Math.random() * 900 + 100)
-    * def residentEmail = 'smokeres_' + ts + '_' + rand + '@smoke.test'
+    * def residentEmail = 'smokeres_' + ts + '_' + uuid8 + '@smoke.test'
     * def digits = ('' + ts + rand)
     * def residentPhone = '71' + digits.slice(-8)
     * def residentAadhar = '31' + digits.slice(-10)
+    * def residentFlat = 'KT-' + uuid8
+    * def residentBlock = 'KT-' + (rand % 100)
 
     Given path '/auth/register'
     And header Content-Type = 'application/json'
@@ -26,8 +29,8 @@ Feature: Create or reuse a disposable resident account for Karate smoke & RBAC c
         "inviteCode": "#(inviteCode)",
         "dateOfBirth": "1994-05-12",
         "gender": "MALE",
-        "flatNo": "KT-901",
-        "block": "KT",
+        "flatNo": "#(residentFlat)",
+        "block": "#(residentBlock)",
         "consentToPrivacyNotice": true
       }
       """

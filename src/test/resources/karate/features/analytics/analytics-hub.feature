@@ -41,6 +41,8 @@ Feature: Analytics hub, pilot community configuration, and RBAC enforcement
   @smoke
   Scenario: Resident cannot access super-admin business revenue or pilot update endpoints
     Given path '/admin/business-revenue/summary'
+    And param from = day(-30)
+    And param to = day(0)
     And header Authorization = 'Bearer ' + resident.residentToken
     When method GET
     Then status 403
