@@ -23,6 +23,7 @@ if [ "$ENV_TYPE" = "prod" ]; then
   PORT=8081
   START_WAIT_SECONDS=960
   ROLLBACK_WAIT_SECONDS=840
+  KEEP_BACKUPS=3
 else
   SERVICE_NAME="backend-dev"
   APP_DIR="/opt/mana-community/backend-dev"
@@ -33,6 +34,7 @@ else
   # A crash is still caught at once: the wait ends as soon as the service is not active.
   START_WAIT_SECONDS=1500
   ROLLBACK_WAIT_SECONDS=1500
+  KEEP_BACKUPS=1
 fi
 
 ACTIVE_JAR="$APP_DIR/manacommunity.jar"
@@ -154,13 +156,14 @@ if [ "$ENV_TYPE" = "prod" ] && [ -x "$BACKUP_SCRIPT" ]; then
   fi
 fi
 
-# 6. Backup existing working JAR
+# 6. Backup existing working JAR (keep single physical copy per snapshot + symlink .prev)
 if [ -f "$ACTIVE_JAR" ]; then
-  echo "💾 Backing up active working JAR to $BACKUP_PREV..."
-  sudo cp -p "$ACTIVE_JAR" "$BACKUP_PREV"
   TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
-  sudo cp -p "$ACTIVE_JAR" "$BACKUP_DIR/manacommunity-${TIMESTAMP}.jar"
-  sudo find "$BACKUP_DIR" -type f -name "manacommunity-*.jar" | sort -r | tail -n +6 | xargs -r sudo rm -f
+  BACKUP_SNAPSHOT="$BACKUP_DIR/manacommunity-${TIMESTAMP}.jar"
+  echo "💾 Backing up active working JAR to $BACKUP_SNAPSHOT (retaining $KEEP_BACKUPS)..."
+  sudo cp -p "$ACTIVE_JAR" "$BACKUP_SNAPSHOT"
+  sudo ln -sfn "$BACKUP_SNAPSHOT" "$BACKUP_PREV"
+  sudo find "$BACKUP_DIR" -type f -name "manacommunity-*.jar" | sort -r | tail -n +"$((KEEP_BACKUPS + 1))" | xargs -r sudo rm -f
 else
   echo "ℹ️  No existing active JAR found at $ACTIVE_JAR (first deployment)."
 fi
@@ -203,7 +206,7 @@ else
     echo "=================================================================="
     echo "⏪ ROLLING BACK: Restoring previous stable JAR ($BACKUP_PREV)..."
     echo "=================================================================="
-    sudo cp -p "$BACKUP_PREV" "$ACTIVE_JAR"
+    sudo cp -pL "$BACKUP_PREV" "$ACTIVE_JAR"
     sudo systemctl daemon-reload
     sudo systemctl restart "$SERVICE_NAME"
 
