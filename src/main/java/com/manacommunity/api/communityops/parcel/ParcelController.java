@@ -49,7 +49,7 @@ public class ParcelController {
             @RequestBody AcknowledgeRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
-        boolean staff = ErpTenantGuard.isCommunityStaff(principal);
+        boolean staff = ErpTenantGuard.isGateStaff(principal);
         var parcel = service.acknowledge(
                 id,
                 ErpTenantGuard.requireUserId(principal),
@@ -60,5 +60,5 @@ public class ParcelController {
         return ResponseEntity.ok(ParcelLogResponse.from(parcel));
     }
 
-    record AcknowledgeRequest(String otp) {}
+    public record AcknowledgeRequest(String otp) {}
 }
