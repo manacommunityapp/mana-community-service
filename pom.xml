@@ -522,7 +522,7 @@
                     </execution>
                 </executions>
             </plugin>
-            <!-- JaCoCo code coverage reporting + ratchet floor (baseline 2026-12-30: 40.9% line / 29.9% branch). -->
+            <!-- JaCoCo code coverage reporting + ratchet floor (verified 2026-12-31 CI artifact: 41.62% line / 30.22% branch). -->
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
@@ -556,12 +556,12 @@
                                         <limit>
                                             <counter>LINE</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.40</minimum>
+                                            <minimum>0.41</minimum>
                                         </limit>
                                         <limit>
                                             <counter>BRANCH</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.29</minimum>
+                                            <minimum>0.30</minimum>
                                         </limit>
                                     </limits>
                                 </rule>
