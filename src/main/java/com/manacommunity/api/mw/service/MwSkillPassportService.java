@@ -56,6 +56,7 @@ public class MwSkillPassportService {
         return initializeCollections(passportRepo.save(passport));
     }
 
+    @Transactional
     public MwPassportSkill addSkill(Long manaUserId, SkillRequest req) {
         MwSkillPassport passport = getOrCreatePassport(manaUserId);
         MwPassportSkill skill = MwPassportSkill.builder()
@@ -68,6 +69,7 @@ public class MwSkillPassportService {
         return skillRepo.save(skill);
     }
 
+    @Transactional
     public void removeSkill(Long manaUserId, Long skillId) {
         MwPassportSkill skill = skillRepo.findById(skillId)
                 .orElseThrow(() -> new ResourceNotFoundException("Skill not found"));
@@ -77,6 +79,7 @@ public class MwSkillPassportService {
         skillRepo.delete(skill);
     }
 
+    @Transactional
     public MwPassportCertification addCertification(Long manaUserId, CertificationRequest req) {
         MwSkillPassport passport = getOrCreatePassport(manaUserId);
         MwPassportCertification cert = MwPassportCertification.builder()
@@ -90,6 +93,7 @@ public class MwSkillPassportService {
         return certRepo.save(cert);
     }
 
+    @Transactional
     public void removeCertification(Long manaUserId, Long certId) {
         MwPassportCertification cert = certRepo.findById(certId)
                 .orElseThrow(() -> new ResourceNotFoundException("Certification not found"));
@@ -99,6 +103,7 @@ public class MwSkillPassportService {
         certRepo.delete(cert);
     }
 
+    @Transactional
     public MwPassportWorkHistory addWorkHistory(Long manaUserId, WorkHistoryRequest req) {
         MwSkillPassport passport = getOrCreatePassport(manaUserId);
         MwPassportWorkHistory wh = MwPassportWorkHistory.builder()
@@ -112,6 +117,7 @@ public class MwSkillPassportService {
         return workHistoryRepo.save(wh);
     }
 
+    @Transactional
     public void removeWorkHistory(Long manaUserId, Long whId) {
         MwPassportWorkHistory wh = workHistoryRepo.findById(whId)
                 .orElseThrow(() -> new ResourceNotFoundException("Work history not found"));

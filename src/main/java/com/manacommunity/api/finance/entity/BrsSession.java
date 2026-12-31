@@ -58,6 +58,7 @@ public class BrsSession {
 
     @OneToMany(mappedBy = "session", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private List<BrsLine> lines = new ArrayList<>();
 
     @Column(name = "created_at", nullable = false, updatable = false)

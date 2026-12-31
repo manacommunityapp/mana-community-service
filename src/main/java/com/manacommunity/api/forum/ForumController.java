@@ -26,6 +26,7 @@ import java.util.*;
 @RequestMapping("/api/forum")
 @PreAuthorize("isAuthenticated()")
 @RequiredArgsConstructor
+@org.springframework.transaction.annotation.Transactional // answers name the author, who is loaded only when asked for
 public class ForumController {
 
     private final ForumPostRepository postRepo;

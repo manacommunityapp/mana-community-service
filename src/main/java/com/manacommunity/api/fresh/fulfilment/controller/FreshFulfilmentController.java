@@ -23,7 +23,7 @@ public class FreshFulfilmentController {
     private final FreshFulfilmentGroupService fulfilmentGroupService;
 
     @PostMapping("/orders/{orderId}/split")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'VENDOR_ADMIN')")
     public ResponseEntity<List<FulfilmentGroupDto>> splitOrder(
             @PathVariable Long orderId,
             @AuthenticationPrincipal UserPrincipal principal) {

@@ -35,6 +35,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ExpenseEngine {
 
+    /** The name these expenses go by in the approval steps. */
+    public static final String APPROVAL_TYPE = "EXPENSE";
+
     private final CfbosExpenseRepository expenseRepository;
     private final ExpenseCategoryRepository categoryRepository;
     private final DocumentSequenceService documentSequenceService;
@@ -124,7 +127,7 @@ public class ExpenseEngine {
 
         ApprovalResponse approval = approvalWorkflowService.submitRequest(
                 SubmitApprovalRequest.builder()
-                        .entityType("EXPENSE")
+                        .entityType(APPROVAL_TYPE)
                         .entityId(expense.getId())
                         .amount(totalAmount)
                         .remarks("Expense submission: " + expenseNumber + " - " + request.getDescription())
@@ -147,7 +150,7 @@ public class ExpenseEngine {
     @EventListener
     @Transactional
     public void onApprovalDecided(ApprovalDecided decided) {
-        if (!"EXPENSE".equals(decided.entityType())) {
+        if (!APPROVAL_TYPE.equals(decided.entityType())) {
             return;
         }
         CfbosExpense expense = expenseRepository.findById(decided.entityId()).orElse(null);

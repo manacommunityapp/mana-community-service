@@ -44,6 +44,7 @@ public class GroupInviteService {
         return repo.save(invite);
     }
 
+    @Transactional
     public void cancel(Long id, AppUser user) {
         GroupInvite invite = repo.findById(id).orElseThrow(() -> new RuntimeException("Not found"));
         if (!invite.getHost().getId().equals(user.getId())) throw new RuntimeException("Not authorized");
@@ -51,13 +52,17 @@ public class GroupInviteService {
         repo.save(invite);
     }
 
+    @Transactional
     public GroupInvite addGuest(Long id, CreateGroupInviteRequest.GuestDto g, AppUser user) {
         GroupInvite invite = repo.findById(id).orElseThrow(() -> new RuntimeException("Not found"));
         if (!invite.getHost().getId().equals(user.getId())) throw new RuntimeException("Not authorized");
         invite.getGuests().add(GroupGuest.builder()
                 .groupInvite(invite).name(g.getName())
                 .phone(g.getPhone()).vehicleNumber(g.getVehicleNumber()).build());
-        return repo.save(invite);
+        GroupInvite saved = repo.save(invite);
+        // The guest list is part of the answer, which is written after this transaction ends.
+        org.hibernate.Hibernate.initialize(saved.getGuests());
+        return saved;
     }
 
     /** Guard looks up a group by the code the host shared. Only inside the guard's own community. */

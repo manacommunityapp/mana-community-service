@@ -96,8 +96,13 @@ public class TripServiceImpl implements TripService {
     public TripBooking bookTrip(String tripId, Long userId, Map<String, Object> payload) {
         Trip trip = getTrip(tripId);
 
-        List<?> rawPassengers = (List<?>) payload.get("passengers");
-        int paxCount = (rawPassengers != null && !rawPassengers.isEmpty()) ? rawPassengers.size() : 1;
+        // Either the passengers themselves, or only how many are travelling.
+        List<?> rawPassengers = payload.get("passengers") instanceof List<?> named ? named : null;
+        int paxCount = payload.get("passengers") instanceof Number travelling ? travelling.intValue()
+                : rawPassengers != null && !rawPassengers.isEmpty() ? rawPassengers.size() : 1;
+        if (paxCount < 1) {
+            throw new IllegalArgumentException("Book at least one seat.");
+        }
 
         if (trip.getBookedSeats() + paxCount > trip.getTotalSeats()) {
             throw new IllegalStateException("Not enough seats available. Remaining seats: " + (trip.getTotalSeats() - trip.getBookedSeats()));

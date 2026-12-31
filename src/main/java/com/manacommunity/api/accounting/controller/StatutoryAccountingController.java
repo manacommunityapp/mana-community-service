@@ -31,7 +31,9 @@ public class StatutoryAccountingController {
 
     // ── Versioned GST & TDS Rule Engine ───────────────────────────────────────
 
+    /** The published rates, the same for every society. */
     @GetMapping("/tax-rules")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'FINANCE_MGMT_ADMIN', 'COMMUNITY_ADMIN')")
     public ResponseEntity<List<TaxRuleVersionDto>> listTaxRules(
             @RequestParam(required = false) String ruleFamily,
             @RequestParam(required = false) String fyCode) {

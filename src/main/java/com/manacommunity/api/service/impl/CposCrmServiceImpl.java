@@ -76,8 +76,11 @@ public class CposCrmServiceImpl {
 
     // ── RBAC helpers ──────────────────────────────────────────────────────
 
-    private boolean isCrmAdmin(AppUser user) {
-        return user.hasRole("ADMIN") || user.hasRole("MANAGER");
+    /** They run the society's CRM. Every CRM record belongs to one society, and only that society's is read. */
+    private static final List<String> CRM_ADMIN_ROLES = List.of("ADMIN", "MANAGER", "COMMUNITY_ADMIN", "SUPER_ADMIN");
+
+    private static boolean isCrmAdmin(AppUser user) {
+        return CRM_ADMIN_ROLES.stream().anyMatch(user::hasRole);
     }
 
     public String getCrmRole(AppUser user) {
@@ -643,7 +646,7 @@ public class CposCrmServiceImpl {
     }
 
     private static void requireCrmAdmin(AppUser user) {
-        if (!(user.hasRole("ADMIN") || user.hasRole("MANAGER"))) {
+        if (!isCrmAdmin(user)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "CRM administrator privileges are required");
         }
     }
@@ -1362,7 +1365,7 @@ public class CposCrmServiceImpl {
         activityRepo.save(activity);
         // notify admins
         appUserRepo.findByCommunityIdAndIsActiveTrue(user.getCommunity().getId()).stream()
-                .filter(u -> u.hasRole("ADMIN") || u.hasRole("MANAGER"))
+                .filter(CposCrmServiceImpl::isCrmAdmin)
                 .forEach(admin -> {
                     try {
                         expoPushService.sendToUser(admin.getId(),

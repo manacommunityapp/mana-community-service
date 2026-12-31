@@ -96,6 +96,18 @@ class TripServiceTest {
     }
 
     @Test
+    @DisplayName("Should accept a number of travellers in place of their names, and refuse none")
+    void shouldBookByNumberOfTravellers() {
+        when(tripRepository.findById("TRP-101")).thenReturn(Optional.of(testTrip));
+        when(bookingRepository.save(any(TripBooking.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals(3, tripService.bookTrip("TRP-101", 100L, new HashMap<>(Map.of("passengers", 3))).getParticipantCount());
+        assertThrows(IllegalArgumentException.class,
+                () -> tripService.bookTrip("TRP-101", 100L, new HashMap<>(Map.of("passengers", -2))));
+        assertEquals(5, testTrip.getBookedSeats());
+    }
+
+    @Test
     @DisplayName("Should throw exception when booking exceeds available seats")
     void shouldThrowExceptionWhenTripIsFull() {
         testTrip.setBookedSeats(9);

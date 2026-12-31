@@ -37,7 +37,7 @@ public class HrAttendanceController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         HrEmployee employee = employeeService.findByOrgAndManaUser(orgId, user.getId());
-        return ResponseEntity.ok(attendanceService.checkIn(employee, request));
+        return ResponseEntity.ok(attendanceService.checkInFor(orgId, employee.getId(), request, null));
     }
 
     @PostMapping("/check-out")
@@ -48,7 +48,7 @@ public class HrAttendanceController {
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
         HrEmployee employee = employeeService.findByOrgAndManaUser(orgId, user.getId());
-        return ResponseEntity.ok(attendanceService.checkOut(employee, request));
+        return ResponseEntity.ok(attendanceService.checkOutFor(orgId, employee.getId(), request, null));
     }
 
     @GetMapping("/my")

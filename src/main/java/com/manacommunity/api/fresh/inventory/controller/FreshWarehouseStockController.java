@@ -37,7 +37,7 @@ public class FreshWarehouseStockController {
     private final FreshSecurityEvaluator freshSecurity;
 
     @GetMapping("/sku/{skuId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'VENDOR_ADMIN')")
     @Transactional(readOnly = true)
     public ResponseEntity<List<FreshProductStock>> getStock(
             @PathVariable String skuId,
@@ -52,7 +52,7 @@ public class FreshWarehouseStockController {
     }
 
     @GetMapping("/location/{locationId}")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'VENDOR_ADMIN')")
     @Transactional(readOnly = true)
     public ResponseEntity<List<FreshProductStock>> getStockByLocation(
             @PathVariable Long locationId,
@@ -67,7 +67,7 @@ public class FreshWarehouseStockController {
     }
 
     @PostMapping("/upsert")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'VENDOR_ADMIN')")
     @Transactional
     public ResponseEntity<FreshProductStock> upsertStock(
             @RequestBody Map<String, Object> body,
@@ -135,7 +135,7 @@ public class FreshWarehouseStockController {
     }
 
     @PostMapping("/transfers")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'VENDOR_ADMIN')")
     @Transactional
     public ResponseEntity<FreshStockTransfer> transfer(
             @RequestBody Map<String, Object> body,
@@ -162,7 +162,7 @@ public class FreshWarehouseStockController {
     }
 
     @GetMapping("/transfers")
-    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR')")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN', 'VENDOR', 'VENDOR_ADMIN')")
     @Transactional(readOnly = true)
     public ResponseEntity<List<FreshStockTransfer>> getTransfers(
             @AuthenticationPrincipal UserPrincipal principal) {

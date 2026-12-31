@@ -9,7 +9,7 @@ import java.util.Optional;
 
 public interface FoodCatererRepository extends JpaRepository<FoodCaterer, Long> {
 
-    Page<FoodCaterer> findByCommunityIdAndStatus(Long communityId, String status, Pageable pageable);
+    Page<FoodCaterer> findByCommunityIdAndStatus(Long communityId, FoodCaterer.CatererStatus status, Pageable pageable);
 
     Optional<FoodCaterer> findByIdAndCommunityId(Long id, Long communityId);
 }

@@ -248,6 +248,13 @@ class ExpenseApprovalStepsTest {
     }
 
     @Test
+    void theStepsAlsoCoverTheAccountingModulesExpenses() {
+        steps(null, "TREASURER");
+        assertThat(approvals.activeWorkflow("EXPENSE", society.getId())).get()
+                .satisfies(workflow -> assertThat(workflow.getSteps()).extracting("approverRole").containsExactly("TREASURER"));
+    }
+
+    @Test
     void eachSocietyHasItsOwnSteps() {
         Community other = society("EXPB");
         AppUser otherAdmin = person("admin", "COMMUNITY_ADMIN", other);

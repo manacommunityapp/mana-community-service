@@ -98,7 +98,7 @@ public class SportsVenueController {
     }
 
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','SPORTS_ADMIN','COMMUNITY_ADMIN')")
     public ResponseEntity<Void> deleteVenue(
             @PathVariable Long id,
             @AuthenticationPrincipal UserPrincipal principal) {

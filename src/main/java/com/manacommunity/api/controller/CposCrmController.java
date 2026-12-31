@@ -296,7 +296,7 @@ public class CposCrmController {
 
     // ── Export ────────────────────────────────────────────────────────────
 
-    @GetMapping(value = "/export/leads.csv", produces = "text/csv")
+    @GetMapping("/export/leads.csv") // the type is set on the answer, so callers that ask for JSON errors are served too
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<byte[]> exportLeadsCsv(
             @RequestParam(required = false) String stage,

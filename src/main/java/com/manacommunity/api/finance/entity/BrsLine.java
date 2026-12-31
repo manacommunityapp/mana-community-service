@@ -24,6 +24,7 @@ public class BrsLine {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "session_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private BrsSession session;
 
     @Column(name = "value_date", nullable = false)
