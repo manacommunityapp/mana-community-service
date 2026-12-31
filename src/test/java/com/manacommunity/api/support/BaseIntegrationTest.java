@@ -6,16 +6,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Base class for full-stack integration tests.
  *
- * - Starts a real PostgreSQL container (shared across all subclasses via static)
+ * - Shares a singleton PostgreSQL container via {@link PostgresIntegrationContainer}
  * - Boots the full Spring context on a random port
- * - mock-auth-enabled=true so requests are auto-authenticated as SUPER_ADMIN
  *
  * Run integration tests separately:
  *   mvn failsafe:integration-test  (or -Dgroups=integration)
@@ -24,7 +20,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * default Surefire run.
  */
 @Tag("integration")
-@Testcontainers
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
@@ -37,20 +32,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 )
 public abstract class BaseIntegrationTest {
 
-    @SuppressWarnings("resource")
-    @Container
-    static final PostgreSQLContainer<?> POSTGRES =
-        new PostgreSQLContainer<>("postgres:16-alpine")
-            .withDatabaseName("testdb")
-            .withUsername("test")
-            .withPassword("test")
-            .withReuse(true);
-
     @DynamicPropertySource
     static void overrideDataSource(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url",     POSTGRES::getJdbcUrl);
-        registry.add("spring.datasource.username", POSTGRES::getUsername);
-        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        var postgres = PostgresIntegrationContainer.getInstance();
+        registry.add("spring.datasource.url",     postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
         registry.add("spring.jpa.properties.hibernate.default_schema", () -> "manacommunity");
         // Create the schema and enum domains before Hibernate runs
