@@ -485,7 +485,7 @@ class ErpP1CanonicalSpineTest {
 
         when(fyRepo.findById(25L)).thenReturn(Optional.of(fy25));
         when(acctRepo.findByCommunityIdAndIsActiveTrue(10L)).thenReturn(List.of(bank, rev, equity));
-        when(jlRepo.findPostedLinesForFiscalYear(25L, 10L, JournalEntryStatus.POSTED)).thenReturn(List.of(
+        when(jlRepo.findPostedLinesForFiscalYear(25L, 10L)).thenReturn(List.of(
                 JournalLine.builder().account(bank).journalEntry(je).debitAmount(new BigDecimal("12000.00")).creditAmount(BigDecimal.ZERO).build(),
                 JournalLine.builder().account(rev).journalEntry(je).debitAmount(BigDecimal.ZERO).creditAmount(new BigDecimal("12000.00")).build()));
 

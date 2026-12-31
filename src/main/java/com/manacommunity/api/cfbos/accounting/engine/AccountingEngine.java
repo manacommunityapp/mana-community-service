@@ -6,6 +6,7 @@ import com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus;
 import com.manacommunity.api.cfbos.accounting.enums.JournalEntryType;
 import com.manacommunity.api.cfbos.accounting.repository.*;
 import com.manacommunity.api.cfbos.shared.enums.DocumentType;
+import com.manacommunity.api.cfbos.shared.enums.SourceModule;
 import com.manacommunity.api.cfbos.shared.exception.CfbosException;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.cfbos.shared.exception.UnbalancedJournalEntryException;
@@ -24,6 +25,8 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class AccountingEngine {
+
+    private static final String REVERSAL_DOCUMENT = "JOURNAL_REVERSAL";
 
     private final JournalEntryRepository journalEntryRepository;
     private final JournalLineRepository journalLineRepository;
@@ -162,14 +165,23 @@ public class AccountingEngine {
         return journalEntryRepository.save(entry);
     }
 
+    /**
+     * Cancels an entry by posting its opposite. Both stay in the books and add up to nothing: reports count every
+     * entry that is not a draft. The document behind the entry stays posted, so a retry does not post it again.
+     */
     @Transactional
     public JournalEntry reverseJournalEntry(Long journalEntryId, String reason) {
         JournalEntry original = journalEntryRepository.findById(journalEntryId)
                 .filter(e -> AccessRules.isCallersSociety(e.getFiscalYear().getCommunityId()))
                 .orElseThrow(() -> new CfbosResourceNotFoundException("JournalEntry", journalEntryId));
 
-        if (original.getStatus() != JournalEntryStatus.POSTED) {
+        // Entries from a document used to be marked as their own reversal, without an opposite entry.
+        boolean onlyMarked = original.getId() != null && original.getId().equals(original.getReversalOfId());
+        if (original.getStatus() != JournalEntryStatus.POSTED && !onlyMarked) {
             throw new CfbosException("Can only reverse POSTED journal entries");
+        }
+        if (original.getReversalOfId() != null && !onlyMarked) {
+            throw new CfbosException("This entry is itself a reversal. Post a new entry instead.");
         }
 
         List<JournalEntryRequest.LineRequest> reversedLines = original.getLines().stream()
@@ -178,6 +190,8 @@ public class AccountingEngine {
                         .debitAmount(line.getCreditAmount())
                         .creditAmount(line.getDebitAmount())
                         .narration("Reversal: " + (line.getNarration() != null ? line.getNarration() : ""))
+                        .costCenterId(line.getCostCenterId())
+                        .fundId(line.getFundId())
                         .build())
                 .toList();
 
@@ -185,9 +199,11 @@ public class AccountingEngine {
                 .communityId(original.getFiscalYear() != null ? original.getFiscalYear().getCommunityId() : null)
                 .entryDate(original.getEntryDate())
                 .narration("Reversal of " + original.getEntryNumber() + ": " + reason)
-                .sourceModule(original.getSourceModule())
-                .sourceDocumentType(original.getSourceDocumentType())
-                .sourceDocumentId(original.getSourceDocumentId())
+                // Named after the entry it cancels: the document's own name would find the original again, and the
+                // database allows one entry per name, so nothing is reversed twice.
+                .sourceModule(original.getSourceModule() != null ? original.getSourceModule() : SourceModule.MANUAL)
+                .sourceDocumentType(REVERSAL_DOCUMENT)
+                .sourceDocumentId(original.getId())
                 .lines(reversedLines)
                 .build();
 
@@ -195,6 +211,10 @@ public class AccountingEngine {
         reversal.setEntryType(JournalEntryType.REVERSING);
         reversal.setReversalOfId(original.getId());
 
+        if (onlyMarked) {
+            original.setEntryType(JournalEntryType.STANDARD);
+            original.setReversalOfId(null);
+        }
         original.setStatus(JournalEntryStatus.REVERSED);
         original.setReversedBy(null);
         original.setReversedAt(LocalDateTime.now());

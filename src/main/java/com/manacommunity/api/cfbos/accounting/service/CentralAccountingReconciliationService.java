@@ -569,10 +569,8 @@ public class CentralAccountingReconciliationService {
         int duplicates = 0;
 
         for (JournalEntry je : journalEntries) {
-            if (je.getStatus() == JournalEntryStatus.REVERSED) {
-                continue;
-            }
-            if (je.getStatus() == JournalEntryStatus.POSTED) {
+            // A reversed entry stays in the books next to the entry that cancels it.
+            if (je.getStatus() == JournalEntryStatus.POSTED || je.getStatus() == JournalEntryStatus.REVERSED) {
                 postedCount++;
                 BigDecimal dr = nz(je.getTotalDebit());
                 BigDecimal cr = nz(je.getTotalCredit());
@@ -1037,7 +1035,7 @@ public class CentralAccountingReconciliationService {
     private Map<String, JournalEntry> indexExistingEntries(Long communityId) {
         Map<String, JournalEntry> map = new LinkedHashMap<>();
         for (JournalEntry je : nonNullList(journalEntryRepository.findByFiscalYearCommunityIdOrderByEntryDateDesc(communityId))) {
-            if (je.getStatus() == JournalEntryStatus.REVERSED) continue;
+            // A document whose entry was reversed on purpose has been dealt with: it is not posted a second time.
             if (je.getSourceModule() != null && je.getSourceDocumentType() != null && je.getSourceDocumentId() != null) {
                 map.putIfAbsent(key(je.getSourceModule(), je.getSourceDocumentType(), je.getSourceDocumentId()), je);
             }
