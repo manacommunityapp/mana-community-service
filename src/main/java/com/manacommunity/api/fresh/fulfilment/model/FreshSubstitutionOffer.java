@@ -36,6 +36,7 @@ public class FreshSubstitutionOffer {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "resident_user_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private AppUser residentUser;
 
     @Column(name = "original_sku", nullable = false, length = 80)

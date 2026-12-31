@@ -94,7 +94,16 @@ class CposCrmAgentScopeTest {
     @DisplayName("A CRM admin works on any lead in the society")
     void adminAllowed() {
         service.deleteLead(user("Meera Manager", "MANAGER"), 7L);
-        verify(leadRepo).save(any());
+        service.deleteLead(user("Kiran Committee", "COMMUNITY_ADMIN"), 7L);
+        verify(leadRepo, times(2)).save(any());
+    }
+
+    @Test
+    @DisplayName("A community admin works only on their own society's leads")
+    void communityAdminStaysInTheirSociety() {
+        AppUser admin = user("Kiran Committee", "COMMUNITY_ADMIN");
+        when(admin.getCommunity()).thenReturn(Community.builder().id(2L).build());
+        assertThatThrownBy(() -> service.getLeadById(admin, 7L)).isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test

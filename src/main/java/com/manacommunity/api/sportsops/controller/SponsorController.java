@@ -30,7 +30,7 @@ public class SponsorController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','FACILITY_MANAGER','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','FACILITY_MANAGER','SPORTS_ADMIN','SUPER_ADMIN')")
     public ResponseEntity<TournamentSponsor> add(
             @RequestBody TournamentSponsor sponsor,
             @AuthenticationPrincipal UserPrincipal principal) {
@@ -40,7 +40,7 @@ public class SponsorController {
     }
 
     @PutMapping("/{id}/status")
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','FACILITY_MANAGER','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','FACILITY_MANAGER','SPORTS_ADMIN','SUPER_ADMIN')")
     public TournamentSponsor updateStatus(@PathVariable Long id,
                                           @RequestBody Map<String, String> body,
                                           @AuthenticationPrincipal UserPrincipal principal) {

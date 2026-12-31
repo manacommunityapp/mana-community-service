@@ -27,7 +27,7 @@ public class ParcelController {
     private final LoggedInUserService loggedInUserService;
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<ParcelView> receiveParcel(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody ReceiveParcelRequest request) {
@@ -91,7 +91,7 @@ public class ParcelController {
     }
 
     @PostMapping("/{id}/collect")
-    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','STAFF')")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN','COMMUNITY_ADMIN','ESTATE_MANAGER','FACILITY_MANAGER','FACILITY_ADMIN','GUARD','SECURITY','SECURITY_GUARD','SECURITY_STAFF','STAFF')")
     public ResponseEntity<ParcelView> collectParcel(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,

@@ -20,10 +20,12 @@ public class WhitelistEntry extends BaseAuditEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "resident_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private AppUser resident;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private Community community;
 
     @Column(nullable = false, length = 100)

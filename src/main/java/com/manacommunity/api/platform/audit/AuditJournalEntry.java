@@ -55,6 +55,7 @@ public class AuditJournalEntry {
     @Column(name = "correlation_id", length = 100)
     private String correlationId;
 
+    /** Stored as a Postgres network address, which does not accept a value sent as text. */
     @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(name = "ip_address", columnDefinition = "inet")
     private String ipAddress;

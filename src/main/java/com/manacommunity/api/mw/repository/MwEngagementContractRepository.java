@@ -7,5 +7,6 @@ import java.util.Optional;
 
 public interface MwEngagementContractRepository extends JpaRepository<MwEngagementContract, Long> {
 
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"application", "application.listing"})
     Optional<MwEngagementContract> findByApplicationId(Long applicationId);
 }

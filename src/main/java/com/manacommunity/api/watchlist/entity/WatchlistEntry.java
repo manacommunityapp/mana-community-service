@@ -21,10 +21,12 @@ public class WatchlistEntry extends BaseAuditEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private Community community;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "added_by_user_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private AppUser addedBy;
 
     private String name;

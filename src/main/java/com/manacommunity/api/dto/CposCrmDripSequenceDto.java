@@ -1,7 +1,9 @@
 package com.manacommunity.api.dto;
 
+import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
+import lombok.NoArgsConstructor;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -10,6 +12,8 @@ import java.util.List;
 
 @Data
 @Builder
+@NoArgsConstructor
+@AllArgsConstructor
 public class CposCrmDripSequenceDto {
     private Long id;
     @NotBlank @Size(max = 160)
@@ -21,6 +25,8 @@ public class CposCrmDripSequenceDto {
 
     @Data
     @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class StepDto {
         private Long id;
         @Min(0) private int delayDays;

@@ -17,6 +17,7 @@ public class GroupGuest {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "group_invite_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private GroupInvite groupInvite;
 
     @Column(nullable = false, length = 100)

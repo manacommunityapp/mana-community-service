@@ -69,10 +69,18 @@ public class HealthDoctorController {
         return doctorService.addDoctor(TenantContext.requireCommunityId(), request);
     }
 
+    public record VerifiedRequest(Boolean verified) {}
+
     @PutMapping("/admin/doctors/{doctorId}/verified")
     @PreAuthorize(SOCIETY_ADMIN)
-    public DoctorAdminView setVerified(@PathVariable Long doctorId, @RequestParam boolean verified) {
-        return doctorService.setVerified(TenantContext.requireCommunityId(), doctorId, verified);
+    public DoctorAdminView setVerified(@PathVariable Long doctorId, @RequestParam(required = false) Boolean verified,
+                                       @RequestBody(required = false) VerifiedRequest body) {
+        // The Healthcare portal sends it in the body, older apps in the address.
+        Boolean chosen = verified != null ? verified : body != null ? body.verified() : null;
+        if (chosen == null) {
+            throw new IllegalArgumentException("Say whether the doctor is verified.");
+        }
+        return doctorService.setVerified(TenantContext.requireCommunityId(), doctorId, chosen);
     }
 
     @PutMapping("/admin/doctors/{doctorId}/account")

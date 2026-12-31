@@ -28,6 +28,7 @@ public class CommunitySettings {
 
     @OneToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id", nullable = false, unique = true)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private Community community;
 
     @Column(length = 500)

@@ -27,6 +27,6 @@ public class InitiateRecallRequest {
 
     private String detailedRootCause;
 
-    @NotNull(message = "Initiating user ID is required")
+    /** Set by the server from the signed-in account. */
     private Long initiatedByUserId;
 }

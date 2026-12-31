@@ -3,6 +3,7 @@ package com.manacommunity.api.service;
 import com.manacommunity.api.cfbos.approval.entity.ApprovalStep;
 import com.manacommunity.api.cfbos.approval.entity.CfbosApprovalWorkflow;
 import com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService;
+import com.manacommunity.api.cfbos.expense.engine.ExpenseEngine;
 import com.manacommunity.api.constants.permissions.AdminPermissions;
 import com.manacommunity.api.dto.ExpenseApprovalSteps;
 import com.manacommunity.api.dto.ExpenseApprovalSteps.ApproverRole;
@@ -76,8 +77,8 @@ public class ExpenseApprovalStepsService {
                 throw new InvalidInputException("Not enough people hold the role " + role + " to approve every step given to it.");
             }
         }
-        // One setting for both kinds: the ones kept in the books, and the ones shared out between the flats.
-        for (String kind : List.of(ExpenseService.APPROVAL_TYPE, FinanceBusinessExpenseService.APPROVAL_TYPE)) {
+        // One setting for every kind: kept in the books, shared out between the flats, or in the accounting module.
+        for (String kind : List.of(ExpenseService.APPROVAL_TYPE, FinanceBusinessExpenseService.APPROVAL_TYPE, ExpenseEngine.APPROVAL_TYPE)) {
             approvals.replaceSteps(kind, communityId, "Society expenses", steps, below, actor.getId());
         }
         auditService.record(AuditAction.CONFIG_UPDATED, AuditModule.FINANCE, "ExpenseApprovalSteps",

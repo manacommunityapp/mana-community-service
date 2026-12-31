@@ -39,7 +39,7 @@ public class FoodCateringService {
     @Transactional(readOnly = true)
     public Page<Map<String, Object>> list(Long communityId, Pageable pageable) {
         Page<FoodCaterer> caterers = catererRepo.findByCommunityIdAndStatus(
-                communityId, FoodCaterer.CatererStatus.ACTIVE.name(), pageable);
+                communityId, FoodCaterer.CatererStatus.ACTIVE, pageable);
         return caterers.map(this::toResponse);
     }
 

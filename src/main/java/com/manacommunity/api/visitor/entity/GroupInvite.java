@@ -24,10 +24,12 @@ public class GroupInvite extends BaseAuditEntity {
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "host_id", nullable = false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private AppUser host;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private Community community;
 
     @Column(nullable = false, length = 200)

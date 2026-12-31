@@ -31,7 +31,7 @@ public class MerchandiseController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','STAFF','FACILITY_MANAGER','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('ADMIN','SOCIETY_ADMIN','STAFF','FACILITY_MANAGER','SPORTS_ADMIN','SUPER_ADMIN')")
     public ResponseEntity<TournamentMerchandise> addItem(
             @RequestBody TournamentMerchandise item,
             @AuthenticationPrincipal UserPrincipal principal) {
