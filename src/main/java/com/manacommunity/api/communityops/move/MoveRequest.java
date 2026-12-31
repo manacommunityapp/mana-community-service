@@ -28,6 +28,7 @@ public class MoveRequest {
     private String flatNumber;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(name = "move_type", nullable = false)
     private MoveType moveType;
 
@@ -48,6 +49,7 @@ public class MoveRequest {
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(nullable = false)
     private MoveStatus status = MoveStatus.REQUESTED;
 

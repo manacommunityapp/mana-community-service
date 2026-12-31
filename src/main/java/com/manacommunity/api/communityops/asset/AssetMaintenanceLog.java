@@ -28,6 +28,7 @@ public class AssetMaintenanceLog {
     private String taskDescription;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(nullable = false)
     private MaintenanceLogStatus status = MaintenanceLogStatus.SCHEDULED;
 

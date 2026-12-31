@@ -582,8 +582,11 @@ public class MobilityServiceImpl implements MobilityService {
     @Transactional(readOnly = true)
     public Page<MobilityCarpoolOfferDto> getCarpoolOffers(AppUser user, String destination, int page, int size) {
         Long communityId = user.getCommunity().getId();
-        return carpoolRepo.findActive(communityId, destination, PageRequest.of(page, Math.min(size, 50)))
-                .map(offer -> toCarpoolDto(offer, false));
+        var pageable = PageRequest.of(page, Math.min(size, 50));
+        Page<MobilityCarpoolOffer> offers = (destination == null || destination.isBlank())
+                ? carpoolRepo.findByCommunityIdAndStatusOrderByDepartureTimeAsc(communityId, "ACTIVE", pageable)
+                : carpoolRepo.findActive(communityId, destination.trim(), pageable);
+        return offers.map(offer -> toCarpoolDto(offer, false));
     }
 
     @Override

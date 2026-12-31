@@ -9,7 +9,7 @@ Feature: Create or reuse a disposable resident account for Karate smoke & RBAC c
     * def ts = java.lang.System.currentTimeMillis()
     * def uuid8 = java.util.UUID.randomUUID().toString().replaceAll('-', '').substring(0, 8).toUpperCase()
     * def rand = Math.floor(Math.random() * 900 + 100)
-    * def residentEmail = 'smokeres_' + ts + '_' + uuid8 + '@smoke.test'
+    * def residentEmail = ('smokeres_' + ts + '_' + uuid8 + '@smoke.test').toLowerCase()
     * def digits = ('' + ts + rand)
     * def residentPhone = '71' + digits.slice(-8)
     * def residentAadhar = '31' + digits.slice(-10)

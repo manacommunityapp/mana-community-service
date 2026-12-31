@@ -55,6 +55,7 @@ public class AuditJournalEntry {
     @Column(name = "correlation_id", length = 100)
     private String correlationId;
 
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(name = "ip_address", columnDefinition = "inet")
     private String ipAddress;
 

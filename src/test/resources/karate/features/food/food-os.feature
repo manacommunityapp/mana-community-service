@@ -42,6 +42,9 @@ Feature: Food orders, pantry, grocery, meal plans, and stock RBAC verification
     Then status 403
 
     Given path '/food/stock/substitutes'
+    And param vendorId = 1
+    And param productId = 1
+    And param productType = 'GROCERY'
     And header Authorization = 'Bearer ' + adminAuth.authToken
     When method GET
     Then match [200, 403] contains responseStatus

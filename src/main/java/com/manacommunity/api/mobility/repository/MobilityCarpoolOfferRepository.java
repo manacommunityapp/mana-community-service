@@ -23,8 +23,10 @@ public interface MobilityCarpoolOfferRepository extends JpaRepository<MobilityCa
     @Query("SELECT o FROM MobilityCarpoolOffer o WHERE o.id = :id")
     java.util.Optional<MobilityCarpoolOffer> findByIdForUpdate(Long id);
 
+    Page<MobilityCarpoolOffer> findByCommunityIdAndStatusOrderByDepartureTimeAsc(Long communityId, String status, Pageable pageable);
+
     @Query("SELECT o FROM MobilityCarpoolOffer o WHERE o.community.id = :communityId AND o.status = 'ACTIVE'" +
-           " AND (:dest IS NULL OR LOWER(o.destination) LIKE LOWER(CONCAT('%', :dest, '%')))" +
+           " AND LOWER(o.destination) LIKE LOWER(CONCAT('%', :dest, '%'))" +
            " ORDER BY o.departureTime ASC")
     Page<MobilityCarpoolOffer> findActive(Long communityId, String dest, Pageable pageable);
 

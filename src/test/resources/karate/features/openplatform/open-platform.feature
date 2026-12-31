@@ -22,7 +22,7 @@ Feature: Open Platform public explore discovery and admin funnel security
     Given path '/public/v1/explore/sitemap.xml'
     When method GET
     Then status 200
-    And match response contains 'urlset'
+    And match response /urlset != null
 
   @smoke
   Scenario: Public explore nearby validates coordinates and radius limits

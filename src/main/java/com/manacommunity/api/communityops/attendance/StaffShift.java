@@ -41,6 +41,7 @@ public class StaffShift {
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(nullable = false)
     private AttendanceStatus status = AttendanceStatus.ABSENT;
 
