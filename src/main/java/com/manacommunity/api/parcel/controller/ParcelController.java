@@ -47,7 +47,7 @@ public class ParcelController {
     public ResponseEntity<ParcelStats> stats(@AuthenticationPrincipal UserPrincipal principal) {
         Long communityId = ErpTenantGuard.requireCommunityId(principal);
         java.util.List<ParcelRecord> parcels;
-        if (ErpTenantGuard.isCommunityStaff(principal)) {
+        if (ErpTenantGuard.isGateStaff(principal)) {
             parcels = parcelService.getAllParcels(communityId);
         } else {
             AppUser me = loggedInUserService.resolve(principal);
@@ -66,7 +66,7 @@ public class ParcelController {
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestParam(required = false) String flatNo) {
         Long communityId = ErpTenantGuard.requireCommunityId(principal);
-        if (!ErpTenantGuard.isCommunityStaff(principal)) {
+        if (!ErpTenantGuard.isGateStaff(principal)) {
             // Residents see only their own parcels, never the whole society's deliveries.
             AppUser me = loggedInUserService.resolve(principal);
             return ResponseEntity.ok(parcelService.getResidentParcels(communityId, me.getId(), me.getFlatNo())
@@ -81,7 +81,7 @@ public class ParcelController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id) {
         Long expectedCid = ErpTenantGuard.isSuperAdmin(principal) ? null : ErpTenantGuard.requireCommunityId(principal);
-        if (ErpTenantGuard.isCommunityStaff(principal)) {
+        if (ErpTenantGuard.isGateStaff(principal)) {
             // Staff can issue a new code, but only the resident sees it (in their Package Room).
             return ResponseEntity.ok(ParcelView.forStaff(parcelService.generateCollectionOtp(id, expectedCid)));
         }

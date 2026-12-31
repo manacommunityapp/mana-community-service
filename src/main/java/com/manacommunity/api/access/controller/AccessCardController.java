@@ -33,7 +33,7 @@ public class AccessCardController {
             @RequestParam(required = false) Long communityId,
             @RequestParam(required = false) Long userId) {
         Long scopedCommunityId = ErpTenantGuard.resolveScopedCommunityId(principal, communityId);
-        Long targetUserId = ErpTenantGuard.isCommunityStaff(principal) ? userId : ErpTenantGuard.requireUserId(principal);
+        Long targetUserId = ErpTenantGuard.isGateStaff(principal) ? userId : ErpTenantGuard.requireUserId(principal);
         return ResponseEntity.ok(accessCardService.getCards(scopedCommunityId, targetUserId));
     }
 

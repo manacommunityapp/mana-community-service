@@ -43,6 +43,11 @@ public final class ErpTenantGuard {
             "ROLE_SECURITY", "SECURITY"
     );
 
+    private static final Set<String> GUARD_ROLES = Set.of(
+            "ROLE_SECURITY_GUARD", "SECURITY_GUARD",
+            "ROLE_SECURITY_STAFF", "SECURITY_STAFF"
+    );
+
     private ErpTenantGuard() {}
 
     public static void requirePrincipal(UserPrincipal principal) {
@@ -72,6 +77,17 @@ public final class ErpTenantGuard {
         return principal.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .anyMatch(STAFF_ROLES::contains);
+    }
+
+    /**
+     * Staff who may see the society's parcels and access cards. Guards are included here and not in
+     * {@link #isCommunityStaff}, which also opens dues, invoices and residents' phone numbers.
+     */
+    public static boolean isGateStaff(UserPrincipal principal) {
+        return isCommunityStaff(principal)
+                || (principal != null && principal.getAuthorities() != null && principal.getAuthorities().stream()
+                        .map(GrantedAuthority::getAuthority)
+                        .anyMatch(GUARD_ROLES::contains));
     }
 
     public static void requireStaff(UserPrincipal principal) {
