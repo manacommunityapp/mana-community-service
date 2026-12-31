@@ -190,6 +190,11 @@ public class EventController {
             @RequestBody(required = false) EventRegistrationRequest req,
             @AuthenticationPrincipal UserPrincipal principal) {
         AppUser user = loggedInUserService.resolve(principal);
+        Long homeCommunityId = user != null && user.getCommunity() != null ? user.getCommunity().getId() : null;
+        Long activeCommunityId = principal != null ? principal.getCommunityId() : null;
+        if (activeCommunityId != null && !activeCommunityId.equals(homeCommunityId)) {
+            return ResponseEntity.ok(eventService.register(id, user, req, activeCommunityId));
+        }
         return ResponseEntity.ok(eventService.register(id, user, req));
     }
 

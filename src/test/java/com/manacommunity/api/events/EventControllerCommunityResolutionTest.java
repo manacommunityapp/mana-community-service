@@ -89,4 +89,33 @@ class EventControllerCommunityResolutionTest {
         verifyNoInteractions(communityRepository);
         verify(eventService).create(req, admin, homeCommunity);
     }
+
+    @Test
+    @DisplayName("register() forwards principal.getCommunityId() for active cross-community admin context")
+    void registerUsesPrincipalActiveCommunity() {
+        EventService eventService = mock(EventService.class);
+        LoggedInUserService loggedInUserService = mock(LoggedInUserService.class);
+        CommunityRepository communityRepository = mock(CommunityRepository.class);
+
+        Community homeCommunity = Community.builder().id(9L).name("GENERAL").build();
+        AppUser superAdmin = new AppUser();
+        superAdmin.setId(10L);
+        superAdmin.setCommunity(homeCommunity);
+
+        UserPrincipal principal = new UserPrincipal(
+                10L, "admin@mana.test", "hash",
+                List.of(new SimpleGrantedAuthority("ROLE_SUPER_ADMIN")),
+                superAdmin, 2L);
+
+        EventResponse expected = EventResponse.builder().id(55L).title("Ganesh Mahotsav").build();
+        when(loggedInUserService.resolve(principal)).thenReturn(superAdmin);
+        when(eventService.register(eq(55L), eq(superAdmin), isNull(), eq(2L))).thenReturn(expected);
+
+        EventController controller = new EventController(eventService, loggedInUserService, communityRepository);
+        ResponseEntity<EventResponse> resp = controller.register(55L, null, principal);
+
+        assertEquals(HttpStatus.OK, resp.getStatusCode());
+        assertEquals(55L, resp.getBody().getId());
+        verify(eventService).register(55L, superAdmin, null, 2L);
+    }
 }
