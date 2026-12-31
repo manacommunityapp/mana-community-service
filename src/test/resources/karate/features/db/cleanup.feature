@@ -213,10 +213,21 @@ Feature: Test data cleanup — wipe all Karate-generated data before and after r
     * print '✅ Sports module cleanup complete'
 
   # ═══════════════════════════════════════════════════════════
-  # 5. SIGNUP / GENERAL TEST USERS
+  # 5. SIGNUP / GENERAL TEST USERS & DOMAIN SENTINELS
   # ═══════════════════════════════════════════════════════════
   Scenario: Wipe accumulated signup test accounts
+    * def s1 = db.execute("DELETE FROM user_address WHERE user_id IN (SELECT id FROM app_user WHERE email LIKE '%@signup.test' OR email LIKE '%@smoke.test')")
     * def s2 = forgetAccounts("email LIKE '%@signup.test'")
-    * print '  [cleanup] signup test accounts deleted:', s2
+    * def s3 = forgetAccounts("email LIKE '%@smoke.test'")
+    * print '  [cleanup] addresses:', s1, '| signup deleted:', s2, '| smoke deleted:', s3
 
-    * print '✅ Signup account cleanup complete'
+    * print '✅ Signup & smoke account cleanup complete'
+
+  # ═══════════════════════════════════════════════════════════
+  # 6. GOVERNANCE TEST SENTINELS ("Karate Test%")
+  # ═══════════════════════════════════════════════════════════
+  Scenario: Wipe governance Karate test meetings and proposals
+    * def g1 = db.execute("DELETE FROM governance_proposal_support WHERE proposal_id IN (SELECT id FROM governance_proposal WHERE title LIKE '%Karate Test%')")
+    * def g2 = db.execute("DELETE FROM governance_proposal WHERE title LIKE '%Karate Test%'")
+    * def g3 = db.execute("DELETE FROM governance_meeting WHERE title LIKE '%Karate Test%'")
+    * print '  [cleanup] governance supports/proposals/meetings deleted:', g1, g2, g3

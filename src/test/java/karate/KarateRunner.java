@@ -369,4 +369,126 @@ class KarateRunner {
         return Karate.run("classpath:karate/features/sports/karate")
                      .tags("@e2e", "@karate", "~@ignore");
     }
+
+    // ── Platform, Governance, Finance, ERP & Lifestyle modules ────────────────
+
+    @Karate.Test
+    Karate openPlatformFlow() {
+        return Karate.run("classpath:karate/features/openplatform")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate analyticsFlow() {
+        return Karate.run("classpath:karate/features/analytics")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate platformFlow() {
+        return Karate.run("classpath:karate/features/platform")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate governanceFlow() {
+        return Karate.run("classpath:karate/features/governance")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate commsFlow() {
+        return Karate.run("classpath:karate/features/comms")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate devSimulatorFlow() {
+        return Karate.run("classpath:karate/features/devsim")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate financeFlow() {
+        return Karate.run("classpath:karate/features/finance")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate paymentsFlow() {
+        return Karate.run("classpath:karate/features/payments")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate educationFlow() {
+        return Karate.run("classpath:karate/features/education")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate operationsFlow() {
+        return Karate.run("classpath:karate/features/operations")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate workforceFlow() {
+        return Karate.run("classpath:karate/features/workforce")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate foodFlow() {
+        return Karate.run("classpath:karate/features/food")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate commerceFlow() {
+        return Karate.run("classpath:karate/features/commerce")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate healthcareFlow() {
+        return Karate.run("classpath:karate/features/healthcare")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate homeServicesFlow() {
+        return Karate.run("classpath:karate/features/homeservices")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate bookingFlow() {
+        return Karate.run("classpath:karate/features/booking")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate cposFlow() {
+        return Karate.run("classpath:karate/features/cpos")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate iotFlow() {
+        return Karate.run("classpath:karate/features/iot")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate mobilityFlow() {
+        return Karate.run("classpath:karate/features/mobility")
+                     .tags("~@ignore");
+    }
+
+    @Karate.Test
+    Karate socialFlow() {
+        return Karate.run("classpath:karate/features/social")
+                     .tags("~@ignore");
+    }
 }
