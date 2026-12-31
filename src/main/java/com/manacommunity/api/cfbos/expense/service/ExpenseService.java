@@ -1,5 +1,7 @@
 package com.manacommunity.api.cfbos.expense.service;
 
+import com.manacommunity.api.cfbos.approval.dto.ApprovalProgress;
+import com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService;
 import com.manacommunity.api.cfbos.expense.dto.CreateExpenseRequest;
 import com.manacommunity.api.cfbos.expense.dto.ExpenseResponse;
 import com.manacommunity.api.cfbos.expense.engine.ExpenseEngine;
@@ -9,11 +11,14 @@ import com.manacommunity.api.cfbos.expense.repository.CfbosExpenseRepository;
 import com.manacommunity.api.cfbos.expense.repository.ExpenseCategoryRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.security.AccessRules;
+import com.manacommunity.api.user.model.AppUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Service("cfbosExpenseService")
@@ -23,6 +28,7 @@ public class ExpenseService {
     private final ExpenseEngine expenseEngine;
     private final CfbosExpenseRepository expenseRepository;
     private final ExpenseCategoryRepository categoryRepository;
+    private final ApprovalWorkflowService approvals;
 
     @Transactional
     public ExpenseResponse createExpense(CreateExpenseRequest request) {
@@ -44,8 +50,13 @@ public class ExpenseService {
     }
 
     @Transactional(readOnly = true)
-    public List<ExpenseResponse> getExpensesByCommunity(Long communityId) {
-        return expenseRepository.findByCommunityId(communityId).stream().map(this::toResponse).collect(Collectors.toList());
+    public List<ExpenseResponse> getExpensesByCommunity(Long communityId, AppUser viewer) {
+        List<ExpenseResponse> expenses = expenseRepository.findByCommunityId(communityId).stream().map(this::toResponse).toList();
+        Map<Long, ApprovalProgress> progress = approvals.progressOf(expenses.stream()
+                .map(ExpenseResponse::getApprovalRequestId).filter(Objects::nonNull).toList(), viewer);
+        expenses.stream().filter(expense -> expense.getApprovalRequestId() != null)
+                .forEach(expense -> expense.setApproval(progress.get(expense.getApprovalRequestId())));
+        return expenses;
     }
 
     @Transactional(readOnly = true)

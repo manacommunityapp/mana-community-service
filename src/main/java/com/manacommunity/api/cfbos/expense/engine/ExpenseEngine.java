@@ -3,6 +3,7 @@ package com.manacommunity.api.cfbos.expense.engine;
 import com.manacommunity.api.cfbos.accounting.dto.JournalEntryRequest;
 import com.manacommunity.api.cfbos.accounting.engine.AccountingEngine;
 import com.manacommunity.api.cfbos.accounting.entity.JournalEntry;
+import com.manacommunity.api.cfbos.accounting.service.CfbosChartOfAccountsInitializer;
 import com.manacommunity.api.cfbos.approval.dto.ApprovalResponse;
 import com.manacommunity.api.cfbos.approval.dto.SubmitApprovalRequest;
 import com.manacommunity.api.cfbos.approval.event.ApprovalDecided;
@@ -44,6 +45,7 @@ public class ExpenseEngine {
     private final TaxEngine taxEngine;
     private final AccountingEngine accountingEngine;
     private final ApprovalWorkflowService approvalWorkflowService;
+    private final CfbosChartOfAccountsInitializer chartOfAccounts;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.manacommunity.api.finance.service.AccountingFreezeChecker accountingFreezeChecker;
@@ -170,6 +172,10 @@ public class ExpenseEngine {
 
     @Transactional
     public void postExpenseJournal(CfbosExpense expense) {
+        // A society's first posting may be an expense, before anything else has set up its accounts.
+        if (expense.getCommunityId() != null) {
+            chartOfAccounts.ensureInitialized(expense.getCommunityId());
+        }
         List<JournalEntryRequest.LineRequest> jLines = new ArrayList<>();
         jLines.add(JournalEntryRequest.LineRequest.builder()
                 .accountCode("5000")

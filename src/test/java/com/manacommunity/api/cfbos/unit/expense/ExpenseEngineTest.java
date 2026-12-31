@@ -8,6 +8,7 @@ import com.manacommunity.api.sports.controller.*;
 
 import com.manacommunity.api.cfbos.accounting.engine.AccountingEngine;
 import com.manacommunity.api.cfbos.accounting.entity.JournalEntry;
+import com.manacommunity.api.cfbos.accounting.service.CfbosChartOfAccountsInitializer;
 import com.manacommunity.api.cfbos.approval.event.ApprovalDecided;
 import com.manacommunity.api.cfbos.approval.dto.ApprovalResponse;
 import com.manacommunity.api.cfbos.approval.service.ApprovalWorkflowService;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -38,6 +40,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -50,13 +53,14 @@ class ExpenseEngineTest {
     @Mock private TaxEngine taxEngine;
     @Mock private AccountingEngine accountingEngine;
     @Mock private ApprovalWorkflowService approvalWorkflowService;
+    @Mock private CfbosChartOfAccountsInitializer chartOfAccounts;
 
     private ExpenseEngine expenseEngine;
 
     @BeforeEach
     void setUp() {
         expenseEngine = new ExpenseEngine(
-                expenseRepository, categoryRepository, documentSequenceService, taxEngine, accountingEngine, approvalWorkflowService
+                expenseRepository, categoryRepository, documentSequenceService, taxEngine, accountingEngine, approvalWorkflowService, chartOfAccounts
         );
     }
 
@@ -130,6 +134,18 @@ class ExpenseEngineTest {
 
         assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.APPROVED);
         assertThat(expense.getJournalEntryId()).isEqualTo(900L);
+    }
+
+    @Test
+    void theAccountsAreSetUpBeforeASocietysFirstPosting() {
+        waiting();
+        when(accountingEngine.createAndPostJournalEntry(any())).thenReturn(JournalEntry.builder().id(900L).build());
+
+        expenseEngine.onApprovalDecided(new ApprovalDecided(7L, "EXPENSE", 50L, ApprovalState.APPROVED));
+
+        InOrder order = inOrder(chartOfAccounts, accountingEngine);
+        order.verify(chartOfAccounts).ensureInitialized(1L);
+        order.verify(accountingEngine).createAndPostJournalEntry(any());
     }
 
     @Test

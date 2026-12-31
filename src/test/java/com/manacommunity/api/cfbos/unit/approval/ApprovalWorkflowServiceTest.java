@@ -16,6 +16,7 @@ import com.manacommunity.api.cfbos.shared.exception.CfbosException;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.support.TestDataBuilder;
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,12 +47,13 @@ class ApprovalWorkflowServiceTest {
     @Mock private ApprovalRequestRepository requestRepository;
     @Mock private ApprovalActionRepository actionRepository;
     @Mock private ApplicationEventPublisher events;
+    @Mock private AppUserRepository users;
 
     private ApprovalWorkflowService service;
 
     @BeforeEach
     void setUp() {
-        service = new ApprovalWorkflowService(workflowRepository, requestRepository, actionRepository, events);
+        service = new ApprovalWorkflowService(workflowRepository, requestRepository, actionRepository, events, users);
         lenient().when(requestRepository.save(any(ApprovalRequest.class))).thenAnswer(i -> i.getArgument(0));
     }
 
@@ -109,6 +111,24 @@ class ApprovalWorkflowServiceTest {
         anonymous.setSubmittedBy(null);
 
         assertThatThrownBy(() -> service.submitRequest(anonymous)).isInstanceOf(CfbosException.class);
+    }
+
+    @Test
+    void theWaitingListNamesWhoAskedAndOffersTheDecisionOnlyToWhoCanMakeIt() {
+        AppUser maker = person(MAKER, "TREASURER");
+        maker.setFullName("Asha Rao");
+        ApprovalRequest request = pending("TREASURER", "SECRETARY");
+        when(requestRepository.findByStatusAndCommunityId(ApprovalState.PENDING, 1L)).thenReturn(List.of(request));
+        when(users.findAllById(List.of(MAKER))).thenReturn(List.of(maker));
+
+        ApprovalResponse forTreasurer = service.getPendingRequests(person(20L, "TREASURER")).get(0);
+        assertThat(forTreasurer.getSubmittedByName()).isEqualTo("Asha Rao");
+        assertThat(forTreasurer.getTotalSteps()).isEqualTo(2);
+        assertThat(forTreasurer.getMayDecide()).isTrue();
+
+        assertThat(service.getPendingRequests(maker).get(0).getMayDecide()).isFalse();
+        assertThat(service.getPendingRequests(person(21L, "SECRETARY")).get(0).getMayDecide()).isFalse();
+        assertThat(service.getPendingRequests(person(22L, "MEMBER"))).isEmpty();
     }
 
     @Test

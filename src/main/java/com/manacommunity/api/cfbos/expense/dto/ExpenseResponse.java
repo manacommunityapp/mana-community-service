@@ -1,4 +1,5 @@
 package com.manacommunity.api.cfbos.expense.dto;
+import com.manacommunity.api.cfbos.approval.dto.ApprovalProgress;
 import com.manacommunity.api.cfbos.expense.enums.ExpenseStatus;
 import lombok.*;
 import java.math.BigDecimal;
@@ -25,6 +26,8 @@ public class ExpenseResponse {
     private Long vendorId;
     private ExpenseStatus status;
     private Long approvalRequestId;
+    /** How far the approval has got and why it was rejected. Filled in a society's list. */
+    private ApprovalProgress approval;
     private Long journalEntryId;
     private List<ExpenseLineDto> lines;
 

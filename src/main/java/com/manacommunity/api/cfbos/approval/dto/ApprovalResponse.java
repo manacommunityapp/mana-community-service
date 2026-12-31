@@ -20,10 +20,15 @@ public class ApprovalResponse {
     private String entityType;
     private Long entityId;
     private Integer currentStep;
+    private Integer totalSteps;
     private String approverRole;
     private Long communityId;
     private ApprovalState status;
     private Long submittedBy;
+    /** Filled in the list of waiting requests. */
+    private String submittedByName;
+    /** Whether the person asking may decide the current step. Filled in the list of waiting requests. */
+    private Boolean mayDecide;
     private LocalDateTime submittedAt;
     private BigDecimal amount;
     private String remarks;

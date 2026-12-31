@@ -9,6 +9,7 @@ import com.manacommunity.api.cfbos.shared.exception.CfbosException;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.model.AppUser;
+import com.manacommunity.api.user.repository.AppUserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -32,6 +34,7 @@ public class ApprovalWorkflowService {
     private final ApprovalRequestRepository requestRepository;
     private final ApprovalActionRepository actionRepository;
     private final ApplicationEventPublisher events;
+    private final AppUserRepository users;
 
     @Transactional
     public ApprovalResponse submitRequest(SubmitApprovalRequest request) {
@@ -169,13 +172,18 @@ public class ApprovalWorkflowService {
 
     private static ApprovalProgress progress(ApprovalRequest request, AppUser viewer) {
         ApprovalStep step = request.getStatus() == ApprovalState.PENDING ? currentStep(request) : null;
-        boolean mayDecide = step != null && !viewer.getId().equals(request.getSubmittedBy())
-                && request.getActions().stream().noneMatch(a -> viewer.getId().equals(a.getActorId()))
-                && (AccessRules.isPlatformAdmin(viewer) || viewer.hasRole(step.getApproverRole()));
         String reason = request.getActions().stream().filter(a -> a.getAction() == ApprovalState.REJECTED)
                 .map(ApprovalAction::getComments).findFirst().orElse(null);
         return new ApprovalProgress(request.getCurrentStep(), request.getWorkflow().getSteps().size(),
-                step == null ? null : step.getApproverRole(), mayDecide, reason);
+                step == null ? null : step.getApproverRole(), mayDecide(request, viewer), reason);
+    }
+
+    /** The same rules {@link #requireMayDecide} enforces, so that a page offers the decision only to those who can make it. */
+    private static boolean mayDecide(ApprovalRequest request, AppUser viewer) {
+        ApprovalStep step = request.getStatus() == ApprovalState.PENDING ? currentStep(request) : null;
+        return step != null && !viewer.getId().equals(request.getSubmittedBy())
+                && request.getActions().stream().noneMatch(a -> viewer.getId().equals(a.getActorId()))
+                && (AccessRules.isPlatformAdmin(viewer) || viewer.hasRole(step.getApproverRole()));
     }
 
     /**
@@ -277,7 +285,17 @@ public class ApprovalWorkflowService {
         } else {
             pending = requestRepository.findByStatusAndCommunityId(ApprovalState.PENDING, viewer.getCommunity().getId());
         }
-        return pending.stream().filter(request -> maySee(viewer, request)).map(this::toResponse).toList();
+        List<ApprovalRequest> visible = pending.stream().filter(request -> maySee(viewer, request)).toList();
+        Map<Long, String> names = users.findAllById(visible.stream().map(ApprovalRequest::getSubmittedBy)
+                        .filter(Objects::nonNull).distinct().toList()).stream()
+                .filter(person -> person.getFullName() != null)
+                .collect(Collectors.toMap(AppUser::getId, AppUser::getFullName));
+        return visible.stream().map(request -> {
+            ApprovalResponse response = toResponse(request);
+            response.setSubmittedByName(names.get(request.getSubmittedBy()));
+            response.setMayDecide(mayDecide(request, viewer));
+            return response;
+        }).toList();
     }
 
     private ApprovalResponse toResponse(ApprovalRequest entity) {
@@ -288,6 +306,7 @@ public class ApprovalWorkflowService {
                 .entityType(entity.getEntityType())
                 .entityId(entity.getEntityId())
                 .currentStep(entity.getCurrentStep())
+                .totalSteps(entity.getWorkflow() != null ? entity.getWorkflow().getSteps().size() : null)
                 .approverRole(entity.getStatus() == ApprovalState.PENDING && currentStep(entity) != null
                         ? currentStep(entity).getApproverRole() : null)
                 .communityId(entity.getCommunityId())

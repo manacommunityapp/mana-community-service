@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import com.manacommunity.api.security.AccessRules;
 import com.manacommunity.api.user.security.UserPrincipal;
+import com.manacommunity.api.user.service.LoggedInUserService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 @RestController("cfbosExpenseController")
@@ -21,6 +22,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 public class ExpenseController {
 
     private final ExpenseService expenseService;
+    private final LoggedInUserService loggedInUserService;
 
     @PostMapping
     public ResponseEntity<ExpenseResponse> createExpense(@RequestBody CreateExpenseRequest request,
@@ -40,7 +42,7 @@ public class ExpenseController {
 ) {
         Long communityId = principal.getCommunityId();
         if (communityId != null) {
-            return ResponseEntity.ok(expenseService.getExpensesByCommunity(communityId));
+            return ResponseEntity.ok(expenseService.getExpensesByCommunity(communityId, loggedInUserService.resolve(principal)));
         }
         AccessRules.requirePlatformAdminWithoutSociety("These expenses");
         return ResponseEntity.ok(expenseService.getAllExpenses());
