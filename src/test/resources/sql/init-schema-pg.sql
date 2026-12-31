@@ -2,6 +2,12 @@
 -- where Flyway is disabled and Hibernate generates tables with ddl-auto=update.
 CREATE SCHEMA IF NOT EXISTS manacommunity;;
 CREATE SCHEMA IF NOT EXISTS adtech;;
+CREATE SCHEMA IF NOT EXISTS accounting;;
+CREATE SCHEMA IF NOT EXISTS clubhouse;;
+CREATE SCHEMA IF NOT EXISTS finops;;
+CREATE SCHEMA IF NOT EXISTS forensics;;
+CREATE SCHEMA IF NOT EXISTS localization;;
+CREATE SCHEMA IF NOT EXISTS recovery;;
 
 DO $$
 DECLARE
