@@ -28,8 +28,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
-        "app.security.mock-auth-enabled=true",
-        "spring.jpa.hibernate.ddl-auto=update"
+        "spring.flyway.enabled=false",
+        "spring.jpa.hibernate.ddl-auto=update",
+        "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
+        "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect"
     }
 )
 public abstract class BaseIntegrationTest {
@@ -50,9 +52,10 @@ public abstract class BaseIntegrationTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
         registry.add("spring.jpa.properties.hibernate.default_schema", () -> "manacommunity");
-        // Create the schema before Hibernate runs
+        // Create the schema and enum domains before Hibernate runs
         registry.add("spring.sql.init.mode", () -> "always");
-        registry.add("spring.sql.init.schema-locations", () -> "classpath:sql/init-schema.sql");
+        registry.add("spring.sql.init.separator", () -> ";;");
+        registry.add("spring.sql.init.schema-locations", () -> "classpath:sql/init-schema-pg.sql");
     }
 
     @Autowired

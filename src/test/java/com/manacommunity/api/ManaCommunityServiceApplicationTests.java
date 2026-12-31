@@ -19,10 +19,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Tag("integration")
 @Testcontainers
 @SpringBootTest(properties = {
-    "app.security.mock-auth-enabled=true",
+    "spring.flyway.enabled=false",
     "spring.jpa.hibernate.ddl-auto=update",
+    "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
+    "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
     "spring.sql.init.mode=always",
-    "spring.sql.init.schema-locations=classpath:sql/init-schema.sql"
+    "spring.sql.init.separator=;;",
+    "spring.sql.init.schema-locations=classpath:sql/init-schema-pg.sql"
 })
 @DisplayName("Application Context Load")
 class ManaCommunityServiceApplicationTests {
