@@ -29,7 +29,7 @@ public class ResidentMeterService {
                             BigDecimal walletBalance) {
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<MeterView> mine(AppUser resident) {
         Long communityId = communityOf(resident);
         String flat = flatOf(resident);

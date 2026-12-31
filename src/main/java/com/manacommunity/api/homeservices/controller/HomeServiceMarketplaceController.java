@@ -123,7 +123,17 @@ public class HomeServiceMarketplaceController {
 
     private boolean isAdministrator(AppUser user) {
         String role = user.getRole() == null ? "" : user.getRole().replace("ROLE_", "").toUpperCase();
-        return role.equals("ADMIN") || role.equals("COMMUNITY_ADMIN") || role.equals("SUPER_ADMIN");
+        if (role.equals("ADMIN") || role.equals("COMMUNITY_ADMIN") || role.equals("SUPER_ADMIN")
+                || role.equals("SOCIETY_ADMIN") || role.equals("PLATFORM_ADMIN")
+                || role.equals("ESTATE_MANAGER") || role.equals("FACILITY_MANAGER")) {
+            return true;
+        }
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream()
+                .map(a -> a.getAuthority().replace("ROLE_", "").toUpperCase())
+                .anyMatch(r -> r.equals("ADMIN") || r.equals("COMMUNITY_ADMIN") || r.equals("SUPER_ADMIN")
+                        || r.equals("SOCIETY_ADMIN") || r.equals("PLATFORM_ADMIN")
+                        || r.equals("ESTATE_MANAGER") || r.equals("FACILITY_MANAGER"));
     }
 
     private Long userId(AppUser user) { return user.getId(); }

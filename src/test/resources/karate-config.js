@@ -7,6 +7,7 @@ function fn() {
     inviteCode:      'LE-MY-HYD',
     adminIdentifier: 'admin@manacommunity.com',
     adminPassword:   'password123',
+    qaPassword:      'password123',
     dbUrl:           'jdbc:postgresql://localhost:5432/manacommunity',
     dbUser:          'postgres',
     dbPassword:      'postgres'
@@ -39,6 +40,15 @@ function fn() {
   }
   if (karate.properties['admin.password']) {
     config.adminPassword = karate.properties['admin.password'];
+  }
+  if (karate.properties['qa.password']) {
+    config.qaPassword = karate.properties['qa.password'];
+  }
+  if (karate.properties['superAdmin.identifier']) {
+    config.superAdminIdentifier = karate.properties['superAdmin.identifier'];
+  }
+  if (karate.properties['superAdmin.password']) {
+    config.superAdminPassword = karate.properties['superAdmin.password'];
   }
   if (karate.properties['db.url']) {
     config.dbUrl = karate.properties['db.url'];

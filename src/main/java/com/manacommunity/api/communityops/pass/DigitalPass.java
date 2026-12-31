@@ -26,6 +26,7 @@ public class DigitalPass {
     private String flatNumber;
 
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(name = "pass_type", nullable = false)
     private PassType passType;
 
@@ -42,6 +43,7 @@ public class DigitalPass {
 
     @Builder.Default
     @Enumerated(EnumType.STRING)
+    @org.hibernate.annotations.JdbcType(com.manacommunity.api.common.persistence.PostgresEnumText.class)
     @Column(nullable = false)
     private PassStatus status = PassStatus.ACTIVE;
 

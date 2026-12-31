@@ -617,10 +617,17 @@ public class EventService {
 
     @Transactional
     public EventResponse register(Long eventId, AppUser user, EventRegistrationRequest req) {
+        return register(eventId, user, req, null);
+    }
+
+    @Transactional
+    public EventResponse register(Long eventId, AppUser user, EventRegistrationRequest req, Long activeCommunityId) {
         EventCommunity event = eventRepo.findById(eventId)
                 .orElseThrow(() -> new ResourceNotFoundException("Event", eventId));
 
-        Long userCommunityId = user != null && user.getCommunity() != null ? user.getCommunity().getId() : null;
+        Long userCommunityId = activeCommunityId != null
+                ? activeCommunityId
+                : (user != null && user.getCommunity() != null ? user.getCommunity().getId() : null);
         Long eventCommunityId = event.getCommunity() != null ? event.getCommunity().getId() : null;
         if (userCommunityId == null || eventCommunityId == null || !userCommunityId.equals(eventCommunityId)) {
             throw new UnauthorizedActionException("register for an event outside your community");
