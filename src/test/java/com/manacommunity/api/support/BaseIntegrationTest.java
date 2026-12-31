@@ -1,8 +1,10 @@
 package com.manacommunity.api.support;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.client.reactive.JdkClientHttpConnector;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -46,6 +48,15 @@ public abstract class BaseIntegrationTest {
         registry.add("spring.sql.init.schema-locations", () -> "classpath:sql/init-schema-pg.sql");
     }
 
-    @Autowired
+    @LocalServerPort
+    private int port;
+
     protected WebTestClient webTestClient;
+
+    @BeforeEach
+    void initWebTestClient() {
+        this.webTestClient = WebTestClient.bindToServer(new JdkClientHttpConnector())
+                .baseUrl("http://localhost:" + port)
+                .build();
+    }
 }
