@@ -44,6 +44,7 @@ class EventControllerTest extends BaseWebMvcTest {
 
     @MockitoBean EventService eventService;
     @MockitoBean LoggedInUserService loggedInUserService;
+    @MockitoBean com.manacommunity.api.repository.CommunityRepository communityRepository;
 
     private AppUser adminUser;
     private AppUser memberUser;
