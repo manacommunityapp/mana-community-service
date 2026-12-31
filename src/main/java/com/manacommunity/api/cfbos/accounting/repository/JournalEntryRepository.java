@@ -16,7 +16,8 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, Long
     Page<JournalEntry> findByStatusAndEntryDateBetween(JournalEntryStatus status,
                                                         LocalDate from, LocalDate to,
                                                         Pageable pageable);
-    Page<JournalEntry> findByEntryDateBetween(LocalDate from, LocalDate to, Pageable pageable);
+    Page<JournalEntry> findByFiscalYearCommunityIdAndEntryDateBetween(Long communityId, LocalDate from, LocalDate to,
+                                                                       Pageable pageable);
     Optional<JournalEntry> findBySourceModuleAndSourceDocumentTypeAndSourceDocumentId(
             SourceModule sourceModule, String sourceDocumentType, Long sourceDocumentId);
 

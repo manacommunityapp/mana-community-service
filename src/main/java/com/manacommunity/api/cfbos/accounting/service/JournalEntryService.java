@@ -4,6 +4,7 @@ import com.manacommunity.api.cfbos.accounting.dto.JournalEntryDto;
 import com.manacommunity.api.cfbos.accounting.entity.JournalEntry;
 import com.manacommunity.api.cfbos.accounting.repository.JournalEntryRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -19,14 +20,15 @@ public class JournalEntryService {
     private final JournalEntryRepository journalEntryRepository;
 
     @Transactional(readOnly = true)
-    public Page<JournalEntryDto> list(LocalDate from, LocalDate to, Pageable pageable) {
-        return journalEntryRepository.findByEntryDateBetween(from, to, pageable)
+    public Page<JournalEntryDto> list(Long communityId, LocalDate from, LocalDate to, Pageable pageable) {
+        return journalEntryRepository.findByFiscalYearCommunityIdAndEntryDateBetween(communityId, from, to, pageable)
                 .map(this::toDto);
     }
 
     @Transactional(readOnly = true)
     public JournalEntryDto getById(Long id) {
         JournalEntry entry = journalEntryRepository.findById(id)
+                .filter(e -> AccessRules.isCallersSociety(e.getFiscalYear().getCommunityId()))
                 .orElseThrow(() -> new CfbosResourceNotFoundException("JournalEntry", id));
         return toDto(entry);
     }

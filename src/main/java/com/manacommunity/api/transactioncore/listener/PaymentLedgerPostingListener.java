@@ -97,12 +97,12 @@ public class PaymentLedgerPostingListener {
             }
 
             // Legacy fallback when no matching PaymentOrder / communityId is present.
-            if (accountRepository.findByCode(bankAccountCode).isEmpty()) {
+            if (accountRepository.findByCommunityIdIsNullAndCode(bankAccountCode).isEmpty()) {
                 log.warn("[LEDGER] Bank account code '{}' not found — skipping ledger posting for order {}",
                         bankAccountCode, event.getGatewayOrderId());
                 return;
             }
-            if (accountRepository.findByCode(incomeAccountCode).isEmpty()) {
+            if (accountRepository.findByCommunityIdIsNullAndCode(incomeAccountCode).isEmpty()) {
                 log.warn("[LEDGER] Income account code '{}' not found — skipping ledger posting for order {}",
                         incomeAccountCode, event.getGatewayOrderId());
                 return;
@@ -130,7 +130,7 @@ public class PaymentLedgerPostingListener {
                     .build());
             // Credit fee income account separately if a convenience fee was charged
             if (convenienceFee.compareTo(BigDecimal.ZERO) > 0
-                    && accountRepository.findByCode(feeIncomeAccountCode).isPresent()) {
+                    && accountRepository.findByCommunityIdIsNullAndCode(feeIncomeAccountCode).isPresent()) {
                 lines.add(JournalEntryRequest.LineRequest.builder()
                         .accountCode(feeIncomeAccountCode)
                         .debitAmount(BigDecimal.ZERO)

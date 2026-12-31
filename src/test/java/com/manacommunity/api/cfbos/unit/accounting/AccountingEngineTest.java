@@ -69,9 +69,9 @@ class AccountingEngineTest {
             AccountingPeriod period = AccountingPeriod.builder().id(1L)
                     .fiscalYear(fy).build();
 
-            when(accountRepository.findByCode("1120")).thenReturn(Optional.of(receivable));
-            when(accountRepository.findByCode("4100")).thenReturn(Optional.of(income));
-            when(fiscalYearRepository.findByIsCurrentTrue()).thenReturn(Optional.of(fy));
+            when(accountRepository.findByCommunityIdIsNullAndCode("1120")).thenReturn(Optional.of(receivable));
+            when(accountRepository.findByCommunityIdIsNullAndCode("4100")).thenReturn(Optional.of(income));
+            when(fiscalYearRepository.findByIsCurrentTrueAndCommunityIdIsNull()).thenReturn(Optional.of(fy));
             when(accountingPeriodRepository.findByFiscalYearAndDate(eq(fy), any(LocalDate.class)))
                     .thenReturn(Optional.of(period));
             when(documentSequenceService.nextNumber(DocumentType.JOURNAL_ENTRY, "2026-27"))
@@ -116,7 +116,7 @@ class AccountingEngineTest {
                     .startDate(LocalDate.of(2026, 4, 1))
                     .endDate(LocalDate.of(2027, 3, 31)).build();
 
-            when(fiscalYearRepository.findByIsCurrentTrue()).thenReturn(Optional.of(fy));
+            when(fiscalYearRepository.findByIsCurrentTrueAndCommunityIdIsNull()).thenReturn(Optional.of(fy));
 
             JournalEntryRequest request = JournalEntryRequest.builder()
                     .entryDate(LocalDate.of(2026, 7, 25))

@@ -12,6 +12,7 @@ import com.manacommunity.api.cfbos.accounting.repository.FiscalYearRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosException;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.repository.CommunitySettingsRepository;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -40,13 +42,21 @@ public class FiscalYearService {
     private CommunitySettingsRepository communitySettingsRepository;
 
     @Transactional(readOnly = true)
-    public List<FiscalYearDto> getAll() {
-        return fiscalYearRepository.findAll().stream().map(this::toDto).toList();
+    public List<FiscalYearDto> getAll(Long communityId) {
+        return fiscalYearRepository.findByCommunityIdOrderByStartDateDesc(communityId).stream().map(this::toDto).toList();
     }
 
     @Transactional
-    public FiscalYearDto create(FiscalYearDto dto) {
+    public FiscalYearDto create(FiscalYearDto dto, Long communityId) {
+        if (Boolean.TRUE.equals(dto.getIsCurrent())) {
+            // Postings go to the society's current year, so there can only be one.
+            currentYearOf(communityId).ifPresent(previous -> {
+                previous.setIsCurrent(false);
+                fiscalYearRepository.save(previous);
+            });
+        }
         FiscalYear fy = FiscalYear.builder()
+                .communityId(communityId)
                 .name(dto.getName())
                 .startDate(dto.getStartDate())
                 .endDate(dto.getEndDate())
@@ -75,15 +85,15 @@ public class FiscalYearService {
         return toDto(fy);
     }
 
-    @Transactional(readOnly = true)
-    public FiscalYear getCurrentFiscalYear() {
-        return fiscalYearRepository.findByIsCurrentTrue()
-                .orElseThrow(() -> new CfbosResourceNotFoundException("Current FiscalYear", 0L));
+    private Optional<FiscalYear> currentYearOf(Long communityId) {
+        return communityId != null ? fiscalYearRepository.findByIsCurrentTrueAndCommunityId(communityId)
+                : fiscalYearRepository.findByIsCurrentTrueAndCommunityIdIsNull();
     }
 
     @Transactional
     public Map<String, Object> closeFiscalYearAndRollover(Long fiscalYearId, Long closedByUserId) {
         FiscalYear fy = fiscalYearRepository.findById(fiscalYearId)
+                .filter(year -> AccessRules.isCallersSociety(year.getCommunityId()))
                 .orElseThrow(() -> new CfbosResourceNotFoundException("FiscalYear", fiscalYearId));
         if ("CLOSED".equalsIgnoreCase(fy.getStatus())) {
             throw new CfbosException("Fiscal year already closed: " + fy.getName());
@@ -178,7 +188,7 @@ public class FiscalYearService {
                             .status("OPEN")
                             .isCurrent(true)
                             .build();
-                    FiscalYearDto dto = create(toDto(created));
+                    FiscalYearDto dto = create(toDto(created), fy.getCommunityId());
                     return fiscalYearRepository.findById(dto.getId()).orElse(created);
                 });
 
