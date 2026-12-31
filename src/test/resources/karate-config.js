@@ -75,5 +75,8 @@ function fn() {
     return '10000000' + ('0000' + i).slice(-4); // 12-digit unique aadhar
   };
 
+  karate.configure('connectTimeout', 15000);
+  karate.configure('readTimeout', 60000);
+
   return config;
 }

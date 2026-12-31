@@ -10,8 +10,9 @@ Feature: Admin login helper — call this from other features to obtain a Bearer
     When method POST
     Then status 200
     And match response.token != null
-    * def authToken    = response.token
-    * def refreshToken = response.refreshToken
+    * def authToken        = response.token
+    * def refreshToken     = response.refreshToken
+    * def adminCommunityId = response.communityId || communityId
     # The server also answers with sign-in cookies. Karate would send them with every later request,
     # and the server then expects the browser's CSRF header. These tests use the Bearer token only.
     * configure cookies = null

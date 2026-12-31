@@ -62,7 +62,7 @@ Feature: Community governance stats, bylaws, meetings, proposals, and RBAC guard
     * def meetingId = response.id
 
     Given path '/governance/meetings', meetingId, 'rsvp'
-    And header Authorization = 'Bearer ' + resident.residentToken
+    And header Authorization = 'Bearer ' + adminAuth.authToken
     And header Content-Type = 'application/json'
     And request { mode: 'PHYSICAL' }
     When method POST

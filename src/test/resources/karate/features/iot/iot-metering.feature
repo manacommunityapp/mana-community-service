@@ -29,7 +29,7 @@ Feature: IoT edge devices, prepaid smart meters, and heartbeat sweep RBAC
     When method POST
     Then status 403
 
-    Given path '/iot-edge/devices', communityId
+    Given path '/iot-edge/devices', adminAuth.adminCommunityId
     And header Authorization = 'Bearer ' + adminAuth.authToken
     When method GET
     Then status 200
