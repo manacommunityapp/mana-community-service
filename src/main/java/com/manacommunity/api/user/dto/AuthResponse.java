@@ -26,6 +26,9 @@ public class AuthResponse {
     private String userType;
     private String residentType;
 
+    public AuthResponse() {
+    }
+
     public AuthResponse(String userId, String message, String token) {
         this.userId = userId;
         this.message = message;
