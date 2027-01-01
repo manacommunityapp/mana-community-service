@@ -82,7 +82,7 @@ public class AccountingEngine {
         }
 
         String entryNumber = documentSequenceService.nextNumber(
-                DocumentType.JOURNAL_ENTRY, fy.getName());
+                DocumentType.JOURNAL_ENTRY, numberingYear(fy));
 
         JournalEntry entry = JournalEntry.builder()
                 .entryNumber(entryNumber)
@@ -221,6 +221,12 @@ public class AccountingEngine {
         journalEntryRepository.save(original);
 
         return journalEntryRepository.save(reversal);
+    }
+
+    /** Such as 2026-27. From the year's dates, as its name can be anything and the numbering has room for 9 characters. */
+    private static String numberingYear(FiscalYear year) {
+        int start = year.getStartDate().getYear();
+        return start + "-" + String.format("%02d", (start + 1) % 100);
     }
 
     private void validateBalance(List<JournalEntryRequest.LineRequest> lines) {

@@ -10,6 +10,4 @@ public interface FiscalYearRepository extends JpaRepository<FiscalYear, Long> {
     Optional<FiscalYear> findByIsCurrentTrueAndCommunityIdIsNull();
     List<FiscalYear> findByCommunityIdOrderByStartDateDesc(Long communityId);
     Optional<FiscalYear> findByIsCurrentTrueAndCommunityId(Long communityId);
-    Optional<FiscalYear> findByName(String name);
-    Optional<FiscalYear> findByCommunityIdAndName(Long communityId, String name);
 }
