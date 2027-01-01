@@ -788,7 +788,12 @@ public class SocietyFinanceService {
             String startYear = year.split("-")[0].trim();
             return LocalDate.of(Integer.parseInt(startYear), 4, 1);
         }
-        return LocalDate.of(LocalDate.now().getYear(), 4, 1);
+        return financialYearStart(LocalDate.now());
+    }
+
+    /** The financial year runs April to March, so January to March belong to the year that began the previous April. */
+    static LocalDate financialYearStart(LocalDate day) {
+        return LocalDate.of(day.getMonthValue() >= 4 ? day.getYear() : day.getYear() - 1, 4, 1);
     }
 
     private SocietyExpenseDto toExpenseDto(SocietyExpense e) {

@@ -461,7 +461,10 @@ class ErpP1CanonicalSpineTest {
         SocietyFinanceService socFin = new SocietyFinanceService(
                 mock(SocietyExpenseRepository.class), mock(SocietyVendorBillRepository.class),
                 mock(FinanceInvoiceRepository.class), mock(ChartOfAccountRepository.class), glRepo);
-        Map<String, Object> pnl = socFin.getIncomeExpenseStatement(10L, LocalDate.now().getYear() + "-" + (LocalDate.now().getYear() + 1));
+        // the entries are dated today, so ask for the April to March year that today falls in
+        int fyStartYear = LocalDate.now().getMonthValue() >= 4 ? LocalDate.now().getYear() : LocalDate.now().getYear() - 1;
+        Map<String, Object> pnl = socFin.getIncomeExpenseStatement(10L, fyStartYear + "-" + (fyStartYear + 1));
+        assertThat((BigDecimal) socFin.getIncomeExpenseStatement(10L, null).get("maintenanceCollections")).isEqualByComparingTo("9250.00");
         assertThat((BigDecimal) pnl.get("maintenanceCollections")).isEqualByComparingTo("9250.00");
         assertThat((BigDecimal) pnl.get("securityExpenses")).isEqualByComparingTo("3000.00");
         Map<String, Object> bankBook = socFin.getBankBook(10L, LocalDate.now().minusDays(5), LocalDate.now().plusDays(1));
