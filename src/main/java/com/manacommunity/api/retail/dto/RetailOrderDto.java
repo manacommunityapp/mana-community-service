@@ -18,6 +18,16 @@ public class RetailOrderDto {
     private String partyName;
     private String orderDate;
     private String status;
+    private String paymentMethod;
+    private String paymentStatus;
+    private BigDecimal discountPercent;
+    private BigDecimal taxRatePercent;
+    private BigDecimal subtotal;
+    private BigDecimal discountAmount;
+    private BigDecimal taxAmount;
+    private BigDecimal tenderedAmount;
+    private BigDecimal changeAmount;
+    private String notes;
     private List<LineDto> items;
     private BigDecimal total;
 

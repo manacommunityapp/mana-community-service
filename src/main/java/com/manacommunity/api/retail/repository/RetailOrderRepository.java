@@ -13,4 +13,6 @@ public interface RetailOrderRepository extends JpaRepository<RetailOrder, Long> 
     List<RetailOrder> findByCommunityIdOrderByOrderDateDesc(Long communityId);
 
     long countByCommunityIdAndOrderType(Long communityId, RetailOrder.OrderType orderType);
+
+    boolean existsByCode(String code);
 }

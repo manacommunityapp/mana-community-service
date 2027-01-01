@@ -14,6 +14,8 @@ public class RetailProductDto {
     private String name;
     private String emoji;
     private String category;
+    private String barcode;
+    private String unit;
     private BigDecimal unitPrice;
     private Integer reorderLevel;
     private Integer unitsOrdered;

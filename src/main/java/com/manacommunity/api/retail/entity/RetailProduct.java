@@ -27,6 +27,12 @@ public class RetailProduct {
     @Column(length = 60)
     private String category;
 
+    @Column(length = 80)
+    private String barcode;
+
+    @Column(length = 30)
+    private String unit;
+
     @Column(name = "unit_price", nullable = false, precision = 12, scale = 2)
     private BigDecimal unitPrice;
 
