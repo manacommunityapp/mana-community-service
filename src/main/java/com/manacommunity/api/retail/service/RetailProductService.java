@@ -3,6 +3,7 @@ package com.manacommunity.api.retail.service;
 import com.manacommunity.api.exception.UnauthorizedActionException;
 import com.manacommunity.api.model.Community;
 import com.manacommunity.api.retail.dto.RetailProductDto;
+import com.manacommunity.api.retail.engine.RetailInventoryEngine;
 import com.manacommunity.api.retail.entity.RetailProduct;
 import com.manacommunity.api.retail.repository.RetailProductRepository;
 import com.manacommunity.api.security.AuditAction;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -20,11 +22,29 @@ public class RetailProductService {
 
     private final RetailProductRepository repository;
     private final AuditService auditService;
+    private final RetailInventoryEngine inventoryEngine = new RetailInventoryEngine();
 
     @Transactional(readOnly = true)
     public List<RetailProductDto> getAllProducts(Long communityId) {
         return repository.findByCommunityIdOrderByNameAsc(communityId)
                 .stream().map(this::toDto).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<RetailProductDto> findByBarcode(Long communityId, String barcode) {
+        if (barcode == null || barcode.isBlank()) {
+            return Optional.empty();
+        }
+        return repository.findFirstByCommunityIdAndBarcodeIgnoreCase(communityId, barcode.trim())
+                .map(this::toDto);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RetailProductDto> getLowStockProducts(Long communityId) {
+        return repository.findByCommunityIdOrderByNameAsc(communityId).stream()
+                .filter(p -> inventoryEngine.isReorderRequired(p.getUnitsOrdered(), p.getUnitsSold(), p.getReorderLevel()))
+                .map(this::toDto)
+                .toList();
     }
 
     @Transactional
@@ -33,6 +53,8 @@ public class RetailProductService {
                 .name(dto.getName())
                 .emoji(dto.getEmoji())
                 .category(dto.getCategory())
+                .barcode(dto.getBarcode() != null ? dto.getBarcode().trim() : null)
+                .unit(dto.getUnit())
                 .unitPrice(dto.getUnitPrice())
                 .reorderLevel(dto.getReorderLevel())
                 .unitsOrdered(dto.getUnitsOrdered() != null ? dto.getUnitsOrdered() : 0)
@@ -56,6 +78,8 @@ public class RetailProductService {
         entity.setName(dto.getName());
         entity.setEmoji(dto.getEmoji());
         entity.setCategory(dto.getCategory());
+        entity.setBarcode(dto.getBarcode() != null ? dto.getBarcode().trim() : null);
+        entity.setUnit(dto.getUnit());
         entity.setUnitPrice(dto.getUnitPrice());
         entity.setReorderLevel(dto.getReorderLevel());
         if (dto.getUnitsOrdered() != null) entity.setUnitsOrdered(dto.getUnitsOrdered());
@@ -85,6 +109,8 @@ public class RetailProductService {
                 .name(p.getName())
                 .emoji(p.getEmoji())
                 .category(p.getCategory())
+                .barcode(p.getBarcode())
+                .unit(p.getUnit())
                 .unitPrice(p.getUnitPrice())
                 .reorderLevel(p.getReorderLevel())
                 .unitsOrdered(p.getUnitsOrdered())

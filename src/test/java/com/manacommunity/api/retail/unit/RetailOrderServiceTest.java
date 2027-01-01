@@ -144,4 +144,49 @@ class RetailOrderServiceTest {
         assertEquals(15, testProduct.getUnitsSold());
         verify(productRepository).save(testProduct);
     }
+
+    @Test
+    @DisplayName("Should support walk-in sale with discount, GST, tender change and immediate fulfillment")
+    void shouldCreateWalkInFulfilledSaleWithTaxAndChange() {
+        RetailOrderDto dto = RetailOrderDto.builder()
+                .type("SALES")
+                .partyId(null)
+                .orderDate("2027-01-01")
+                .status("FULFILLED")
+                .paymentMethod("CASH")
+                .discountPercent(new BigDecimal("10"))
+                .taxRatePercent(new BigDecimal("5"))
+                .tenderedAmount(new BigDecimal("500.00"))
+                .items(List.of(
+                        RetailOrderDto.LineDto.builder()
+                                .productId(100L)
+                                .qty(1)
+                                .unitPrice(new BigDecimal("450.00"))
+                                .build()
+                ))
+                .build();
+
+        when(orderRepository.countByCommunityIdAndOrderType(1L, RetailOrder.OrderType.SALES)).thenReturn(0L);
+        when(orderRepository.existsByCode("SO1")).thenReturn(true);
+        when(orderRepository.existsByCode("SO2")).thenReturn(false);
+        when(orderRepository.save(any(RetailOrder.class))).thenAnswer(inv -> {
+            RetailOrder o = inv.getArgument(0);
+            o.setId(202L);
+            return o;
+        });
+        when(productRepository.findById(100L)).thenReturn(Optional.of(testProduct));
+
+        RetailOrderDto created = orderService.createOrder(dto, testCommunity);
+
+        assertEquals("SO2", created.getCode());
+        assertEquals("Walk-in Customer", created.getPartyName());
+        assertEquals("PAID", created.getPaymentStatus());
+        assertEquals(new BigDecimal("450.00"), created.getSubtotal());
+        assertEquals(new BigDecimal("45.00"), created.getDiscountAmount());
+        assertEquals(new BigDecimal("20.25"), created.getTaxAmount());
+        assertEquals(new BigDecimal("425.25"), created.getTotal());
+        assertEquals(new BigDecimal("74.75"), created.getChangeAmount());
+        assertEquals(11, testProduct.getUnitsSold());
+        verifyNoInteractions(customerService);
+    }
 }

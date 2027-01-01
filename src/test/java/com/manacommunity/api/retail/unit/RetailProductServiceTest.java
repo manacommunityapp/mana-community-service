@@ -100,7 +100,35 @@ class RetailProductServiceTest {
         when(repository.save(any(RetailProduct.class))).thenReturn(testProduct);
 
         RetailProductDto updated = productService.updateProduct(10L, dto, 1L);
-        assertNotNull(updated);
-        assertEquals("Mineral Water 5L (Updated)", testProduct.getName());
+        assertEquals(new BigDecimal("70.00"), updated.getUnitPrice());
+    }
+
+    @Test
+    @DisplayName("Should find product by barcode and filter low stock")
+    void shouldFindByBarcodeAndLowStock() {
+        testProduct.setBarcode("8901234567890");
+        testProduct.setUnit("pack");
+        RetailProduct low = RetailProduct.builder()
+                .id(11L)
+                .name("Sugar 1kg")
+                .unitPrice(new BigDecimal("50.00"))
+                .reorderLevel(10)
+                .unitsOrdered(12)
+                .unitsSold(5)
+                .community(testCommunity)
+                .build();
+
+        when(repository.findFirstByCommunityIdAndBarcodeIgnoreCase(1L, "8901234567890"))
+                .thenReturn(Optional.of(testProduct));
+        when(repository.findByCommunityIdOrderByNameAsc(1L))
+                .thenReturn(List.of(testProduct, low));
+
+        Optional<RetailProductDto> scanned = productService.findByBarcode(1L, " 8901234567890 ");
+        assertTrue(scanned.isPresent());
+        assertEquals("pack", scanned.get().getUnit());
+
+        List<RetailProductDto> lowStock = productService.getLowStockProducts(1L);
+        assertEquals(1, lowStock.size());
+        assertEquals("Sugar 1kg", lowStock.get(0).getName());
     }
 }

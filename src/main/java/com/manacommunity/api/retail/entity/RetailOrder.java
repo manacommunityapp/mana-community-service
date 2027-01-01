@@ -3,6 +3,7 @@ package com.manacommunity.api.retail.entity;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -27,7 +28,7 @@ public class RetailOrder {
     @Column(name = "order_type", nullable = false, length = 10)
     private OrderType orderType;
 
-    @Column(name = "party_id", nullable = false)
+    @Column(name = "party_id")
     private Long partyId;
 
     @Column(name = "order_date", nullable = false)
@@ -36,6 +37,39 @@ public class RetailOrder {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 12)
     private OrderStatus status;
+
+    @Column(name = "payment_method", length = 30)
+    private String paymentMethod;
+
+    @Column(name = "payment_status", length = 20)
+    private String paymentStatus;
+
+    @Column(name = "discount_percent", precision = 5, scale = 2)
+    private BigDecimal discountPercent;
+
+    @Column(name = "tax_rate_percent", precision = 5, scale = 2)
+    private BigDecimal taxRatePercent;
+
+    @Column(precision = 12, scale = 2)
+    private BigDecimal subtotal;
+
+    @Column(name = "discount_amount", precision = 12, scale = 2)
+    private BigDecimal discountAmount;
+
+    @Column(name = "tax_amount", precision = 12, scale = 2)
+    private BigDecimal taxAmount;
+
+    @Column(name = "net_payable", precision = 12, scale = 2)
+    private BigDecimal netPayable;
+
+    @Column(name = "tendered_amount", precision = 12, scale = 2)
+    private BigDecimal tenderedAmount;
+
+    @Column(name = "change_amount", precision = 12, scale = 2)
+    private BigDecimal changeAmount;
+
+    @Column(length = 300)
+    private String notes;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "community_id")
