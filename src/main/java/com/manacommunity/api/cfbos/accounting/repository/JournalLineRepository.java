@@ -17,11 +17,12 @@ public interface JournalLineRepository extends JpaRepository<JournalLine, Long> 
                                                           JournalEntryStatus status,
                                                           LocalDate from, LocalDate to);
 
+    /** Every line in the books: a reversed entry counts together with the entry that cancels it. */
     @Query("SELECT jl FROM JournalLine jl JOIN FETCH jl.account a JOIN FETCH jl.journalEntry je " +
-           "WHERE je.status = :status AND je.fiscalYear.id = :fiscalYearId " +
+           "WHERE je.status <> com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus.DRAFT " +
+           "AND je.fiscalYear.id = :fiscalYearId " +
            "AND (:communityId IS NULL OR a.communityId = :communityId OR a.communityId IS NULL)")
     List<JournalLine> findPostedLinesForFiscalYear(
             @Param("fiscalYearId") Long fiscalYearId,
-            @Param("communityId") Long communityId,
-            @Param("status") JournalEntryStatus status);
+            @Param("communityId") Long communityId);
 }

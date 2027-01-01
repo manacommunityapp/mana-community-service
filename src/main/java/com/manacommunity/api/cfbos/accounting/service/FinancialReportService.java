@@ -197,8 +197,7 @@ public class FinancialReportService {
 
         if (journalLineRepository != null) {
             var lines = journalLineRepository.findPostedLinesForFiscalYear(
-                    fiscalYearId, fy.getCommunityId(),
-                    com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus.POSTED).stream()
+                    fiscalYearId, fy.getCommunityId()).stream()
                     .filter(jl -> jl.getJournalEntry() != null && jl.getJournalEntry().getEntryDate() != null
                             && !jl.getJournalEntry().getEntryDate().isBefore(start)
                             && !jl.getJournalEntry().getEntryDate().isAfter(end))

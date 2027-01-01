@@ -1,7 +1,6 @@
 package com.manacommunity.api.cfbos.unit.accounting;
 
 import com.manacommunity.api.cfbos.accounting.entity.JournalLine;
-import com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus;
 import com.manacommunity.api.cfbos.accounting.repository.JournalLineRepository;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.manacommunity.api.cfbos.accounting.dto.TrialBalanceDto;
@@ -61,7 +60,7 @@ class TrialBalanceServiceTest {
                 .thenReturn(List.of(receivable, income, zeroBalance));
         // The report adds up the entries posted in the year; the field is optional, so Mockito does not fill it.
         ReflectionTestUtils.setField(trialBalanceService, "journalLineRepository", journalLineRepository);
-        when(journalLineRepository.findPostedLinesForFiscalYear(1L, null, JournalEntryStatus.POSTED)).thenReturn(List.of(
+        when(journalLineRepository.findPostedLinesForFiscalYear(1L, null)).thenReturn(List.of(
                 JournalLine.builder().account(receivable).debitAmount(new BigDecimal("5000.00")).build(),
                 JournalLine.builder().account(income).creditAmount(new BigDecimal("5000.00")).build()));
 

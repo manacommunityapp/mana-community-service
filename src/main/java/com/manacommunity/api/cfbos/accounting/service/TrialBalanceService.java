@@ -5,7 +5,6 @@ import com.manacommunity.api.cfbos.accounting.entity.Account;
 import com.manacommunity.api.cfbos.accounting.entity.FiscalYear;
 import com.manacommunity.api.cfbos.accounting.entity.JournalLine;
 import com.manacommunity.api.cfbos.accounting.enums.AccountType;
-import com.manacommunity.api.cfbos.accounting.enums.JournalEntryStatus;
 import com.manacommunity.api.cfbos.accounting.repository.AccountRepository;
 import com.manacommunity.api.cfbos.accounting.repository.FiscalYearRepository;
 import com.manacommunity.api.cfbos.accounting.repository.JournalLineRepository;
@@ -56,7 +55,7 @@ public class TrialBalanceService {
         Map<Long, BigDecimal[]> movements = new HashMap<>();
         if (journalLineRepository != null) {
             List<JournalLine> postedLines = journalLineRepository.findPostedLinesForFiscalYear(
-                    fy.getId(), commId, JournalEntryStatus.POSTED);
+                    fy.getId(), commId);
             for (JournalLine jl : postedLines) {
                 if (jl.getAccount() == null || jl.getAccount().getId() == null) continue;
                 BigDecimal[] pair = movements.computeIfAbsent(
