@@ -29,6 +29,25 @@ public class RetailProductController {
         return ResponseEntity.ok(productService.getAllProducts(user.getCommunity().getId()));
     }
 
+    @GetMapping("/barcode/{code}")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<RetailProductDto> getByBarcode(
+            @PathVariable String code,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return productService.findByBarcode(user.getCommunity().getId(), code)
+                .map(ResponseEntity::ok)
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping("/low-stock")
+    @PreAuthorize("hasAuthority('View Admin')")
+    public ResponseEntity<List<RetailProductDto>> getLowStockProducts(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        AppUser user = loggedInUserService.resolve(principal);
+        return ResponseEntity.ok(productService.getLowStockProducts(user.getCommunity().getId()));
+    }
+
     @PostMapping
     @PreAuthorize("hasAuthority('View Admin')")
     public ResponseEntity<RetailProductDto> createProduct(
