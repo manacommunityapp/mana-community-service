@@ -7,6 +7,7 @@ import com.manacommunity.api.cfbos.accounting.enums.AccountType;
 import com.manacommunity.api.cfbos.accounting.repository.AccountRepository;
 import com.manacommunity.api.cfbos.accounting.repository.FiscalYearRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
+import com.manacommunity.api.security.AccessRules;
 import lombok.Builder;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
@@ -246,6 +247,7 @@ public class FinancialReportService {
 
     private FiscalYear getOrThrow(Long id) {
         return fiscalYearRepository.findById(id)
+                .filter(year -> AccessRules.isCallersSociety(year.getCommunityId()))
                 .orElseThrow(() -> new CfbosResourceNotFoundException("FiscalYear", id));
     }
 

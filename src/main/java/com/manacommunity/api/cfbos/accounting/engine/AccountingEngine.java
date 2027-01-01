@@ -10,6 +10,7 @@ import com.manacommunity.api.cfbos.shared.exception.CfbosException;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.cfbos.shared.exception.UnbalancedJournalEntryException;
 import com.manacommunity.api.cfbos.shared.sequence.service.DocumentSequenceService;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,11 +54,11 @@ public class AccountingEngine {
         FiscalYear fy;
         if (request.getCommunityId() != null) {
             fy = fiscalYearRepository.findByIsCurrentTrueAndCommunityId(request.getCommunityId())
-                    .orElseGet(() -> fiscalYearRepository.findByIsCurrentTrue()
+                    .orElseGet(() -> fiscalYearRepository.findByIsCurrentTrueAndCommunityIdIsNull()
                             .orElseThrow(() -> new CfbosException("No active fiscal year found for community "
                                     + request.getCommunityId())));
         } else {
-            fy = fiscalYearRepository.findByIsCurrentTrue()
+            fy = fiscalYearRepository.findByIsCurrentTrueAndCommunityIdIsNull()
                     .orElseThrow(() -> new CfbosException("No active fiscal year found"));
         }
 
@@ -101,13 +102,13 @@ public class AccountingEngine {
         BigDecimal totalCredit = BigDecimal.ZERO;
 
         for (JournalEntryRequest.LineRequest lineReq : request.getLines()) {
-            // Prefer community-scoped account lookup; fall back to global code lookup.
+            // Prefer community-scoped account lookup; fall back to an account shared by all, never another society's.
             Account account = (request.getCommunityId() != null)
                     ? accountRepository.findByCommunityIdAndCode(request.getCommunityId(), lineReq.getAccountCode())
-                            .orElseGet(() -> accountRepository.findByCode(lineReq.getAccountCode())
+                            .orElseGet(() -> accountRepository.findByCommunityIdIsNullAndCode(lineReq.getAccountCode())
                                     .orElseThrow(() -> new CfbosResourceNotFoundException(
                                             "Account " + lineReq.getAccountCode(), 0L)))
-                    : accountRepository.findByCode(lineReq.getAccountCode())
+                    : accountRepository.findByCommunityIdIsNullAndCode(lineReq.getAccountCode())
                     .orElseThrow(() -> new CfbosResourceNotFoundException(
                             "Account " + lineReq.getAccountCode(), 0L));
 
@@ -164,6 +165,7 @@ public class AccountingEngine {
     @Transactional
     public JournalEntry reverseJournalEntry(Long journalEntryId, String reason) {
         JournalEntry original = journalEntryRepository.findById(journalEntryId)
+                .filter(e -> AccessRules.isCallersSociety(e.getFiscalYear().getCommunityId()))
                 .orElseThrow(() -> new CfbosResourceNotFoundException("JournalEntry", journalEntryId));
 
         if (original.getStatus() != JournalEntryStatus.POSTED) {

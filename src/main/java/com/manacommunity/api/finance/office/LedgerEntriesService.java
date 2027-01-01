@@ -146,7 +146,7 @@ public class LedgerEntriesService {
     private Account account(Long communityId, String code) {
         String wanted = code.trim();
         return accounts.findByCommunityIdAndCode(communityId, wanted)
-                .or(() -> accounts.findByCode(wanted).filter(a -> a.getCommunityId() == null))
+                .or(() -> accounts.findByCommunityIdIsNullAndCode(wanted))
                 .filter(a -> Boolean.TRUE.equals(a.getIsActive()))
                 .orElseThrow(() -> new InvalidInputException("No account with the code " + wanted + "."));
     }

@@ -440,7 +440,7 @@ public class CanonicalLedgerPostingService {
                     return Optional.of(scoped.get().getCode());
                 }
             }
-            Optional<Account> global = accountRepository.findByCode(code);
+            Optional<Account> global = accountRepository.findByCommunityIdIsNullAndCode(code);
             if (global.isPresent()) {
                 return Optional.of(global.get().getCode());
             }

@@ -10,6 +10,7 @@ import com.manacommunity.api.cfbos.accounting.repository.AccountRepository;
 import com.manacommunity.api.cfbos.accounting.repository.FiscalYearRepository;
 import com.manacommunity.api.cfbos.accounting.repository.JournalLineRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
+import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -39,6 +40,7 @@ public class TrialBalanceService {
     @Transactional(readOnly = true)
     public TrialBalanceDto generate(Long fiscalYearId) {
         FiscalYear fy = fiscalYearRepository.findById(fiscalYearId)
+                .filter(year -> AccessRules.isCallersSociety(year.getCommunityId()))
                 .orElseThrow(() -> new CfbosResourceNotFoundException("FiscalYear", fiscalYearId));
 
         Long commId = fy.getCommunityId();

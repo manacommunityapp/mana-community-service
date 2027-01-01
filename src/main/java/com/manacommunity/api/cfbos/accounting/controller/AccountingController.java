@@ -81,17 +81,21 @@ public class AccountingController {
 
     @GetMapping("/accounts")
     public ResponseEntity<List<AccountTreeNodeDto>> getAccountTree(
-            @AuthenticationPrincipal UserPrincipal principal) {
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
-        return ResponseEntity.ok(chartOfAccountsService.getAccountTree());
+        return ResponseEntity.ok(chartOfAccountsService.getAccountTree(
+                com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId)));
     }
 
     @PostMapping("/accounts")
     public ResponseEntity<AccountDto> createAccount(
             @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
             @RequestBody AccountDto dto) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
-        return ResponseEntity.ok(chartOfAccountsService.createAccount(dto));
+        return ResponseEntity.ok(chartOfAccountsService.createAccount(dto,
+                com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId)));
     }
 
     @GetMapping("/accounts/{id}")
@@ -109,6 +113,8 @@ public class AccountingController {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
         // The books written to are the caller's own, whatever community the request names.
         request.setCommunityId(com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, request.getCommunityId()));
+        // An entry typed in by hand stands for itself; it cannot take the place of a bill's or an expense's own posting.
+        request.setSourceDocumentId(null);
         JournalEntry entry = accountingEngine.createAndPostJournalEntry(request);
         return ResponseEntity.ok(journalEntryService.getById(entry.getId()));
     }
@@ -116,11 +122,13 @@ public class AccountingController {
     @GetMapping("/journal-entries")
     public ResponseEntity<Page<JournalEntryDto>> listJournalEntries(
             @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             Pageable pageable) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
-        return ResponseEntity.ok(journalEntryService.list(from, to, pageable));
+        return ResponseEntity.ok(journalEntryService.list(
+                com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId), from, to, pageable));
     }
 
     @GetMapping("/journal-entries/{id}")
@@ -143,17 +151,21 @@ public class AccountingController {
 
     @GetMapping("/fiscal-years")
     public ResponseEntity<List<FiscalYearDto>> getFiscalYears(
-            @AuthenticationPrincipal UserPrincipal principal) {
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
-        return ResponseEntity.ok(fiscalYearService.getAll());
+        return ResponseEntity.ok(fiscalYearService.getAll(
+                com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId)));
     }
 
     @PostMapping("/fiscal-years")
     public ResponseEntity<FiscalYearDto> createFiscalYear(
             @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam(required = false) Long communityId,
             @RequestBody FiscalYearDto dto) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
-        return ResponseEntity.ok(fiscalYearService.create(dto));
+        return ResponseEntity.ok(fiscalYearService.create(dto,
+                com.manacommunity.api.rbac.service.ErpTenantGuard.resolveScopedCommunityId(principal, communityId)));
     }
 
     @GetMapping("/trial-balance")

@@ -38,7 +38,7 @@ class LedgerEntriesServiceTest {
     Account account(String code, String name, AccountType type, boolean bank, Long community) {
         Account a = Account.builder().code(code).name(name).accountType(type).isBankAccount(bank).isActive(true).communityId(community).build();
         when(accounts.findByCommunityIdAndCode(5L, code)).thenReturn(community != null && community == 5L ? Optional.of(a) : Optional.empty());
-        when(accounts.findByCode(code)).thenReturn(Optional.of(a));
+        when(accounts.findByCommunityIdIsNullAndCode(code)).thenReturn(community == null ? Optional.of(a) : Optional.empty());
         return a;
     }
 
