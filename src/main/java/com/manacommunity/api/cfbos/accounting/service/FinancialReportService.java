@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Generates trial balance, profit-and-loss, and balance-sheet reports
@@ -49,7 +50,9 @@ public class FinancialReportService {
         private List<ReportLine> equityLines;
         private BigDecimal totalAssets;
         private BigDecimal totalLiabilities;
+        /** Includes the surplus or deficit of the year so far. */
         private BigDecimal totalEquity;
+        private BigDecimal surplusForYear;
     }
 
     @Data @Builder
@@ -103,34 +106,11 @@ public class FinancialReportService {
     public ProfitAndLoss generateProfitAndLoss(Long fiscalYearId) {
         TrialBalanceDto tb = trialBalanceService.generate(fiscalYearId);
 
-        List<ReportLine> incomeLines  = new ArrayList<>();
-        List<ReportLine> expenseLines = new ArrayList<>();
-        BigDecimal totalIncome  = BigDecimal.ZERO;
-        BigDecimal totalExpense = BigDecimal.ZERO;
-
-        for (TrialBalanceDto.TrialBalanceLine line : tb.getLines()) {
-            if (AccountType.INCOME.name().equals(line.getAccountType())) {
-                BigDecimal amt = line.getCreditBalance().subtract(line.getDebitBalance());
-                if (amt.compareTo(BigDecimal.ZERO) > 0) {
-                    incomeLines.add(ReportLine.builder()
-                            .accountCode(line.getAccountCode())
-                            .accountName(line.getAccountName())
-                            .balance(amt)
-                            .build());
-                    totalIncome = totalIncome.add(amt);
-                }
-            } else if (AccountType.EXPENSE.name().equals(line.getAccountType())) {
-                BigDecimal amt = line.getDebitBalance().subtract(line.getCreditBalance());
-                if (amt.compareTo(BigDecimal.ZERO) > 0) {
-                    expenseLines.add(ReportLine.builder()
-                            .accountCode(line.getAccountCode())
-                            .accountName(line.getAccountName())
-                            .balance(amt)
-                            .build());
-                    totalExpense = totalExpense.add(amt);
-                }
-            }
-        }
+        // An account can be the other way round, such as more refunds than spending: it then counts as a minus.
+        List<ReportLine> incomeLines  = creditLines(tb, AccountType.INCOME);
+        List<ReportLine> expenseLines = debitLines(tb, AccountType.EXPENSE);
+        BigDecimal totalIncome  = total(incomeLines);
+        BigDecimal totalExpense = total(expenseLines);
 
         return ProfitAndLoss.builder()
                 .fiscalYearName(tb.getFiscalYearName())
@@ -147,30 +127,15 @@ public class FinancialReportService {
     public BalanceSheet generateBalanceSheet(Long fiscalYearId) {
         TrialBalanceDto tb = trialBalanceService.generate(fiscalYearId);
 
-        List<ReportLine> assetLines     = new ArrayList<>();
-        List<ReportLine> liabilityLines = new ArrayList<>();
-        List<ReportLine> equityLines    = new ArrayList<>();
-        BigDecimal totalAssets      = BigDecimal.ZERO;
-        BigDecimal totalLiabilities = BigDecimal.ZERO;
-        BigDecimal totalEquity      = BigDecimal.ZERO;
-
-        for (TrialBalanceDto.TrialBalanceLine line : tb.getLines()) {
-            if (AccountType.ASSET.name().equals(line.getAccountType())) {
-                BigDecimal amt = line.getDebitBalance().subtract(line.getCreditBalance()).abs();
-                assetLines.add(ReportLine.builder().accountCode(line.getAccountCode())
-                        .accountName(line.getAccountName()).balance(amt).build());
-                totalAssets = totalAssets.add(amt);
-            } else if (AccountType.LIABILITY.name().equals(line.getAccountType())) {
-                BigDecimal amt = line.getCreditBalance().subtract(line.getDebitBalance()).abs();
-                liabilityLines.add(ReportLine.builder().accountCode(line.getAccountCode())
-                        .accountName(line.getAccountName()).balance(amt).build());
-                totalLiabilities = totalLiabilities.add(amt);
-            } else if (AccountType.EQUITY.name().equals(line.getAccountType())) {
-                BigDecimal amt = line.getCreditBalance().subtract(line.getDebitBalance()).abs();
-                equityLines.add(ReportLine.builder().accountCode(line.getAccountCode())
-                        .accountName(line.getAccountName()).balance(amt).build());
-                totalEquity = totalEquity.add(amt);
-            }
+        List<ReportLine> assetLines     = debitLines(tb, AccountType.ASSET);
+        List<ReportLine> liabilityLines = creditLines(tb, AccountType.LIABILITY);
+        List<ReportLine> equityLines    = creditLines(tb, AccountType.EQUITY);
+        // Closing the year adds its surplus to equity. Until then it is shown here, or the two sides would not agree.
+        BigDecimal surplus = total(creditLines(tb, AccountType.INCOME)).subtract(total(debitLines(tb, AccountType.EXPENSE)));
+        if (surplus.signum() != 0) {
+            equityLines.add(ReportLine.builder()
+                    .accountName(surplus.signum() > 0 ? "Surplus for the year" : "Deficit for the year")
+                    .balance(surplus).build());
         }
 
         return BalanceSheet.builder()
@@ -179,10 +144,35 @@ public class FinancialReportService {
                 .assetLines(assetLines)
                 .liabilityLines(liabilityLines)
                 .equityLines(equityLines)
-                .totalAssets(totalAssets)
-                .totalLiabilities(totalLiabilities)
-                .totalEquity(totalEquity)
+                .totalAssets(total(assetLines))
+                .totalLiabilities(total(liabilityLines))
+                .totalEquity(total(equityLines))
+                .surplusForYear(surplus)
                 .build();
+    }
+
+    private static List<ReportLine> debitLines(TrialBalanceDto tb, AccountType type) {
+        return lines(tb, type, line -> line.getDebitBalance().subtract(line.getCreditBalance()));
+    }
+
+    private static List<ReportLine> creditLines(TrialBalanceDto tb, AccountType type) {
+        return lines(tb, type, line -> line.getCreditBalance().subtract(line.getDebitBalance()));
+    }
+
+    private static List<ReportLine> lines(TrialBalanceDto tb, AccountType type,
+                                          Function<TrialBalanceDto.TrialBalanceLine, BigDecimal> balance) {
+        List<ReportLine> lines = new ArrayList<>();
+        for (TrialBalanceDto.TrialBalanceLine line : tb.getLines()) {
+            if (type.name().equals(line.getAccountType())) {
+                lines.add(ReportLine.builder().accountCode(line.getAccountCode())
+                        .accountName(line.getAccountName()).balance(balance.apply(line)).build());
+            }
+        }
+        return lines;
+    }
+
+    private static BigDecimal total(List<ReportLine> lines) {
+        return lines.stream().map(ReportLine::getBalance).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     @Transactional(readOnly = true)
