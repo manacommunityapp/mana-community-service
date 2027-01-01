@@ -16,7 +16,7 @@ import java.util.List;
 public class BillingController {
     private final BillingService billingService;
 
-    // Billing runs do not record a society, so only a platform administrator can work with them.
+    // A billing run need not name a society, so only a platform administrator can work with them.
     @PostMapping({"/runs", "/runs/generate"})
     @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<BillingRunResponse> executeBillingRun(

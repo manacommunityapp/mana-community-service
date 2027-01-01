@@ -16,6 +16,10 @@ public class TaxConfig {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** The society these settings are for; empty on the shared ones from before each society had its own. */
+    @Column(name = "community_id")
+    private Long communityId;
+
     @Column(name = "community_gstin", length = 15)
     private String communityGstin;
 

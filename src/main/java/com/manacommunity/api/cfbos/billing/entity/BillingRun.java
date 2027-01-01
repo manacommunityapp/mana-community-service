@@ -15,6 +15,8 @@ import java.util.List;
 public class BillingRun {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+    /** The society being billed; empty on runs from before this was recorded. */
+    @Column(name = "community_id") private Long communityId;
     @Column(nullable = false, unique = true, length = 30) private String runNumber;
     @Column(name = "idempotency_key", length = 100, unique = true) private String idempotencyKey;
     @Column(nullable = false) private LocalDate billingPeriodStart;

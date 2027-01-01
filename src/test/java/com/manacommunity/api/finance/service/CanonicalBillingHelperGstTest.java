@@ -69,7 +69,7 @@ class CanonicalBillingHelperGstTest {
     void failsClosedWithoutConfiguration() {
         CanonicalBillingHelper helper = newHelper();
         when(billingSettingsRepository.findById(10L)).thenReturn(Optional.empty());
-        when(taxConfigRepository.findAll()).thenReturn(List.of());
+        when(taxConfigRepository.forSociety(any())).thenReturn(Optional.empty());
 
         assertThat(helper.isCommunityGstRegistered((Community) null)).isFalse();
         assertThat(helper.isCommunityGstRegistered(community(10L, true))).isFalse();
@@ -123,7 +123,7 @@ class CanonicalBillingHelperGstTest {
         assertThat(helper.isCommunityGstRegistered(community(3L, true))).isFalse();
 
         // Per-community unregistered setting overrides registered global TaxConfig fallback
-        when(taxConfigRepository.findAll()).thenReturn(List.of(
+        when(taxConfigRepository.forSociety(any())).thenReturn(Optional.of(
                 TaxConfig.builder().id(1L).isGstRegistered(true).communityGstin("29AAAAA0000A1Z5").build()));
         when(billingSettingsRepository.findById(4L)).thenReturn(Optional.of(
                 CommunityBillingSettings.builder().communityId(4L).gstRegistered(false).build()));
@@ -276,7 +276,7 @@ class CanonicalBillingHelperGstTest {
         when(runRepo.findById(1L)).thenReturn(Optional.of(run));
         when(seqService.nextNumber(any(), anyString())).thenReturn("INV-2026-000099");
         when(cfbosInvoiceRepo.save(any(CfbosInvoice.class))).thenAnswer(i -> i.getArgument(0));
-        when(taxConfigRepository.findAll()).thenReturn(List.of(
+        when(taxConfigRepository.forSociety(any())).thenReturn(Optional.of(
                 TaxConfig.builder().id(1L).isGstRegistered(false).build()));
 
         List<CfbosInvoice> unregisteredInvoices = engine.generateInvoicesFromBillingRun(1L);
@@ -285,7 +285,7 @@ class CanonicalBillingHelperGstTest {
         assertThat(unregisteredInvoices.get(0).getTotalTax()).isEqualByComparingTo("0.00");
         assertThat(unregisteredInvoices.get(0).getTotalAmount()).isEqualByComparingTo("9000.00");
 
-        when(taxConfigRepository.findAll()).thenReturn(List.of(
+        when(taxConfigRepository.forSociety(any())).thenReturn(Optional.of(
                 TaxConfig.builder().id(1L).isGstRegistered(true).communityGstin("29ABCDE1234F1Z5").build()));
         run.setStatus(com.manacommunity.api.cfbos.billing.enums.BillingRunStatus.DRAFT);
 
