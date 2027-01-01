@@ -66,7 +66,7 @@ public class InvoiceEngine {
 
         List<CfbosInvoice> invoices = new ArrayList<>();
         String fiscalYear = String.valueOf(run.getBillingPeriodStart().getYear());
-        boolean societyGstRegistered = isCommunityGstRegistered();
+        boolean societyGstRegistered = isCommunityGstRegistered(run.getCommunityId());
 
         for (Map.Entry<Long, List<BillingRunLine>> propEntry : propertyLinesMap.entrySet()) {
             Long propertyId = propEntry.getKey();
@@ -85,6 +85,7 @@ public class InvoiceEngine {
             }
 
             CfbosInvoice invoice = CfbosInvoice.builder()
+                    .communityId(run.getCommunityId())
                     .invoiceNumber(invoiceNumber)
                     .invoiceDate(invDate)
                     .dueDate(dueDate)
@@ -238,24 +239,11 @@ public class InvoiceEngine {
         return invoices;
     }
 
-    private boolean isCommunityGstRegistered() {
+    private boolean isCommunityGstRegistered(Long communityId) {
         if (canonicalBillingHelper != null) {
-            return canonicalBillingHelper.isCommunityGstRegistered((Long) null);
+            return canonicalBillingHelper.isCommunityGstRegistered(communityId);
         }
-        if (taxConfigRepository == null) {
-            return false;
-        }
-        var configs = taxConfigRepository.findAll();
-        if (configs == null || configs.isEmpty()) {
-            return false;
-        }
-        var cfg = configs.get(0);
-        if (Boolean.FALSE.equals(cfg.getIsGstRegistered())) {
-            return false;
-        }
-        if (Boolean.TRUE.equals(cfg.getIsGstRegistered())) {
-            return true;
-        }
-        return com.manacommunity.api.finance.service.CanonicalBillingHelper.isValidGstin(cfg.getCommunityGstin());
+        return taxConfigRepository != null && taxConfigRepository.forSociety(communityId)
+                .filter(com.manacommunity.api.finance.service.CanonicalBillingHelper::isGstRegistered).isPresent();
     }
 }

@@ -4,6 +4,7 @@ import com.manacommunity.api.cfbos.tax.dto.*;
 import com.manacommunity.api.cfbos.tax.engine.TaxEngine;
 import com.manacommunity.api.cfbos.tax.service.TaxConfigService;
 import com.manacommunity.api.constants.permissions.AdminPermissions;
+import com.manacommunity.api.rbac.service.ErpTenantGuard;
 import com.manacommunity.api.user.security.UserPrincipal;
 import com.manacommunity.api.service.PermissionCheckService;
 import lombok.RequiredArgsConstructor;
@@ -26,16 +27,20 @@ public class TaxController {
     private final PermissionCheckService permissionCheckService;
 
     @GetMapping("/gst/config")
-    public ResponseEntity<TaxConfigDto> getGstConfig(@AuthenticationPrincipal UserPrincipal principal) {
+    public ResponseEntity<TaxConfigDto> getGstConfig(@AuthenticationPrincipal UserPrincipal principal,
+                                                      @RequestParam(required = false) Long communityId) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
-        return ResponseEntity.ok(taxConfigService.getTaxConfig());
+        return ResponseEntity.ok(taxConfigService.getTaxConfig(
+                ErpTenantGuard.resolveScopedCommunityId(principal, communityId)));
     }
 
     @PutMapping("/gst/config")
     public ResponseEntity<TaxConfigDto> updateGstConfig(@AuthenticationPrincipal UserPrincipal principal,
+                                                         @RequestParam(required = false) Long communityId,
                                                          @RequestBody TaxConfigDto dto) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);
-        return ResponseEntity.ok(taxConfigService.updateTaxConfig(dto));
+        return ResponseEntity.ok(taxConfigService.updateTaxConfig(dto,
+                ErpTenantGuard.resolveScopedCommunityId(principal, communityId), principal.getId()));
     }
 
     @GetMapping("/gst/rates")
@@ -70,7 +75,9 @@ public class TaxController {
         return ResponseEntity.ok(taxConfigService.getAllHsnSacCodes());
     }
 
+    /** Every society uses this list, so one society's office cannot add to it. */
     @PostMapping("/hsn-sac")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
     public ResponseEntity<HsnSacCodeDto> createHsnSacCode(@AuthenticationPrincipal UserPrincipal principal,
                                                            @RequestBody HsnSacCodeDto dto) {
         permissionCheckService.requireAnyPermission(principal, AdminPermissions.VIEW_ADMIN);

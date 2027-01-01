@@ -265,7 +265,8 @@ public class CanonicalBillingHelper {
                 return isBillingSettingsGstRegistered(settingsOpt.get());
             }
         }
-        return isGlobalTaxConfigGstRegistered();
+        return taxConfigRepository != null
+                && taxConfigRepository.forSociety(communityId).filter(CanonicalBillingHelper::isGstRegistered).isPresent();
     }
 
     public boolean isBillingSettingsGstRegistered(
@@ -291,15 +292,7 @@ public class CanonicalBillingHelper {
         return isValidGstin(settings.getGstin());
     }
 
-    private boolean isGlobalTaxConfigGstRegistered() {
-        if (taxConfigRepository == null) {
-            return false;
-        }
-        var configs = taxConfigRepository.findAll();
-        if (configs == null || configs.isEmpty()) {
-            return false;
-        }
-        var config = configs.get(0);
+    public static boolean isGstRegistered(com.manacommunity.api.cfbos.tax.entity.TaxConfig config) {
         if (Boolean.FALSE.equals(config.getIsGstRegistered())) {
             return false;
         }
