@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -70,6 +71,28 @@ public class SocietyRoles {
     /** Tells the society's administrators, apart from the person it is about. */
     public void tellAdministrators(Long communityId, Long exceptId, String title, String body, String url) {
         administratorsBesides(exceptId, communityId).forEach(id -> tell(id, communityId, title, body, url));
+    }
+
+    /**
+     * Whoever becomes or stops being an administrator hears of it, and so do the other administrators, because an
+     * administrator can change everything in the society. Nobody is told of what they did themselves.
+     *
+     * @param before the roles the person held until now
+     */
+    public void tellOfAdministratorChange(AppUser admin, AppUser person, Collection<String> before) {
+        boolean was = before.stream().anyMatch(SocietyRoles::runsTheSociety);
+        boolean is = permanentRolesOf(person).stream().anyMatch(SocietyRoles::runsTheSociety);
+        if (was == is || person.getCommunity() == null) {
+            return;
+        }
+        Long communityId = person.getCommunity().getId();
+        String title = is ? "New administrator" : "Administrator removed";
+        String change = is ? " now an administrator of your community." : " no longer an administrator of your community.";
+        if (!person.getId().equals(admin.getId())) {
+            tell(person.getId(), communityId, title, "You are" + change, "/my-access");
+        }
+        administratorsBesides(person.getId(), communityId).filter(id -> !id.equals(admin.getId())).forEach(id -> tell(id, communityId,
+                title, person.getFullName() + " is" + change + " Changed by " + nameOf(admin) + ".", "/admin/access-roles?show=people"));
     }
 
     public boolean hasAdministratorBesides(Long personId, Long communityId) {
