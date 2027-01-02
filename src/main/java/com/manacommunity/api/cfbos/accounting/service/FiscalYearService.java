@@ -5,10 +5,12 @@ import com.manacommunity.api.cfbos.accounting.dto.TrialBalanceDto;
 import com.manacommunity.api.cfbos.accounting.entity.Account;
 import com.manacommunity.api.cfbos.accounting.entity.AccountingPeriod;
 import com.manacommunity.api.cfbos.accounting.entity.FiscalYear;
+import com.manacommunity.api.cfbos.accounting.entity.YearOpeningBalance;
 import com.manacommunity.api.cfbos.accounting.enums.AccountType;
 import com.manacommunity.api.cfbos.accounting.repository.AccountRepository;
 import com.manacommunity.api.cfbos.accounting.repository.AccountingPeriodRepository;
 import com.manacommunity.api.cfbos.accounting.repository.FiscalYearRepository;
+import com.manacommunity.api.cfbos.accounting.repository.YearOpeningBalanceRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosException;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.repository.CommunitySettingsRepository;
@@ -21,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +40,9 @@ public class FiscalYearService {
 
     @Autowired(required = false)
     private TrialBalanceService trialBalanceService;
+
+    @Autowired(required = false)
+    private YearOpeningBalanceRepository yearOpeningBalanceRepository;
 
     @Autowired(required = false)
     private CommunitySettingsRepository communitySettingsRepository;
@@ -98,6 +104,14 @@ public class FiscalYearService {
         if ("CLOSED".equalsIgnoreCase(fy.getStatus())) {
             throw new CfbosException("Fiscal year already closed: " + fy.getName());
         }
+        // Each year starts with what the one before it left, so they are closed in order.
+        List<FiscalYear> allYears = fiscalYearRepository.findByCommunityIdOrderByStartDateDesc(fy.getCommunityId());
+        allYears.stream()
+                .filter(year -> year.getStartDate().isBefore(fy.getStartDate()) && !"CLOSED".equalsIgnoreCase(year.getStatus()))
+                .reduce((later, earlier) -> earlier)
+                .ifPresent(year -> {
+                    throw new CfbosException("Close the financial year " + year.getName() + " first.");
+                });
 
         // 1. Close all child accounting periods
         List<AccountingPeriod> periods = accountingPeriodRepository.findByFiscalYearOrderByPeriodNumber(fy);
@@ -131,18 +145,20 @@ public class FiscalYearService {
             List<Account> bsAccounts = commId != null
                     ? accountRepository.findByCommunityIdAndIsActiveTrue(commId)
                     : accountRepository.findByIsActiveTrue();
-            for (TrialBalanceDto.TrialBalanceLine line : tb.getLines()) {
-                Account acct = bsAccounts.stream()
-                        .filter(a -> line.getAccountCode().equals(a.getCode()))
-                        .findFirst().orElse(null);
-                if (acct == null) continue;
-                if (acct.getAccountType() == AccountType.ASSET) {
-                    acct.setOpeningBalance(line.getDebitBalance().subtract(line.getCreditBalance()));
-                    accountRepository.save(acct);
-                } else if (acct.getAccountType() == AccountType.LIABILITY || acct.getAccountType() == AccountType.EQUITY) {
-                    acct.setOpeningBalance(line.getCreditBalance().subtract(line.getDebitBalance()));
-                    accountRepository.save(acct);
+            Map<Long, TrialBalanceDto.TrialBalanceLine> closing = new HashMap<>();
+            tb.getLines().forEach(line -> closing.put(line.getAccountId(), line));
+            for (Account acct : bsAccounts) {
+                if (acct.getAccountType() == AccountType.INCOME || acct.getAccountType() == AccountType.EXPENSE) continue;
+                if (yearOpeningBalanceRepository != null) {
+                    yearOpeningBalanceRepository.save(YearOpeningBalance.builder()
+                            .fiscalYearId(fy.getId()).accountId(acct.getId())
+                            .amount(acct.getOpeningBalance() != null ? acct.getOpeningBalance() : BigDecimal.ZERO).build());
                 }
+                // An account that ended at zero has no line, and starts the next year at zero.
+                TrialBalanceDto.TrialBalanceLine line = closing.get(acct.getId());
+                BigDecimal debit = line != null ? line.getDebitBalance().subtract(line.getCreditBalance()) : BigDecimal.ZERO;
+                acct.setOpeningBalance(acct.getAccountType() == AccountType.ASSET ? debit : debit.negate());
+                accountRepository.save(acct);
             }
             if (netSurplus.compareTo(BigDecimal.ZERO) != 0) {
                 Account retainedEarnings = bsAccounts.stream()
@@ -175,10 +191,12 @@ public class FiscalYearService {
         // 4. Open successor FiscalYear if missing
         LocalDate nextStart = fy.getEndDate().plusDays(1);
         LocalDate nextEnd = nextStart.plusYears(1).minusDays(1);
-        String nextName = "FY " + nextStart.getYear() + "-" + String.valueOf(nextEnd.getYear()).substring(2);
-        FiscalYear nextFy = (fy.getCommunityId() != null
-                ? fiscalYearRepository.findByCommunityIdAndName(fy.getCommunityId(), nextName)
-                : fiscalYearRepository.findByName(nextName))
+        String nextName = nextStart.getYear() + "-" + String.valueOf(nextEnd.getYear()).substring(2);
+        boolean noCurrentYear = currentYearOf(fy.getCommunityId()).isEmpty();
+        // Found by its dates: its name can be anything.
+        FiscalYear nextFy = allYears.stream()
+                .filter(year -> !year.getStartDate().isAfter(nextStart) && !year.getEndDate().isBefore(nextStart))
+                .findFirst()
                 .orElseGet(() -> {
                     FiscalYear created = FiscalYear.builder()
                             .communityId(fy.getCommunityId())
@@ -186,11 +204,15 @@ public class FiscalYearService {
                             .startDate(nextStart)
                             .endDate(nextEnd)
                             .status("OPEN")
-                            .isCurrent(true)
+                            .isCurrent(noCurrentYear)
                             .build();
                     FiscalYearDto dto = create(toDto(created), fy.getCommunityId());
                     return fiscalYearRepository.findById(dto.getId()).orElse(created);
                 });
+        if (noCurrentYear && !Boolean.TRUE.equals(nextFy.getIsCurrent())) {
+            nextFy.setIsCurrent(true);
+            fiscalYearRepository.save(nextFy);
+        }
 
         return Map.of(
                 "closedFiscalYearId", fy.getId(),

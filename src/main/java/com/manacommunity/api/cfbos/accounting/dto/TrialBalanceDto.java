@@ -17,6 +17,7 @@ public class TrialBalanceDto {
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class TrialBalanceLine {
+        private Long accountId;
         private String accountCode;
         private String accountName;
         private String accountType;

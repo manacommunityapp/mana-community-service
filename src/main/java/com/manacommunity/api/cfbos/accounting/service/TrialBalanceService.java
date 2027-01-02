@@ -8,6 +8,7 @@ import com.manacommunity.api.cfbos.accounting.enums.AccountType;
 import com.manacommunity.api.cfbos.accounting.repository.AccountRepository;
 import com.manacommunity.api.cfbos.accounting.repository.FiscalYearRepository;
 import com.manacommunity.api.cfbos.accounting.repository.JournalLineRepository;
+import com.manacommunity.api.cfbos.accounting.repository.YearOpeningBalanceRepository;
 import com.manacommunity.api.cfbos.shared.exception.CfbosResourceNotFoundException;
 import com.manacommunity.api.security.AccessRules;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +32,9 @@ public class TrialBalanceService {
 
     @Autowired(required = false)
     private JournalLineRepository journalLineRepository;
+
+    @Autowired(required = false)
+    private YearOpeningBalanceRepository yearOpeningBalanceRepository;
 
     /**
      * Generates a fiscal-year and community-scoped Trial Balance from posted {@link JournalLine}
@@ -65,6 +69,7 @@ public class TrialBalanceService {
             }
         }
 
+        Map<Long, BigDecimal> openings = openingsOfClosedYear(fy);
         List<TrialBalanceDto.TrialBalanceLine> lines = new ArrayList<>();
         BigDecimal totalDebit = BigDecimal.ZERO;
         BigDecimal totalCredit = BigDecimal.ZERO;
@@ -73,6 +78,7 @@ public class TrialBalanceService {
             BigDecimal[] drCr = movements.getOrDefault(account.getId(), new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
             BigDecimal opening = (account.getAccountType() == AccountType.INCOME || account.getAccountType() == AccountType.EXPENSE)
                     ? BigDecimal.ZERO
+                    : openings != null ? openings.getOrDefault(account.getId(), BigDecimal.ZERO)
                     : (account.getOpeningBalance() != null ? account.getOpeningBalance() : BigDecimal.ZERO);
 
             BigDecimal balance;
@@ -97,6 +103,7 @@ public class TrialBalanceService {
             }
 
             lines.add(TrialBalanceDto.TrialBalanceLine.builder()
+                    .accountId(account.getId())
                     .accountCode(account.getCode())
                     .accountName(account.getName())
                     .accountType(account.getAccountType().name())
@@ -115,5 +122,14 @@ public class TrialBalanceService {
                 .totalCredit(totalCredit)
                 .lines(lines)
                 .build();
+    }
+
+    /** Null for an open year, and for one closed before its opening balances were kept: those use the account's own. */
+    private Map<Long, BigDecimal> openingsOfClosedYear(FiscalYear year) {
+        if (yearOpeningBalanceRepository == null || !"CLOSED".equalsIgnoreCase(year.getStatus())) return null;
+        Map<Long, BigDecimal> openings = new HashMap<>();
+        yearOpeningBalanceRepository.findByFiscalYearId(year.getId())
+                .forEach(opening -> openings.put(opening.getAccountId(), opening.getAmount()));
+        return openings.isEmpty() ? null : openings;
     }
 }
