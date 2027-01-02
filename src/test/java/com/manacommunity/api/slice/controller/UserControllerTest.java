@@ -44,6 +44,7 @@ class UserControllerTest extends BaseWebMvcTest {
 
     @MockitoBean private LoggedInUserService loggedInUserService;
     @MockitoBean private com.manacommunity.api.user.service.RoleAssignmentService roleAssignment;
+    @MockitoBean private com.manacommunity.api.rbac.SocietyRoles societyRoles;
     @MockitoBean private CommunityModuleService communityModuleService;
     @MockitoBean private MenuRolePermissionService menuRolePermissionService;
     @MockitoBean private AdminUserService adminUserService;

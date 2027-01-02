@@ -49,6 +49,7 @@ public class UserController {
     private final AuthService authService;
     private final com.manacommunity.api.service.RolePermissionService rolePermissionService;
     private final com.manacommunity.api.user.service.RoleAssignmentService roleAssignment;
+    private final com.manacommunity.api.rbac.SocietyRoles societyRoles;
     private final PiiMaskingService piiMaskingService;
     private final UserPrivacySettingsService userPrivacySettingsService;
     private final com.manacommunity.api.sports.repository.SportsEventRegistrationRepository sportsEventRegistrationRepository;
@@ -675,7 +676,10 @@ public class UserController {
                     .forEach(targetRoles::add);
         }
 
-        AppUser changed = roleAssignment.assign(loggedInUserService.resolve(principal), user, targetRoles);
+        AppUser admin = loggedInUserService.resolve(principal);
+        java.util.List<String> before = com.manacommunity.api.rbac.SocietyRoles.permanentRolesOf(user);
+        AppUser changed = roleAssignment.assign(admin, user, targetRoles);
+        societyRoles.tellOfAdministratorChange(admin, changed, before);
         return ResponseEntity.ok(toUserResponse(changed));
     }
 
